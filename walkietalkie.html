@@ -1,0 +1,1478 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<script id="pow-theme-init">
+/* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
+   shared by every POW page: DARK is white on black, LIGHT is black on
+   white. Resolution, exactly as the desks run it: a personal choice in
+   powThemeV1 wins; else the workplace's settings: themeDefault (kept in
+   window.__powThemeDefault by the desks that read the settings: record);
+   else dark. Applied as .light on <html>; the palette lives in the
+   pow-theme-light style block at the end of this page's head. */
+(function(){'use strict';
+function powThemeEff(){var t=null;try{t=localStorage.getItem('powThemeV1');}catch(e){}
+if(t==='light'||t==='dark')return t;
+return window.__powThemeDefault==='light'?'light':'dark';}
+function powApplyTheme(){document.documentElement.classList.toggle('light',powThemeEff()==='light');}
+window.__powThemeEff=powThemeEff;window.__powApplyTheme=powApplyTheme;
+powApplyTheme();
+document.addEventListener('DOMContentLoaded',powApplyTheme);
+})();
+</script>
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Walkie Talkie 📻 · POW — Point of Work</title>
+<meta name="description" content="POW Walkie Talkie — hold-to-talk voice channels for home, work, and the workplace. A Point of Work Systems screen, by Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--gold:#C9A227;--blue:#39d5e8;--panel:#141419;--panel2:#1b1b22;--ink:#f2ead2;--dim:#b9b3a0;--green:#3ddc74;--red:#ff7a7a;--line:#2c2c35}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--blue)}
+.wrap{max-width:1060px;margin:0 auto;padding:1rem 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#191016;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#06222a}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.recording{background:var(--red);border-color:var(--red);color:#2a0606}
+input[type=text],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;flex:0 0 auto}
+.dot.on{background:var(--green);box-shadow:0 0 6px var(--green)}
+.friend{display:flex;align-items:center;gap:.6rem;padding:.5rem .35rem;border-bottom:1px solid var(--line)}
+.friend:last-child{border-bottom:none}
+.friend .avatar{width:36px;height:36px;border-radius:50%;background:#123a44;border:1px solid var(--blue);color:#dff7fb;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex:0 0 auto}
+.friend .who{flex:1;min-width:0}
+.friend .nm{color:#fff;font-weight:600}
+.friend .st{color:var(--dim);font-size:.82rem}
+.badge{display:inline-block;min-width:20px;text-align:center;background:var(--gold);color:#191016;border-radius:999px;font-size:.75rem;font-weight:800;padding:.05rem .4rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.statusline{min-height:1.4em;color:var(--blue);font-size:.92rem;margin-top:.5rem}
+audio{max-width:100%;height:36px}
+.msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.msgrow:last-child{border-bottom:none}
+.msgrow .who{color:var(--gold);font-size:.84rem;font-weight:600}
+.msgrow .when{color:var(--dim);font-size:.78rem;margin-left:.45rem}
+.msgrow .what{margin-top:.15rem;word-wrap:break-word}
+.sysline{text-align:center;color:var(--dim);font-size:.85rem;padding:.4rem 0;font-style:italic}
+.talkbtn{touch-action:none;user-select:none;-webkit-user-select:none}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--gold);border-radius:12px;padding:.7rem .9rem;background:rgba(201,162,39,.07);color:var(--ink);font-size:.93rem;line-height:1.55}
+
+</style>
+<style>
+.chanbar{display:flex;align-items:center;gap:.7rem;flex-wrap:wrap}
+.chanbar .chdisp{font-size:1.5rem;font-weight:800;color:#fff;letter-spacing:.04em}
+.chanbar .chname{color:var(--blue);font-size:1.02rem}
+.chanlist{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.7rem}
+.chanlist button{background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:.4rem .85rem;font:inherit;font-size:.9rem;cursor:pointer}
+.chanlist button.on{border-color:var(--gold);color:var(--gold);font-weight:700}
+.talkwrap{text-align:center;padding:.6rem 0 .2rem}
+.composer{display:flex;gap:.5rem;align-items:stretch;margin-top:.6rem}
+.composer input{flex:1 1 auto;min-width:0}
+#wtTalk{flex:0 0 auto;padding:.55rem .85rem;border-radius:14px;font-size:.95rem;font-weight:800;background:var(--gold);border:3px solid #6d5510;color:#191016;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none;white-space:nowrap}
+.memotext{margin-top:.3rem;color:var(--dim);font-size:.92rem;line-height:1.45}
+#wtTalk.recording{background:var(--red);border-color:#7a2020;color:#2a0606}
+#wtTalk:disabled{opacity:.45}
+#wtMsgs{min-height:180px;max-height:380px;overflow-y:auto;padding:.4rem 0}
+.memberrow{display:flex;align-items:center;gap:.55rem;padding:.4rem .2rem;border-bottom:1px solid var(--line)}
+.memberrow:last-child{border-bottom:none}
+.memberrow .who{flex:1}
+.kickbtn{background:transparent;border:1px solid var(--red);color:var(--red);border-radius:8px;padding:.2rem .6rem;cursor:pointer;font-size:.82rem}
+.ordclear{display:inline-block;margin-top:.35rem;background:transparent;border:1px solid var(--gold);color:var(--gold);border-radius:8px;padding:.25rem .65rem;cursor:pointer;font:inherit;font-size:.83rem}
+.formgrid{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.4rem}
+.formgrid input{flex:1 1 140px}
+.safety li{margin:.35rem 0;line-height:1.55}
+.wpchanrow{display:flex;align-items:center;gap:.55rem;padding:.4rem .2rem;border-bottom:1px solid var(--line)}
+.wpchanrow:last-child{border-bottom:none}
+.wpchanrow .who{flex:1}
+#wpSelect{flex:1 1 220px}
+#radioCard .chanlist{margin-top:.2rem}
+.tunerbox{margin-top:.8rem;border-top:1px solid var(--line);padding-top:.7rem}
+.tunerbox input[type=text]{flex:1;min-width:170px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:999px;padding:.45rem .9rem;font:inherit;font-size:.9rem}
+.tunerrow{display:flex;align-items:center;gap:.6rem;justify-content:space-between;border:1px solid var(--line);border-radius:14px;padding:.45rem .7rem;margin-top:.45rem}
+.tunerinfo{min-width:0;text-align:left}
+.tunerchip{border:1px solid var(--gold);color:var(--gold);border-radius:999px;padding:.05rem .5rem;font-size:.75rem;white-space:nowrap}
+
+</style>
+<style id="pow-osd-style">
+/* ===== POW OS DESIGN · Dec 4, 2026 — this page is a screen inside POW OS.
+   One design system, the one /POW/OS wears: the OS top bar, flat black-and-
+   white tile panels, the OS hand. Values lifted from pow-os.html.
+   Trevor's order (Dec 4, 23:22 CST): the walkie talkie is just a walkie
+   talkie — black and white, all the main-site stuff cleared off. ===== */
+:root{--bg:#000;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--line:#2b2b2b;--line2:#3d3d3d;--gold:#ffffff;--blue:#d6d6d6;--green:#f5f5f5;--red:#8c8c8c}
+.wrap{padding-top:0}
+/* the OS top bar — identical in structure to /POW/OS */
+header.bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0;z-index:50}
+.osd-left{display:flex;align-items:center;gap:.7rem}
+.osd-home{display:inline-block;background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;text-decoration:none;white-space:nowrap}
+.osd-home:hover{color:var(--ink);border-color:var(--ink)}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+/* the POW mark — one mark, in the bar, wearing the OS hand */
+.osd-bar #powMark,.osd-bar .powmark{position:static;margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1;box-shadow:none}
+.osd-bar #powMark:hover,.osd-bar .powmark:hover{border-color:var(--ink);background:transparent;color:var(--ink)}
+.osd-bar .powm-pow,.osd-bar .powmark-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.osd-bar .powm-sub,.osd-bar .powmark-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+.osd-bar #powMark:hover .powm-sub{color:var(--dim)}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+/* panels are OS tiles; forms, buttons, chips wear the OS flat B/W */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.card h2{color:#fff}
+.btn.blue{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.recording{background:var(--ink);border-color:var(--ink);color:#000}
+.houserule{border-color:var(--line2);border-radius:14px;background:var(--panel)}
+.foot .stamp{color:var(--ink);font-weight:600}
+/* walkie pieces in the OS hand — no color anywhere; state reads by weight + text */
+.friend .avatar{background:var(--panel2);border-color:var(--line2);color:var(--ink)}
+#wtTalk{border-color:var(--line2);color:#000}
+#wtTalk.recording{background:var(--ink);border-color:#f5f5f5;color:#000;box-shadow:0 0 0 4px var(--line2)}
+.kickbtn{border-color:var(--line2);color:var(--ink)}
+.ordclear{border-color:var(--line2)}
+.dot.on{box-shadow:none}
+</style>
+<style id="pow-theme-light">
+/* powThemeV1 "light" — black on white, the family's one personal choice.
+   A personal choice wins; else the workplace's settings: themeDefault;
+   else dark. Applied by toggling .light on <html> (pow-theme-init).
+   Palette values are the desks' own (dashboard's light block); the
+   page-specific lines below flip this page's own hardcoded dark
+   rules — nothing here adds a color: pure black & white both ways. */
+html.light{--panel:#f4f4f4;--panel2:#e9e9e9;--ink:#141414;--dim:#5a5a5a;--line:#c9c9c9;--gold:#000000;--blue:#3d3d3d;--green:#141414;--red:#5a5a5a}
+html.light body{background:#ffffff;color:#141414}
+html.light body{background:#ffffff}
+html.light h1{color:#000000}
+html.light .card h3{color:#000000}
+html.light .friend .nm{color:#000000}
+html.light .chanbar .chdisp{color:#000000}
+html.light .card h2{color:#000000}
+html.light .powmark{background:#ffffff;color:#000000;border-color:#141414}
+.pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
+.pow-theme-btn:active{opacity:.65}
+.pow-theme-btn + .pow-mark{margin-left:0}
+.pow-theme-btn.pow-theme-fixed{position:fixed;top:14px;right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
+.pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
+</style>
+</head>
+<body>
+<script>
+/* POW LOGIN WALL: members only past this door. Front-door lock, fail-open by design. */
+(function(){try{
+var ok=false,raw=localStorage.getItem('powSessionV1');
+if(raw){ok=true;var t=0;
+try{var o=JSON.parse(raw);if(o&&typeof o==='object')t=+(o.ts||o.at||o.time||o.loginAt||0);else if(+o>1e12)t=+o;}
+catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
+if(t&&Date.now()-t>6048e5)ok=false;}
+if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
+if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
+}catch(e){}})();
+</script>
+<!-- POWMIN-START · POW wordmark, top right — tap to take over the full screen (Minimal pass, Dec 4 2026) -->
+<style id="powmin-style">
+.powmark{position:fixed;top:14px;right:14px;z-index:2147483600;background:#000;color:#fff;border:1px solid #fff;border-radius:10px;padding:.5rem .85rem .45rem;text-align:center;cursor:pointer;font-family:inherit;line-height:1.05;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+.powmark:active{opacity:.7}
+.powmark-big{display:block;font-size:1.3rem;font-weight:900;letter-spacing:.18em}
+.powmark-small{display:block;font-size:.52rem;font-weight:700;letter-spacing:.3em;margin-top:.18rem}
+html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-index:2147482000}
+</style>
+<!-- POWMIN-END -->
+<div class="wrap">
+<!-- POWOSD-START · POW OS design — the OS top bar: ⌂ OS door + live clock · POINT OF WORK · the POW mark, one mark, in the bar (POW OS design pass, Dec 4 2026) -->
+<header class="bar osd-bar">
+<div class="osd-left"><a class="osd-home" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a><div class="bar-clock" id="osdClock">--:--:--</div></div>
+<div class="bar-mid">POINT OF WORK</div>
+<button id="powMark" class="powmark" type="button" aria-label="POW — Point of Work — full screen" aria-expanded="false"><span class="powmark-big">POW</span><span class="powmark-small">POINT OF WORK</span></button>
+</header>
+<!-- POWOSD-END -->
+  <header class="top">
+    <h1>📻 Walkie Talkie</h1>
+    <p class="byline">For home, for work, for the workplace — hold the button, talk, let go.</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="card" id="gateView">
+    <h2>Sign in to get on the air</h2>
+    <p style="color:var(--dim);max-width:540px">Walkie Talkie rides on your free account — the same sign-in as the rest of POW. One account, every screen. Hero names only, so the channel always knows you by your work name.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <div class="chanbar">
+        <button class="btn blue" id="wtChDown" type="button">CH ▼</button>
+        <span class="chdisp" id="wtChDisp">CH 1</span>
+        <button class="btn blue" id="wtChUp" type="button">CH ▲</button>
+        <span class="chname" id="wtChName">Home</span>
+        <span class="dot" id="wtLiveDot"></span><span class="fineprint" id="wtLiveTxt">tuning in…</span>
+      </div>
+      <div class="chanlist" id="wtChanList"></div>
+      <div class="statusline" id="wtNotice"></div>
+      <div id="wtMsgs"><p class="empty">Tuning in…</p></div>
+      <p class="fineprint" style="text-align:left;margin-top:.5rem">📣 Orders post to the whole crew. Once you've seen an order, clear it — it leaves the channel for everyone.</p>
+      <div class="composer">
+        <button id="wtTalk" type="button" class="talkbtn">🎙️ HOLD TO TALK</button>
+        <input type="text" id="wtText" maxlength="200" placeholder="Quick text burst — keep it short, walkie-style…">
+        <button class="btn" id="wtSendText" type="button">📤 Send Burst</button>
+      </div>
+      <div class="fineprint" id="wtRecLabel" style="margin-top:.5rem">Hold the talk button, say it short and clear, let go to send. Or type a quick burst and hit Send Burst.</div>
+    </div>
+
+    <div class="card">
+      <h2>👥 On this channel <span class="fineprint" id="wtOwnerNote"></span></h2>
+      <div id="wtMembers"><p class="empty">Looking for who's on the channel…</p></div>
+      <h3>👥 Your friends</h3>
+      <div id="wtFriends"><p class="empty">Your friends appear here.</p></div>
+    </div>
+
+    <div class="card" id="wpCard" style="display:none">
+      <h2>🏢 Your Workplace <span class="fineprint">· POW ecosystem · by INSPIRE · Totally New Technologies</span></h2>
+      <p class="fineprint" style="text-align:left">Channels belong to the workplace — one code opens them all. Add the channels your work needs: kitchen, counter, floor, managers.</p>
+      <div class="formgrid">
+        <select id="wpSelect" aria-label="Choose your workplace"></select>
+      </div>
+      <p class="fineprint" id="wpMeta" style="text-align:left"></p>
+      <div id="wpChans"></div>
+      <h3>➕ Add a channel to this workplace</h3>
+      <div class="formgrid">
+        <input type="text" id="wpNewDept" maxlength="24" placeholder="Channel name — e.g. Kitchen">
+        <button class="btn" id="wpAdd" type="button">Add Channel</button>
+      </div>
+      <div class="statusline" id="wpStatus"></div>
+    </div>
+
+    <div class="card">
+      <h2>➕ Your own channel</h2>
+      <p class="fineprint" style="text-align:left">Open a channel for your house, your shift, or your crew. The name + code are the key: only people you give both to can find it. You own channels you create — and an owner can remove anyone from their channel, instantly.</p>
+      <div class="formgrid">
+        <input type="text" id="wtNewName" maxlength="24" placeholder="Channel name — e.g. Night Shift">
+        <input type="text" id="wtNewCode" maxlength="16" placeholder="Channel code — e.g. comet7">
+        <button class="btn" id="wtCreate" type="button">Create Channel</button>
+      </div>
+      <div class="formgrid">
+        <input type="text" id="wtJoinName" maxlength="24" placeholder="Join: channel name">
+        <input type="text" id="wtJoinCode" maxlength="16" placeholder="Join: channel code">
+        <button class="btn blue" id="wtJoin" type="button">Join Channel</button>
+      </div>
+      <div class="statusline" id="wtChanStatus"></div>
+    </div>
+
+    <div class="card" id="radioCard">
+      <h2>📻 Background Radio</h2>
+      <p style="line-height:1.6"><b>🎧 While working, just wear headphones — stay connected at work with POW by INSPIRE.</b></p>
+      <p class="fineprint" style="text-align:left">The radio plays in the background. The work breaks in — that's the rule of the channel. When a voice burst lands on your channel, the radio makes room for it, then comes back up when the channel is clear. <i>A Totally New Technologies project.</i></p>
+      <div class="chanlist" id="radioStns">
+        <button type="button" data-stn="tgr">🎵 Trevor Galactic Radio</button>
+        <button type="button" data-stn="gnr">📰 GALA♾️ News Radio</button>
+        <button type="button" data-stn="gst">🎙️ GST Radio</button>
+        <button type="button" data-stn="advt">📡 ADVT HQ</button>
+      </div>
+      <div class="formgrid" style="align-items:center;margin-top:.7rem">
+        <button class="btn" id="radioToggle" type="button">▶ Play Radio</button>
+        <label class="fineprint" for="radioStyle">When the work breaks in:</label>
+        <select id="radioStyle">
+          <option value="duck">Duck — radio dips under the burst</option>
+          <option value="pause">Pause — radio waits for the burst</option>
+          <option value="off">Off — radio never yields</option>
+        </select>
+      </div>
+      <div class="statusline" id="radioNow">Radio is off.</div>
+      <div class="tunerbox" id="wtTuner">
+        <div class="formgrid" style="align-items:center">
+          <input type="text" id="wtTunerQ" maxlength="60" placeholder="🔍 Tuner — callsign, frequency, or city (WTMJ · 620 AM · 94.7 FM Chicago)" autocomplete="off">
+          <button class="btn" id="wtTunerGo" type="button">🔍 Search</button>
+        </div>
+        <p class="fineprint" style="text-align:left">The tuner plays each station's internet stream — the same station the FCC licenses on air. 📺 <strong>TV AUDIO</strong> results play a TV station's published audio stream — sound only, no picture, ever. Radio plays while this page is open, and keeps going with your screen locked; closing the page stops it. The city is one you type — this page never reads your location.</p>
+        <div id="wtTunerResults"></div>
+        <div class="statusline" id="wtTunerMsg"></div>
+      </div>
+      <audio id="powRadio" preload="none"></audio>
+    </div>
+
+    <div class="card safety">
+      <h2>🛡️ Safety on the Walkie Talkie</h2>
+      <ul>
+        <li><strong>Talk only with people you know.</strong> If a voice on a channel is a stranger, leave the channel.</li>
+        <li><strong>Never share your address, passwords, or codes</strong> on a channel — anyone listening could hear them.</li>
+        <li><strong>The channel's owner can remove anyone, instantly.</strong> On your own channels, the Remove button is yours.</li>
+        <li><strong>If someone bothers you, leave the channel</strong> and tell a grown-up — or your team lead at work — right away.</li>
+        <li><strong>House rule: everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie.</strong> That standard stands on every POW screen, this one included.</li>
+        <li>Keep it kind and keep it short — the channel is shared, like a real radio.</li>
+      </ul>
+    </div>
+  </div>
+
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: voice and text bursts ride POW's own network and are not recorded anywhere else. Nothing about you is collected, tracked, or shared. Ever. Hero names only.</p>
+  <div class="foot">WALKIE TALKIE 📻 · The voice channels of the Point of Work · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function initials(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase(); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+function pairRoom(prefix, a, b) { var pair = [String(a), String(b)].sort(function (x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1; }); return prefix + pair.map(function (n) { return encodeURIComponent(n); }).join(':'); }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function saveFriendsCloud() { if (!sb || !me) return; sb.from('member_state').upsert([{ user_id: me.id, state_key: 'fairyim_friends', state_value: JSON.stringify(friends) }], { onConflict: 'user_id,state_key' }).then(function () {}, function () {}); }
+function saveFriends() { saveFriendsLocal(); saveFriendsCloud(); onFriendsChanged(); }
+function isFriend(name) { return friends.some(function (f) { return f.name.toLowerCase() === String(name).toLowerCase(); }); }
+function addFriend(name) {
+  name = String(name || '').replace(/^\s+|\s+$/g, '');
+  if (!name || (myName && name.toLowerCase() === myName.toLowerCase()) || isFriend(name)) return false;
+  friends.push({ name: name }); saveFriends(); return true;
+}
+function lastRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); return m[room] || ''; } catch (e) { return ''; } }
+function markRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); m[room] = new Date().toISOString(); localStorage.setItem('fairyimLastReadV1', JSON.stringify(m)); } catch (e) {} }
+
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+
+/* ===== Voice bursts: MediaRecorder → 'audio:' + dataURL, the messengers' img: trick for sound ===== */
+var recCtx = null;
+function recSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+function startRec(maxMs, onDone, onErr) {
+  if (!recSupported()) { if (onErr) onErr('nomic'); return; }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    var mime = '';
+    try { if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm')) mime = 'audio/webm'; } catch (e) {}
+    var mr; try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); if (onErr) onErr('recfail'); return; }
+    var chunks = [];
+    var t0 = Date.now();
+    mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    mr.onstop = function () {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      var blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+      var rd = new FileReader();
+      rd.onload = function () { onDone('audio:' + rd.result, Date.now() - t0); };
+      rd.onerror = function () { if (onErr) onErr('readfail'); };
+      rd.readAsDataURL(blob);
+    };
+    recCtx = { mr: mr, timer: setTimeout(function () { stopRec(); }, maxMs || 30000) };
+    mr.start();
+  }, function () { if (onErr) onErr('nomic'); });
+}
+function stopRec() { if (recCtx) { clearTimeout(recCtx.timer); var mr = recCtx.mr; recCtx = null; try { if (mr.state !== 'inactive') mr.stop(); } catch (e) {} } }
+function isRec() { return !!recCtx; }
+/* Hold-to-talk wiring: press & hold to record, release to send. */
+function holdToTalk(btn, maxMs, sendFn, labelEl) {
+  var holding = false;
+  function begin(ev) {
+    if (ev) ev.preventDefault();
+    if (isRec() || btn.disabled) return;
+    holding = true; btn.classList.add('recording');
+    if (labelEl) labelEl.textContent = '🔴 Recording… release to send (max ' + Math.round((maxMs || 30000) / 1000) + 's)';
+    startRec(maxMs, function (body) {
+      btn.classList.remove('recording');
+      if (labelEl) labelEl.textContent = '';
+      sendFn(body);
+    }, function () {
+      btn.classList.remove('recording');
+      if (labelEl) labelEl.textContent = '🎙️ Your browser did not allow the microphone — a typed message works too.';
+    });
+  }
+  function end(ev) { if (ev) ev.preventDefault(); if (holding) { holding = false; stopRec(); } }
+  btn.addEventListener('pointerdown', begin);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointerleave', end);
+  btn.addEventListener('pointercancel', end);
+}
+/* ===== Voice memos: a burst plus the words it carried =====
+   A memo body is the burst body this page has always sent ('audio:' +
+   dataURL), plus — only when the talker's browser actually heard words —
+   a '#txt:' fragment holding the transcript, URI-encoded. The fragment
+   rides AFTER the dataURL on purpose: every reader, old or new, hands the
+   body to an <audio> src, and the URL parser strips a fragment before the
+   data is decoded, so a memo with text still plays on a walkie that has
+   never heard of transcripts, and a memo without one is byte-for-byte the
+   burst this page has always sent. No recognizer, or a recognizer that
+   heard nothing, writes NO '#txt:' — a transcript is never invented. */
+function memoParts(body) {
+  var s = String(body || '');
+  var i = s.indexOf('#txt:');
+  if (i < 0) return { audio: s, text: '' };
+  var t = '';
+  try { t = decodeURIComponent(s.slice(i + 5)); } catch (e) { t = ''; }
+  return { audio: s.slice(0, i), text: t };
+}
+function memoBody(audioBody, transcript) {
+  var t = String(transcript || '').replace(/^\s+|\s+$/g, '');
+  if (!t) return audioBody;
+  return audioBody + '#txt:' + encodeURIComponent(t.slice(0, 1000));
+}
+/* Hold-to-talk for memos: press & hold records through startRec (the same
+   burst path), and while the mic is open the browser's own speech
+   recognition — when it offers one — listens alongside. Release sends ONE
+   record: the audio, with the heard words riding as its text when there
+   are any. A tap under ~0.4s sends nothing and says so. */
+function holdMemo(btn, labelEl, sendFn) {
+  var SR = window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  var HINT = labelEl ? labelEl.textContent : '';
+  var holding = false, busy = false, tick = null, t0 = 0;
+  var sr = null, srFinal = '', srInterim = '', srEnded = true, srRestarts = 0, srWaiter = null;
+  function setLabel(s) { if (labelEl) labelEl.textContent = s; }
+  function srText() { return (srFinal + ' ' + srInterim).replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, ''); }
+  function srStart() {
+    if (!SR) return;
+    try {
+      sr = new SR();
+      sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
+      srEnded = false;
+      sr.onresult = function (ev) {
+        var fin = '', inter = '';
+        for (var i = ev.resultIndex; i < ev.results.length; i++) {
+          var r = ev.results[i];
+          if (r.isFinal) fin += r[0].transcript; else inter += r[0].transcript;
+        }
+        if (fin) srFinal += fin;
+        srInterim = inter;
+      };
+      sr.onerror = function () { /* heard nothing usable — the audio still sends, with no text */ };
+      sr.onend = function () {
+        srEnded = true;
+        if (holding && srRestarts < 5) { srRestarts++; try { sr.start(); srEnded = false; } catch (e) {} }
+        else if (srWaiter) { var w = srWaiter; srWaiter = null; w(); }
+      };
+      sr.start();
+    } catch (e) { sr = null; }
+  }
+  function srStopAndWait(done) {
+    if (!sr || srEnded) { done(); return; }
+    srWaiter = done;
+    try { sr.stop(); } catch (e) { srWaiter = null; done(); return; }
+    setTimeout(function () { if (srWaiter) { var w = srWaiter; srWaiter = null; w(); } }, 1200);
+  }
+  function srKill() { try { if (sr) sr.abort(); } catch (e) {} sr = null; srEnded = true; srWaiter = null; }
+  function begin(ev) {
+    if (ev) ev.preventDefault();
+    if (isRec() || busy || btn.disabled) return;
+    holding = true; busy = true; srFinal = ''; srInterim = ''; srRestarts = 0;
+    btn.classList.add('recording');
+    t0 = Date.now();
+    setLabel('🔴 Recording… 0s — release to send');
+    tick = setInterval(function () { setLabel('🔴 Recording… ' + Math.round((Date.now() - t0) / 1000) + 's — release to send'); }, 500);
+    srStart();
+    startRec(30000, function (body, durMs) {
+      if (tick) { clearInterval(tick); tick = null; }
+      btn.classList.remove('recording');
+      holding = false;
+      if (typeof durMs === 'number' && durMs < 400) {
+        srKill(); busy = false;
+        setLabel('🎙️ Too short — hold the button while you talk, then let go to send.');
+        return;
+      }
+      srStopAndWait(function () {
+        busy = false;
+        setLabel(HINT);
+        sendFn(memoBody(body, srText()));
+      });
+    }, function () {
+      if (tick) { clearInterval(tick); tick = null; }
+      btn.classList.remove('recording');
+      holding = false; busy = false;
+      srKill();
+      setLabel('🎙️ Your browser did not allow the microphone — a typed message works too.');
+    });
+  }
+  function end(ev) { if (ev) ev.preventDefault(); if (holding) { holding = false; stopRec(); } }
+  btn.addEventListener('pointerdown', begin);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointerleave', end);
+  btn.addEventListener('pointercancel', end);
+}
+function audioEl(body) { var a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = String(body).slice(6); return a; }
+function insertMsg(room, body, after) {
+  if (!sb || !me) return;
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+
+(function () {
+  var HOUSE = [
+    { room: 'wt:home', label: 'Home', tag: 'CH 1', house: true },
+    { room: 'wt:work', label: 'Work', tag: 'CH 2', house: true },
+    { room: 'wt:crew', label: 'Crew', tag: 'CH 3', house: true }
+  ];
+  var created = [], joined = [], channels = [], curIdx = 0;
+  var msgCh = null, presCh = null, pollTimer = null, seenIds = {}, chanMembers = {}, ownerOf = {}, kickedFrom = {}, ordDel = {};
+  var liveRender = false; /* true only while rendering a just-arrived / just-sent message (not history) */
+
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function customRoom(name, code) { return 'wt:u:' + slug(name) + ':' + String(code || '').replace(/^\s+|\s+$/g, ''); }
+  function cur() { return channels[curIdx]; }
+  function rebuildChannels() {
+    channels = HOUSE.slice();
+    created.forEach(function (c) { channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
+    joined.forEach(function (c) { if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: false }); });
+    if (curIdx >= channels.length) curIdx = 0;
+  }
+  function saveMyChannels() {
+    if (!sb || !me) return;
+    sb.from('member_state').upsert([{ user_id: me.id, state_key: 'wt_channels', state_value: JSON.stringify({ created: created, joined: joined }) }], { onConflict: 'user_id,state_key' }).then(function () {}, function () {});
+  }
+  function loadMyChannels(done) {
+    sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'wt_channels').then(function (r) {
+      if (r && r.data && r.data[0] && r.data[0].state_value) { try { var v = JSON.parse(r.data[0].state_value); if (v) { created = v.created || []; joined = v.joined || []; } } catch (e) {} }
+      done();
+    }, function () { done(); });
+  }
+  function notice(t) { $('wtNotice').textContent = t || ''; }
+
+  /* ----- kick enforcement (client-side, rides the member_state pattern) ----- */
+  function fetchKicks(room, cb) {
+    sb.from('member_state').select('user_id,state_value').eq('state_key', 'wt-kick:' + room).then(function (r) {
+      var list = [];
+      (r && r.data || []).forEach(function (row) { try { var v = JSON.parse(row.state_value || '[]'); if (Array.isArray(v)) list = list.concat(v); } catch (e) {} });
+      cb(list);
+    }, function () { cb([]); });
+  }
+  function iAmKicked(room) { return !!kickedFrom[room]; }
+  function checkKick(room, then) {
+    fetchKicks(room, function (list) {
+      var kicked = list.some(function (n) { return String(n).toLowerCase() === myName.toLowerCase(); });
+      if (kicked) kickedFrom[room] = true;
+      if (then) then(kicked);
+    });
+  }
+  function discoverOwner(room) {
+    sb.from('member_state').select('state_value').eq('state_key', 'wt-owner:' + room).then(function (r) {
+      if (r && r.data && r.data[0]) { ownerOf[room] = r.data[0].state_value; renderMembers(); }
+    }, function () {});
+  }
+  function ownerName(ch) {
+    if (!ch) return null;
+    if (ch.house) return null; /* house channels are hosted by GALA HQ — no single owner */
+    if (ch.mine) return myName;
+    return ownerOf[ch.room] || null;
+  }
+  function removeMember(name) {
+    var ch = cur(); if (!ch || ch.house) return;
+    if ((ownerName(ch) || '').toLowerCase() !== myName.toLowerCase()) return;
+    sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'wt-kick:' + ch.room).then(function (r) {
+      var list = [];
+      if (r && r.data && r.data[0]) { try { list = JSON.parse(r.data[0].state_value || '[]'); } catch (e) {} }
+      if (!list.some(function (n) { return n.toLowerCase() === name.toLowerCase(); })) list.push(name);
+      sb.from('member_state').upsert([{ user_id: me.id, state_key: 'wt-kick:' + ch.room, state_value: JSON.stringify(list) }], { onConflict: 'user_id,state_key' }).then(function () {
+        insertMsg(ch.room, 'sys:kick:' + name, function () {});
+        notice('🚪 ' + name + ' was removed from this channel.');
+        renderMembers();
+      }, function () {});
+    }, function () {});
+  }
+
+  /* ----- background radio disruption hooks (the radio module at the foot of
+     the page registers window.WT_RADIO_DISRUPT; these wrappers stay safe
+     before it loads). The rule of the channel: the work breaks in. ----- */
+  function radioDisruptStart(ms) { if (window.WT_RADIO_DISRUPT) { try { window.WT_RADIO_DISRUPT.start(ms); } catch (e) {} } }
+  function radioDisruptEnd() { if (window.WT_RADIO_DISRUPT) { try { window.WT_RADIO_DISRUPT.end(); } catch (e) {} } }
+  function radioBurstProbe(body) {
+    /* a voice burst just arrived on the current channel: measure it offscreen
+       and hold the disruption for its length, then let the radio back up */
+    var src = String(body || '').slice(6); if (!src) return;
+    var fired = false, probe = new Audio();
+    function fire(ms) { if (fired) return; fired = true; radioDisruptStart(ms); try { probe.removeAttribute('src'); probe.load(); } catch (e) {} }
+    try {
+      probe.preload = 'metadata';
+      probe.addEventListener('loadedmetadata', function () { fire((isFinite(probe.duration) && probe.duration > 0 ? probe.duration * 1000 : 4000) + 500); });
+      probe.addEventListener('error', function () { fire(4000); });
+      probe.src = src;
+      setTimeout(function () { fire(4000); }, 1500);
+    } catch (e) { fire(4000); }
+  }
+
+  /* ----- order clearing -----
+     A 📣 ORDER burst carries a ✓ clear control. Tapping it posts an
+     `ord-del:` tombstone into the SAME room, naming the burst's row id and
+     the clearer. Every client honors the tombstone: the order leaves the
+     channel for the whole crew — "seen and handled." The tombstone is a
+     room record, not device state, so a cleared order stays cleared across
+     reloads and phones. (The original row remains in the room's history
+     under the network's retention; the tombstone is what every walkie
+     talkie honors — nothing here pretends otherwise.) ----- */
+  function ordEmptyCheck() {
+    var box = $('wtMsgs');
+    if (box && !box.children.length) box.innerHTML = '<p class="empty">Quiet on this channel. Hold the talk button and say hello. 📻</p>';
+  }
+  function clearOrder(oid, rowEl) {
+    var ch = cur(); if (!ch) return;
+    ordDel[String(oid)] = true;
+    if (rowEl && rowEl.parentNode) { rowEl.remove(); ordEmptyCheck(); }
+    insertMsg(ch.room, 'ord-del:' + oid + ':' + encodeURIComponent(myName), function () {});
+  }
+
+  /* ----- messages ----- */
+  function renderMsg(m) {
+    if (!m || seenIds[m.id]) return; seenIds[m.id] = true;
+    var box = $('wtMsgs');
+    var body = String(m.body || '');
+    if (body.indexOf('wtchan:') === 0 || body.indexOf('wtchan-del:') === 0) {
+      /* workplace channel registrations are plumbing, not chatter — refresh
+         the workplace list from the main room and never render them */
+      var nowMs = Date.now();
+      if (wpCur && nowMs - wpRegRefreshAt > 2000) { wpRegRefreshAt = nowMs; loadWpRegs(wpCur); }
+      return;
+    }
+    if (body.indexOf('ord-del:') === 0) {
+      /* an order-clearing tombstone: plumbing, not chatter — the order it
+         names leaves the channel on every phone that reads this room */
+      var orest = body.slice(8), oci = orest.indexOf(':');
+      var oid = oci >= 0 ? orest.slice(0, oci) : orest;
+      if (oid) {
+        ordDel[oid] = true;
+        var dead = box.querySelector('[data-oid="' + oid + '"]');
+        if (dead) { dead.remove(); ordEmptyCheck(); }
+      }
+      return;
+    }
+    var empty = box.querySelector('.empty'); if (empty) empty.remove();
+    if (body.indexOf('sys:kick:') === 0) {
+      var who = body.slice(9);
+      var d = document.createElement('div'); d.className = 'sysline'; d.textContent = '🚪 ' + who + ' was removed from this channel by its owner.';
+      box.appendChild(d); box.scrollTop = box.scrollHeight;
+      if (who.toLowerCase() === myName.toLowerCase()) { kickedFrom[cur().room] = true; leaveForKick(); }
+      return;
+    }
+    if (ordDel[String(m.id)]) return; /* this order was seen and cleared — it stays gone */
+    var row = document.createElement('div'); row.className = 'msgrow';
+    row.setAttribute('data-oid', String(m.id));
+    var mine = m.hero_name === myName;
+    row.innerHTML = '<span class="who">' + (mine ? 'You' : esc(m.hero_name)) + '</span><span class="when">' + esc(fmtTime(m.created_at)) + '</span>';
+    var what = document.createElement('div'); what.className = 'what';
+    if (body.indexOf('audio:') === 0) {
+      var mp = memoParts(body);
+      var ae = audioEl(mp.audio);
+      /* playing a burst by hand also breaks the radio in, and hands it back after */
+      ae.addEventListener('play', function () { radioDisruptStart((isFinite(ae.duration) && ae.duration > 0 ? ae.duration * 1000 : 30000) + 400); });
+      ae.addEventListener('ended', radioDisruptEnd);
+      ae.addEventListener('pause', radioDisruptEnd);
+      what.appendChild(ae);
+      /* a memo that carried its words shows them under the player */
+      if (mp.text) { var mt = document.createElement('div'); mt.className = 'memotext'; mt.textContent = '📝 ' + mp.text; what.appendChild(mt); }
+      if (liveRender) radioBurstProbe(mp.audio);
+    }
+    else what.textContent = body;
+    row.appendChild(what);
+    if (body.indexOf('📣 ORDER —') === 0) {
+      /* 📣 ORDER bursts — and only they — carry the crew's clear control */
+      var ocb = document.createElement('button'); ocb.type = 'button'; ocb.className = 'ordclear';
+      ocb.textContent = mine ? '✓ Clear this order' : '✓ Seen it — clear this order';
+      (function (oid2, rowEl) { ocb.addEventListener('click', function () { clearOrder(oid2, rowEl); }); })(m.id, row);
+      row.appendChild(ocb);
+    }
+    box.appendChild(row); box.scrollTop = box.scrollHeight;
+  }
+  function loadMsgs() {
+    var ch = cur(); if (!ch) return;
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', ch.room).order('created_at', { ascending: true }).limit(80).then(function (r) {
+      (r && r.data || []).forEach(renderMsg);
+      if (!box_has()) $('wtMsgs').innerHTML = '<p class="empty">Quiet on this channel. Hold the talk button and say hello. 📻</p>';
+    }, function () {});
+    function box_has() { return $('wtMsgs').children.length > 0; }
+  }
+  function leaveForKick() {
+    var room = cur() ? cur().room : '';
+    if (room) { joined = joined.filter(function (c) { return c.room !== room; }); saveMyChannels(); rebuildChannels(); }
+    notice('🚪 You were removed from that channel by its owner. You are back on CH 1 · Home.');
+    curIdx = 0; enterChannel();
+  }
+
+  /* ----- presence / members ----- */
+  function renderMembers() {
+    var ch = cur(); var box = $('wtMembers'); box.innerHTML = '';
+    var own = ownerName(ch);
+    $('wtOwnerNote').textContent = ch.house ? '· a house channel, hosted by GALA HQ' : (own ? '· owner: ' + own : '');
+    var names = Object.keys(chanMembers).map(function (k) { return chanMembers[k]; }).filter(Boolean);
+    if (!names.length) { box.innerHTML = '<p class="empty">Just you, so far. Invite a friend to this channel.</p>'; return; }
+    names.sort().forEach(function (n) {
+      var row = document.createElement('div'); row.className = 'memberrow';
+      row.innerHTML = '<span class="dot on"></span><span class="who">' + esc(n) + (n.toLowerCase() === myName.toLowerCase() ? ' (you)' : '') + (own && n.toLowerCase() === own.toLowerCase() ? ' · owner' : '') + '</span>';
+      if (own && own.toLowerCase() === myName.toLowerCase() && n.toLowerCase() !== myName.toLowerCase()) {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'kickbtn'; b.textContent = '✕ Remove';
+        b.addEventListener('click', function () { removeMember(n); });
+        row.appendChild(b);
+      }
+      box.appendChild(row);
+    });
+  }
+  function renderFriends() {
+    var box = $('wtFriends'); if (!box) return; box.innerHTML = '';
+    if (!friends.length) { box.innerHTML = '<p class="empty">No friends yet — add them by hero name in Fairy IM or Genie IM; the same list rides here.</p>'; return; }
+    friends.forEach(function (f) {
+      var on = !!online[f.name.toLowerCase()];
+      var row = document.createElement('div'); row.className = 'friend';
+      row.innerHTML = '<span class="avatar">' + esc(initials(f.name)) + '</span><span class="who"><span class="nm">' + esc(f.name) + '</span><br><span class="st">' + (on ? 'Online now' : 'Offline') + '</span></span><span class="dot' + (on ? ' on' : '') + '"></span>';
+      box.appendChild(row);
+    });
+  }
+  onFriendsChanged = function () { renderFriends(); };
+  onPresenceChanged = function () { renderFriends(); };
+
+  /* ----- channel engine ----- */
+  function teardown() {
+    if (pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+    if (sb) { if (msgCh) { try { sb.removeChannel(msgCh); } catch (e) {} msgCh = null; } if (presCh) { try { sb.removeChannel(presCh); } catch (e) {} presCh = null; } }
+  }
+  function enterChannel() {
+    teardown();
+    var ch = cur(); if (!ch) return;
+    seenIds = {}; chanMembers = {}; ordDel = {};
+    $('wtMsgs').innerHTML = '';
+    $('wtChDisp').textContent = ch.tag;
+    $('wtChName').textContent = ch.label + (ch.house ? '' : (ch.mine ? ' · your channel' : ' · guest channel'));
+    $('wtLiveTxt').textContent = 'on the air';
+    $('wtLiveDot').className = 'dot on';
+    renderChanList(); renderMembers(); renderWpChans();
+    if (!ch.house && !ch.mine) discoverOwner(ch.room);
+    if (ch.mine) ownerOf[ch.room] = myName;
+    checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && ch.room !== 'wt:home') leaveForKick(); });
+    loadMsgs();
+    try {
+      msgCh = sb.channel('wt-live-' + ch.room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + ch.room }, function (p) { if (p && p.new) { liveRender = true; renderMsg(p.new); liveRender = false; } }).subscribe();
+    } catch (e) {}
+    pollTimer = setInterval(function () {
+      loadMsgs();
+      checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && ch.room !== 'wt:home') leaveForKick(); });
+    }, 12000);
+    try {
+      presCh = sb.channel('wt-presence-' + ch.room, { config: { presence: { key: myName.toLowerCase() } } });
+      presCh.on('presence', { event: 'sync' }, function () {
+        var st = presCh.presenceState(); chanMembers = {};
+        Object.keys(st).forEach(function (k) { var ms = st[k]; if (ms && ms[0] && ms[0].hero_name) chanMembers[k] = ms[0].hero_name; });
+        renderMembers();
+      }).subscribe(function (status) { if (status === 'SUBSCRIBED') presCh.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+    } catch (e) {}
+  }
+  function renderChanList() {
+    var box = $('wtChanList'); box.innerHTML = '';
+    channels.forEach(function (c, i) {
+      var b = document.createElement('button'); b.type = 'button'; b.textContent = c.tag + ' · ' + c.label; if (i === curIdx) b.className = 'on';
+      b.addEventListener('click', function () { if (i !== curIdx) { curIdx = i; enterChannel(); } });
+      box.appendChild(b);
+    });
+  }
+  function step(d) { if (!channels.length) return; curIdx = (curIdx + d + channels.length) % channels.length; enterChannel(); }
+
+  /* ----- create / join ----- */
+  function createChannel() {
+    var name = $('wtNewName').value.replace(/^\s+|\s+$/g, ''), code = $('wtNewCode').value.replace(/^\s+|\s+$/g, '');
+    var st = $('wtChanStatus');
+    if (!name || !code) { st.textContent = 'Give your channel a name AND a code — both are the key.'; return; }
+    var room = customRoom(name, code);
+    if (channels.some(function (c) { return c.room === room; })) { st.textContent = 'You already have that channel — it is in your list above.'; return; }
+    created.push({ room: room, label: name, code: code });
+    sb.from('member_state').upsert([{ user_id: me.id, state_key: 'wt-owner:' + room, state_value: myName }], { onConflict: 'user_id,state_key' }).then(function () {}, function () {});
+    saveMyChannels(); rebuildChannels();
+    curIdx = channels.findIndex(function (c) { return c.room === room; });
+    st.textContent = '📻 Channel "' + name + '" is yours. Share the name + code only with people you know.';
+    $('wtNewName').value = ''; $('wtNewCode').value = '';
+    enterChannel();
+  }
+  function joinChannel() {
+    var name = $('wtJoinName').value.replace(/^\s+|\s+$/g, ''), code = $('wtJoinCode').value.replace(/^\s+|\s+$/g, '');
+    var st = $('wtChanStatus');
+    if (!name || !code) { st.textContent = 'Type the channel name and its code, exactly as its owner gave them to you.'; return; }
+    var room = customRoom(name, code);
+    if (channels.some(function (c) { return c.room === room; })) { st.textContent = 'That channel is already in your list above.'; return; }
+    checkKick(room, function (kicked) {
+      if (kicked) { st.textContent = '🚪 You were removed from that channel by its owner — rejoining needs a fresh invite from them.'; return; }
+      joined.push({ room: room, label: name, code: code });
+      saveMyChannels(); rebuildChannels();
+      curIdx = channels.findIndex(function (c) { return c.room === room; });
+      st.textContent = '📻 You are on "' + name + '". Say hello — keep it kind.';
+      $('wtJoinName').value = ''; $('wtJoinCode').value = '';
+      enterChannel();
+    });
+  }
+
+  /* ----- workplace channels (POW ecosystem) -----
+     A workplace kit (galaWorkplacesV1, built at /deep) gives the workplace ONE
+     main channel: wt:u:<slug(channel)>:<code>. Departments get sibling rooms
+     wt:u:<slug(channel)>-<deptSlug>:<code> — the same code opens them all.
+     The registry rides the network: a `wtchan:` record posted into the MAIN
+     room is the shared list every crew phone reads (latest per dept wins;
+     `wtchan-del:` removes). Nothing new is stored on the device. */
+  var WP_KEY = 'galaWorkplacesV1';
+  var wpKits = [], wpCur = null, wpRegs = {}; /* wpRegs[mainRoom] = { deptSlug: {name, room, by} } */
+  var wpRegRefreshAt = 0;
+  function trimS(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function loadWpKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function wpEst(k) { return k.est || k.name || ''; }
+  function wpChanName(k) { return k.channel || k.name || k.est || ''; }
+  function wpMainRoom(k) { return k.room || ('wt:u:' + slug(wpChanName(k)) + ':' + trimS(k.code)); }
+  function wpDeptRoom(k, deptSlug) { return 'wt:u:' + slug(wpChanName(k)) + '-' + deptSlug + ':' + trimS(k.code); }
+  function wpStatus(t) { var el = $('wpStatus'); if (el) el.textContent = t || ''; }
+
+  function wpApplyRegs(k, rows) {
+    var regs = {};
+    rows.slice().sort(function (a, b) {
+      var d = String(a.created_at || '').localeCompare(String(b.created_at || ''));
+      return d !== 0 ? d : (a.id - b.id);
+    }).forEach(function (m) {
+      var b = String(m.body || '');
+      if (b.indexOf('wtchan:') === 0) {
+        var parts = b.slice(7).split(':');
+        var ds = parts[0]; if (!ds || parts.length < 3) return;
+        var nm = parts[1]; try { nm = decodeURIComponent(nm); } catch (e) {}
+        regs[ds] = { name: nm, room: parts.slice(2).join(':'), by: m.hero_name || '' };
+      } else if (b.indexOf('wtchan-del:') === 0) {
+        var gone = trimS(b.slice(11)); if (gone) delete regs[gone];
+      }
+    });
+    wpRegs[wpMainRoom(k)] = regs;
+  }
+  function loadWpRegs(k, done) {
+    if (!sb || !me || !k) { if (done) done(); return; }
+    sb.from('chat_messages').select('id,hero_name,body,created_at').eq('room', wpMainRoom(k)).order('created_at', { ascending: true }).limit(200).then(function (r) {
+      wpApplyRegs(k, (r && r.data) || []);
+      renderWpChans();
+      if (done) done();
+    }, function () { if (done) done(); });
+  }
+  function wpChanList() {
+    var out = [];
+    if (!wpCur) return out;
+    out.push({ room: wpMainRoom(wpCur), label: wpChanName(wpCur), main: true });
+    var regs = wpRegs[wpMainRoom(wpCur)] || {};
+    Object.keys(regs).sort().forEach(function (ds) { out.push({ room: regs[ds].room, label: regs[ds].name, dept: ds, by: regs[ds].by }); });
+    return out;
+  }
+  function wpCanManage(c) {
+    if (!c || c.main || !wpCur) return false;
+    if (c.by && myName && c.by.toLowerCase() === myName.toLowerCase()) return true; /* I registered it */
+    var main = wpMainRoom(wpCur);
+    if (created.some(function (x) { return x.room === main; })) return true; /* I built this workplace's channel */
+    if (ownerOf[main] && myName && ownerOf[main].toLowerCase() === myName.toLowerCase()) return true; /* the kit's creator */
+    return false;
+  }
+  function renderWpChans() {
+    var box = $('wpChans'); if (!box || !wpCur) return;
+    box.innerHTML = '';
+    wpChanList().forEach(function (c) {
+      var isCur = cur() && cur().room === c.room;
+      var row = document.createElement('div'); row.className = 'wpchanrow';
+      row.innerHTML = '<span class="dot' + (isCur ? ' on' : '') + '"></span><span class="who">' + (c.main ? '🏠 ' : '📻 ') + esc(c.label) + (c.main ? ' · Main' : '') + (isCur ? ' · on the air' : '') + '</span>';
+      var j = document.createElement('button'); j.type = 'button'; j.className = 'btn small' + (isCur ? '' : ' blue'); j.textContent = isCur ? 'On the air' : 'Join';
+      j.addEventListener('click', function () { joinWpChan(c); });
+      row.appendChild(j);
+      if (!c.main && wpCanManage(c)) {
+        var del = document.createElement('button'); del.type = 'button'; del.className = 'kickbtn'; del.textContent = '✕ Remove';
+        del.addEventListener('click', function () { removeWpChan(c); });
+        row.appendChild(del);
+      }
+      box.appendChild(row);
+    });
+  }
+  function renderWp() {
+    var sec = $('wpCard'); if (!sec) return;
+    wpKits = loadWpKits();
+    if (!wpKits.length) { sec.style.display = 'none'; wpCur = null; return; }
+    sec.style.display = 'block';
+    var sel = $('wpSelect'); sel.innerHTML = '';
+    wpKits.forEach(function (k, i) {
+      var o = document.createElement('option'); o.value = String(i);
+      o.textContent = wpEst(k) + ' — channel "' + wpChanName(k) + '"';
+      sel.appendChild(o);
+    });
+    var keep = 0;
+    if (wpCur) { var mr = wpMainRoom(wpCur); wpKits.forEach(function (k, i) { if (wpMainRoom(k) === mr) keep = i; }); }
+    pickWp(keep);
+  }
+  function pickWp(i) {
+    wpCur = wpKits[i] || null;
+    if (!wpCur) return;
+    $('wpSelect').value = String(i);
+    $('wpMeta').innerHTML = '🏢 <b>' + esc(wpEst(wpCur)) + '</b> · 📻 Main channel: <b>' + esc(wpChanName(wpCur)) + '</b> · Join code: <b>' + esc(wpCur.code) + '</b> — one code opens every channel of this workplace.';
+    if (!wpRegs[wpMainRoom(wpCur)] && !created.some(function (x) { return x.room === wpMainRoom(wpCur); })) discoverOwner(wpMainRoom(wpCur));
+    renderWpChans();
+    loadWpRegs(wpCur);
+  }
+  function joinWpChan(c) {
+    var idx = channels.findIndex(function (x) { return x.room === c.room; });
+    if (idx < 0) {
+      joined.push({ room: c.room, label: c.label, code: wpCur ? wpCur.code : '' });
+      saveMyChannels(); rebuildChannels();
+      idx = channels.findIndex(function (x) { return x.room === c.room; });
+    }
+    if (idx >= 0) { curIdx = idx; enterChannel(); }
+  }
+  function addWpChan() {
+    if (!wpCur) { wpStatus('Pick a workplace first.'); return; }
+    var name = trimS($('wpNewDept').value);
+    if (!name) { wpStatus('Name the channel — Kitchen, Counter, Floor, Drive-Thru, Managers…'); return; }
+    var ds = slug(name);
+    if (!ds) { wpStatus('Give the channel a name with letters or numbers in it.'); return; }
+    var regs = wpRegs[wpMainRoom(wpCur)] || {};
+    if (regs[ds]) { wpStatus('"' + regs[ds].name + '" is already a channel of this workplace — it is in the list above.'); return; }
+    var room = wpDeptRoom(wpCur, ds);
+    var body = 'wtchan:' + ds + ':' + encodeURIComponent(name) + ':' + room;
+    wpStatus('Adding "' + name + '"…');
+    insertMsg(wpMainRoom(wpCur), body, function () {
+      var now = wpRegs[wpMainRoom(wpCur)] || (wpRegs[wpMainRoom(wpCur)] = {});
+      now[ds] = { name: name, room: room, by: myName };
+      $('wpNewDept').value = '';
+      wpStatus('📻 "' + name + '" is on the air for the whole crew at ' + wpEst(wpCur) + ' — same code, every phone.');
+      renderWpChans();
+      loadWpRegs(wpCur);
+    });
+  }
+  function removeWpChan(c) {
+    if (!wpCur || c.main) return;
+    insertMsg(wpMainRoom(wpCur), 'wtchan-del:' + c.dept, function () {
+      var regs = wpRegs[wpMainRoom(wpCur)]; if (regs) delete regs[c.dept];
+      wpStatus('🗑 "' + c.label + '" was removed from ' + wpEst(wpCur) + '. Crew lists update from the main channel.');
+      renderWpChans();
+      loadWpRegs(wpCur);
+    });
+  }
+
+  /* ----- wiring ----- */
+  $('wtChUp').addEventListener('click', function () { step(1); });
+  $('wtChDown').addEventListener('click', function () { step(-1); });
+  $('wtCreate').addEventListener('click', createChannel);
+  $('wtJoin').addEventListener('click', joinChannel);
+  $('wtSendText').addEventListener('click', sendText);
+  $('wtText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') sendText(); });
+  $('wpSelect').addEventListener('change', function () { pickWp(parseInt($('wpSelect').value, 10) || 0); });
+  $('wpAdd').addEventListener('click', addWpChan);
+  $('wpNewDept').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addWpChan(); });
+  /* my own transmission breaks the radio in too, and hands it back on release */
+  $('wtTalk').addEventListener('pointerdown', function () { radioDisruptStart(30000); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(function (evn) { $('wtTalk').addEventListener(evn, function () { radioDisruptEnd(); }); });
+  function sendText() {
+    var t = $('wtText').value.replace(/^\s+|\s+$/g, ''); if (!t) return;
+    var ch = cur();
+    insertMsg(ch.room, t, function (row) { if (row) { liveRender = true; renderMsg(row); liveRender = false; } });
+    $('wtText').value = '';
+  }
+  holdMemo($('wtTalk'), $('wtRecLabel'), function (body) {
+    var ch = cur();
+    insertMsg(ch.room, body, function (row) { if (row) { liveRender = true; renderMsg(row); liveRender = false; } });
+  });
+
+  bootCore(function () {
+    loadMyChannels(function () { rebuildChannels(); renderFriends(); renderWp(); enterChannel(); });
+    setInterval(function () { if (wpCur) loadWpRegs(wpCur); }, 25000);
+  });
+})();
+
+</script>
+<script>
+/* ===== 📻 Background Radio — the site's own stations, under the work =====
+   Trevor's order, Dec 4, 2026: the radio plays in the background while the
+   crew works the channels, and THE WORK BREAKS IN — when a voice burst
+   arrives or plays on the current channel, the radio ducks (or pauses) for
+   the burst and comes back up after. Style is the crew's choice:
+   Duck / Pause / Off. Default: Duck.
+   Doctrine, printed on the card: "🎧 While working, just wear headphones —
+   stay connected at work with POW by INSPIRE." and "The radio plays in the
+   background. The work breaks in — that's the rule of the channel."
+   Stations are the fleet mini-player's own sources: TGR = the Space Cadet
+   catalog program (/radio/), GNR = catalog songs woven with /gnr/ talk
+   segments, GST = /gst/loop.json, ADVT = /advt/advt-loop.json.
+   State (on/off, station, style, volume) lives in ONE on-device key:
+   powRadioV1 — the justified exception, so the radio remembers the crew. */
+(function () {
+  'use strict';
+  var KEY = 'powRadioV1';
+  var state = { on: false, station: 'tgr', style: 'duck', vol: 0.9, tuner: null };
+  try {
+    var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
+    if (saved) {
+      if (saved.station) state.station = saved.station;
+      if (saved.tuner && saved.tuner.url && saved.tuner.name) state.tuner = { kind: saved.tuner.kind === 'tv' ? 'tv' : 'tuner', name: String(saved.tuner.name), url: String(saved.tuner.url) };
+      if (saved.style) state.style = saved.style;
+      if (typeof saved.vol === 'number' && saved.vol > 0 && saved.vol <= 1) state.vol = saved.vol;
+      state.on = !!saved.on;
+    }
+  } catch (e) {}
+  if (['tgr', 'gnr', 'gst', 'advt'].indexOf(state.station) < 0 && !(state.station === 'tuner' && state.tuner)) state.station = 'tgr';
+  if (['duck', 'pause', 'off'].indexOf(state.style) < 0) state.style = 'duck';
+  function save() { try { localStorage.setItem(KEY, JSON.stringify(state)); } catch (e) {} }
+
+  var STN_NAMES = { tgr: '🎵 Trevor Galactic Radio', gnr: '📰 GALA♾️ News Radio', gst: '🎙️ GST Radio — GALA♾️ Sports Talk', advt: '📡 ADVT HQ' };
+  var TGR = [
+    { src: 'https://trevorgalactic.com/radio/interlude-07-space-cadet.mp3', title: '🎙️ Isabella — The Story of Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-01-trapeze-to-heaven.mp3', title: 'Trapeze to Heaven — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-02-darling.mp3', title: 'Darling — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-03-my-song.mp3', title: 'My Song — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-04-sparkle.mp3', title: 'Sparkle — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-05-care-free.mp3', title: 'Care Free — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-06-in-love-again.mp3', title: 'In Love Again — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-07-bubbling.mp3', title: 'Bubbling — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-08-eternal-angel.mp3', title: 'Eternal Angel — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-09-perfume-high.mp3', title: 'Perfume High — Space Cadet' },
+    { src: 'https://trevorgalactic.com/radio/space-cadet-10-artsy.mp3', title: 'Artsy — Space Cadet' }
+  ];
+  function talkSrc(n) { return 'https://trevorgalactic.com/gnr/talk-' + (n < 10 ? '0' + n : '' + n) + '.mp3'; }
+  function gnrProgram() {
+    var items = [], ti = 0;
+    TGR.slice(1).forEach(function (t) {
+      items.push(t);
+      for (var m = 0; m < 3; m++) { var n = ti % 112; ti++; items.push({ src: talkSrc(n), title: '🎙️ GNR — station segment ' + (n + 1) }); }
+    });
+    return items;
+  }
+  var cache = { tgr: TGR, gnr: null, gst: null, advt: null };
+  function absSegSrc(src) {
+    if (!src) return src;
+    var s = String(src);
+    if (/^(https?:)?\/\//i.test(s)) return s;
+    return 'https://trevorgalactic.com/' + s.replace(/^\/+/, '');
+  }
+  var prog = [], pos = 0, started = false;
+
+  var audio = $('powRadio'), nowEl = $('radioNow'), toggleBtn = $('radioToggle'), styleSel = $('radioStyle');
+  if (!audio) return;
+  audio.volume = state.vol;
+
+  function paint() {
+    toggleBtn.textContent = !audio.paused ? '⏸ Pause Radio' : '▶ Play Radio';
+    var btns = $('radioStns').querySelectorAll('button');
+    for (var i = 0; i < btns.length; i++) {
+      var onBtn = btns[i].getAttribute('data-stn') === state.station;
+      if (onBtn) btns[i].classList.add('on'); else btns[i].classList.remove('on');
+    }
+    styleSel.value = state.style;
+    if (!state.on && !started) nowEl.textContent = 'Radio is off — tap ▶ and ' + STN_NAMES[state.station] + ' plays under the work.';
+  }
+  function setItem(i) {
+    if (!prog.length) return;
+    pos = ((i % prog.length) + prog.length) % prog.length;
+    audio.src = prog[pos].src;
+    nowEl.textContent = STN_NAMES[state.station] + ' · ' + prog[pos].title;
+  }
+  function ensureProgram(stn, then) {
+    if (stn === 'tuner') { if (state.station === 'tuner' && state.tuner) { prog = [{ src: state.tuner.url, title: state.tuner.kind === 'tv' ? 'TV audio — sound only' : 'Live stream' }]; } if (then) then(); return; }
+    if (cache[stn]) { if (state.station === stn) { prog = cache[stn]; } if (then) then(); return; }
+    if (stn === 'gnr') { cache.gnr = gnrProgram(); if (state.station === stn) prog = cache.gnr; if (then) then(); return; }
+    var url = stn === 'gst' ? 'https://trevorgalactic.com/gst/loop.json' : 'https://trevorgalactic.com/advt/advt-loop.json';
+    nowEl.textContent = STN_NAMES[stn] + ' — loading the latest loop…';
+    fetch(url).then(function (r) { if (!r.ok) throw new Error('loop'); return r.json(); }).then(function (man) {
+      var segs = (man && man.segments) || [];
+      cache[stn] = segs.map(function (s) { return { src: absSegSrc(s.src), title: s.title }; });
+      if (state.station === stn) { prog = cache[stn]; pos = 0; started = false; if (then) then(); }
+    }).catch(function () {
+      cache[stn] = [];
+      if (state.station === stn) { prog = []; nowEl.textContent = STN_NAMES[stn] + ' — the loop is still being prepared at GALA♾️ HQ. Try another station.'; }
+    });
+  }
+  function playRadio() {
+    ensureProgram(state.station, function () {
+      if (!prog.length) { nowEl.textContent = STN_NAMES[state.station] + ' — nothing on the loop yet.'; return; }
+      if (!started) { setItem(0); started = true; }
+      audio.volume = ducked ? state.vol * 0.15 : state.vol;
+      state.on = true; save();
+      var p = audio.play(); if (p && p.catch) p.catch(function () {});
+      paint();
+    });
+  }
+  function pauseRadio() {
+    audio.pause();
+    state.on = false; save();
+    nowEl.textContent = 'Radio paused — the channel is all yours.';
+    paint();
+  }
+  toggleBtn.addEventListener('click', function () { if (!audio.paused) pauseRadio(); else playRadio(); });
+  audio.addEventListener('play', paint);
+  audio.addEventListener('pause', paint);
+  var stnBtns = $('radioStns').querySelectorAll('button');
+  for (var bi = 0; bi < stnBtns.length; bi++) (function (btn) {
+    btn.addEventListener('click', function () {
+      var s = btn.getAttribute('data-stn');
+      if (s === state.station) return;
+      disruptEnd();
+      state.station = s; save();
+      prog = cache[s] || []; pos = 0; started = false;
+      if (state.on) playRadio(); else { ensureProgram(s, null); paint(); nowEl.textContent = 'Radio is off — tap ▶ and ' + STN_NAMES[s] + ' plays under the work.'; }
+    });
+  })(stnBtns[bi]);
+  styleSel.addEventListener('change', function () { disruptEnd(); state.style = styleSel.value; save(); });
+  audio.addEventListener('ended', function () {
+    if (!prog.length) return;
+    setItem(pos + 1);
+    if (state.on) { var p = audio.play(); if (p && p.catch) p.catch(function () {}); }
+  });
+  audio.addEventListener('error', function () {
+    if (state.station === 'tuner') {
+      if (!state.on) return;
+      state.on = false; save();
+      nowEl.textContent = "That stream won't play — the station may be offline or blocking. Try another.";
+      paint();
+      return;
+    }
+    if (state.on && prog.length > 1) { setItem(pos + 1); var p = audio.play(); if (p && p.catch) p.catch(function () {}); }
+  });
+
+  /* ----- THE DISRUPTION RULE: the work breaks in ----- */
+  var ducked = false, disruptT = null, pausedByBurst = false;
+  function disruptStart(ms) {
+    if (!state.on || state.style === 'off') return;
+    ms = Math.min(Math.max(ms || 4000, 1200), 40000);
+    if (state.style === 'duck') { ducked = true; audio.volume = state.vol * 0.15; }
+    else if (state.style === 'pause') { if (!audio.paused) { pausedByBurst = true; audio.pause(); } }
+    if (disruptT) clearTimeout(disruptT);
+    disruptT = setTimeout(disruptEnd, ms);
+  }
+  function disruptEnd() {
+    if (disruptT) { clearTimeout(disruptT); disruptT = null; }
+    if (ducked) { ducked = false; audio.volume = state.vol; }
+    if (pausedByBurst) { pausedByBurst = false; if (state.on) { var p = audio.play(); if (p && p.catch) p.catch(function () {}); } }
+  }
+  window.WT_RADIO_DISRUPT = { start: disruptStart, end: disruptEnd };
+
+
+  /* --- 📻 THE TUNER — any FCC-licensed station's own stream, + 📺 TV AUDIO ---
+     Trevor's order, Dec 4, 2026: "play any FCC radio channel — in the
+     background" and "the ability to broadcast the TV stations — that's just
+     audio while working." Search rides the free Radio Browser directory
+     (radio-browser.info) — the community catalogue of the internet streams
+     licensed stations publish themselves. A TV result plays ONLY its audio
+     through this same radio element: no video surface exists on this page,
+     and none is added. A station with no playable published stream is never
+     faked — it simply has nothing to play. */
+  var RB_API = 'https://de1.api.radio-browser.info/json/stations/search';
+  var tunerQ = $('wtTunerQ'), tunerGo = $('wtTunerGo'), tunerResults = $('wtTunerResults'), tunerMsg = $('wtTunerMsg');
+  function tunerSetMsg(t) { if (tunerMsg) tunerMsg.textContent = t || ''; }
+  function setMediaSession(entry) {
+    if (!('mediaSession' in navigator)) return;
+    try { navigator.mediaSession.metadata = new MediaMetadata({ title: entry.name, artist: entry.kind === 'tv' ? '📺 TV audio — POW Background Radio' : 'POW Background Radio', album: 'Point of Work Systems' }); } catch (e) {}
+  }
+  function isTvStation(st) {
+    var tags = String(st.tags || '').toLowerCase().split(',');
+    for (var i = 0; i < tags.length; i++) { var t = tags[i].trim(); if (t === 'tv' || t === 'television') return true; }
+    var nm = String(st.name || '');
+    return /\bTV\b/.test(nm) || /television/i.test(nm) || /-TV$/i.test(nm.replace(/\s+$/, ''));
+  }
+  function parseTunerQuery(q) {
+    q = String(q || '').trim();
+    var freq = null, band = null, m = q.match(/(\d{2,3}(?:\.\d)?)\s*(AM|FM)\b/i);
+    if (m) { freq = m[1]; band = m[2].toUpperCase(); }
+    var rest = q.replace(/(\d{2,3}(?:\.\d)?)\s*(AM|FM)\b/ig, ' ');
+    if (!freq) { var bare = rest.match(/^\s*(\d{2,3}(?:\.\d)?)\s*$/); if (bare) { freq = bare[1]; band = parseFloat(freq) < 30 ? 'AM' : 'FM'; rest = ' '; } }
+    var callsign = null;
+    var words = rest.split(/\s+/).filter(function (w) {
+      if (!w) return false;
+      if (!callsign && /^[KW][A-Za-z]{2,3}(-(FM|AM|TV|DT))?$/i.test(w)) { callsign = w.toUpperCase(); return false; }
+      return true;
+    });
+    return { freq: freq, band: band, callsign: callsign, words: words };
+  }
+  function tunerScore(st, parsed) {
+    var name = String(st.name || '').toUpperCase(), s = 0;
+    if (parsed.callsign) { if (name.indexOf(parsed.callsign) === 0) s += 100; else if (name.indexOf(parsed.callsign) >= 0) s += 60; }
+    if (parsed.freq && name.indexOf(parsed.freq) >= 0) s += 50;
+    return s;
+  }
+  function rbSearch(params) {
+    var qs = [];
+    for (var k in params) qs.push(encodeURIComponent(k) + '=' + encodeURIComponent(params[k]));
+    return fetch(RB_API + '?' + qs.join('&')).then(function (r) { if (!r.ok) throw new Error('rb'); return r.json(); }).then(function (j) { return Array.isArray(j) ? j : []; });
+  }
+  function renderTunerResults(list) {
+    tunerResults.innerHTML = '';
+    list.forEach(function (st) {
+      var tv = isTvStation(st);
+      var row = document.createElement('div'); row.className = 'tunerrow';
+      var info = document.createElement('div'); info.className = 'tunerinfo';
+      var nm = document.createElement('strong'); nm.textContent = st.name || 'Station'; info.appendChild(nm);
+      if (tv) { info.appendChild(document.createTextNode(' ')); var chip = document.createElement('span'); chip.className = 'tunerchip'; chip.textContent = '📺 TV AUDIO'; info.appendChild(chip); }
+      var meta = document.createElement('div'); meta.className = 'fineprint';
+      var loc = String(st.state || st.country || '').trim();
+      var tags = String(st.tags || '').split(',').map(function (t) { return t.trim(); }).filter(function (t) { return !!t; }).slice(0, 3).join(' · ');
+      meta.textContent = (loc && tags) ? (loc + ' — ' + tags) : (loc || tags);
+      info.appendChild(meta);
+      var btn = document.createElement('button'); btn.type = 'button'; btn.className = 'btn small'; btn.textContent = '▶ Play';
+      btn.addEventListener('click', function () { selectTunerStation({ kind: tv ? 'tv' : 'tuner', name: st.name || 'Station', url: st.url_resolved }); });
+      row.appendChild(info); row.appendChild(btn);
+      tunerResults.appendChild(row);
+    });
+  }
+  function runTunerSearch() {
+    var q = tunerQ ? tunerQ.value : '';
+    if (!String(q || '').trim()) { tunerSetMsg('Type a callsign, a frequency, or a city — like WTMJ, 620 AM, or 94.7 FM Chicago.'); return; }
+    var parsed = parseTunerQuery(q);
+    tunerResults.innerHTML = '';
+    tunerSetMsg('Searching the station directory…');
+    var term = parsed.callsign || parsed.words.join(' ') || parsed.freq || String(q).trim();
+    var base = { country: 'United States', order: 'votes', reverse: 'true', hidebroken: 'true', limit: '40' };
+    var p1 = {}, p2 = {}, k;
+    for (k in base) { p1[k] = base[k]; p2[k] = base[k]; }
+    p1.name = term; p2.name = term; p2.tag = 'tv';
+    Promise.all([rbSearch(p1), rbSearch(p2).catch(function () { return []; })]).then(function (lists) {
+      var raw = [], seen = {};
+      lists.forEach(function (list) { list.forEach(function (st) { var id = st.stationuuid || st.url_resolved || st.url; if (id && !seen[id]) { seen[id] = true; raw.push(st); } }); });
+      var playable = raw.filter(function (st) { return !!st.url_resolved && st.lastcheckok !== 0; });
+      if (!raw.length) { tunerSetMsg('No station found by that name — try the callsign or the city.'); return; }
+      if (!playable.length) { tunerSetMsg("That station is in the directory, but it doesn't publish a playable audio stream — nothing to play."); return; }
+      playable.sort(function (x, y) { return (tunerScore(y, parsed) - tunerScore(x, parsed)) || ((y.votes || 0) - (x.votes || 0)); });
+      renderTunerResults(playable.slice(0, 12));
+      tunerSetMsg('');
+    }).catch(function () { tunerSetMsg("The tuner couldn't reach the station directory — check your connection and try again."); });
+  }
+  if (tunerGo) tunerGo.addEventListener('click', runTunerSearch);
+  if (tunerQ) tunerQ.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); runTunerSearch(); } });
+
+  function selectTunerStation(entry) {
+    disruptEnd();
+    state.station = 'tuner';
+    state.tuner = { kind: entry.kind === 'tv' ? 'tv' : 'tuner', name: entry.name, url: entry.url };
+    STN_NAMES.tuner = (state.tuner.kind === 'tv' ? '📺 ' : '📻 ') + state.tuner.name;
+    save();
+    prog = [{ src: state.tuner.url, title: state.tuner.kind === 'tv' ? 'TV audio — sound only' : 'Live stream' }];
+    pos = 0; started = false;
+    setMediaSession(state.tuner);
+    playRadio();
+    tunerSetMsg(state.tuner.kind === 'tv' ? ('Now playing ' + state.tuner.name + ' — 📺 TV audio, sound only.') : ('Now playing ' + state.tuner.name + '.'));
+  }
+  if (state.station === 'tuner' && state.tuner) { STN_NAMES.tuner = (state.tuner.kind === 'tv' ? '📺 ' : '📻 ') + state.tuner.name; setMediaSession(state.tuner); }
+
+  ensureProgram(state.station, null);
+  paint();
+  if (state.on) nowEl.textContent = STN_NAMES[state.station] + ' was on — tap ▶ to bring the radio back up.';
+})();
+</script>
+<!-- POWMIN-START · the POW wordmark full-screen toggle (Minimal pass, Dec 4 2026) -->
+<script>
+(function () {
+  'use strict';
+  var mark = document.getElementById('powMark');
+  if (!mark) return;
+  var root = document.documentElement;
+  function isFs() { return !!document.fullscreenElement || root.classList.contains('powfs-fixed'); }
+  function sync() { mark.setAttribute('aria-expanded', isFs() ? 'true' : 'false'); }
+  function enterFixed() { root.classList.add('powfs-fixed'); sync(); }
+  function exitFixed() { root.classList.remove('powfs-fixed'); sync(); }
+  mark.addEventListener('click', function () {
+    if (document.fullscreenElement) { document.exitFullscreen(); return; }
+    if (root.classList.contains('powfs-fixed')) { exitFixed(); return; }
+    try {
+      if (root.requestFullscreen) {
+        var pr = root.requestFullscreen();
+        if (pr && pr.catch) pr.catch(enterFixed);
+      } else enterFixed();
+    } catch (e) { enterFixed(); }
+  });
+  document.addEventListener('fullscreenchange', sync);
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') exitFixed(); });
+})();
+</script>
+<!-- POWMIN-END -->
+
+<!-- POWOSD · the OS bar clock — the same hand as /POW/OS -->
+<script>
+(function () {
+  var el = document.getElementById('osdClock');
+  if (!el) return;
+  function tick() { try { el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+<script id="pow-theme-toggle">
+/* POW Theme toggle · Dec 5, 2026 — the \u2600/\u263e button beside the POW
+   wordmark. Writes the personal powThemeV1 choice and applies it at once,
+   no reload; the choice follows the member to every POW page. The button
+   shows the mode it switches TO, like the desks' takeover button. */
+(function(){'use strict';
+function eff(){return window.__powThemeEff?window.__powThemeEff():'dark';}
+var btn=document.createElement('button');
+btn.type='button';btn.id='powThemeBtn';btn.className='pow-theme-btn';
+function label(){var t=eff();btn.textContent=t==='light'?'\u263e':'\u2600';
+btn.title=t==='light'?'Switch to dark mode':'Switch to light mode';
+btn.setAttribute('aria-label',btn.title);}
+btn.addEventListener('click',function(){
+try{localStorage.setItem('powThemeV1',eff()==='light'?'dark':'light');}catch(e){}
+if(window.__powApplyTheme)window.__powApplyTheme();label();});
+var mark=document.querySelector('.pow-mark,.powmark');
+if(mark&&mark.parentNode){
+if(window.getComputedStyle(mark).position==='fixed')btn.classList.add('pow-theme-fixed');
+mark.parentNode.insertBefore(btn,mark);
+}else{
+btn.classList.add('pow-theme-corner');
+document.body.appendChild(btn);
+}
+label();
+})();
+</script>
+</body>
+</html>
