@@ -393,6 +393,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>🧑‍🤝‍🧑 The crew roster <span class="badge" id="emRosterCount" style="display:none"></span></h2>
       <div id="emRoster"><p class="empty">No crew yet — add the first employee above.</p></div>
       <div class="statusline" id="emRemoveStatus"></div>
+      <div id="emPosBox" style="display:none;margin-top:.7rem;border-top:1px solid var(--line);padding-top:.7rem">
+        <div class="leadwho" id="emPosWho"></div>
+        <p class="fineprint" style="margin:0 0 .5rem">Only the owner can change a position — and it takes hold at that member's next sign-in.</p>
+        <div class="leadbtns" style="margin-top:.2rem">
+          <button class="btn small" id="emPosEmployee" type="button">👷 Employee</button>
+          <button class="btn small" id="emPosManager" type="button">🗂️ Manager</button>
+          <button class="btn small" id="emPosIt" type="button">🛠️ IT</button>
+          <button class="btn ghost small" id="emPosCancel" type="button">Cancel</button>
+        </div>
+        <div class="statusline" id="emPosStatus"></div>
+      </div>
       <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emRosterRefresh" type="button">↻ Refresh roster</button></p>
     </div>
 
@@ -704,7 +715,7 @@ function insertMsg(room, body, after) {
           '<span class="who"><span class="nm">' + esc(m.display || m.hero) + '</span>' +
           (m.tag ? ' <span class="st">' + esc(m.tag) + '</span>' : '') +
           (m.display && m.display.toLowerCase() !== m.hero.toLowerCase() ? ' <span class="st">(' + esc(m.hero) + ')</span>' : '') +
-          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + '</span></span>' +
+          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + '</span></span>' +
           '<span class="dot' + (isOnline(m.hero) ? ' on' : '') + '"></span>';
         var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📋 Task';
         b.addEventListener('click', function () {
@@ -717,6 +728,11 @@ function insertMsg(room, body, after) {
           var x = document.createElement('button'); x.type = 'button'; x.className = 'btn ghost small'; x.textContent = '✕ Remove';
           x.addEventListener('click', function () { removeMember(m); });
           row.appendChild(x);
+        }
+        if (canChangePosition(m)) {
+          var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'btn ghost small'; pb.textContent = '🔁 Position';
+          pb.addEventListener('click', function () { openPosition(m); });
+          row.appendChild(pb);
         }
         box.appendChild(row);
       });
@@ -779,7 +795,9 @@ function insertMsg(room, body, after) {
       });
       roster = order.map(function (k) { return byHero[k]; }).filter(function (m) { return !leftSet[m.hero.toLowerCase()]; });
       var tagByHero = buildTagMap(loginRows, cur);
-      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagByHero[m.hero.toLowerCase()] || ''; });
+      var loginMap = buildLoginMap(loginRows, cur);
+      loginByHero = loginMap.byHero; loginOwnerCount = loginMap.owners;
+      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagByHero[m.hero.toLowerCase()] || ''; var lr = loginByHero[m.hero.toLowerCase()]; m.login = lr || null; m.role = lr ? String(lr.role || '') : ''; });
       renderRoster();
     });
   }
@@ -836,6 +854,147 @@ function insertMsg(room, body, after) {
     });
   }
   onPresenceChanged = function () { if (cur) renderRoster(); };
+
+  /* ---------- 🔁 Change a member's position (Position patch · Dec 5, 2026) ----------
+     Trevor's order: an owner can change a member's position — employee to
+     manager and back — and ONLY an owner can edit that. A member's position
+     is the role on their own record in the POW LOGIN DATABASE (room
+     pow:logins, body "powlogin:" + JSON — latest record per member wins,
+     the front door's own law). A change writes a NEW record for that member
+     carrying every field of their latest record — uid, email, hero, entity,
+     entitySlug, band, tag, phone/notify, all of it — with only role and at
+     changed. The tag NEVER changes; nothing else about the member is
+     touched. Owner is NOT one of the choices: handing over the business is
+     a separate act and stays out of this control. And a business has to
+     keep one owner — a change that would leave this workplace's entity
+     with no owner on its login records is refused, in plain words.
+     Standing is the page's own: the control renders only for the owner
+     seat (myLeadRole — the same check the Remove control's owner branch
+     uses), the account's own session role (powSessionV1) must not
+     contradict it, and the write path re-checks before it writes — a
+     forced call from any other seat writes nothing. When a member moves
+     OUT of a seat they hold here (manager → employee/IT, owner →
+     anything), the seat's own leaving note is written beside the change —
+     'lead:' + {v:1, role, display, left:1, at}, the exact leadStepDown
+     shape /manager, /controls and this page's Remove already use — so the
+     crew boards stop showing the old seat. Moving INTO manager writes no
+     lead record: under role-locked sign-in they claim the seat themselves
+     at their next sign-in. */
+  var loginByHero = {};    /* hero lowercase -> the member's full latest powlogin record (this entity only) */
+  var loginOwnerCount = 0; /* owner-role login records inside this workplace's entity */
+  var posTarget = null;    /* the roster member whose position is being changed */
+
+  function parsePowLoginFull(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return o; } catch (e) {}
+    return null;
+  }
+  /* Latest record per uid wins (rows arrive newest first); only records
+     whose entity is THIS workplace count — the tag map's own rule. Two
+     different accounts under one hero name in this entity = ambiguous:
+     the name is left out entirely rather than changing the wrong person. */
+  function buildLoginMap(rows, k) {
+    var slugs = {};
+    [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    (rows || []).forEach(function (r) {
+      var o = parsePowLoginFull(r.body);
+      if (!o || byUid[o.uid]) return;
+      var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+      if (!slugs[s]) return;
+      byUid[o.uid] = o;
+    });
+    var byHero = {}, clash = {}, owners = 0;
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid];
+      if (String(o.role || '') === 'owner') owners++;
+      var key = String(o.hero || '').toLowerCase();
+      if (!key) return;
+      if (byHero[key]) clash[key] = true;
+      else byHero[key] = o;
+    });
+    Object.keys(clash).forEach(function (key) { delete byHero[key]; });
+    return { byHero: byHero, owners: owners };
+  }
+  var POS_ROLES = [
+    { role: 'employee', label: 'Employee', art: 'an employee', icon: '👷' },
+    { role: 'manager', label: 'Manager', art: 'a manager', icon: '🗂️' },
+    { role: 'it', label: 'IT', art: 'an IT technician', icon: '🛠️' },
+    { role: 'owner', label: 'Owner', art: 'an owner', icon: '👑' }
+  ];
+  function posRoleInfo(role) { for (var i = 0; i < POS_ROLES.length; i++) if (POS_ROLES[i].role === role) return POS_ROLES[i]; return null; }
+  function posLabel(role) { var i = posRoleInfo(role); return i ? i.icon + ' ' + i.label : String(role || ''); }
+  function mySessionRole() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f && f.role) return String(f.role); } catch (e) {}
+    return '';
+  }
+  function isOwnerSeat() {
+    if (myLeadRole() !== 'owner') return false;
+    var sr = mySessionRole();
+    if (sr && sr !== 'owner') return false; /* the account's own role outranks a seat it should not hold */
+    return true;
+  }
+  function canChangePosition(m) {
+    if (!isOwnerSeat()) return false;
+    if (!m || !m.login) return false; /* no login record — no position on file to change */
+    return true;
+  }
+  function openPosition(m) {
+    var box = $('emPosBox'), st = $('emPosStatus');
+    if (!box) return;
+    if (!canChangePosition(m)) {
+      posTarget = null;
+      box.style.display = '';
+      $('emPosWho').textContent = '🔁 Positions are the owner\'s to edit.';
+      if (st) st.textContent = 'Only an owner can change a position — sign the owner seat in under Leadership above.';
+      return;
+    }
+    posTarget = m;
+    var info = posRoleInfo(m.role);
+    $('emPosWho').innerHTML = '🔁 Change <b>' + esc(m.display || m.hero) + '</b>\'s position — now: <b>' + (info ? info.icon + ' ' + info.label : esc(m.role || 'not set')) + '</b>. Pick the new position:';
+    if (st) st.textContent = '';
+    box.style.display = '';
+  }
+  function closePosition() { posTarget = null; var b = $('emPosBox'); if (b) b.style.display = 'none'; }
+  function changePosition(newRole) {
+    var st = $('emPosStatus');
+    var m = posTarget;
+    if (!m || !cur) return;
+    if (!isOwnerSeat() || !m.login) { if (st) st.textContent = 'Only the owner can change a position — nothing was written.'; return; }
+    var rec = m.login, info = posRoleInfo(newRole);
+    if (!info || newRole === 'owner') return; /* owner is never a choice here */
+    var oldRole = String(rec.role || ''), name = m.display || m.hero;
+    if (oldRole === newRole) { if (st) st.textContent = name + ' is already ' + info.art + ' — nothing changed.'; return; }
+    if (oldRole === 'owner' && loginOwnerCount <= 1) {
+      var mine = (me && rec.uid === me.id) || (myName && String(rec.hero || '').toLowerCase() === myName.toLowerCase());
+      if (st) st.textContent = mine ? 'You\'re the only owner — a business has to keep one.' : name + ' is the only owner — a business has to keep one.';
+      return;
+    }
+    if (!window.confirm('Make ' + name + ' ' + info.art + '?')) return;
+    if (st) st.textContent = 'Changing…';
+    var out = {};
+    Object.keys(rec).forEach(function (k) { out[k] = rec[k]; });
+    out.role = newRole; out.at = Date.now();
+    insertMsg('pow:logins', 'powlogin:' + JSON.stringify(out), function (row) {
+      if (!row) { if (st) st.textContent = 'The change could not be written — check your connection and try again.'; return; }
+      function done() {
+        if (st) st.textContent = '🔁 ' + name + ' is now ' + info.art + ' at ' + kitEst(cur) + ' — the new position takes hold at their next sign-in.';
+        posTarget = null;
+        refreshRoster();   /* read back — the roster re-renders from the fresh record */
+        leadsRefresh();
+      }
+      var seat = seatOfMember(m);
+      if (seat && seat.role === oldRole && (oldRole === 'manager' || oldRole === 'owner')) {
+        insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: oldRole, display: seat.name, left: 1, at: Date.now() }), function () { done(); });
+      } else done();
+    });
+  }
+  $('emPosEmployee').addEventListener('click', function () { changePosition('employee'); });
+  $('emPosManager').addEventListener('click', function () { changePosition('manager'); });
+  $('emPosIt').addEventListener('click', function () { changePosition('it'); });
+  $('emPosCancel').addEventListener('click', function () { closePosition(); });
+  $('emSelect').addEventListener('change', function () { closePosition(); });
+  /* ---------- /🔁 position ---------- */
 
   /* ---------- add an employee ---------- */
   function addEmployee() {
