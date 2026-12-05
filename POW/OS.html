@@ -303,6 +303,26 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
 
+  <!-- ===== 📣 POW UPDATES — Point of Work's word to subscribed owners =====
+       The newest update: records from the central book (pow:members),
+       read fresh on every load by the POWUPDATES module at the end of
+       this page. OWNERS ONLY, the invite-panel way: the script under
+       the card removes it from the page for every other seat as it
+       parses, and the module fills it only for an owner whose business
+       is in the program (subscribed or grandfathered). -->
+  <div class="card" id="powUpdatesCard" style="display:none">
+    <h2>📣 POW UPDATES</h2>
+    <p class="fineprint" style="margin-top:0">From Point of Work, for the businesses in the program — fresh every time you open this desktop.</p>
+    <div id="powUpdatesList"></div>
+  </div>
+  <script>
+  (function () {
+    if (window.__powRole === 'owner') return;
+    var c = document.getElementById('powUpdatesCard');
+    if (c && c.parentNode) c.parentNode.removeChild(c);
+  })();
+  </script>
+
   <!-- Establish -->
   <div class="card">
     <h2 id="powEstablishHead">🏢 Establish your business</h2>
@@ -1236,5 +1256,87 @@ label();
 /* ===== POW-TASKBAR-MODULE-END ===== */
 </script>
 
+<script>
+/* ===== POWUPDATES — the word from Point of Work (POW OS) =============
+   Trevor's order (Dec 5, 2026): the subscriber database must
+   "automatically update and send them the updates." Updates are
+   update: {v:1, title, body, at, by} records in the central book
+   (room pow:members), posted from Trevor's /ownership desk. This
+   module reads the book fresh on every load and shows the newest
+   three on the desktop — only for an OWNER (the card above is removed
+   for every other seat as the page parses) whose business is in the
+   program: a standing member: record, or grandfathered (a
+   grandfather: record, or a founding business), or the house itself.
+   Email delivery of updates turns on when the email service is
+   connected; until then, the desktop is the delivery. */
+(function () {
+  'use strict';
+  var HOUSE_EMAIL = 'trevorgalactic@gmail.com';
+  var MEMBERS_ROOM = 'pow:members';
+  var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+  var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+  var FOUNDING = { 'test-bistro': 1, 'galactic-super-corporation': 1 };
+  function $(id) { return document.getElementById(id); }
+  function updEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function updSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function updParseUpdate(body) {
+    if (String(body || '').indexOf('update:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && typeof o === 'object' && (String(o.title || '') || String(o.body || ''))) return { title: String(o.title || ''), body: String(o.body || ''), by: String(o.by || ''), at: +o.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function updPickUpdates(rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var u = updParseUpdate(r.body); if (u) out.push(u); });
+    out.sort(function (a, b) { return b.at - a.at; });
+    return out;
+  }
+  function updMemberSlug(body) {
+    if (String(body || '').indexOf('member:') !== 0) return '';
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.entitySlug) return String(o.entitySlug); } catch (e) {}
+    return '';
+  }
+  function updGrandSlug(body) {
+    if (String(body || '').indexOf('grandfather:') !== 0) return '';
+    try { var o = JSON.parse(String(body).slice(12)); if (o && o.entitySlug) return String(o.entitySlug); } catch (e) {}
+    return '';
+  }
+  function updEligible(isHouse, mySlug, memberSlugs, grandSlugs) {
+    if (isHouse) return true;
+    if (!mySlug) return false;
+    return !!(memberSlugs[mySlug] || grandSlugs[mySlug] || FOUNDING[mySlug]);
+  }
+  window.__powUpdates = { parseUpdate: updParseUpdate, pickUpdates: updPickUpdates, memberSlug: updMemberSlug, grandSlug: updGrandSlug, eligible: updEligible, FOUNDING: FOUNDING, HOUSE_EMAIL: HOUSE_EMAIL };
+  function fmtDay(ts) { try { return ts ? new Date(ts).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } }
+  function renderCard(list) {
+    var card = $('powUpdatesCard'), box = $('powUpdatesList');
+    if (!card || !box) return;
+    if (!list.length) box.innerHTML = '<p class="fineprint" style="margin:0">No updates yet — when Point of Work sends word, it lands here.</p>';
+    else box.innerHTML = list.slice(0, 3).map(function (u) {
+      return '<div style="padding:.55rem 0;border-bottom:1px solid var(--line)"><b>' + updEsc(u.title) + '</b>' + (u.at ? ' · ' + updEsc(fmtDay(u.at)) : '') + '<br>' + updEsc(u.body) + '</div>';
+    }).join('');
+    card.style.display = 'block';
+  }
+  if (window.__powRole !== 'owner') return;
+  if (!(window.supabase && window.supabase.createClient)) return;
+  var sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return;
+    var house = String(sess.user.email || '').toLowerCase() === HOUSE_EMAIL;
+    var mySlug = '';
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) mySlug = String(s.entitySlug); else if (s && s.entity) mySlug = updSlug(s.entity); } catch (e) {}
+    sb.from('chat_messages').select('id,body,created_at').eq('room', MEMBERS_ROOM).order('created_at', { ascending: false }).limit(400)
+      .then(function (res) {
+        var rows = (res && res.data) || [], ms = {}, gs = {};
+        rows.forEach(function (row) { var a = updMemberSlug(row.body); if (a) ms[a] = 1; var b = updGrandSlug(row.body); if (b) gs[b] = 1; });
+        if (!updEligible(house, mySlug, ms, gs)) return;
+        renderCard(updPickUpdates(rows));
+      }, function () {});
+  }, function () {});
+})();
+</script>
 </body>
 </html>
