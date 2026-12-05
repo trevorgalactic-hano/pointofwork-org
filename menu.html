@@ -116,6 +116,12 @@ html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-colo
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
+<style id="pow-tip-style">
+.tiprow{display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.4rem}
+.tipbtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:999px;padding:.45rem .95rem;cursor:pointer;font:inherit;font-weight:700}
+.tipbtn.on{background:#ffffff;color:#000000;border-color:#ffffff}
+html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -154,7 +160,23 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       <div id="gmTotals" style="display:none">
         <div class="totrow"><span>Subtotal</span><span id="gmSub">$0.00</span></div>
         <div class="totrow"><span>Tax</span><span id="gmTax">$0.00</span></div>
+        <div class="totrow" id="gmTipTotRow" style="display:none"><span>Tip</span><span id="gmTipAmt">$0.00</span></div>
         <div class="totrow grand"><span>Total</span><span id="gmTotal">$0.00</span></div>
+      </div>
+      <div id="gmTipBox" style="display:none">
+        <div class="fld" style="margin-top:.7rem">
+          <label><b>Add a tip</b> — this workplace takes payment first, so your tip rides with your payment (figured on the subtotal, before tax)</label>
+          <div class="tiprow" id="gmTipRow">
+            <button type="button" class="tipbtn on" data-tip="0">No tip</button>
+            <button type="button" class="tipbtn" data-tip="10">10%</button>
+            <button type="button" class="tipbtn" data-tip="15">15%</button>
+            <button type="button" class="tipbtn" data-tip="20">20%</button>
+            <button type="button" class="tipbtn" data-tip="custom">Custom $</button>
+          </div>
+          <div id="gmTipCustomFld" style="display:none;margin-top:.45rem">
+            <input type="number" id="gmTipCustom" min="0" step="0.01" placeholder="Tip amount, e.g. 3.50" inputmode="decimal">
+          </div>
+        </div>
       </div>
       <div class="fld">
         <label for="gmName"><b>Your name</b> (optional) — so the crew can call it out</label>
@@ -256,6 +278,8 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
   var menuItems = [], taxRate = 0, menuSeen = false;
   var guestPay = 'after', sqLink = '';
   var pad = [];           /* [{name, price, qty}] */
+  var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
+  var tipCustom = null;   /* …or a custom dollar amount, when Custom $ is picked */
   var todayOrders = 0;    /* order: rows standing today — the next n */
   var placing = false, placed = false;
 
@@ -294,7 +318,12 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
 
   function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
   function padTax() { return round2(padSubtotal() * taxRate / 100); }
-  function padTotal() { return round2(padSubtotal() + padTax()); }
+  function padTip() {
+    if (guestPay !== 'first') return 0;   /* pay-after guests tip their server at the counter, not here */
+    if (tipCustom != null) return round2(Math.max(0, tipCustom));
+    return round2(padSubtotal() * tipPct / 100);
+  }
+  function padTotal() { return round2(padSubtotal() + padTax() + padTip()); }
   function padCount() { var t = 0; pad.forEach(function (l) { t += l.qty; }); return t; }
   function forName() { if (table) return table; var nm = trim($('gmName').value); return nm || 'QR Guest'; }
   function takenBy() { return table ? ('QR · ' + table) : 'QR Guest'; }
@@ -322,6 +351,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     if (!pad.length) {
       box.innerHTML = '<p class="empty">Nothing yet — tap a dish above and it lands here.</p>';
       $('gmTotals').style.display = 'none';
+      $('gmTipBox').style.display = 'none';
     } else {
       box.innerHTML = '';
       pad.forEach(function (l, idx) {
@@ -341,10 +371,48 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       $('gmTotals').style.display = 'block';
       $('gmSub').textContent = money(padSubtotal());
       $('gmTax').textContent = money(padTax());
+      var tipNow = padTip();
+      $('gmTipTotRow').style.display = tipNow > 0 ? 'flex' : 'none';
+      $('gmTipAmt').textContent = money(tipNow);
       $('gmTotal').textContent = money(padTotal());
+      $('gmTipBox').style.display = guestPay === 'first' ? 'block' : 'none';
+      renderTipBtns();
     }
     $('gmPlace').disabled = !pad.length || placing || placed || !menuSeen;
   }
+
+  /* ---------- tip (pay-first guests) ---------- */
+  function renderTipBtns() {
+    var row = $('gmTipRow');
+    if (!row) return;
+    var btns = row.querySelectorAll('.tipbtn');
+    for (var i = 0; i < btns.length; i++) {
+      var v = btns[i].getAttribute('data-tip');
+      var on = (v === 'custom') ? (tipCustom != null) : (tipCustom == null && (parseFloat(v) || 0) === tipPct);
+      btns[i].className = 'tipbtn' + (on ? ' on' : '');
+    }
+    $('gmTipCustomFld').style.display = tipCustom != null ? 'block' : 'none';
+  }
+  $('gmTipRow').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-tip'))) t = t.parentNode;
+    if (!t || !t.getAttribute) return;
+    var v = t.getAttribute('data-tip');
+    if (!v) return;
+    if (v === 'custom') {
+      if (tipCustom == null) { var cv = parseFloat($('gmTipCustom').value); tipCustom = isNaN(cv) ? 0 : Math.max(0, cv); }
+      var ci = $('gmTipCustom'); if (ci) ci.focus();
+    } else {
+      tipPct = parseFloat(v) || 0;
+      tipCustom = null;
+    }
+    renderTicket();
+  });
+  $('gmTipCustom').addEventListener('input', function () {
+    var v = parseFloat(this.value);
+    tipCustom = isNaN(v) ? 0 : Math.max(0, v);
+    renderTicket();
+  });
 
   function renderPayLine() {
     var el = $('gmPayLine');
@@ -400,6 +468,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     if (rec.note) h += '<p class="fineprint" style="margin:.6rem 0 0">📝 Note: ' + esc(rec.note) + '</p>';
     h += '<div class="totrow" style="margin-top:.5rem"><span>Subtotal</span><span>' + money(rec.subtotal) + '</span></div>';
     h += '<div class="totrow"><span>Tax</span><span>' + money(rec.tax) + '</span></div>';
+    if (typeof rec.tip === 'number' && rec.tip > 0) h += '<div class="totrow"><span>Tip</span><span>' + money(rec.tip) + '</span></div>';
     h += '<div class="totrow grand"><span>Total</span><span>' + money(rec.total) + '</span></div>';
     h += '<p class="fineprint" style="margin:.5rem 0 0">For: <b style="color:var(--ink)">' + esc(rec.forName) + '</b> · taken as <b style="color:var(--ink)">' + esc(rec.by) + '</b></p>';
     return h;
@@ -448,6 +517,8 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       at: new Date().toISOString(), via: 'qr'
     };
     if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
+    var tipAmt = padTip();
+    if (tipAmt > 0) rec.tip = tipAmt;
     return rec;
   }
 

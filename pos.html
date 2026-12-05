@@ -410,6 +410,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="posPadLines"><p class="empty">The pad is empty — tap menu items above and they land here.</p></div>
       <div class="padsum"><span>Subtotal</span><span class="amt" id="posPadSub">$0.00</span></div>
       <div class="padsum"><span>Tax <span id="posPadTaxRate"></span></span><span class="amt" id="posPadTax">$0.00</span></div>
+      <div class="padsum" id="posPadTipRow" style="display:none"><span>Tip</span><span class="amt" id="posPadTip">$0.00</span></div>
       <div class="padtotal"><span>Total</span><span class="amt" id="posPadTotal">$0.00</span></div>
       <div class="fld">
         <label for="posFor"><b>For</b> — the name on the order</label>
@@ -426,6 +427,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <button type="button" class="tbtn" data-t="CARD">💳 Card</button>
           <button type="button" class="tbtn" data-t="OTHER">🧾 Other</button>
           <button type="button" class="tbtn" data-t="SQUARE" id="posTenderSquare">💳 Square</button>
+        </div>
+      </div>
+      <div class="fld">
+        <label><b>Tip</b> — add a tip when they're asked for payment (figured on the subtotal, before tax; it rides into the total)</label>
+        <div class="tenderrow" id="posTipRow">
+          <button type="button" class="tbtn on" data-tip="0">No tip</button>
+          <button type="button" class="tbtn" data-tip="10">10%</button>
+          <button type="button" class="tbtn" data-tip="15">15%</button>
+          <button type="button" class="tbtn" data-tip="20">20%</button>
+          <button type="button" class="tbtn" data-tip="custom">Custom $</button>
+        </div>
+        <div id="posTipCustomFld" style="display:none;margin-top:.45rem">
+          <input type="number" id="posTipCustom" min="0" step="0.01" placeholder="Tip amount, e.g. 3.50" inputmode="decimal">
         </div>
       </div>
       <p class="fineprint" id="posSqCardLine" style="margin-top:-.35rem">Cards are taken by Square in Square’s own app. POW only ever sees the total and Square’s transaction number — never a card.</p>
@@ -559,7 +573,9 @@ function fetchRoom(room, limit) {
    channel slug + code — the same tail as points:<slug>:<code> and crew:<slug>:<code>):
      menu:   {v, items:[{name, price}], tax, by, at}  — latest wins; the tax rate rides it
      order:  {v, n, items, subtotal, taxRate, tax, total, forName, note, by, at,
-              tender, tendered, change}               — tender is a RECORD of the sale
+              tender, tendered, change, tip?}         — tender is a RECORD of the sale;
+              tip rides only when > 0 (dollars, figured on the subtotal before
+              tax) and total always includes it: subtotal + tax + tip = total
      status: {v, n, oid, st, by, at, reason?}         — latest per order wins (NEW/MAKING/DONE/VOID)
      shift:  {v, act:'open'|'close', by, at}          — latest one is the register's state
    Sending an order bursts one line into the crew's Walkie Talkie room
@@ -641,6 +657,8 @@ function fetchRoom(room, limit) {
   var taxDirty = false;
   var pad = [];               /* [{name, price, qty}] */
   var tender = 'CASH';
+  var tipPct = 0;             /* the tip: a percent of the subtotal (before tax)… */
+  var tipCustom = null;       /* …or a custom dollar amount, when Custom $ is picked */
   var roomRows = [];          /* newest-first rows of the orders room */
   var shiftLatest = null;     /* {rec, row} — the latest shift record, or null */
   var shiftBusy = false;
@@ -655,7 +673,11 @@ function fetchRoom(room, limit) {
   function padQty(name) { for (var i = 0; i < pad.length; i++) if (pad[i].name === name) return pad[i].qty; return 0; }
   function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
   function padTax() { return round2(padSubtotal() * taxRate / 100); }
-  function padTotal() { return round2(padSubtotal() + padTax()); }
+  function padTip() {
+    if (tipCustom != null) return round2(Math.max(0, tipCustom));
+    return round2(padSubtotal() * tipPct / 100);
+  }
+  function padTotal() { return round2(padSubtotal() + padTax() + padTip()); }
   function padCount() { var c = 0; pad.forEach(function (l) { c += l.qty; }); return c; }
 
   /* ---------- tender ---------- */
@@ -702,6 +724,43 @@ function fetchRoom(room, limit) {
     if (!a) return;
     $('posTendered').value = a === 'exact' ? padTotal().toFixed(2) : a;
     renderTender();
+  });
+
+  /* ---------- tip ---------- */
+  function renderTip() {
+    var row = $('posTipRow');
+    if (!row) return;
+    var btns = row.querySelectorAll('.tbtn');
+    for (var i = 0; i < btns.length; i++) {
+      var v = btns[i].getAttribute('data-tip');
+      var on = (v === 'custom') ? (tipCustom != null) : (tipCustom == null && (parseFloat(v) || 0) === tipPct);
+      btns[i].className = 'tbtn' + (on ? ' on' : '');
+    }
+    $('posTipCustomFld').style.display = tipCustom != null ? 'block' : 'none';
+  }
+  function resetTip() {
+    tipPct = 0; tipCustom = null;
+    var ci = $('posTipCustom'); if (ci) ci.value = '';
+  }
+  $('posTipRow').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-tip'))) t = t.parentNode;
+    if (!t || !t.getAttribute) return;
+    var v = t.getAttribute('data-tip');
+    if (!v) return;
+    if (v === 'custom') {
+      if (tipCustom == null) { var cv = parseFloat($('posTipCustom').value); tipCustom = isNaN(cv) ? 0 : Math.max(0, cv); }
+      var ci = $('posTipCustom'); if (ci) ci.focus();
+    } else {
+      tipPct = parseFloat(v) || 0;
+      tipCustom = null;
+    }
+    renderPad();
+  });
+  $('posTipCustom').addEventListener('input', function () {
+    var v = parseFloat(this.value);
+    tipCustom = isNaN(v) ? 0 : Math.max(0, v);
+    renderPad();
   });
 
   /* ---------- workplace ---------- */
@@ -884,7 +943,11 @@ function fetchRoom(room, limit) {
     $('posPadSub').textContent = money(padSubtotal());
     $('posPadTaxRate').textContent = taxRate ? '(' + String(round2(taxRate)) + '%)' : '';
     $('posPadTax').textContent = money(padTax());
+    var tipNow = padTip();
+    $('posPadTipRow').style.display = tipNow > 0 ? 'flex' : 'none';
+    $('posPadTip').textContent = money(tipNow);
     $('posPadTotal').textContent = money(padTotal());
+    renderTip();
     renderTender();
   }
 
@@ -915,16 +978,18 @@ function fetchRoom(room, limit) {
       var n = 1;
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) n++; });
       var items = pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; });
-      var subtotal = padSubtotal(), taxAmt = padTax(), total = padTotal(), count = padCount();
+      var subtotal = padSubtotal(), taxAmt = padTax(), tipAmt = padTip(), total = padTotal(), count = padCount();
       var forName = trim($('posFor').value) || 'the counter';
       var note = trim($('posNote').value);
       var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: taxRate, tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
+      if (tipAmt > 0) rec.tip = tipAmt;
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
         var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + forName;
         insertMsg(cur.room, burst, function () {
           st.textContent = '✅ Order #' + n + ' transmitted — the crew has it.';
           pad = [];
+          resetTip();
           $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
           renderPad(); renderMenu();
           sending = false; $('posSend').disabled = false;
@@ -962,7 +1027,7 @@ function fetchRoom(room, limit) {
   }
   function sqCallbackUrl() { return window.location.origin + '/pos'; }
   function sqSnapshot() {
-    return { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
+    return { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
   }
   function renderSquare() {
     var box = $('posSquareBox'), body = $('posSquareBody');
@@ -1048,6 +1113,7 @@ function fetchRoom(room, limit) {
   }
   function sqWriteOrder(f, sqVal, done) {
     var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: 'SQUARE', tendered: null, change: null, sq: sqVal };
+    if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — SQUARE — for ' + f.forName;
@@ -1056,6 +1122,7 @@ function fetchRoom(room, limit) {
   }
   function sqClearPad() {
     pad = [];
+    resetTip();
     $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
     renderPad(); renderMenu();
   }
@@ -1070,7 +1137,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Handing this sale to Square…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
+      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, tipPct: tipPct, tipCustom: tipCustom, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
       sqSavePending(pend);
       window.__powSqUrl = plat === 'android' ? sqAndroidUrl(pend) : sqIosUrl(pend);
       window.location.href = window.__powSqUrl;
@@ -1084,7 +1151,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Recording the Square payment…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
       sqWriteOrder(f, 'link', function (ok) {
         if (btn) btn.disabled = false;
         if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
@@ -1145,6 +1212,9 @@ function fetchRoom(room, limit) {
          retry Square or take another tender — the order is NOT marked paid */
       pad = pend.items.map(function (i) { return { name: i.name, price: i.price, qty: i.qty }; });
       if (typeof pend.taxRate === 'number' && pend.taxRate >= 0) taxRate = pend.taxRate;
+      tipPct = (typeof pend.tipPct === 'number') ? pend.tipPct : 0;
+      tipCustom = (typeof pend.tipCustom === 'number') ? pend.tipCustom : null;
+      if (tipCustom != null) $('posTipCustom').value = String(tipCustom);
       $('posFor').value = pend.forName === 'the counter' ? '' : pend.forName;
       $('posNote').value = pend.note || '';
       renderPad(); renderMenu();
@@ -1260,6 +1330,7 @@ function fetchRoom(room, limit) {
     L.push('Subtotal: ' + money(sub));
     if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
+    if (typeof o.tip === 'number' && o.tip > 0) L.push('Tip: ' + money(o.tip));
     L.push('TOTAL: ' + money(o.total));
     if (o.tender) {
       L.push('Paid by: ' + o.tender);
