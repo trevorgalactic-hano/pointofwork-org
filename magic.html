@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>🪄 MAGIC — Instant Intelligence · POW — Point of Work</title>
+<meta name="description" content="POW Magic — Instant Intelligence. Ask about your workplace and Magic answers from your workplace's own records: who is on the clock, who is on break, today's sales, open orders. By Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.45rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.purpose{color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem 0 .2rem;line-height:1.55}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,select:focus{outline:none;border-color:var(--gold)}
+label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25rem}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.empty{color:var(--dim)}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.chips{display:flex;flex-wrap:wrap;gap:.45rem;margin:.2rem 0 .4rem}
+.chipbtn{border:1px solid var(--line2);background:var(--panel2);color:var(--ink);border-radius:999px;padding:.42rem .85rem;font:inherit;font-size:.9rem;cursor:pointer}
+.chipbtn:hover{border-color:#fff}
+.answer{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.85rem .95rem;margin-top:.8rem;line-height:1.6}
+.answer .a-q{color:var(--dim);font-size:.88rem;margin-bottom:.25rem}
+.answer .a-a{color:#fff;font-size:1.02rem}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<script>
+/* POW LOGIN WALL: members only past this door. Front-door lock, fail-open by design. */
+(function(){try{
+var ok=false,raw=localStorage.getItem('powSessionV1');
+if(raw){ok=true;var t=0;
+try{var o=JSON.parse(raw);if(o&&typeof o==='object')t=+(o.ts||o.at||o.time||o.loginAt||0);else if(+o>1e12)t=+o;}
+catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
+if(t&&Date.now()-t>6048e5)ok=false;}
+if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
+if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
+}catch(e){}})();
+</script>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+
+  <h1>🪄 MAGIC — Instant Intelligence</h1>
+  <p class="purpose"><strong>Ask about your workplace — Magic answers from your workplace's own records.</strong></p>
+  <p class="byline">by <b>INSPIRE</b> · created by <b>Totally New Technologies</b></p>
+
+  <div class="card" id="noKitCard" style="display:none">
+    <h2>🏢 YOUR WORKPLACE</h2>
+    <p class="empty">Set up or join a workplace first — Magic answers from a workplace's own records, and this device has none yet.</p>
+    <p style="margin-top:.6rem"><a class="btn ghost small" href="/pow">Set up or join a workplace →</a></p>
+  </div>
+
+  <div id="wpView" style="display:none">
+    <div id="kitPickWrap" style="display:none">
+      <label class="flabel" for="kitPick">Workplace</label>
+      <select id="kitPick" aria-label="Pick a workplace"></select>
+    </div>
+    <div class="card">
+      <h2>🪄 ASK MAGIC</h2>
+      <div class="chips">
+        <button class="chipbtn" type="button" data-q="clock">Who's on the clock?</button>
+        <button class="chipbtn" type="button" data-q="break">Who's on break?</button>
+        <button class="chipbtn" type="button" data-q="sales">Today's sales?</button>
+        <button class="chipbtn" type="button" data-q="open">Open orders?</button>
+        <button class="chipbtn" type="button" data-q="worked">Who worked today?</button>
+      </div>
+      <label class="flabel" for="askBox">Or type your question</label>
+      <input type="text" id="askBox" maxlength="120" placeholder="e.g. Who is on the clock?" autocomplete="off">
+      <div class="btnrow">
+        <button class="btn" id="askBtn" type="button">🪄 Ask Magic</button>
+      </div>
+      <div class="statusline" id="askStatus"></div>
+      <div id="answerBox"></div>
+      <p class="fineprint" style="margin:.8rem 0 0">Magic Instant Intelligence · answers only from this workplace's own records · We track work, never people.</p>
+    </div>
+  </div>
+
+  <footer class="foot">
+    <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
+    <span class="heart">❤️🤍💙</span><br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</p>
+  </footer>
+</div>
+
+<script>
+/* ===== POW MAGIC — Instant Intelligence · Dec 5, 2026 =====
+   Ask about your workplace; Magic answers from the workplace's OWN
+   records only — the same orders room every POW desk reads,
+   orders:<slug>:<code> in chat_messages, in the family's own shapes:
+     clock: / break: — the /login contracts (latest per hero/sid wins);
+     order: / status: — the /screen board's read (status.oid is the
+       order row's id; latest status per order wins).
+   The X-off rule stands: an order counts as sold only when its latest
+   status is DONE. Open = latest status NEW or MAKING. Magic never
+   invents a number — a question it cannot answer from the records
+   gets an honest "I don't know that yet", and a failed read says the
+   records couldn't be reached. Work state only: we track work,
+   never people. No location is read, nothing new is collected. */
+(function () {
+  'use strict';
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function fmtClock(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function kitCode(k) { return trim(k.code || ''); }
+  function kitKey(k) { return k.id || (kitEst(k) + '|' + kitCode(k)); }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + kitCode(k); }
+  function kitFromParams() {
+    var q = null;
+    try { q = new URLSearchParams(location.search || ''); } catch (e) {}
+    if (!q) return null;
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+    if (!wp || !code) return null;
+    var chan = ch || wp;
+    var found = null;
+    kits.forEach(function (k) { if (ordersRoom(k) === ('orders:' + slug(chan) + ':' + code)) found = k; });
+    if (!found) {
+      found = { id: 'wp' + Date.now().toString(36), est: wp, channel: chan, code: code, room: 'wt:u:' + slug(chan) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(found); saveKits();
+    }
+    return found;
+  }
+  function pickDefaultKit() {
+    if (!kits.length) return null;
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+
+  /* ---------- the read: the family's own query, newest first.
+     Resolves the rows, or null when the records couldn't be reached —
+     a failed read is never dressed up as an empty room. ---------- */
+  var sb = null;
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb) { res(null); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 400)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res(r.data); else res(null); }, function () { res(null); });
+    });
+  }
+
+  /* ---------- record parsing: the family's own shapes, read tolerantly ---------- */
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function parseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- the answers: figured from the room's records, nothing else ---------- */
+  function analyze(rows) {
+    var today = dayStr(Date.now());
+    var latestClock = {}, breakLatest = {}, statusByOid = {};
+    rows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (c && c.day === today) { var k = c.hero + '|' + c.sid; if (!latestClock[k]) latestClock[k] = c; }
+      var b = parseBreak(r.body);
+      if (b) { var bk = b.hero + '|' + b.sid; if (!breakLatest[bk]) breakLatest[bk] = b; }
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+    });
+    var shifts = Object.keys(latestClock).map(function (k) { return latestClock[k]; }).sort(function (a, b) { return a.in - b.in; });
+    var onClock = [], onBreak = [], worked = [], workedSeen = {};
+    shifts.forEach(function (c) {
+      if (!workedSeen[c.hero]) { workedSeen[c.hero] = true; worked.push(c.hero); }
+      if (c.out == null) {
+        var br = breakLatest[c.hero + '|' + c.sid];
+        if (br && br.kind === 'start') onBreak.push({ hero: c.hero, since: br.at });
+        else onClock.push({ hero: c.hero, since: c.in });
+      }
+    });
+    var salesCount = 0, salesTotal = 0, open = [];
+    rows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || !isToday(r.created_at)) return;
+      var s = statusByOid[r.id];
+      var st = s ? String(s.st) : 'NEW'; /* no status word yet = a fresh NEW ticket, as the board reads it */
+      if (st === 'DONE') { salesCount++; salesTotal += Number(o.total) || 0; }
+      else if (st === 'NEW' || st === 'MAKING') open.push({ n: o.n, st: st, at: Date.parse(r.created_at) || 0 });
+    });
+    open.sort(function (a, b) { return a.at - b.at; });
+    return { onClock: onClock, onBreak: onBreak, worked: worked, salesCount: salesCount, salesTotal: salesTotal, open: open };
+  }
+
+  function namesWithSince(list) {
+    return list.map(function (e) { return esc(e.hero) + ' (since ' + esc(fmtClock(e.since)) + ')'; }).join(' · ');
+  }
+  function answerFor(kind, a, est) {
+    if (kind === 'clock') {
+      if (!a.onClock.length) return 'Nobody is on the clock right now at ' + est + '.';
+      return 'On the clock now (' + a.onClock.length + '): ' + namesWithSince(a.onClock) + '.';
+    }
+    if (kind === 'break') {
+      if (!a.onBreak.length) return 'Nobody is on break right now at ' + est + '.';
+      return 'On break now (' + a.onBreak.length + '): ' + namesWithSince(a.onBreak) + '.';
+    }
+    if (kind === 'sales') {
+      if (!a.salesCount) return "Today's sales at " + est + ': ' + money(0) + ' — no finished orders yet today.';
+      return "Today's sales at " + est + ': ' + money(a.salesTotal) + ' — from ' + a.salesCount + (a.salesCount === 1 ? ' finished order.' : ' finished orders.');
+    }
+    if (kind === 'open') {
+      if (!a.open.length) return 'No open orders at ' + est + ' — the board is clear.';
+      return 'Open orders (' + a.open.length + '): ' + a.open.map(function (e) { return '#' + e.n + ' (' + esc(e.st) + ')'; }).join(' · ') + '.';
+    }
+    if (kind === 'worked') {
+      if (!a.worked.length) return 'Nobody has clocked in today yet at ' + est + '.';
+      return 'Worked today (' + a.worked.length + '): ' + a.worked.map(esc).join(' · ') + '.';
+    }
+    return null;
+  }
+
+  /* ---------- typed questions: plain keywords onto the same five answers ---------- */
+  function routeQuestion(q) {
+    var s = String(q || '').toLowerCase();
+    if (/break|lunch/.test(s)) return 'break';
+    if (/worked|who[^a-z]+(worked|was working)|work today/.test(s)) return 'worked';
+    if (/sale|sold|money|revenue|total|earn|till|take/.test(s)) return 'sales';
+    if (/open|waiting|pending|making|order|ticket/.test(s)) return 'open';
+    if (/clock|shift|working|on staff|who[^a-z]+(here|in|on)/.test(s)) return 'clock';
+    return null;
+  }
+  var CHIP_LABEL = { clock: "Who's on the clock?", break: "Who's on break?", sales: "Today's sales?", open: 'Open orders?', worked: 'Who worked today?' };
+
+  function showAnswer(qLabel, text) {
+    $('answerBox').innerHTML = '<div class="answer"><div class="a-q">🪄 ' + esc(qLabel) + '</div><div class="a-a">' + text + '</div></div>';
+  }
+  var asking = false;
+  function ask(kind, qLabel) {
+    if (!cur || asking) return;
+    if (!kind) { showAnswer(qLabel, "I don't know that yet — try one of the quick questions."); return; }
+    asking = true;
+    $('askStatus').textContent = 'Reading ' + kitEst(cur) + "'s records…";
+    fetchRoom(ordersRoom(cur), 400).then(function (rows) {
+      asking = false;
+      $('askStatus').textContent = '';
+      if (!rows) { showAnswer(qLabel, "Magic couldn't reach this workplace's records just now — check the connection and ask again."); return; }
+      showAnswer(qLabel, answerFor(kind, analyze(rows), esc(kitEst(cur))));
+    });
+  }
+
+  /* ---------- picking the workplace ---------- */
+  function renderPicker() {
+    var wrap = $('kitPickWrap'), sel = $('kitPick');
+    if (kits.length > 1) {
+      wrap.style.display = 'block';
+      sel.innerHTML = '';
+      kits.forEach(function (k) {
+        var op = document.createElement('option');
+        op.value = kitKey(k); op.textContent = kitEst(k) + ' · code ' + kitCode(k);
+        if (cur && kitKey(k) === kitKey(cur)) op.selected = true;
+        sel.appendChild(op);
+      });
+    } else { wrap.style.display = 'none'; }
+  }
+  function pick(k) {
+    cur = k || null;
+    $('noKitCard').style.display = cur ? 'none' : 'block';
+    $('wpView').style.display = cur ? 'block' : 'none';
+    if (cur) renderPicker();
+  }
+  $('kitPick').addEventListener('change', function () {
+    var v = this.value;
+    for (var i = 0; i < kits.length; i++) { if (kitKey(kits[i]) === v) { pick(kits[i]); return; } }
+  });
+  var chips = document.querySelectorAll('.chipbtn');
+  for (var i = 0; i < chips.length; i++) {
+    chips[i].addEventListener('click', function () { var k = this.getAttribute('data-q'); ask(k, CHIP_LABEL[k] || ''); });
+  }
+  $('askBtn').addEventListener('click', function () {
+    var q = trim($('askBox').value);
+    if (!q) { $('askStatus').textContent = 'Type a question, or tap one of the quick questions.'; return; }
+    ask(routeQuestion(q), q);
+  });
+  $('askBox').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); $('askBtn').click(); } });
+
+  /* ---------- boot ---------- */
+  if (window.supabase && window.supabase.createClient) { try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { sb = null; } }
+  pick(kitFromParams() || pickDefaultKit());
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -2,128 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
-     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
-<script id="gala-signup-guard-script">
-/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
-   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
-   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
-   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
-   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
-(function(){
-  'use strict';
-  var KEY='galaAgeBandV1';
-  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
-  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
-  function refuse(){
-    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
-    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
-      'Please answer the question above first.' :
-      'New accounts start on the Sign Up page at /signup.'}});
-  }
-  function wrapClient(c){
-    try{
-      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
-        var real=c.auth.signUp.bind(c.auth);
-        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
-        c.auth.__galaAgeGuard=true;
-      }
-    }catch(e){}
-    return c;
-  }
-  function wrapLib(lib){
-    try{
-      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
-        var cc=lib.createClient;
-        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
-        lib.__galaAgeGuard=true;
-      }
-    }catch(e){}
-    return lib;
-  }
-  var held=wrapLib(window.supabase);
-  try{
-    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
-      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
-  }catch(e){}
-  window.GALA_AGE_BAND=function(){ return band(); };
-})();
-</script>
-<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
-<style id="gala-child-mode-style">
-/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
-html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
-html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
-html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
-html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
-html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
-</style>
-<script id="gala-child-mode-script">
-/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
-   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
-   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
-   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
-   page; there is no switch to turn it off.
-   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
-   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
-   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
-   Fairy messenger and sign-in links are hidden. */
-(function(){
-  'use strict';
-  var KIDS_PAGE=false;
-  var on=false;
-  var BLOCK=[
-    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
-    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
-    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
-    /\.supabase\.co\/auth\/v1\//i,
-    /\.supabase\.co\/realtime\//i,
-    /\/_vercel\/(insights|speed-insights)\//i
-  ];
-  function blocked(u){
-    if(!on) return false;
-    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
-    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
-    return false;
-  }
-  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
-  var realTry;
-  function engage(){
-    if(on) return; on=true;
-    document.documentElement.classList.add('gala-child-mode');
-    var f=window.fetch;
-    if(typeof f==='function') window.fetch=function(input){
-      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
-      return f.apply(this,arguments);
-    };
-    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
-    if(XO){
-      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
-      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
-    }
-    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
-    var WS=window.WebSocket;
-    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
-    window.addEventListener('submit',function(ev){
-      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
-    },true);
-  }
-  try{
-    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
-      get:function(){ return on?childTry:realTry; },
-      set:function(v){ realTry=v; }});
-    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
-  }catch(e){}
-  window.GALA_CHILD_MODE_ENGAGE=engage;
-  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
-  if(KIDS_PAGE||band==='u13') engage();
-})();
-</script>
-
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
-<title>POW — Build Your Point of Work</title>
-<meta name="description" content="POW — the Point of Work system by INSPIRE, created by Totally New Technologies (Corporate Infinity Systems, CIS). Owners of corporations and small businesses: build your own POW free, in minutes — your company name on it — and send invite links for the owner, manager, and employee levels.">
+<title>POW — Point of Work · The Front Door</title>
+<meta name="description" content="The front door of POW — the Point of Work system by INSPIRE, created by Totally New Technologies. Age check first, then log in or sign up with your role and your workplace. Each owner's entity and login database is their own. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
 *{box-sizing:border-box}
@@ -132,60 +15,37 @@ body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFo
 a{color:var(--ink)}
 .wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
 header.top{text-align:center;padding:1.4rem 0 .4rem}
-header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
-.mast1{color:#fff;font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem);margin-top:1rem}
-.mast2{color:var(--gold);font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem)}
-h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.45rem 0 .1rem;color:#fff;font-weight:800}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
 .byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
 .byline b{color:var(--gold);font-weight:600}
-.def{color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);font-style:italic;max-width:640px;margin:.6rem auto .2rem;line-height:1.55}
-.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
-.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
-.doors a:hover{border-color:var(--gold)}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
 .card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
-.card h3{color:#fff;margin:1em 0 .35em;font-size:1rem}
-.card p{line-height:1.6}
-.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
 .btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
 .btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
 .btn.small{padding:.32rem .75rem;font-size:.86rem}
-input[type=text],input[type=email],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
-input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
-label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25rem}
+.btn:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=email],input[type=password],select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=email]:focus,input[type=password]:focus,select:focus{outline:none;border-color:var(--gold)}
 .fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
 .statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
-.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
 .foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
-.foot .heart{color:var(--gold)}
-.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--dim)}
-.cisline{color:var(--gold);font-weight:600;font-size:.98rem;margin:.15rem auto 0;max-width:680px}
-ul.plain{margin:.3rem 0 .3rem 1.1rem;padding:0;line-height:1.65}
-ul.plain li{margin:.2rem 0}
-.lawrow{padding:.45rem 0;border-bottom:1px solid var(--line);line-height:1.55}
-.lawrow:last-child{border-bottom:none}
-.lawrow b{color:#fff}
-.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
-.builtmast{display:none;border:1px solid var(--line);border-radius:16px;padding:1rem 1.15rem;margin-top:1.1rem;text-align:center;background:var(--panel)}
-.builtmast .bm-name{color:#fff;font-weight:800;font-size:clamp(1.25rem,4vw,1.7rem);line-height:1.3}
-.builtmast .bm-sub{color:var(--gold);font-weight:600;margin-top:.2rem}
-.kitcard{border:1px solid var(--line);border-radius:12px;padding:.85rem .95rem;margin-top:.8rem;background:var(--panel)}
-.kitcard h3{color:#fff;margin:.1em 0 .3em;font-size:1.12rem}
-.kitmeta{color:var(--dim);font-size:.92rem;line-height:1.6}
-.kitmeta b{color:var(--ink)}
-.lvlcard{border:1px solid var(--line);border-radius:12px;padding:.85rem .95rem;margin-top:.8rem;background:var(--panel)}
-.lvlcard .lvlhead{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
-.lvlbadge{display:inline-block;background:var(--gold);color:#000000;font-weight:800;font-size:.78rem;letter-spacing:.06em;border-radius:999px;padding:.18rem .65rem}
-.lvlbadge.mgr{background:transparent;color:var(--ink);border:1px solid #fff}
-.lvlbadge.emp{background:transparent;color:var(--ink);border:1px solid var(--line2)}
-.lvlcard .lvldesc{color:var(--dim);font-size:.9rem;line-height:1.5;margin:.35rem 0 .55rem}
-input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;color:var(--ink)}
-.runrow{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.6rem}
-.runrow a{border:1px solid var(--line);background:var(--panel2);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
-.runrow a:hover{border-color:var(--gold)}
-.empty{color:var(--dim)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.powtabs{display:flex;gap:.5rem;justify-content:center;margin:.5rem 0 .9rem}
+.powpanes{max-width:440px;margin:0 auto;text-align:left}
+.powroles{display:flex;flex-wrap:wrap;gap:.45rem;margin:.15rem 0 .35rem}
+.powroles label{border:1px solid var(--line2);border-radius:999px;padding:.35rem .85rem;cursor:pointer;font-size:.92rem;color:var(--ink)}
+.linkbtn{background:none;border:none;color:var(--ink);cursor:pointer;font:inherit;font-size:.9rem;text-decoration:underline;padding:0}
+#ageStop{display:none;border:1px solid var(--line2);border-radius:12px;padding:.8rem .95rem;background:var(--panel2);color:#fff;font-size:1rem;line-height:1.55;margin-top:.7rem}
+#formsWrap{display:none}
+#inCard{display:none;text-align:center}
+.guestline{text-align:center;color:var(--dim);font-size:.95rem;margin-top:1.1rem}
 </style>
-
 <style id="pow-osd-style">
 /* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
    the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
@@ -216,272 +76,590 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
     </button>
   </header>
   <header class="top">
-    <div class="mast1">TOTALLY NEW TECHNOLOGIES</div>
-    <div class="mast2">CORPORATE INFINITY SYSTEMS</div>
-    <h1>⚡ POW — Point of Work</h1>
-    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.06em;font-size:1rem">POW by Totally New Technologies</p>
-    <p style="color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem auto .2rem;line-height:1.55"><strong>For corporations and small businesses — build your own Point of Work system, free, in minutes. Your company name on it. Your crew on it. Nobody to call.</strong></p>
-    <p style="color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem auto .2rem;line-height:1.55"><strong>The workplace Point of Work system for enterprises and small businesses — built to replace outdated POS terminals and walkie-talkie systems.</strong></p>
-    <p class="def">&ldquo;A point of work system that works on every phone, with the goal of a more productive workplace.&rdquo;</p>
-    <p class="byline">by <b>INSPIRE</b> · created by <b>Totally New Technologies</b></p>
-    <p class="cisline">🏢 Corporate Infinity Systems — CIS · the workplace functionality that incorporates the employee's phone into the work.</p>
-    <p class="byline" style="max-width:640px;margin:.35rem auto 0">How it began: Trevor was at work when they upgraded the radios — and standing there, he knew he could make the better system. POW is that system.</p>
-    <p style="margin:.7rem 0 0"><a class="btn ghost small" href="/pointofwork">📖 New to POW? Start with the story →</a></p>
+    <h1>📃 POW — POINT OF WORK</h1>
+    <p class="byline">The front door of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--ink)"><b style="color:var(--gold)">Sign up free for POW</b> — this landing page is the sign-up page. You have to log in and be a part of it to have a login. First the age check — then your account.</p>
   </header>
 
-  <div class="builtmast" id="powBuiltMast">
-    <div class="bm-name" id="powBuiltName"></div>
-    <div class="bm-sub">⚡ on POW · Point of Work by Totally New Technologies</div>
+  <div class="card" id="inCard">
+    <h2>🔑 You're in</h2>
+    <p style="font-size:1.05rem;color:#fff">You're signed in as <b id="inHero"></b> (<span id="inRole"></span>)</p>
+    <p>
+      <button class="btn" id="inGo" type="button">OPEN POW OS</button>
+      <button class="btn ghost" id="inOut" type="button">Sign out</button>
+    </p>
+    <div class="statusline" id="inStatus"></div>
   </div>
 
-  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie.</div>
-
-  <div class="card">
-    <h2>🏗️ Build your POW</h2>
-    <p style="margin-top:0">This page is the self-serve front door of POW. Owners build their own system right here — no sales call, no account needed to start, nothing to install. Put in your company name, and POW stands up your workplace: your crew channel, your join code, and invite links for every level of the system.</p>
-    <label class="flabel" for="powCompany">Your company name — the business or corporation</label>
-    <input type="text" id="powCompany" maxlength="60" placeholder="e.g. Delta Cafe" autocomplete="off">
-    <label class="flabel" for="powOwner">Your name — the owner building it</label>
-    <input type="text" id="powOwner" maxlength="40" placeholder="e.g. Dana" autocomplete="off">
-    <div class="btnrow">
-      <button class="btn" id="powBuild" type="button">🏗️ Build my POW — free</button>
+  <div id="doorFlow">
+    <div class="card" id="ageCard">
+      <h2>🎂 First — the age check</h2>
+      <p class="fineprint" style="margin-top:0">POW is a workplace system. Answer once — your answer rides with your POW login record, and the door opens only for 13 and older. No birth date is kept anywhere.</p>
+      <div class="powpanes">
+        <div class="fld"><label for="fdAge"><b>Are you 18 or older?</b></label>
+          <select id="fdAge">
+            <option value="">Choose…</option>
+            <option value="18plus">18 or older</option>
+            <option value="13to17">13–17</option>
+            <option value="u13">Under 13</option>
+          </select>
+        </div>
+      </div>
+      <div id="ageStop">🛑 <b>Ask a parent or guardian — POW is a workplace system.</b> Accounts here are for people 13 and older, so this door stays closed for now.</div>
+      <div class="statusline" id="ageStatus"></div>
     </div>
-    <div class="statusline" id="powStatus"></div>
-    <p class="fineprint" style="margin-bottom:0">Free means free: no price, no card, no catch. <strong style="color:#fff">We believe the best things in life are free.</strong> Your workplace is built on this device — the invite links below are how it travels to every other phone.</p>
-  </div>
 
-  <div class="card" id="powBuiltCard" style="display:none">
-    <h2>🏢 Your POW — built and live</h2>
-    <p class="fineprint" style="margin-top:0">Each workplace you build stands here as its own landing page: run it from the doors, and send its invite links to bring in each level. Your system is live the moment you build it.</p>
-    <div id="powKits"></div>
-  </div>
-
-  <div class="card">
-    <h2>🚀 Run your system</h2>
-    <p style="margin-top:0;color:#fff;font-size:1.02rem">🎧 <strong>While working, just wear headphones — stay connected at work with POW by INSPIRE, a Totally New Technologies project.</strong> Headphones on, the radio in the background — and when the channel breaks in, your crew is right there.</p>
-    <p style="margin-top:0">Every desk of POW, one tap away — the same workplace, the same crew, the same channel, from every seat.</p>
-    <div class="runrow">
-      <a href="/owner">🏢 Owner's Console</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POW POS</a><a href="/deep">📡 Deep</a>
+    <div id="formsWrap">
+      <div class="card" id="doorCard">
+        <h2>🔑 SIGN UP FREE — POW</h2>
+        <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem;text-align:center">Make your free POW account right here — pick your role and the entity you work for, and a finished sign-up lands you straight inside POW OS. Already a member? Log in instead.</p>
+        <div id="fdInvite" style="display:none;border:1px solid var(--line2);border-radius:12px;padding:.7rem .9rem;background:var(--panel2);color:#fff;font-size:.98rem;line-height:1.55;margin:0 auto .8rem;max-width:540px;text-align:center">🎫 You're joining <b id="fdInviteWp"></b> — sign up free (or log in) and this workplace lands on your device, with POW OS open.</div>
+        <div class="powtabs" role="tablist" aria-label="POW account">
+          <button class="btn small" id="fdTabSignup" type="button">SIGN UP</button>
+          <button class="btn small ghost" id="fdTabLogin" type="button">LOG IN</button>
+        </div>
+        <div class="powpanes">
+          <div id="fdLoginPane" style="display:none">
+            <div class="fld"><label for="fdLiEmail"><b>Email</b></label><input type="email" id="fdLiEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
+            <div class="fld"><label for="fdLiPw"><b>Password</b></label><input type="password" id="fdLiPw" autocomplete="current-password" maxlength="200"></div>
+            <button class="btn" id="fdLoginBtn" type="button" style="width:100%">LOG IN</button>
+            <p style="text-align:center;margin:.6rem 0 0"><button class="linkbtn" id="fdForgot" type="button">Forgot your password?</button></p>
+            <div class="statusline" id="fdLoginStatus"></div>
+          </div>
+          <div id="fdSignupPane">
+            <div class="fld"><label for="fdSuName"><b>Your name at work</b> — the hero name your crew knows</label><input type="text" id="fdSuName" autocomplete="name" maxlength="60" placeholder="e.g. Emma"></div>
+            <div class="fld"><label for="fdSuEmail"><b>Email</b></label><input type="email" id="fdSuEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
+            <div class="fld"><label for="fdSuPw"><b>Password</b></label><input type="password" id="fdSuPw" autocomplete="new-password" maxlength="200"></div>
+            <div class="fld"><label for="fdSuPw2"><b>Password again</b></label><input type="password" id="fdSuPw2" autocomplete="new-password" maxlength="200"></div>
+            <div class="fld"><label><b>Your role</b> — how you work here</label>
+              <div class="powroles">
+                <label><input type="radio" name="fdRole" value="employee" checked> Employee</label>
+                <label><input type="radio" name="fdRole" value="manager"> Manager</label>
+                <label><input type="radio" name="fdRole" value="owner"> Owner</label>
+                <label><input type="radio" name="fdRole" value="it"> IT</label>
+              </div>
+            </div>
+            <div class="fld" id="entPickWrap"><label for="fdEntSelect"><b>Your entity</b> — the employer / workplace you work for</label>
+              <select id="fdEntSelect">
+                <option value="">Loading the workplace list…</option>
+              </select>
+            </div>
+            <div class="fld" id="entTypeWrap" style="display:none"><label for="fdEntTyped"><b>Your workplace's name</b></label><input type="text" id="fdEntTyped" maxlength="60" placeholder="e.g. Happy Joe's" autocomplete="off"></div>
+            <div class="fld" id="entOwnerWrap" style="display:none"><label for="fdEntName"><b>Name your business / entity</b> — this becomes your own entity of POW, with your own database of employees and managers</label><input type="text" id="fdEntName" maxlength="60" placeholder="e.g. Happy Joe's" autocomplete="off"></div>
+            <button class="btn" id="fdSignupBtn" type="button" style="width:100%">SIGN UP FREE</button>
+            <div class="statusline" id="fdSignupStatus"></div>
+          </div>
+          <div id="fdRecoveryPane" style="display:none">
+            <h3 style="margin:.2rem 0 .4rem">Set a new password</h3>
+            <div class="fld"><label for="fdRecPw"><b>New password</b></label><input type="password" id="fdRecPw" autocomplete="new-password" maxlength="200"></div>
+            <div class="fld"><label for="fdRecPw2"><b>New password again</b></label><input type="password" id="fdRecPw2" autocomplete="new-password" maxlength="200"></div>
+            <button class="btn" id="fdRecoveryBtn" type="button" style="width:100%">SET NEW PASSWORD</button>
+            <div class="statusline" id="fdRecoveryStatus"></div>
+          </div>
+        </div>
+        <p class="fineprint" style="text-align:center"><span id="fdDbCount"></span>Passwords live only in the secure sign-in system — the POW login database holds names, roles, entities, and age bands, never a password.</p>
+      </div>
     </div>
-    <h3>POW's voice</h3>
-    <p class="fineprint" style="margin-top:0">The Walkie Talkie is how the workplace talks; the Pager is how tasks and pages land. Every workplace on POW speaks through these two.</p>
-    <div class="runrow">
-      <a href="/walkietalkie">📻 Walkie Talkie — the crew channel</a><a href="/pager">📟 Pager — tasks &amp; pages</a><a href="/phone">📞 Magic Phone</a><a href="/video">📹 Video</a>
-    </div>
+
+    <p class="guestline">Guests ordering food don't need an account — your server will send you the menu link.</p>
   </div>
 
-  <div class="card">
-    <h2>⚖️ The laws of the system</h2>
-    <div class="lawrow"><b>1 · Privacy is the foundation.</b> Nothing about anyone is collected, tracked, or shared. No location — ever.</div>
-    <div class="lawrow"><b>2 · We track work, never people.</b> Presence, tasks, and points — that's all. No spying: a camera opens only by its owner's tap, with the light on.</div>
-    <div class="lawrow"><b>3 · Protect the Super Humans.</b> Law and order; protect the women and children; families together on the correct path.</div>
-    <div class="lawrow"><b>4 · The Suit Rule.</b> Everyone on camera wears clothing; the POW standard is a full suit — suit coat, button shirt, and tie.</div>
-    <div class="lawrow"><b>5 · The best things in life are free.</b> POW is free to join and free to use.</div>
-    <p style="margin:.8rem 0 0">🪄 Magic hosts this network to protect the Super Humans of America. We the People are super, and we believe in law and order. Protect the women and children, and lead the families together on the correct path. Accept corrections, learn from others, work together — as We the People enjoy the media. We love America. 🇺🇸</p>
-  </div>
-
-  <footer class="foot">
-    <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
-    <span class="heart">❤️🤍💙</span><br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</p>
-  </footer>
+  <div class="houserule" style="margin-top:1.1rem"><b>We track work, never people:</b> no location, no spying — logins, shifts, orders, and points, that's all. Each owner's entity and login database is their own — nothing crosses between workplaces, ever.</div>
+  <div class="foot">POW · The Front Door of the Point of Work<br>POW v1 · Super Intelligence Workplace System · Created by HANO · Totally New Technologies<br>POWS — Point of Work Systems · Totally New Technologies · HANO</div>
 </div>
 
 <script>
-(function () {
-  'use strict';
-  /* ================= WORKPLACE KITS =================
-     The same kit the /deep Workplace Builder makes, in the family's exact
-     shape, in the same on-device key — so /deep, /owner, /manager and /pos
-     pick a workplace built here straight up. Kits live on this device;
-     the invite links are how a workplace travels to other phones. */
-  var WP_KEY = 'galaWorkplacesV1';
-  function $(id) { return document.getElementById(id); }
-  function trim(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
-  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
-  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
-  function wpRoom(name, code) { return 'wt:u:' + slug(name) + ':' + trim(code); }
-  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
-  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
-  var kits = loadKits();
-  var ownerByKit = {}; /* owner names ride the session only — the kit shape stays the family's */
-
-  /* The join code, generated the way /deep's Suggest button makes one:
-     the first word of the slugged name + a three-digit number. */
-  function genCode(est) {
-    var base = slug(est).split('-')[0] || 'crew';
-    return base + Math.floor(100 + Math.random() * 900);
-  }
-
-  var LEVELS = [
-    { key: 'owner', badge: '👑 OWNER LEVEL', cls: '', base: location.origin + '/owner',
-      desc: "For a co-owner or partner — the owner's console: command the team, post orders to the whole crew, award INSPIRE Points." },
-    { key: 'manager', badge: '🗂️ MANAGER LEVEL', cls: ' mgr', base: location.origin + '/manager',
-      desc: 'For your managers — broadcast to every employee at once, manage the media systems, and recognize good work with points.' },
-    { key: 'employee', badge: '🧑‍💼 EMPLOYEE LEVEL', cls: ' emp', base: location.origin + '/employee',
-      desc: 'For your crew — register your name + workplace, join the crew channel, and carry the pager.' }
-  ];
-
-  function inviteLink(k, lv) {
-    return lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
-  }
-
-  function inviter(k) { return ownerByKit[k.id] || ('The team at ' + k.est); }
-
-  function inviteBody(k, lv) {
-    var link = inviteLink(k, lv);
-    var head = 'Hi! ' + inviter(k) + ' invites you to join ' + k.est + ' on POW — the Point of Work system by INSPIRE (Totally New Technologies). It works on your phone — no app to buy, nothing to install. ';
-    if (lv.key === 'owner') {
-      return head + 'Your level: OWNER. Open the Owner\u2019s Console: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can post orders to the whole crew, page a member, and award INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
-    }
-    if (lv.key === 'manager') {
-      return head + 'Your level: MANAGER. Open the Manager desk: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can broadcast to every employee, manage the media systems, and recognize good work with INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
-    }
-    return head + 'Your level: EMPLOYEE. 1) Register here: ' + link + ' (channel: ' + k.channel + ', code: ' + k.code + ') 2) Join the crew channel: ' + location.origin + '/walkietalkie 3) Your pager: ' + location.origin + '/pager — See you on the crew! 🇺🇸';
-  }
-
-  function inviteSubject(k, lv) {
-    var names = { owner: 'Owner', manager: 'Manager', employee: 'Employee' };
-    return "You're invited to join " + k.est + ' on POW — ' + names[lv.key] + ' level';
-  }
-
-  function smsSep() { return /iphone|ipad|ipod/i.test(navigator.userAgent || '') ? '&' : '?'; }
-
-  function status(t) { $('powStatus').textContent = t || ''; }
-
-  function copyText(text, inputEl, doneMsg) {
-    function done() { status(doneMsg); }
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, function () {
-        if (inputEl) { inputEl.focus(); inputEl.select(); try { document.execCommand('copy'); } catch (e) {} }
-        done();
-      });
-    } else if (inputEl) {
-      inputEl.focus(); inputEl.select();
-      try { document.execCommand('copy'); } catch (e) {}
-      done();
-    }
-  }
-
-  function renderKits() {
-    var box = $('powKits'); box.innerHTML = '';
-    var has = kits.length > 0;
-    $('powBuiltCard').style.display = has ? '' : 'none';
-    var mast = $('powBuiltMast');
-    if (has) {
-      var latest = kits[kits.length - 1];
-      $('powBuiltName').textContent = latest.est + ' — on POW · Point of Work by Totally New Technologies';
-      mast.style.display = 'block';
-      try { document.title = latest.est + ' on POW — Point of Work'; } catch (e) {}
-    } else {
-      mast.style.display = 'none';
-    }
-    kits.forEach(function (k) {
-      var card = document.createElement('div'); card.className = 'kitcard';
-      var when = ''; try { when = new Date(k.at).toLocaleDateString(); } catch (e) {}
-      var head = '<h3>🏢 ' + esc(k.est) + '</h3>' +
-        '<div class="kitmeta">📻 Crew channel: <b>' + esc(k.channel) + '</b> · Join code: <b>' + esc(k.code) + '</b><br>' +
-        'Channel room: <span class="mono">' + esc(k.room) + '</span>' + (when ? ' · Built ' + esc(when) : '') + '</div>' +
-        '<div class="runrow">' +
-        '<a href="/owner">🏢 Owner\u2019s Console</a><a href="/manager">🗂️ Manager</a><a href="/pos">🧾 POW POS</a><a href="/walkietalkie">📻 The crew channel</a><a href="/employees">👥 Employees</a><a href="/deep">📡 Deep</a>' +
-        '</div>' +
-        '<h3 style="margin-top:1rem">🔗 Invite links — one for each level</h3>' +
-        '<p class="fineprint" style="margin:.2rem 0 0">Send each level its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their level of your POW.</p>';
-      card.innerHTML = head;
-      LEVELS.forEach(function (lv) {
-        var link = inviteLink(k, lv);
-        var lc = document.createElement('div'); lc.className = 'lvlcard';
-        lc.innerHTML = '<div class="lvlhead"><span class="lvlbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
-          '<p class="lvldesc">' + esc(lv.desc) + '</p>';
-        var inp = document.createElement('input');
-        inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = link;
-        inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
-        lc.appendChild(inp);
-        var row = document.createElement('div'); row.className = 'btnrow';
-        var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
-        cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + lv.key + '.'); });
-        row.appendChild(cp);
-        var em = document.createElement('a'); em.className = 'btn small blue'; em.textContent = '📧 Send by email';
-        em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
-        row.appendChild(em);
-        var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
-        sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv));
-        row.appendChild(sm);
-        lc.appendChild(row);
-        card.appendChild(lc);
-      });
-      var note = document.createElement('p');
-      note.className = 'fineprint'; note.style.margin = '.7rem 0 0';
-      note.textContent = 'Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the level it belongs to.';
-      card.appendChild(note);
-      box.appendChild(card);
-    });
-  }
-
-  function buildPow() {
-    var est = trim($('powCompany').value);
-    var owner = trim($('powOwner').value);
-    if (!est) { status('Name your company first — whose POW is this?'); $('powCompany').focus(); return; }
-    var ch = est; /* the channel carries the company name, the way /deep defaults it */
-    var code = genCode(est), room = wpRoom(ch, code), tries = 0;
-    while (kits.some(function (k) { return k.room === room; }) && tries < 60) { code = genCode(est); room = wpRoom(ch, code); tries++; }
-    if (kits.some(function (k) { return k.room === room; })) { status('That exact channel is already built on this device — its landing is below.'); return; }
-    var k = { id: 'wp' + Date.now().toString(36), est: est, channel: ch, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 };
-    if (owner) ownerByKit[k.id] = owner;
-    kits.push(k); saveKits(); renderKits();
-    status('🏗️ ' + est + ' is on POW! Channel "' + ch + '" · code ' + code + ' — your landing is below, and the invite links are ready to send.');
-    $('powCompany').value = '';
-    var card = $('powBuiltCard');
-    if (card && card.scrollIntoView) { try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
-  }
-  $('powBuild').addEventListener('click', buildPow);
-  $('powCompany').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); buildPow(); } });
-
-  renderKits();
-})();
+/* ===== POW shared core — the same Supabase project, the same publishable key,
+   the same chat_messages rooms the whole POW family reads and writes. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+var sb = null, me = null, myName = '';
+if (window.supabase && window.supabase.createClient) { try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { sb = null; } }
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
 </script>
-
 <script>
-/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
-   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
-   where element fullscreen does not exist, e.g. iPhone Safari). */
+/* ===== POW OS bar — the live clock + the wordmark's full-screen takeover ===== */
 (function () {
   'use strict';
-  var clockEl = document.getElementById('powClock');
-  function tick() {
-    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
-  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function tick() { var el = $('powClock'); if (!el) return; var d = new Date(); el.textContent = pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()); }
   tick(); setInterval(tick, 1000);
-
-  var rootEl = document.documentElement;
-  var mark = document.getElementById('powMark');
+  var rootEl = document.documentElement, mark = $('powMark');
   function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
   function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
-  if (mark) {
-    mark.addEventListener('click', function () {
-      if (fsOn()) {
-        var ex = document.exitFullscreen || document.webkitExitFullscreen;
-        if (ex) { try { ex.call(document); } catch (e) {} }
-        rootEl.classList.remove('pow-fs');
-        setPressed();
-        return;
-      }
-      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
-      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
-      if (req) {
-        var p = null;
-        try { p = req.call(rootEl); } catch (e) { p = null; }
-        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
-        setPressed();
-      } else {
-        rootEl.classList.add('pow-fs'); setPressed();
-      }
-    });
-  }
+  if (mark) mark.addEventListener('click', function () {
+    if (fsOn()) { var x = document.exitFullscreen || document.webkitExitFullscreen; if (x) x.call(document); rootEl.classList.remove('pow-fs'); setPressed(); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { try { var p = req.call(rootEl); if (p && p.catch) p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); } catch (e) { rootEl.classList.add('pow-fs'); } }
+    else rootEl.classList.add('pow-fs');
+    setPressed();
+  });
   document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
   document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
-  document.addEventListener('keydown', function (e) {
-    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  document.addEventListener('keydown', function (e) { if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); } });
+})();
+</script>
+<script>
+/* ===== THE FRONT DOOR · Dec 5, 2026 — Trevor's order: pointofwork.org starts
+   with a login page. The age check comes first; then log in or sign up.
+   At sign-up each person SELECTS their role (Employee / Manager / Owner / IT)
+   and SELECTS the entity they work for. Each owner has a separate entity of
+   POW with their OWN database of employees and managers — the people who
+   selected that employer when they signed up. That maps straight onto the
+   standing per-workplace model:
+     · the entity directory is the room  pow:entities
+         body  entity: + JSON {v:1, name, slug, ownerHero, ownerUid, at}
+       written once by the owner at sign-up; latest record per slug wins.
+     · the POW LOGIN DATABASE is the room  pow:logins
+         body  powlogin: + JSON {v:1, uid, email, hero, role, at}
+       — this door's records additively gain entity / entitySlug / band.
+       Passwords NEVER live here; they live only in Supabase Auth.
+     · the wall flag is localStorage  powSessionV1 = {uid, role, at},
+       set beside the live Supabase session; the other POW pages read both.
+   The guest /menu stays outside this wall by design: restaurant guests are
+   not workplace members, and the line under the forms says so out loud. */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function val(id) { var el = $(id); return el ? el.value : ''; }
+  var DB_ROOM = 'pow:logins';
+  var ENT_ROOM = 'pow:entities';
+  /* Trevor, Dec 5, 2026: the OS is what opens when they log in from the
+     main landing page — EVERY member lands in POW OS, whatever their role.
+     The role desks stay one tap away on the OS tiles. */
+  var OS_HOME = '/POW/OS';
+  /* ---------- INVITE MODE (Dec 5, 2026) ----------
+     A manager's or owner's link — /?wp=<name>&ch=<channel>&code=<code>&as=<role> —
+     turns this door into that workplace's door: the role is preset (from
+     `as`, or inferred from a `next` path: /manager → manager, /employee
+     → employee, /owner → owner), the entity is prefilled ("You're
+     joining <wp>"), and a finished sign-up OR log-in writes the workplace
+     kit onto this device — the exact shape /deep mints, {id, est,
+     channel, code, room, at, crew[], pagesSent}, never a duplicate —
+     writes the login record with the invite's entity, and lands in
+     POW OS. */
+  var INVITE = null;
+  (function () {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (!q) return;
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+    if (!wp && !ch && !code) return;
+    var role = trim(q.get('as') || '').toLowerCase();
+    if (['employee', 'manager', 'owner', 'it'].indexOf(role) < 0) {
+      role = '';
+      var nx = trim(q.get('next') || '');
+      if (nx.indexOf('/manager') === 0 || nx.indexOf('/employees') === 0) role = 'manager';
+      else if (nx.indexOf('/owner') === 0) role = 'owner';
+      else if (nx.indexOf('/employee') === 0 || nx.indexOf('/dashboard') === 0) role = 'employee';
+    }
+    INVITE = { wp: wp, ch: ch || wp, code: code, name: wp || ch, role: role };
+  })();
+  function writeInviteKit() {
+    if (!INVITE || !INVITE.name) return;
+    try {
+      var kits = [];
+      try { var rawKits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(rawKits)) kits = rawKits; } catch (e) {}
+      var room = 'wt:u:' + slug(INVITE.ch) + ':' + trim(INVITE.code);
+      for (var i = 0; i < kits.length; i++) { if (kits[i] && kits[i].room === room) return; }
+      kits.push({ id: 'wp' + Date.now().toString(36), est: INVITE.name, channel: INVITE.ch, code: INVITE.code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 });
+      localStorage.setItem('galaWorkplacesV1', JSON.stringify(kits));
+    } catch (e) {}
+  }
+  function applyInviteEntity() {
+    if (!INVITE || !INVITE.name) return;
+    var sel = $('fdEntSelect');
+    if (!sel) return;
+    var s = slug(INVITE.name), found = false;
+    for (var i = 0; i < entities.length; i++) if (entities[i].slug === s) found = true;
+    if (!found) entities.push({ name: INVITE.name, slug: s });
+    var has = false;
+    for (var j = 0; j < sel.options.length; j++) if (sel.options[j].value === s) has = true;
+    if (!has) { var o = document.createElement('option'); o.value = s; o.textContent = INVITE.name; sel.appendChild(o); }
+    sel.value = s;
+    syncEntityWraps();
+  }
+  function applyInviteDoor() {
+    if (!INVITE) return;
+    var b = $('fdInvite');
+    if (b) { $('fdInviteWp').textContent = INVITE.name; b.style.display = 'block'; }
+    if (INVITE.role) {
+      var els = document.querySelectorAll('input[name="fdRole"]');
+      for (var i = 0; i < els.length; i++) els[i].checked = els[i].value === INVITE.role;
+    }
+    var on = $('fdEntName'); if (on && !on.value) on.value = INVITE.name;
+    syncEntityWraps();
+  }
+  var band = '';
+  try { band = sessionStorage.getItem('galaAgeBandV1') || ''; } catch (e) { band = ''; }
+
+  /* ---------- records ---------- */
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function writePowLogin(rec, after) {
+    var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
+    if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || slug(rec.entity); }
+    if (rec.band) out.band = rec.band;
+    insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) { if (after) after(row); });
+  }
+  function findMyRecord(uid) {
+    return fetchRoom(DB_ROOM, 400).then(function (rows) {
+      var mine = null;
+      rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === uid && !mine) mine = o; });
+      return mine;
+    });
+  }
+  function parseEntity(body) {
+    if (String(body || '').indexOf('entity:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && o.name) return { name: String(o.name), slug: String(o.slug || slug(o.name)), ownerHero: String(o.ownerHero || ''), ownerUid: String(o.ownerUid || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function setSessionFlag(uid, role) {
+    try { localStorage.setItem('powSessionV1', JSON.stringify({ uid: uid, role: role, at: Date.now() })); } catch (e) {}
+  }
+  function clearSessionFlag() { try { localStorage.removeItem('powSessionV1'); } catch (e) {} }
+
+  /* ---------- the live count, in the door's fine print ---------- */
+  function showDbCount() {
+    var el = $('fdDbCount');
+    if (!el || !sb) return;
+    try {
+      sb.from('chat_messages').select('user_id,body,created_at').eq('room', DB_ROOM).order('created_at', { ascending: false }).limit(500).then(function (r) {
+        if (!r || r.error || !r.data) return;
+        var seen = {}, n = 0;
+        r.data.forEach(function (row) { var o = parsePowLogin(row.body); if (o && o.uid && !seen[o.uid]) { seen[o.uid] = 1; n++; } });
+        el.textContent = (n === 1 ? '1 POW login' : n + ' POW logins') + ' in the database. ';
+      }, function () {});
+    } catch (e) {}
+  }
+
+  /* ---------- the entity directory: the sign-up dropdown ----------
+     Read straight from the directory room with the visitor's own client —
+     the same read the count above makes. If the read fails, the dropdown
+     still carries its "isn't listed" door, so a sign-up never dead-ends. */
+  var entities = [];
+  function loadEntities() {
+    var sel = $('fdEntSelect');
+    function finish(list) {
+      entities = list;
+      sel.innerHTML = '';
+      var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
+      list.forEach(function (en) { var o = document.createElement('option'); o.value = en.slug; o.textContent = en.name; sel.appendChild(o); });
+      var ox = document.createElement('option'); ox.value = '__other__'; ox.textContent = "My workplace isn't listed — type it"; sel.appendChild(ox);
+      applyInviteEntity();
+    }
+    var doneFlag = false;
+    function fin(list) { if (doneFlag) return; doneFlag = true; finish(list); }
+    if (!sb) { fin([]); return; }
+    /* A hung read must never strand the sign-up: after 4 seconds the
+       dropdown settles with its "isn't listed" door alone. */
+    setTimeout(function () { fin([]); }, 4000);
+    try {
+      sb.from('chat_messages').select('body,created_at').eq('room', ENT_ROOM).order('created_at', { ascending: false }).limit(300).then(function (r) {
+        var bySlug = {}, list = [];
+        if (r && !r.error && r.data) {
+          r.data.forEach(function (row) { var en = parseEntity(row.body); if (en && !bySlug[en.slug]) { bySlug[en.slug] = en; list.push(en); } });
+          list.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+        }
+        fin(list);
+      }, function () { fin([]); });
+    } catch (e) { fin([]); }
+  }
+  $('fdEntSelect').addEventListener('change', function () {
+    $('entTypeWrap').style.display = this.value === '__other__' ? 'block' : 'none';
   });
+
+  /* ---------- role → which entity field shows ---------- */
+  function roleNow() { var el = document.querySelector('input[name="fdRole"]:checked'); return el ? el.value : 'employee'; }
+  function syncEntityWraps() {
+    var owner = roleNow() === 'owner';
+    $('entOwnerWrap').style.display = owner ? 'block' : 'none';
+    $('entPickWrap').style.display = owner ? 'none' : 'block';
+    $('entTypeWrap').style.display = (!owner && $('fdEntSelect').value === '__other__') ? 'block' : 'none';
+  }
+  var roleEls = document.querySelectorAll('input[name="fdRole"]');
+  for (var i = 0; i < roleEls.length; i++) roleEls[i].addEventListener('change', syncEntityWraps);
+
+  /* ---------- the age check: the first thing, before any form unlocks ---------- */
+  function applyBand() {
+    var stop = $('ageStop'), wrap = $('formsWrap'), st = $('ageStatus');
+    if (band === 'u13') {
+      stop.style.display = 'block'; wrap.style.display = 'none'; st.textContent = '';
+    } else if (band === '13to17' || band === '18plus') {
+      stop.style.display = 'none'; wrap.style.display = 'block';
+      st.textContent = band === '18plus' ? '✅ 18 or older — the door is open.' : '✅ 13–17 — the door is open.';
+    } else {
+      stop.style.display = 'none'; wrap.style.display = 'none'; st.textContent = '';
+    }
+  }
+  $('fdAge').addEventListener('change', function () {
+    band = this.value;
+    try { sessionStorage.setItem('galaAgeBandV1', band); } catch (e) {}
+    applyBand();
+  });
+  if (band) { $('fdAge').value = band; }
+  applyBand();
+
+  /* ---------- the tabs ---------- */
+  function showTab(which) {
+    var login = which !== 'signup';
+    $('fdLoginPane').style.display = login ? 'block' : 'none';
+    $('fdSignupPane').style.display = login ? 'none' : 'block';
+    $('fdRecoveryPane').style.display = 'none';
+    $('fdTabLogin').className = 'btn small' + (login ? '' : ' ghost');
+    $('fdTabSignup').className = 'btn small' + (login ? ' ghost' : '');
+  }
+  $('fdTabLogin').addEventListener('click', function () { showTab('login'); });
+  $('fdTabSignup').addEventListener('click', function () { showTab('signup'); });
+  showTab('signup'); /* the root IS the sign-up page — sign-up leads, log in is the returning member's path */
+
+  function friendlyErr(m) {
+    if (/invalid login credentials/i.test(m || '')) return 'Email or password didn\'t match. Check caps lock, or use Forgot your password below.';
+    return '⚠️ ' + (m || 'That did not go through.');
+  }
+  function bandOk(st) {
+    if (band === 'u13') { st.textContent = 'POW accounts are for people 13 and older — under-13 accounts are not offered.'; return false; }
+    if (band !== '13to17' && band !== '18plus') { st.textContent = 'Please answer the age check at the top first.'; return false; }
+    return true;
+  }
+
+  /* ---------- LOG IN ---------- */
+  function fdLogin() {
+    var st = $('fdLoginStatus');
+    if (!bandOk(st)) return;
+    var email = trim(val('fdLiEmail')), pw = val('fdLiPw');
+    if (!email) { st.textContent = 'Your email goes in the first box.'; return; }
+    if (!pw) { st.textContent = 'Your password goes in the second box.'; return; }
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('fdLoginBtn'); btn.disabled = true;
+    st.textContent = 'Signing you in…';
+    sb.auth.signInWithPassword({ email: email, password: pw }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = friendlyErr(res.error.message); return; }
+      var user = res && res.data ? res.data.user : null;
+      if (!user) { st.textContent = '⚠️ Sign-in did not return an account — try again.'; return; }
+      me = user;
+      sb.from('profiles').select('hero_name').eq('id', user.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (user.email || 'Super Human');
+        afterLogin(user, st);
+      }, function () {
+        myName = user.email || 'Super Human';
+        afterLogin(user, st);
+      });
+    }, function () { btn.disabled = false; st.textContent = '⚠️ Sign-in did not go through — check your connection and try again.'; });
+  }
+  /* Refresh (or first-write) the POW login record, set the wall flag,
+     and land the member inside POW OS — the OS is what opens when they
+     log in from this landing page, for every role. */
+  function afterLogin(user, st) {
+    findMyRecord(user.id).then(function (mine) {
+      var rec = mine || { uid: user.id, email: user.email || '', hero: myName, role: 'employee' };
+      rec.uid = user.id; rec.email = user.email || rec.email || '';
+      if (!rec.hero) rec.hero = myName;
+      rec.band = band;
+      if (!mine && INVITE && INVITE.role) rec.role = INVITE.role;
+      if (INVITE && INVITE.name) { rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name); }
+      writePowLogin(rec, function () {
+        writeInviteKit();
+        setSessionFlag(user.id, rec.role);
+        st.textContent = '✅ You are in — opening POW OS…';
+        setTimeout(function () { location.href = OS_HOME; }, 350);
+      });
+    });
+  }
+  $('fdLoginBtn').addEventListener('click', fdLogin);
+  $('fdLiPw').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fdLogin(); });
+
+  /* ---------- Forgot your password ---------- */
+  $('fdForgot').addEventListener('click', function () {
+    var st = $('fdLoginStatus');
+    var email = trim(val('fdLiEmail'));
+    if (!email) { st.textContent = 'Type your email above first, then tap Forgot your password.'; return; }
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    st.textContent = 'Sending your password reset email…';
+    sb.auth.resetPasswordForEmail(email, { redirectTo: location.origin + '/' }).then(function (res) {
+      if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'Could not send the reset email.'); return; }
+      st.textContent = '📧 Reset email sent! Check your inbox for the secure link to set a new password — it brings you back to this door.';
+    }, function () { st.textContent = '⚠️ The reset email did not go out — check your connection and try again.'; });
+  });
+
+  /* ---------- PASSWORD_RECOVERY: the set-new-password panel ---------- */
+  var recoveryMode = false;
+  function showRecovery() {
+    recoveryMode = true;
+    $('inCard').style.display = 'none';
+    $('doorFlow').style.display = 'block';
+    $('formsWrap').style.display = 'block';
+    $('fdLoginPane').style.display = 'none';
+    $('fdSignupPane').style.display = 'none';
+    $('fdRecoveryPane').style.display = 'block';
+  }
+  if (sb && sb.auth && sb.auth.onAuthStateChange) {
+    try { sb.auth.onAuthStateChange(function (event) { if (event === 'PASSWORD_RECOVERY') showRecovery(); }); } catch (e) {}
+  }
+  function fdRecovery() {
+    var st = $('fdRecoveryStatus');
+    var pw = val('fdRecPw'), pw2 = val('fdRecPw2');
+    if (pw.length < 6) { st.textContent = 'Passwords need at least 6 characters.'; return; }
+    if (pw !== pw2) { st.textContent = 'The two passwords do not match.'; return; }
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('fdRecoveryBtn'); btn.disabled = true;
+    sb.auth.updateUser({ password: pw }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'The new password did not save.'); return; }
+      recoveryMode = false;
+      st.textContent = '✅ New password set — signing you in…';
+      setTimeout(function () { location.reload(); }, 350);
+    }, function () { btn.disabled = false; st.textContent = '⚠️ The new password did not save — check your connection and try again.'; });
+  }
+  $('fdRecoveryBtn').addEventListener('click', fdRecovery);
+  $('fdRecPw2').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fdRecovery(); });
+
+  /* ---------- SIGN UP ---------- */
+  function chosenEntity(st, role) {
+    if (role === 'owner') {
+      var nm = trim(val('fdEntName'));
+      if (!nm) { st.textContent = 'Name your business / entity — it becomes your own entity of POW.'; return null; }
+      return { name: nm, slug: slug(nm) };
+    }
+    var sel = $('fdEntSelect').value;
+    if (!sel) { st.textContent = 'Pick the entity you work for — or choose "My workplace isn\'t listed" and type it.'; return null; }
+    if (sel === '__other__') {
+      var tn = trim(val('fdEntTyped'));
+      if (!tn) { st.textContent = 'Type your workplace\'s name in the box that opened.'; return null; }
+      return { name: tn, slug: slug(tn) };
+    }
+    for (var i = 0; i < entities.length; i++) if (entities[i].slug === sel) return { name: entities[i].name, slug: entities[i].slug };
+    return { name: sel, slug: sel };
+  }
+  function fdSignup() {
+    var st = $('fdSignupStatus');
+    if (!bandOk(st)) return;
+    var name = trim(val('fdSuName')), email = trim(val('fdSuEmail'));
+    var pw = val('fdSuPw'), pw2 = val('fdSuPw2');
+    var role = roleNow();
+    if (!name) { st.textContent = 'Your name at work goes in the first box — it is the name your crew sees.'; return; }
+    if (!/.+@.+\..+/.test(email)) { st.textContent = 'That email does not look complete.'; return; }
+    if (pw.length < 6) { st.textContent = 'Passwords need at least 6 characters.'; return; }
+    if (pw !== pw2) { st.textContent = 'The two passwords do not match.'; return; }
+    var ent = chosenEntity(st, role);
+    if (!ent) return;
+    if (INVITE && INVITE.name) ent = { name: INVITE.name, slug: slug(INVITE.name) };
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('fdSignupBtn'); btn.disabled = true;
+    st.textContent = 'Making your POW account…';
+    sb.auth.signUp({ email: email, password: pw }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'Sign-up did not go through.'); return; }
+      var user = res && res.data ? res.data.user : null;
+      var sess = res && res.data ? res.data.session : null;
+      if (!user || !sess) {
+        /* Supabase itself is holding the session for email confirmation:
+           no dead end — the log-in form opens with the email already in
+           it, and the first log-in writes the login record. */
+        showTab('login');
+        $('fdLiEmail').value = email;
+        $('fdLoginStatus').textContent = 'Account created — log in to enter.';
+        st.textContent = '';
+        return;
+      }
+      me = user; myName = name;
+      try {
+        var up = sb.from('profiles').upsert({ id: user.id, hero_name: name });
+        if (up && typeof up.then === 'function') up.then(function () {}, function () {});
+      } catch (e) {}
+      function writeLogin() {
+        writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band }, function () {
+          writeInviteKit();
+          setSessionFlag(user.id, role);
+          st.textContent = '✅ Your POW account is ready — opening POW OS…';
+          setTimeout(function () { location.href = OS_HOME; }, 350);
+        });
+      }
+      if (role === 'owner') {
+        /* The owner creates their entity in the directory — from then on,
+           their employees and managers pick it at sign-up, and it is the
+           owner's own database of people. */
+        var body = 'entity:' + JSON.stringify({ v: 1, name: ent.name, slug: ent.slug, ownerHero: name, ownerUid: user.id, at: Date.now() });
+        insertMsg(ENT_ROOM, body, function () { writeLogin(); });
+      } else {
+        writeLogin();
+      }
+    }, function () { btn.disabled = false; st.textContent = '⚠️ Sign-up did not go through — check your connection and try again.'; });
+  }
+  $('fdSignupBtn').addEventListener('click', fdSignup);
+  $('fdSuPw2').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fdSignup(); });
+
+  /* ---------- already signed in: the door says so ----------
+     The wall other pages check is this flag + the Supabase session;
+     both present → the door shows who you are and where your seat is. */
+  function showSignedIn(user) {
+    me = user;
+    writeInviteKit(); /* a member already signed in who opens an invite link still gets its workplace kit */
+    findMyRecord(user.id).then(function (mine) {
+      var hero = mine && mine.hero ? mine.hero : '';
+      var role = mine && mine.role ? mine.role : '';
+      function paint() {
+        if (!hero) hero = user.email || 'Super Human';
+        if (!role) role = 'employee';
+        setSessionFlag(user.id, role);
+        $('inHero').textContent = hero;
+        $('inRole').textContent = role;
+        $('inGo').textContent = 'OPEN POW OS';
+        $('inGo').onclick = function () { location.href = OS_HOME; };
+        $('doorFlow').style.display = 'none';
+        $('inCard').style.display = 'block';
+      }
+      if (hero) { myName = hero; paint(); return; }
+      sb.from('profiles').select('hero_name').eq('id', user.id).single().then(function (p) {
+        hero = (p && p.data && p.data.hero_name) ? p.data.hero_name : '';
+        myName = hero || (user.email || 'Super Human');
+        paint();
+      }, function () { paint(); });
+    });
+  }
+  $('inOut').addEventListener('click', function () {
+    var st = $('inStatus');
+    clearSessionFlag();
+    if (sb && sb.auth) {
+      sb.auth.signOut().then(function () { location.reload(); }, function () { location.reload(); });
+    } else { location.reload(); }
+    st.textContent = 'Signing you out…';
+  });
+  if (sb && sb.auth) {
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (sess && sess.user && !recoveryMode) showSignedIn(sess.user);
+    }, function () {});
+  }
+
+  applyInviteDoor();
+  loadEntities();
+  syncEntityWraps();
+  showDbCount();
 })();
 </script>
 </body>
