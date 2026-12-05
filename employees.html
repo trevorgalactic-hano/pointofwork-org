@@ -521,6 +521,53 @@ function insertMsg(room, body, after) {
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
   var kits = loadKits();
   var cur = null;
+  /* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+     Trevor: "Make it so each POW makes OS that's separate for each
+     business from the login." The member's login business rides the
+     session flag powSessionV1 (entity / entitySlug — stamped by the
+     front door from their powlogin record), the same resolution the
+     fix pass used to choose the opening kit. When it resolves, this
+     desk's workplace picker offers only that business — plus, for
+     an owner of several, their other businesses once the entity
+     directory (pow:entities) names them (the widening step below).
+     No login business on record → no narrowing: the picker behaves
+     exactly as it always has. */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kitEst(k))] || !!plsSlugs[slug(kitChannel(k))]; }
+  function plsKits() { return kits.filter(plsIsMine); }
+  function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
+  /* Widening — an owner of several businesses: when the entity
+     directory (pow:entities) lands, the businesses it names as
+     THEIRS (ownerUid / ownerHero) join the picker too. Nobody
+     else's business ever joins. If the directory never loads,
+     the login business's scope simply stands. */
+  if (plsSlugs) {
+    var plsWT = 0;
+    var plsWTimer = setInterval(function () {
+      plsWT++;
+      if (plsWT > 24) { clearInterval(plsWTimer); return; }
+      if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+      clearInterval(plsWTimer);
+      sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+        var plsKeep = cur; /* captured before the set grows */
+        var grew = false;
+        ((r && r.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('entity:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+          } catch (e) {}
+        });
+        if (grew) { var ki = plsKeep ? kits.indexOf(plsKeep) : -1; renderSwitcher(); if (ki >= 0) pick(ki); }
+      }, function () {});
+    }, 250);
+  }
 
   function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
   function kitEst(k) { return k.est || k.name || ''; }
@@ -641,11 +688,13 @@ function insertMsg(room, body, after) {
         if (slug(kitEst(kits[i])) === s || slug(kitChannel(kits[i])) === s) return i;
       }
     }
+    if (plsSlugs) return plsFirstIdx();
     return 0;
   }
   function renderSwitcher() {
     var sel = $('emSelect'); sel.innerHTML = '';
-    if (!kits.length) {
+    var list = plsKits();
+    if (!list.length) {
       $('emNoKit').style.display = 'block';
       $('emKitBox').style.display = 'none';
       cur = null;
@@ -654,6 +703,7 @@ function insertMsg(room, body, after) {
     $('emNoKit').style.display = 'none';
     $('emKitBox').style.display = 'block';
     kits.forEach(function (k, i) {
+      if (!plsIsMine(k)) return;
       var o = document.createElement('option');
       o.value = String(i);
       o.textContent = kitEst(k) + ' — channel "' + kitChannel(k) + '"';
@@ -1156,14 +1206,18 @@ function insertMsg(room, body, after) {
     }
     $('emLeadWp').textContent = 'The owner & managers of ' + leadEst();
     var rooms = crewRooms(cur);
-    Promise.all(rooms.map(function (r) { return fetchRoom(r, 200); })).then(function (perRoom) {
+    var jobs = rooms.map(function (r) { return fetchRoom(r, 200); });
+    jobs.push(fetchRoom('pow:logins', 800)); /* 🔒 Role lock: the account roles ride along */
+    Promise.all(jobs).then(function (perRoom) {
+      var acctRoles = rlByHero(perRoom[perRoom.length - 1]);
+      perRoom = perRoom.slice(0, perRoom.length - 1);
       var seen = {}, seats = {}, roster = [];
       perRoom.forEach(function (rows) {
         rows.forEach(function (r) {
           var L = leadParse(r.body);
           if (L) {
             var lk = 'L:' + String(L.display).toLowerCase();
-            if (!seen[lk]) { seen[lk] = true; if (!L.left) seats[String(L.display).toLowerCase()] = { name: L.display, role: L.role, at: L.at || 0 }; }
+            if (!seen[lk]) { seen[lk] = true; if (!L.left && rlSeatOk(acctRoles, L.display, L.role)) seats[String(L.display).toLowerCase()] = { name: L.display, role: L.role, at: L.at || 0 }; }
             return;
           }
           var e = leadParseRow(r);
@@ -1210,14 +1264,79 @@ function insertMsg(room, body, after) {
     });
   }
 
+  /* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+     Trevor's order: a manager can only sign in as a manager, and an
+     employee only as an employee. An account's role on its own
+     powlogin: record (room pow:logins) is its only key. leadSignIn
+     reads that record — matched by uid — BEFORE anything is written:
+     a mismatch writes nothing and says so in plain words. The seat
+     board reads the same way: a lead: record stands only when its
+     role matches the account role of the hero who holds it, so a
+     legacy record that disagrees with the account (an owner parked
+     in a manager seat by an old tap) simply stops standing. A hero
+     with no account record in this workplace keeps their seat as
+     before — there is nothing to check it against. */
+  function rlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function rlSlug(s) { return String(s == null ? '' : s).toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function rlEntityOk(o) {
+    if (!cur) return false;
+    if (!o.entity && !o.entitySlug) return true; /* a record from before entities — the hero name is all there is */
+    if (o.entitySlug && (o.entitySlug === rlSlug(cur.est || '') || o.entitySlug === rlSlug(cur.channel || ''))) return true;
+    var en = String(o.entity || '').toLowerCase();
+    return !!en && (en === String(cur.est || '').toLowerCase() || en === String(cur.channel || '').toLowerCase());
+  }
+  function rlByHero(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      var o = rlParseLogin(r.body);
+      if (!o || !rlEntityOk(o)) return;
+      var k = o.hero.toLowerCase();
+      if (k && !map[k]) map[k] = o.role;
+    });
+    return map;
+  }
+  function rlSeatOk(acctRoles, display, role) {
+    var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
+    return !ar || ar === role;
+  }
+  function rlMyRole(cb) {
+    if (!me) { cb(''); return; }
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var mine = '';
+      (rows || []).forEach(function (r) {
+        var o = rlParseLogin(r.body);
+        if (o && o.uid === String(me.id) && !mine) mine = o.role;
+      });
+      cb(mine);
+    });
+  }
+  function rlRefusal(role) {
+    if (role === 'it') return 'This account is an IT account — it can only sign in as IT.';
+    var a = (role === 'owner' || role === 'employee') ? 'an ' : 'a ';
+    return 'This account is ' + a + role + ' account — it can only sign in as ' + a + role + '.';
+  }
+
   function leadSignIn(role) {
     var st = $('emLeadStatus');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myName) { st.textContent = 'Sign in first — a seat rides on your hero name.'; return; }
-    st.textContent = 'Signing in…';
-    insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: role, display: myName, at: Date.now() }), function (row) {
-      if (row) { st.textContent = (role === 'owner' ? '👑 ' : '🗂️ ') + myName + ' holds the ' + role + ' seat at ' + leadEst() + '.'; leadsRefresh(); }
-      else st.textContent = 'The seat could not be signed — check your connection and try again.';
+    st.textContent = 'Checking your account…';
+    rlMyRole(function (mine) {
+      if (!mine) { st.textContent = 'No login record stands for this account — sign in at the front door first, and the seat that matches your account will open.'; return; }
+      if (mine !== role) { st.textContent = '🔒 ' + rlRefusal(mine); return; }
+      st.textContent = 'Signing in…';
+      insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: role, display: myName, at: Date.now() }), function (row) {
+        if (row) { st.textContent = (role === 'owner' ? '👑 ' : '🗂️ ') + myName + ' holds the ' + role + ' seat at ' + leadEst() + '.'; leadsRefresh(); }
+        else st.textContent = 'The seat could not be signed — check your connection and try again.';
+      });
     });
   }
   function leadStepDown(role) {

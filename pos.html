@@ -608,6 +608,53 @@ function fetchRoom(room, limit) {
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   var kits = loadKits();
   var cur = null;
+  /* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+     Trevor: "Make it so each POW makes OS that's separate for each
+     business from the login." The member's login business rides the
+     session flag powSessionV1 (entity / entitySlug — stamped by the
+     front door from their powlogin record), the same resolution the
+     fix pass used to choose the opening kit. When it resolves, this
+     desk's workplace picker offers only that business — plus, for
+     an owner of several, their other businesses once the entity
+     directory (pow:entities) names them (the widening step below).
+     No login business on record → no narrowing: the picker behaves
+     exactly as it always has. */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(k.est)] || !!plsSlugs[slug(k.channel)]; }
+  function plsKits() { return kits.filter(plsIsMine); }
+  function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
+  /* Widening — an owner of several businesses: when the entity
+     directory (pow:entities) lands, the businesses it names as
+     THEIRS (ownerUid / ownerHero) join the picker too. Nobody
+     else's business ever joins. If the directory never loads,
+     the login business's scope simply stands. */
+  if (plsSlugs) {
+    var plsWT = 0;
+    var plsWTimer = setInterval(function () {
+      plsWT++;
+      if (plsWT > 24) { clearInterval(plsWTimer); return; }
+      if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+      clearInterval(plsWTimer);
+      sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+        var plsKeep = cur; /* captured before the set grows */
+        var grew = false;
+        ((r && r.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('entity:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+          } catch (e) {}
+        });
+        if (grew) { renderWorkplace(); if (plsKeep && plsIsMine(plsKeep)) pick(plsKeep.room); }
+      }, function () {});
+    }, 250);
+  }
 
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
 
@@ -784,12 +831,14 @@ function fetchRoom(room, limit) {
         if (slug(kits[i].est || '') === s || slug(kits[i].channel || '') === s) return kits[i];
       }
     }
+    if (plsSlugs) { for (var j = 0; j < kits.length; j++) { if (plsIsMine(kits[j])) return kits[j]; } return null; }
     return kits[0];
   }
   function renderWorkplace() {
     var sel = $('posSelect');
     sel.innerHTML = '';
-    if (!kits.length) {
+    var list = plsKits();
+    if (!list.length) {
       $('posNoKit').style.display = 'block';
       $('posKitBox').style.display = 'none';
       cur = null;
@@ -797,7 +846,7 @@ function fetchRoom(room, limit) {
     }
     $('posNoKit').style.display = 'none';
     $('posKitBox').style.display = 'block';
-    kits.forEach(function (k) {
+    list.forEach(function (k) {
       var o = document.createElement('option');
       o.value = k.room;
       o.textContent = k.est + ' — channel "' + k.channel + '"';
@@ -2115,11 +2164,27 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function kitEst(k) { return k.est || k.name || ''; }
   function kitChannel(k) { return k.channel || k.name || k.est || ''; }
   function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  /* LOGIN SCOPING (Dec 5, 2026): the guest-menu kit follows the same
+     login business as the register's picker — with no workplace
+     picked, the fallback is the member's own business, and when the
+     login names a business this device doesn't hold, no kit at all
+     (never another business's menu). No login business → as before. */
+  function pls2Slug() {
+    try {
+      var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      return f ? (f.entitySlug || (f.entity ? slug(f.entity) : '')) : '';
+    } catch (e) { return ''; }
+  }
   function currentKit() {
     var kits = loadKits(); if (!kits.length) return null;
     var sel = $('posSelect');
     if (sel && sel.value) {
       for (var i = 0; i < kits.length; i++) if (kits[i].room === sel.value) return kits[i];
+    }
+    var s2 = pls2Slug();
+    if (s2) {
+      for (var j = 0; j < kits.length; j++) { if (slug(kitEst(kits[j])) === s2 || slug(kitChannel(kits[j])) === s2) return kits[j]; }
+      return null;
     }
     return kits[0];
   }

@@ -430,6 +430,53 @@ var sb = null, me = null, myName = '';
 var WP_KEY = 'galaWorkplacesV1';
 function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
 var kits = loadKits();
+/* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+   Trevor: "Make it so each POW makes OS that's separate for each
+   business from the login." The member's login business rides the
+   session flag powSessionV1 (entity / entitySlug — stamped by the
+   front door from their powlogin record), the same resolution the
+   fix pass used to choose the opening kit. When it resolves, this
+   desk's workplace picker offers only that business — plus, for
+   an owner of several, their other businesses once the entity
+   directory (pow:entities) names them (the widening step below).
+   No login business on record → no narrowing: the picker behaves
+   exactly as it always has. */
+var plsSlugs = null, plsSlug = '';
+try {
+  var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+  plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+  if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+} catch (e) {}
+function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(k.est)] || !!plsSlugs[slug(k.channel)]; }
+function plsKits() { return kits.filter(plsIsMine); }
+function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
+/* Widening — an owner of several businesses: when the entity
+   directory (pow:entities) lands, the businesses it names as
+   THEIRS (ownerUid / ownerHero) join the picker too. Nobody
+   else's business ever joins. If the directory never loads,
+   the login business's scope simply stands. */
+if (plsSlugs) {
+  var plsWT = 0;
+  var plsWTimer = setInterval(function () {
+    plsWT++;
+    if (plsWT > 24) { clearInterval(plsWTimer); return; }
+    if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+    clearInterval(plsWTimer);
+    sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+      var plsKeep = cur; /* captured before the set grows */
+      var grew = false;
+      ((r && r.data) || []).forEach(function (row) {
+        var b = String(row.body || '');
+        if (b.indexOf('entity:') !== 0) return;
+        try {
+          var o = JSON.parse(b.slice(7));
+          if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+        } catch (e) {}
+      });
+      if (grew) { var sel2 = $('empKit'); if (sel2) { while (sel2.options.length > 1) sel2.remove(1); } renderKitPicker(); }
+    }, function () {});
+  }, 250);
+}
 var myReg = null;        /* { est, channel, code, display, at } — the workplace whose desk is showing */
 var myRegs = [];         /* every active registration found for me (newest first) */
 
@@ -562,10 +609,51 @@ function register(display, est, channel, code) {
     });
   });
 }
+/* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+   Trevor's order: an employee can only sign in as an employee. The
+   roster join reads the account's own powlogin: record (room
+   pow:logins, matched by uid) BEFORE the roster is touched: only an
+   employee account puts a name on the crew roster here. A mismatch
+   writes nothing and says so in plain words. */
+function rlEmpParseLogin(body) {
+  body = String(body == null ? '' : body);
+  if (body.indexOf('powlogin:') !== 0) return null;
+  try {
+    var j = JSON.parse(body.slice(9));
+    if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+  } catch (e) {}
+  return null;
+}
+function rlEmpMyRole(cb) {
+  if (!me) { cb(''); return; }
+  fetchRoom('pow:logins', 800).then(function (rows) {
+    var mine = '';
+    (rows || []).forEach(function (r) {
+      var o = rlEmpParseLogin(r.body);
+      if (o && o.uid === String(me.id) && !mine) mine = o.role;
+    });
+    cb(mine);
+  });
+}
+function rlEmpRefusal(role) {
+  if (role === 'it') return 'This account is an IT account — it can only sign in as IT.';
+  var a = (role === 'owner' || role === 'employee') ? 'an ' : 'a ';
+  return 'This account is ' + a + role + ' account — it can only sign in as ' + a + role + '.';
+}
+
 function joinCrew() {
   var display = trim($('empName').value);
   var st = $('empStatus');
   if (!display) { st.textContent = 'Your name first — whose line goes on the roster?'; return; }
+  st.textContent = 'Checking your account…';
+  rlEmpMyRole(function (mine) {
+    if (!mine) { st.textContent = 'No login record stands for this account — sign in at the front door first.'; return; }
+    if (mine !== 'employee') { st.textContent = '🔒 ' + rlEmpRefusal(mine); return; }
+    joinCrewGo(display);
+  });
+}
+function joinCrewGo(display) {
+  var st = $('empStatus');
   var kitIdx = $('empKit').value;
   if (kitIdx !== '' && kits[Number(kitIdx)]) {
     var k = kits[Number(kitIdx)];
@@ -627,12 +715,13 @@ function discover() {
 function renderKitPicker() {
   var sel = $('empKit');
   kits.forEach(function (k, i) {
+    if (!plsIsMine(k)) return;
     var o = document.createElement('option');
     o.value = String(i);
     o.textContent = k.est + ' — channel “' + k.channel + '”';
     sel.appendChild(o);
   });
-  $('empTyped').style.display = kits.length ? 'none' : 'block';
+  $('empTyped').style.display = plsKits().length ? 'none' : 'block';
   sel.addEventListener('change', function () { $('empTyped').style.display = sel.value === '' ? 'block' : 'none'; });
 }
 
@@ -719,9 +808,25 @@ function stgEmpDefaults() {
     }
   });
 }
+/* 🔒 Role lock (Dec 5, 2026): the seat line below stands only for
+   the seat my own account holds — stgEmpSeat reads my powlogin:
+   role by uid beside the crew room, and honors nothing else. */
+function stgEmpParseLogin(body) {
+  body = String(body == null ? '' : body);
+  if (body.indexOf('powlogin:') !== 0) return null;
+  try {
+    var j = JSON.parse(body.slice(9));
+    if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+  } catch (e) {}
+  return null;
+}
+
 function stgEmpSeat() {
   if (!myReg || !sb || !me || !myName) return;
-  fetchRoom(crewRoom(myReg.channel, myReg.code), 200).then(function (rows) {
+  Promise.all([fetchRoom(crewRoom(myReg.channel, myReg.code), 200), fetchRoom('pow:logins', 800)]).then(function (res) {
+    var rows = res[0];
+    var acctRole = '';
+    (res[1] || []).forEach(function (r) { var o = stgEmpParseLogin(r.body); if (o && o.uid === String(me.id) && !acctRole) acctRole = o.role; });
     var seen = {}, seat = null;
     rows.forEach(function (r) {
       var b = String(r.body || '');
@@ -736,7 +841,7 @@ function stgEmpSeat() {
       if (k === myName.toLowerCase()) seat = j.role;
     });
     var el = $('powstSeatLine');
-    if (!el || !seat) return;
+    if (!el || !seat || seat !== acctRole) return; /* 🔒 Role lock */
     stgSeatFound = true;
     el.textContent = seat === 'owner'
       ? 'You hold the owner seat at ' + myReg.est + ' — your full settings live on the Owner desk (/owner). The panel here stays your one personal choice:'
