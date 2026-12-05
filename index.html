@@ -122,7 +122,10 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
         <div class="powpanes">
           <div id="fdLoginPane" style="display:none">
             <div class="fld"><label for="fdLiEmail"><b>Email</b></label><input type="email" id="fdLiEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
+            <p class="fineprint" style="text-align:left;margin:-.3rem 0 .55rem">Your email is your username — POW has no separate username.</p>
             <div class="fld"><label for="fdLiPw"><b>Password</b></label><input type="password" id="fdLiPw" autocomplete="current-password" maxlength="200"></div>
+            <div class="fld"><label for="fdLiOrg"><b>Your organization</b> — employees &amp; managers, pick where you work</label><select id="fdLiOrg"><option value="">Loading the workplace list…</option></select></div>
+            <div class="fld" id="liOrgTypeWrap" style="display:none"><label for="fdLiOrgTyped"><b>Your organization's name</b></label><input type="text" id="fdLiOrgTyped" maxlength="60" autocomplete="off"></div>
             <button class="btn" id="fdLoginBtn" type="button" style="width:100%">LOG IN</button>
             <p style="text-align:center;margin:.6rem 0 0"><button class="linkbtn" id="fdForgot" type="button">Forgot your password?</button></p>
             <div class="statusline" id="fdLoginStatus"></div>
@@ -159,6 +162,16 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
           </div>
         </div>
         <p class="fineprint" style="text-align:center"><span id="fdDbCount"></span>Passwords live only in the secure sign-in system — the POW login database holds names, roles, entities, and age bands, never a password.</p>
+      </div>
+      <div class="card" id="entryCard" style="display:none">
+        <h2>🚪 Entering POW</h2>
+        <p style="font-size:1.08rem;color:#fff">Entering as <b id="enHero"></b> · <b id="enOrg"></b></p>
+        <div class="powpanes">
+          <div class="fld" id="enPickWrap" style="display:none"><label for="enEntSelect"><b>Your organization</b> — nobody enters without their organization attached</label><select id="enEntSelect"><option value="">Choose your workplace…</option></select></div>
+          <div class="fld" id="enTypeWrap" style="display:none"><label for="enEntTyped"><b>Your organization's name</b></label><input type="text" id="enEntTyped" maxlength="60" autocomplete="off"></div>
+          <button class="btn" id="enEnterBtn" type="button" style="width:100%">ENTER POW OS</button>
+          <div class="statusline" id="enStatus"></div>
+        </div>
       </div>
     </div>
 
@@ -238,10 +251,26 @@ function fetchRoom(room, limit) {
   function val(id) { var el = $(id); return el ? el.value : ''; }
   var DB_ROOM = 'pow:logins';
   var ENT_ROOM = 'pow:entities';
-  /* Trevor, Dec 5, 2026: the OS is what opens when they log in from the
-     main landing page — EVERY member lands in POW OS, whatever their role.
-     The role desks stay one tap away on the OS tiles. */
+  /* Trevor, Dec 5, 2026: after entry, each member lands on the dashboard
+     for their level in the organization — employees on /dashboard,
+     managers on /manager, owners on the full POW OS, and IT on /deep.
+     An explicit next return still wins over the role dashboard. */
   var OS_HOME = '/POW/OS';
+  function explicitNext() {
+    try {
+      var nx = trim(new URLSearchParams(location.search).get('next') || '');
+      if (nx.charAt(0) === '/' && nx.charAt(1) !== '/') return nx;
+    } catch (e) {}
+    return '';
+  }
+  function roleHome(role) {
+    var nx = explicitNext();
+    if (nx) return nx;
+    if (role === 'employee') return '/dashboard';
+    if (role === 'manager') return '/manager';
+    if (role === 'it') return '/deep';
+    return OS_HOME;
+  }
   /* ---------- INVITE MODE (Dec 5, 2026) ----------
      A manager's or owner's link — /?wp=<name>&ch=<channel>&code=<code>&as=<role> —
      turns this door into that workplace's door: the role is preset (from
@@ -282,15 +311,17 @@ function fetchRoom(room, limit) {
   }
   function applyInviteEntity() {
     if (!INVITE || !INVITE.name) return;
-    var sel = $('fdEntSelect');
-    if (!sel) return;
     var s = slug(INVITE.name), found = false;
     for (var i = 0; i < entities.length; i++) if (entities[i].slug === s) found = true;
     if (!found) entities.push({ name: INVITE.name, slug: s });
-    var has = false;
-    for (var j = 0; j < sel.options.length; j++) if (sel.options[j].value === s) has = true;
-    if (!has) { var o = document.createElement('option'); o.value = s; o.textContent = INVITE.name; sel.appendChild(o); }
-    sel.value = s;
+    ['fdEntSelect', 'fdLiOrg', 'enEntSelect'].forEach(function (id) {
+      var sel = $(id); if (!sel) return;
+      var has = false;
+      for (var j = 0; j < sel.options.length; j++) if (sel.options[j].value === s) has = true;
+      if (!has) { var o = document.createElement('option'); o.value = s; o.textContent = INVITE.name; sel.appendChild(o); }
+    });
+    var a = $('fdEntSelect'); if (a) a.value = s;
+    var b = $('fdLiOrg'); if (b) b.value = s;
     syncEntityWraps();
   }
   function applyInviteDoor() {
@@ -337,8 +368,10 @@ function fetchRoom(room, limit) {
     } catch (e) {}
     return null;
   }
-  function setSessionFlag(uid, role) {
-    try { localStorage.setItem('powSessionV1', JSON.stringify({ uid: uid, role: role, at: Date.now() })); } catch (e) {}
+  function setSessionFlag(uid, role, org) {
+    var flag = { uid: uid, role: role, at: Date.now() };
+    if (org && org.name) { flag.entity = org.name; flag.entitySlug = org.slug || slug(org.name); }
+    try { localStorage.setItem('powSessionV1', JSON.stringify(flag)); } catch (e) {}
   }
   function clearSessionFlag() { try { localStorage.removeItem('powSessionV1'); } catch (e) {} }
 
@@ -360,6 +393,15 @@ function fetchRoom(room, limit) {
      Read straight from the directory room with the visitor's own client —
      the same read the count above makes. If the read fails, the dropdown
      still carries its "isn't listed" door, so a sign-up never dead-ends. */
+  function fillOrgSelect(sel) {
+    if (!sel) return;
+    var cur = sel.value;
+    sel.innerHTML = '';
+    var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
+    entities.forEach(function (en) { var o = document.createElement('option'); o.value = en.slug; o.textContent = en.name; sel.appendChild(o); });
+    var ox = document.createElement('option'); ox.value = '__other__'; ox.textContent = 'Not listed — type it'; sel.appendChild(ox);
+    if (cur) sel.value = cur;
+  }
   var entities = [];
   function loadEntities() {
     var sel = $('fdEntSelect');
@@ -369,6 +411,8 @@ function fetchRoom(room, limit) {
       var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
       list.forEach(function (en) { var o = document.createElement('option'); o.value = en.slug; o.textContent = en.name; sel.appendChild(o); });
       var ox = document.createElement('option'); ox.value = '__other__'; ox.textContent = "My workplace isn't listed — type it"; sel.appendChild(ox);
+      fillOrgSelect($('fdLiOrg'));
+      fillOrgSelect($('enEntSelect'));
       applyInviteEntity();
     }
     var doneFlag = false;
@@ -390,6 +434,12 @@ function fetchRoom(room, limit) {
   }
   $('fdEntSelect').addEventListener('change', function () {
     $('entTypeWrap').style.display = this.value === '__other__' ? 'block' : 'none';
+  });
+  $('fdLiOrg').addEventListener('change', function () {
+    $('liOrgTypeWrap').style.display = this.value === '__other__' ? 'block' : 'none';
+  });
+  $('enEntSelect').addEventListener('change', function () {
+    $('enTypeWrap').style.display = this.value === '__other__' ? 'block' : 'none';
   });
 
   /* ---------- role → which entity field shows ---------- */
@@ -481,8 +531,8 @@ function fetchRoom(room, limit) {
     }, function () { btn.disabled = false; st.textContent = '⚠️ Sign-in did not go through — check your connection and try again.'; });
   }
   /* Refresh (or first-write) the POW login record, set the wall flag,
-     and land the member inside POW OS — the OS is what opens when they
-     log in from this landing page, for every role. */
+     and show the entry panel; its Enter action routes by role, with an
+     explicit next return taking precedence. */
   function afterLogin(user, st) {
     findMyRecord(user.id).then(function (mine) {
       var rec = mine || { uid: user.id, email: user.email || '', hero: myName, role: 'employee' };
@@ -491,15 +541,77 @@ function fetchRoom(room, limit) {
       rec.band = band;
       if (!mine && INVITE && INVITE.role) rec.role = INVITE.role;
       if (INVITE && INVITE.name) { rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name); }
-      writePowLogin(rec, function () {
-        writeInviteKit();
-        setSessionFlag(user.id, rec.role);
-        st.textContent = '✅ You are in — opening POW OS…';
-        setTimeout(function () { location.href = OS_HOME; }, 350);
-      });
+      writeInviteKit();
+      st.textContent = '✅ Signed in — check your name and organization, then enter.';
+      showEntryPanel(user, rec);
     });
   }
   $('fdLoginBtn').addEventListener('click', fdLogin);
+
+  /* ---------- THE ENTRY PANEL — name + organization before anyone enters ----------
+     Trevor, Dec 5 2026: log-in lands on 'Entering as <name> · <organization>'
+     read from the member's own powlogin record. The organization dropdown's
+     pick governs employees and managers; owners enter with the organization
+     on their own record; in invite mode the invite's workplace is the one
+     attached. A record with no organization picks one here — the pick is
+     saved onto the powlogin record and rides in powSessionV1. */
+  var pendingEntry = null;
+  function orgFromLoginForm() {
+    var sel = $('fdLiOrg'); if (!sel) return null;
+    var v = sel.value; if (!v) return null;
+    if (v === '__other__') {
+      var tn = trim(val('fdLiOrgTyped'));
+      return tn ? { name: tn, slug: slug(tn) } : null;
+    }
+    for (var i = 0; i < entities.length; i++) if (entities[i].slug === v) return { name: entities[i].name, slug: entities[i].slug };
+    return { name: v, slug: v };
+  }
+  function orgFromPanelPick() {
+    var sel = $('enEntSelect'); if (!sel || !sel.value) return null;
+    if (sel.value === '__other__') {
+      var tn = trim(val('enEntTyped'));
+      return tn ? { name: tn, slug: slug(tn) } : null;
+    }
+    for (var i = 0; i < entities.length; i++) if (entities[i].slug === sel.value) return { name: entities[i].name, slug: entities[i].slug };
+    return { name: sel.value, slug: sel.value };
+  }
+  function showEntryPanel(user, rec) {
+    pendingEntry = { user: user, rec: rec, org: null };
+    var org = null;
+    if (INVITE && INVITE.name) org = { name: INVITE.name, slug: slug(INVITE.name) };
+    else if (rec.role === 'owner') { if (rec.entity) org = { name: rec.entity, slug: rec.entitySlug || slug(rec.entity) }; }
+    else {
+      org = orgFromLoginForm();
+      if (!org && rec.entity) org = { name: rec.entity, slug: rec.entitySlug || slug(rec.entity) };
+    }
+    pendingEntry.org = org;
+    $('enEnterBtn').textContent = explicitNext() ? 'CONTINUE' : (rec.role === 'employee' ? 'ENTER EMPLOYEE DASHBOARD' : rec.role === 'manager' ? 'ENTER MANAGER DASHBOARD' : rec.role === 'it' ? 'ENTER IT DESK' : 'ENTER POW OS');
+    $('enHero').textContent = rec.hero || myName || user.email || '';
+    $('enOrg').textContent = org ? org.name : 'pick your organization below';
+    $('enPickWrap').style.display = org ? 'none' : 'block';
+    $('enTypeWrap').style.display = 'none';
+    if (!org) fillOrgSelect($('enEntSelect'));
+    $('enStatus').textContent = '';
+    $('doorCard').style.display = 'none';
+    $('entryCard').style.display = 'block';
+  }
+  $('enEnterBtn').addEventListener('click', function () {
+    if (!pendingEntry) return;
+    var st = $('enStatus');
+    var org = pendingEntry.org || orgFromPanelPick();
+    if (!org) { st.textContent = 'Pick your organization first — nobody enters POW without their organization attached.'; return; }
+    pendingEntry.org = org;
+    var rec = pendingEntry.rec;
+    rec.entity = org.name; rec.entitySlug = org.slug;
+    var btn = $('enEnterBtn'); btn.disabled = true;
+    st.textContent = 'Saving your organization to your POW login…';
+    writePowLogin(rec, function () {
+      var dest = roleHome(rec.role);
+      setSessionFlag(pendingEntry.user.id, rec.role, org);
+      st.textContent = '✅ Entering ' + dest + '…';
+      setTimeout(function () { location.href = dest; }, 350);
+    });
+  });
   $('fdLiPw').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') fdLogin(); });
 
   /* ---------- Forgot your password ---------- */
@@ -602,10 +714,11 @@ function fetchRoom(room, limit) {
       } catch (e) {}
       function writeLogin() {
         writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band }, function () {
+          var dest = roleHome(role);
           writeInviteKit();
-          setSessionFlag(user.id, role);
-          st.textContent = '✅ Your POW account is ready — opening POW OS…';
-          setTimeout(function () { location.href = OS_HOME; }, 350);
+          setSessionFlag(user.id, role, ent);
+          st.textContent = '✅ Your POW account is ready — opening ' + dest + '…';
+          setTimeout(function () { location.href = dest; }, 350);
         });
       }
       if (role === 'owner') {
@@ -633,12 +746,14 @@ function fetchRoom(room, limit) {
       var role = mine && mine.role ? mine.role : '';
       function paint() {
         if (!hero) hero = user.email || 'Super Human';
+        var routeRole = role;
+        var dest = roleHome(routeRole);
         if (!role) role = 'employee';
-        setSessionFlag(user.id, role);
+        setSessionFlag(user.id, role, (mine && mine.entity) ? { name: mine.entity, slug: mine.entitySlug || slug(mine.entity) } : null);
         $('inHero').textContent = hero;
         $('inRole').textContent = role;
-        $('inGo').textContent = 'OPEN POW OS';
-        $('inGo').onclick = function () { location.href = OS_HOME; };
+        $('inGo').textContent = explicitNext() ? 'CONTINUE' : (routeRole === 'employee' ? 'OPEN EMPLOYEE DASHBOARD' : routeRole === 'manager' ? 'OPEN MANAGER DASHBOARD' : routeRole === 'it' ? 'OPEN IT DESK' : 'OPEN POW OS');
+        $('inGo').onclick = function () { location.href = dest; };
         $('doorFlow').style.display = 'none';
         $('inCard').style.display = 'block';
       }
