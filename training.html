@@ -1,0 +1,818 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>TRAINING 🎓 · POW — the Point of Work System</title>
+<meta name="description" content="Training — your company's own handbook, inside POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Your company names its training, picks its icon, and writes its lessons; your crew reads them here. Every workplace's training is its own.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+textarea{resize:vertical}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.kitmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.45rem}
+.kitmeta b{color:var(--ink)}
+/* ===== THE HANDBOOK — big, readable at a station ===== */
+.lesson{border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:1rem 1.1rem;margin-top:.8rem}
+.lesson .lnum{color:var(--dim);letter-spacing:.28em;font-size:.72rem;font-weight:800}
+.lesson h3{color:#fff;font-size:1.3rem;margin:.25rem 0 .45rem;line-height:1.3}
+.lesson .lbody{font-size:1.06rem;line-height:1.65;color:var(--ink);white-space:pre-wrap;word-break:break-word}
+.lesson .lmeta{color:var(--dim);font-size:.8rem;margin-top:.6rem}
+/* ===== THE EDITOR — leadership only, built by script when a lead stands ===== */
+.edlesson{border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:.85rem .95rem;margin-top:.8rem}
+.edlesson .edhead{color:var(--dim);letter-spacing:.2em;font-size:.72rem;font-weight:800}
+.iconpick{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.3rem}
+.iconpick button{background:var(--panel2);border:1px solid var(--line);border-radius:12px;font-size:1.3rem;line-height:1;padding:.5rem .6rem;cursor:pointer;color:var(--ink)}
+.iconpick button[aria-pressed="true"]{border-color:#fff;background:#fff}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1 id="trTitle">🎓 Training</h1>
+    <p class="purpose" id="trPurpose">🎓 TRAINING — your company's handbook.</p>
+    <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🎓 <b>Every company trains its own way.</b> Your company names its training, picks its icon, and writes its own handbook — the lessons stand below, in order, big enough to read at a station. Owners and managers write; the whole crew reads. Your training lives in your workplace's own records, and no one else's.</div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Training rides on your POW account — the same sign-in as the Workspace and the Employee Door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="trNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
+        <div class="fld">
+          <label for="trWp"><b>Workplace</b> — its name</label>
+          <input type="text" id="trWp" maxlength="60" placeholder="e.g. Happy Joe's — Green Bay" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="trChan"><b>Crew channel</b> — the channel name your owner gave you</label>
+          <input type="text" id="trChan" maxlength="60" placeholder="The workplace's channel" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="trCode">Channel join code</label>
+          <input type="text" id="trCode" maxlength="40" placeholder="The code that goes with the channel" autocomplete="off">
+        </div>
+        <button class="btn small" id="trJoin" type="button">Open this workplace 🚪</button>
+        <div class="statusline" id="trJoinStatus"></div>
+      </div>
+      <div id="trKitBox" style="display:none">
+        <div class="fld">
+          <label for="trSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="trSelect"></select>
+        </div>
+        <p class="fineprint kitmeta" id="trKitMeta" style="margin:.2rem 0 0"></p>
+        <p style="margin:.6rem 0 0"><button class="btn small ghost" id="trOther" type="button">Use a different workplace</button></p>
+      </div>
+    </div>
+
+    <div class="card" id="trBookCard">
+      <h2 id="trBookHead">📖 The handbook</h2>
+      <div id="trLessons"><p class="empty">Reading your handbook…</p></div>
+    </div>
+
+    <div id="trEditorMount"></div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this training rides POW's own network. Workplace kits live in your browser only; the handbook lives in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>TRAINING 🎓 · your company's handbook, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '';
+
+/* bootCore(ready): the family's gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== TRAINING 🎓 — every company's own handbook.
+   A workplace's training lives in its own ORDERS room, beside its orders:
+     orders:<slug>:<code>
+        train-set: {v:1, name, icon, by, at}        — the company's own name
+                       + icon for its training; latest wins.
+        train:     {v:1, id, title, body, ord, by, at} — one lesson. An edit
+                       writes a NEWER train: with the same id; latest wins.
+        train-del: {v:1, id, by, at}                — a lesson retired.
+   Lessons render in ord order. Bodies are PLAIN TEXT — line breaks kept,
+   markup shown as text, never run (every value lands via textContent).
+   Who may write is decided by the crew room's leadership seats:
+     crew:<slug>  lead: {v:1, role:"owner"|"manager", display, at}
+   A hero whose name stands on a lead: seat gets the editor; everyone else
+   gets the reader only — the editor is never built into their page at all.
+   Each workplace's room is its own: one company's handbook never shows in
+   another's. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  var ICONS = ['🎓', '📖', '🧭', '🛠️', '⭐', '🍔', '🧹', '🔧', '📋', '✅'];
+
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+
+  /* ---------- record parsing (tolerant, the family's way) ---------- */
+  function parseTrain(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('train-set:') === 0) {
+      try { var s = JSON.parse(body.slice(10)); if (s && typeof s === 'object') return { kind: 'set', rec: s }; } catch (e) {}
+      return null;
+    }
+    if (body.indexOf('train-del:') === 0) {
+      try { var d = JSON.parse(body.slice(10)); if (d && d.id) return { kind: 'del', rec: d }; } catch (e) {}
+      return null;
+    }
+    if (body.indexOf('train:') === 0) {
+      try { var t = JSON.parse(body.slice(6)); if (t && t.id && typeof t.title === 'string' && typeof t.body === 'string') return { kind: 'lesson', rec: t }; } catch (e) {}
+      return null;
+    }
+    return null;
+  }
+  function parseLead(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('lead:') !== 0) return null;
+    try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- live state for the picked workplace ---------- */
+  var lessons = [];        /* sorted [{id,title,body,ord,by,at}] */
+  var trainSet = null;     /* {name, icon, by, at} or null */
+  var isLead = false;
+  var mySeat = null;       /* 'owner' | 'manager' | null */
+  var pickedIcon = ICONS[0];
+
+  function buildState(ordRows, crewRowSets) {
+    var decided = {}, byId = {}, setRec = null;
+    ordRows.forEach(function (r) {
+      var p = parseTrain(r.body);
+      if (!p) return;
+      if (p.kind === 'set') { if (!setRec) setRec = p.rec; return; }
+      var id = String(p.rec.id);
+      if (decided[id]) return;
+      decided[id] = 1;
+      if (p.kind === 'lesson') byId[id] = p.rec;
+    });
+    var list = Object.keys(byId).map(function (id) { return byId[id]; });
+    list.sort(function (a, b) {
+      var oa = Number(a.ord), ob = Number(b.ord);
+      if (isNaN(oa)) oa = 1e9;
+      if (isNaN(ob)) ob = 1e9;
+      if (oa !== ob) return oa - ob;
+      var ta = Number(a.at) || 0, tb = Number(b.at) || 0;
+      if (ta !== tb) return ta - tb;
+      return String(a.title) < String(b.title) ? -1 : 1;
+    });
+    lessons = list;
+    trainSet = setRec;
+    var leadByName = {};
+    (crewRowSets || []).forEach(function (rows) {
+      (rows || []).forEach(function (r) {
+        var L = parseLead(r.body);
+        if (L) leadByName[String(L.display).toLowerCase()] = L.role;
+      });
+    });
+    mySeat = leadByName[myName.toLowerCase()] || null;
+    isLead = !!mySeat;
+  }
+
+  /* ---------- rendering ---------- */
+  function renderHeader() {
+    var icon = (trainSet && trainSet.icon) ? String(trainSet.icon) : '🎓';
+    var name = (trainSet && trainSet.name) ? String(trainSet.name) : 'Training';
+    $('trTitle').textContent = icon + ' ' + name;
+    $('trPurpose').textContent = icon + ' ' + name.toUpperCase() + ' — your company\u2019s handbook.';
+    $('trBookHead').textContent = icon + ' The handbook — ' + name;
+  }
+
+  function renderReader() {
+    var box = $('trLessons');
+    box.innerHTML = '';
+    if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and its handbook stands here.</p>'; return; }
+    if (!lessons.length) {
+      var p = document.createElement('p');
+      p.className = 'empty';
+      p.textContent = isLead
+        ? 'No lessons yet — this handbook is still blank. Write the first one in the editor below.'
+        : 'No lessons yet — this company\u2019s handbook is still blank. When your owner or a manager writes a lesson, it stands here.';
+      box.appendChild(p);
+      return;
+    }
+    lessons.forEach(function (L, i) {
+      var sec = document.createElement('section');
+      sec.className = 'lesson';
+      var num = document.createElement('div');
+      num.className = 'lnum';
+      num.textContent = 'LESSON ' + (i + 1);
+      var h = document.createElement('h3');
+      h.textContent = L.title;
+      var b = document.createElement('div');
+      b.className = 'lbody';
+      b.textContent = L.body;
+      sec.appendChild(num);
+      sec.appendChild(h);
+      sec.appendChild(b);
+      if (L.by) {
+        var m = document.createElement('div');
+        m.className = 'lmeta';
+        m.textContent = 'Written by ' + L.by + (L.at ? ' · ' + fmtTime(new Date(Number(L.at)).toISOString()) : '');
+        sec.appendChild(m);
+      }
+      box.appendChild(sec);
+    });
+  }
+
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+
+  /* ---------- the editor — built ONLY when a lead seat stands ---------- */
+  function buildEditor() {
+    var mount = $('trEditorMount');
+    mount.innerHTML = '';
+    if (!isLead || !cur) return;
+    pickedIcon = (trainSet && trainSet.icon && ICONS.indexOf(String(trainSet.icon)) >= 0) ? String(trainSet.icon) : ICONS[0];
+
+    var card = el('div', 'card');
+    card.id = 'trEditorCard';
+    card.appendChild(el('h2', null, '✏️ Build your training — owners & managers'));
+    var intro = el('p', 'fineprint', 'You hold a ' + mySeat + ' seat at this workplace, so the editor stands for you. Your crew sees the handbook above — never this editor. Lessons are plain text: write them the way you\u2019d say them.');
+    intro.style.marginTop = '0';
+    card.appendChild(intro);
+
+    card.appendChild(el('h3', null, 'Your training\u2019s name & icon'));
+    var nf = el('div', 'fld');
+    var nl = el('label', null); nl.setAttribute('for', 'trSetName');
+    nl.innerHTML = '<b>Training name</b> — what your company calls it';
+    var nameIn = document.createElement('input');
+    nameIn.type = 'text'; nameIn.id = 'trSetName'; nameIn.maxLength = 60;
+    nameIn.placeholder = 'e.g. Comet Training';
+    nameIn.value = (trainSet && trainSet.name) ? String(trainSet.name) : '';
+    nf.appendChild(nl); nf.appendChild(nameIn);
+    card.appendChild(nf);
+    var ifl = el('label', null); ifl.innerHTML = '<b>Icon</b> — the face of your training, here and on the POW OS desktop';
+    card.appendChild(ifl);
+    var pick = el('div', 'iconpick');
+    pick.id = 'trIconPick';
+    ICONS.forEach(function (g) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = g;
+      b.setAttribute('aria-pressed', g === pickedIcon ? 'true' : 'false');
+      b.setAttribute('aria-label', 'Training icon ' + g);
+      b.addEventListener('click', function () {
+        pickedIcon = g;
+        var kids = pick.querySelectorAll('button');
+        for (var i = 0; i < kids.length; i++) kids[i].setAttribute('aria-pressed', kids[i] === b ? 'true' : 'false');
+      });
+      pick.appendChild(b);
+    });
+    card.appendChild(pick);
+    var setRow = el('div', 'btnrow');
+    var setBtn = el('button', 'btn small', 'Save name & icon');
+    setBtn.type = 'button';
+    var setStatus = el('div', 'statusline');
+    setBtn.addEventListener('click', function () {
+      var name = trim(nameIn.value);
+      if (!name) { setStatus.textContent = 'Give your training a name first.'; nameIn.focus(); return; }
+      setBtn.disabled = true;
+      writeSet(name, pickedIcon, function (ok) {
+        setBtn.disabled = false;
+        setStatus.textContent = ok ? 'Saved — your training now wears its own name and face.' : 'That save did not land — check your connection and try again.';
+      });
+    });
+    setRow.appendChild(setBtn);
+    card.appendChild(setRow);
+    card.appendChild(setStatus);
+
+    card.appendChild(el('h3', null, 'Lessons'));
+    var list = el('div');
+    list.id = 'trEdList';
+    if (!lessons.length) list.appendChild(el('p', 'empty', 'No lessons yet. Add the first one below.'));
+    lessons.forEach(function (L, i) { list.appendChild(lessonEditor(L, i)); });
+    card.appendChild(list);
+
+    card.appendChild(el('h3', null, 'Add a lesson'));
+    var tf = el('div', 'fld');
+    var tl = el('label', null); tl.setAttribute('for', 'trNewTitle'); tl.innerHTML = '<b>Title</b>';
+    var tIn = document.createElement('input');
+    tIn.type = 'text'; tIn.id = 'trNewTitle'; tIn.maxLength = 120; tIn.placeholder = 'e.g. Opening the store';
+    tf.appendChild(tl); tf.appendChild(tIn);
+    card.appendChild(tf);
+    var bf = el('div', 'fld');
+    var bl = el('label', null); bl.setAttribute('for', 'trNewBody'); bl.innerHTML = '<b>Lesson</b> — plain words, one step per line';
+    var bIn = document.createElement('textarea');
+    bIn.id = 'trNewBody'; bIn.rows = 6; bIn.maxLength = 4000; bIn.placeholder = 'Write the lesson the way you\u2019d teach it at the counter.';
+    bf.appendChild(bl); bf.appendChild(bIn);
+    card.appendChild(bf);
+    var addRow = el('div', 'btnrow');
+    var addBtn = el('button', 'btn small', 'Add lesson');
+    addBtn.type = 'button';
+    var addStatus = el('div', 'statusline');
+    addBtn.addEventListener('click', function () {
+      var title = trim(tIn.value), body = String(bIn.value || '');
+      if (!title) { addStatus.textContent = 'Give the lesson a title first.'; tIn.focus(); return; }
+      if (!trim(body)) { addStatus.textContent = 'Write the lesson itself — a title alone teaches nothing.'; bIn.focus(); return; }
+      addBtn.disabled = true;
+      var maxOrd = 0;
+      lessons.forEach(function (x) { var o = Number(x.ord); if (!isNaN(o) && o > maxOrd) maxOrd = o; });
+      var rec = { v: 1, id: newId(), title: title, body: body, ord: maxOrd + 1, by: myName, at: Date.now() };
+      insertMsg(ordersRoom(cur), 'train:' + JSON.stringify(rec), function (row) {
+        addBtn.disabled = false;
+        if (row) { tIn.value = ''; bIn.value = ''; addStatus.textContent = 'Lesson added — it stands in the handbook above.'; loadAll(); }
+        else addStatus.textContent = 'That lesson did not land — check your connection and try again.';
+      });
+    });
+    addRow.appendChild(addBtn);
+    card.appendChild(addRow);
+    card.appendChild(addStatus);
+
+    mount.appendChild(card);
+  }
+
+  function lessonEditor(L, idx) {
+    var wrap = el('div', 'edlesson');
+    wrap.appendChild(el('div', 'edhead', 'LESSON ' + (idx + 1)));
+    var tf = el('div', 'fld');
+    var tl = el('label', null); tl.innerHTML = '<b>Title</b>';
+    var tIn = document.createElement('input');
+    tIn.type = 'text'; tIn.maxLength = 120; tIn.value = L.title;
+    tf.appendChild(tl); tf.appendChild(tIn);
+    wrap.appendChild(tf);
+    var bf = el('div', 'fld');
+    var bl = el('label', null); bl.innerHTML = '<b>Lesson</b>';
+    var bIn = document.createElement('textarea');
+    bIn.rows = 5; bIn.maxLength = 4000; bIn.value = L.body;
+    bf.appendChild(bl); bf.appendChild(bIn);
+    wrap.appendChild(bf);
+    var row = el('div', 'btnrow');
+    var status = el('div', 'statusline');
+
+    var save = el('button', 'btn small', 'Save');
+    save.type = 'button';
+    save.addEventListener('click', function () {
+      var title = trim(tIn.value), body = String(bIn.value || '');
+      if (!title) { status.textContent = 'A lesson needs its title.'; tIn.focus(); return; }
+      if (!trim(body)) { status.textContent = 'A lesson needs its words.'; bIn.focus(); return; }
+      save.disabled = true;
+      var rec = { v: 1, id: L.id, title: title, body: body, ord: L.ord, by: myName, at: Date.now() };
+      insertMsg(ordersRoom(cur), 'train:' + JSON.stringify(rec), function (r) {
+        save.disabled = false;
+        if (r) { status.textContent = 'Saved.'; loadAll(); }
+        else status.textContent = 'That save did not land — try again.';
+      });
+    });
+    row.appendChild(save);
+
+    var up = el('button', 'btn small ghost', '↑ Up');
+    up.type = 'button';
+    if (idx === 0) up.disabled = true;
+    up.addEventListener('click', function () { moveLesson(idx, idx - 1, status); });
+    row.appendChild(up);
+
+    var dn = el('button', 'btn small ghost', '↓ Down');
+    dn.type = 'button';
+    if (idx === lessons.length - 1) dn.disabled = true;
+    dn.addEventListener('click', function () { moveLesson(idx, idx + 1, status); });
+    row.appendChild(dn);
+
+    var del = el('button', 'btn small ghost', 'Delete');
+    del.type = 'button';
+    del.addEventListener('click', function () {
+      del.disabled = true;
+      insertMsg(ordersRoom(cur), 'train-del:' + JSON.stringify({ v: 1, id: L.id, by: myName, at: Date.now() }), function (r) {
+        del.disabled = false;
+        if (r) loadAll();
+        else status.textContent = 'That delete did not land — try again.';
+      });
+    });
+    row.appendChild(del);
+
+    wrap.appendChild(row);
+    wrap.appendChild(status);
+    return wrap;
+  }
+
+  function moveLesson(from, to, status) {
+    if (to < 0 || to >= lessons.length) return;
+    var a = lessons[from], b = lessons[to];
+    var oa = Number(a.ord), ob = Number(b.ord);
+    var room = ordersRoom(cur);
+    if (!isNaN(oa) && !isNaN(ob) && oa !== ob) {
+      var ra = { v: 1, id: a.id, title: a.title, body: a.body, ord: ob, by: myName, at: Date.now() };
+      var rb = { v: 1, id: b.id, title: b.title, body: b.body, ord: oa, by: myName, at: Date.now() };
+      insertMsg(room, 'train:' + JSON.stringify(ra), function () {
+        insertMsg(room, 'train:' + JSON.stringify(rb), function () { loadAll(); });
+      });
+    } else {
+      /* ords missing or tied — renumber the whole book in the new order */
+      var order = lessons.slice();
+      var tmp = order[from]; order[from] = order[to]; order[to] = tmp;
+      var i = 0;
+      (function next() {
+        if (i >= order.length) { loadAll(); return; }
+        var L = order[i], rec = { v: 1, id: L.id, title: L.title, body: L.body, ord: (i + 1) * 10, by: myName, at: Date.now() };
+        i++;
+        insertMsg(room, 'train:' + JSON.stringify(rec), next);
+      })();
+    }
+    if (status) status.textContent = 'Moving…';
+  }
+
+  function writeSet(name, icon, after) {
+    var rec = { v: 1, name: name, icon: icon, by: myName, at: Date.now() };
+    insertMsg(ordersRoom(cur), 'train-set:' + JSON.stringify(rec), function (row) {
+      if (row) loadAll();
+      if (after) after(!!row);
+    });
+  }
+
+  function newId() {
+    return 'tr' + Date.now().toString(36) + Math.floor(Math.random() * 46656).toString(36);
+  }
+
+  function renderAll() {
+    renderHeader();
+    renderReader();
+    buildEditor();
+  }
+
+  /* ---------- loading ---------- */
+  function loadAll() {
+    if (!cur || !me) return;
+    var jobs = [fetchRoom(ordersRoom(cur), 500)];
+    crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+    Promise.all(jobs).then(function (res) {
+      buildState(res[0] || [], res.slice(1));
+      renderAll();
+    });
+  }
+  setInterval(function () { if (cur && me && !document.hidden) loadAll(); }, 30000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && cur && me) loadAll(); });
+
+  /* ---------- the workplace pick ---------- */
+  function renderKitMeta() {
+    var meta = $('trKitMeta');
+    if (meta && cur) meta.innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · 📻 Channel: <b>' + esc(kitChannel(cur)) + '</b> · Join code: <span class="mono">' + esc(cur.code) + '</span> — this handbook lives in this workplace\u2019s own records, and no one else\u2019s.';
+  }
+  function pickKit(k) {
+    cur = k;
+    lessons = []; trainSet = null; isLead = false; mySeat = null;
+    renderKitMeta();
+    renderAll();
+    loadAll();
+  }
+  function fillSelect() {
+    var sel = $('trSelect');
+    sel.innerHTML = '';
+    kits.forEach(function (k, i) {
+      var o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = kitEst(k) + ' — channel ' + kitChannel(k);
+      sel.appendChild(o);
+    });
+  }
+  function showKitBox() { $('trNoKit').style.display = 'none'; $('trKitBox').style.display = 'block'; }
+  function showForm() { $('trKitBox').style.display = 'none'; $('trNoKit').style.display = 'block'; }
+
+  function initWorkplace() {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    var wp = q ? trim(q.get('wp') || '') : '', ch = q ? trim(q.get('ch') || '') : '', code = q ? trim(q.get('code') || '') : '';
+    if (ch && code) {
+      var found = null;
+      kits.forEach(function (k) { if (slug(kitChannel(k)) === slug(ch) && trim(k.code) === code) found = k; });
+      if (!found) {
+        found = { id: 'wp' + Date.now().toString(36), est: wp || ch, channel: ch, code: code, room: 'wt:u:' + slug(ch) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+        kits.push(found); saveKits();
+      }
+      fillSelect();
+      $('trSelect').value = String(kits.indexOf(found));
+      showKitBox();
+      pickKit(found);
+      return;
+    }
+    if (kits.length) {
+      fillSelect();
+      showKitBox();
+      pickKit(kits[0]);
+    } else {
+      if (wp) $('trWp').value = wp;
+      if (ch) $('trChan').value = ch;
+      if (code) $('trCode').value = code;
+      showForm();
+    }
+  }
+
+  $('trSelect').addEventListener('change', function () {
+    var k = kits[Number($('trSelect').value)];
+    if (k) pickKit(k);
+  });
+  $('trOther').addEventListener('click', function () { showForm(); });
+  $('trJoin').addEventListener('click', function () {
+    var wp = trim($('trWp').value), ch = trim($('trChan').value), code = trim($('trCode').value);
+    if (!ch || !code) { $('trJoinStatus').textContent = 'The channel name and its join code are the key — both are needed.'; return; }
+    var found = null;
+    kits.forEach(function (k) { if (slug(kitChannel(k)) === slug(ch) && trim(k.code) === code) found = k; });
+    if (!found) {
+      found = { id: 'wp' + Date.now().toString(36), est: wp || ch, channel: ch, code: code, room: 'wt:u:' + slug(ch) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(found); saveKits();
+    }
+    fillSelect();
+    $('trSelect').value = String(kits.indexOf(found));
+    showKitBox();
+    $('trJoinStatus').textContent = '';
+    pickKit(found);
+  });
+
+  window.__trKit = function () { return cur ? { est: kitEst(cur), channel: kitChannel(cur), code: cur.code } : null; };
+
+  bootCore(function () { initWorkplace(); });
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>
