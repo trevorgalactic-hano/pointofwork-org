@@ -1,0 +1,1218 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+
+  .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-top:.8rem}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
+  .sl{font-size:.72rem;font-weight:700;letter-spacing:.06em;color:var(--dim)}
+  .sv{font-size:1.35rem;font-weight:800;margin-top:.25rem}
+  .tenderline{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+  .dayrow{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin-top:.4rem}
+  .acctable{width:100%;border-collapse:collapse;font-size:.88rem}
+  .acctable th,.acctable td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;vertical-align:top}
+  .acctable th{color:var(--dim);font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}
+  @media print{ .noprint{display:none!important} .card{box-shadow:none} }
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Accountant 🧮 · POW</title>
+<meta name="description" content="ACCOUNTANT — the numbers home of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Sales, tax, tenders, voids, coupons, pay requests, and labor hours, read live from the workplace's own records. Owners and managers only. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigsend{width:100%;font-size:1.08rem;padding:.8rem 1.1rem;margin-top:.7rem}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.menugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:.55rem;margin-top:.4rem}
+.mitem{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .65rem;cursor:pointer;text-align:left;color:var(--ink);font:inherit;width:100%}
+.mitem:hover{border-color:var(--gold)}
+.mitem .mn{display:block;font-weight:600;color:#fff;font-size:.95rem}
+.mitem .mp{display:block;color:var(--gold);font-weight:700;margin-top:.15rem}
+.mitem .mq{display:block;color:var(--blue);font-size:.8rem;margin-top:.1rem;min-height:1em}
+.mgrow{display:flex;align-items:center;gap:.55rem;padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.mgrow:last-child{border-bottom:none}
+.mgrow .mn{flex:1;color:#fff}
+.mgrow .mp{color:var(--gold);font-weight:600}
+.delbtn{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:.3rem .7rem;cursor:pointer;font-size:.85rem;font:inherit}
+.delbtn:hover{color:var(--red);border-color:var(--red)}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.qtybtn:hover{border-color:var(--gold)}
+.padline{display:flex;align-items:center;gap:.5rem;padding:.5rem .2rem;border-bottom:1px solid var(--line)}
+.padline:last-child{border-bottom:none}
+.padline .pn{flex:1}
+.padline .pn .pp{color:var(--dim);font-size:.82rem}
+.padline .pt{min-width:4.2rem;text-align:right;color:var(--gold);font-weight:700}
+.padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
+.padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
+.ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
+.ordrow:last-child{border-bottom:none}
+.ordrow .ohead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.ordrow .onum{color:#fff;font-weight:800;font-size:1.02rem}
+.ordrow .ofor{color:var(--ink)}
+.ordrow .owhen{color:var(--dim);font-size:.8rem;margin-left:auto}
+.ordrow .oitems{color:var(--dim);font-size:.9rem;margin-top:.2rem}
+.ordrow .onote{color:var(--ink);font-size:.9rem;margin-top:.15rem}
+.ordrow .oby{color:var(--dim);font-size:.82rem;margin-top:.15rem}
+.ordrow .oact{margin-top:.5rem}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:#ffffff;border-color:#4d4d4d;background:#262626}
+.addrow{display:flex;gap:.5rem;flex-wrap:wrap}
+.addrow .f-name{flex:2 1 160px}
+.addrow .f-price{flex:1 1 90px}
+.quickrow{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}
+.quickrow button{background:transparent;border:1px dashed var(--line);color:var(--dim);border-radius:999px;padding:.22rem .7rem;cursor:pointer;font:inherit;font-size:.82rem}
+.quickrow button:hover{color:var(--ink);border-color:var(--gold)}
+.chip.st-void{color:#8a8a8a;border-color:#5a5a5a;border-style:dashed}
+.padsum{display:flex;justify-content:space-between;align-items:baseline;margin-top:.4rem;color:var(--dim)}
+.padsum .amt{color:var(--ink);font-weight:600}
+.tenderrow{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.4rem}
+.tbtn{flex:1 1 90px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:.6rem .5rem;cursor:pointer;font:inherit;font-weight:700}
+.tbtn.on{border-color:var(--gold);color:var(--gold);background:rgba(255,255,255,.06)}
+.changeline{display:flex;justify-content:space-between;align-items:baseline;margin-top:.55rem;font-size:1.05rem;color:#fff}
+.changeline .amt{color:var(--green);font-weight:800;font-size:1.25rem}
+.shiftstate{font-size:1.05rem;margin:.2rem 0 .3rem;color:#fff}
+.voidbox{margin-top:.5rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem}
+#sheetOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;overflow:auto;padding:1.2rem .6rem 2rem}
+#sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
+@media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:none;border-radius:0}}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:.6rem;margin-top:.5rem}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
+.stat .sl{color:var(--dim);font-size:.78rem;letter-spacing:.06em}
+.stat .sv{color:#fff;font-weight:800;font-size:1.4rem;margin-top:.15rem}
+.stat .sv.gold{color:var(--gold)}
+.tenderline{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.75rem}
+.feedrow{display:flex;flex-wrap:wrap;gap:.5rem;align-items:center;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:.93rem}
+.feedrow:last-child{border-bottom:none}
+.feedrow .ft{margin-left:auto;color:var(--gold);font-weight:700}
+.feedrow .fw{color:var(--dim);font-size:.82rem}
+.dayrow{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end}
+.dayrow .f-day{flex:0 1 210px}
+input[type=date]{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=date]:focus{outline:none;border-color:var(--gold)}
+table.emp{width:100%;border-collapse:collapse;margin-top:.4rem}
+table.emp th,table.emp td{padding:.55rem .4rem;border-bottom:1px solid var(--line);text-align:left;font-size:.93rem;vertical-align:top}
+table.emp th{color:var(--dim);font-size:.78rem;letter-spacing:.06em}
+table.emp td.num,table.emp th.num{text-align:right}
+.sendbox{margin-top:.55rem;border:1px dashed var(--line);border-radius:10px;padding:.65rem}
+.sendbox .sb-t{color:var(--dim);font-size:.85rem;margin-bottom:.5rem}
+.sentnote{color:var(--green);font-size:.85rem;margin-top:.45rem;min-height:1.15em}
+.sentnote.bad{color:#ffffff;font-weight:700;text-decoration:underline}
+.shiftline{font-size:1rem;color:#fff;margin:.15rem 0 .2rem}
+#rcEmp{overflow-x:auto}
+#rcEmp td .btn{margin-top:.3rem}
+@media (max-width:560px){
+  table.emp th,table.emp td{padding:.45rem .25rem;font-size:.88rem}
+  #rcEmp td .btn{display:block;width:fit-content;margin-left:0!important}
+  #rcEmp td .btn:first-child{margin-top:0}
+}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+
+</head>
+<body>
+<div class="wrap">
+<header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🧮 ACCOUNTANT — POW</h1>
+    <p class="byline">The numbers home of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 Every number below is read from this workplace's own records — the orders room is the book.</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🧮 <b>The accounting numbers live in the workplace's own database</b> — sales, tax, tenders, voids, coupons, pay requests, and labor hours, all figured from the records themselves. Only finished receipts count as sales: an order joins the books when the board X's it off (DONE). Owners and managers only.</div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p>The Accountant rides on your POW account — the same sign-in as the POW POS and the Employee Door. One account, every POW door.</p>
+    <p><a class="btn" href="/login">🔑 Sign in</a></p>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView" style="display:none">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="accNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once at Establish — then the Accountant reads that workplace's books.</p>
+        <p><a class="btn small" href="/POW/OS">⌂ Establish at POW OS</a> <a class="btn small ghost" href="/pos">🧾 Open the POW POS</a></p>
+      </div>
+      <div id="accKitBox" style="display:none">
+        <div class="fld">
+          <label for="accSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="accSelect"></select>
+        </div>
+        <p class="fineprint" id="accKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="accRefuse" style="display:none">
+      <h2>👑 Owners and managers only</h2>
+      <p>The Accountant holds the workplace's books, so it opens for the seats that hold them — the owner and the managers. Crew see their own day at Receipts and Controls.</p>
+    </div>
+
+    <div id="accMain" style="display:none">
+      <div class="card">
+        <h2>📊 Sales — <span id="accPeriodLabel">today</span></h2>
+        <div class="dayrow noprint">
+          <button class="btn small ghost" type="button" data-acc-preset="preset-today">📅 TODAY</button>
+          <button class="btn small ghost" type="button" data-acc-preset="preset-week">📆 THIS WEEK</button>
+          <button class="btn small ghost" type="button" data-acc-preset="preset-month">🗓️ THIS MONTH</button>
+          <button class="btn small" type="button" data-acc-mode="day">Day</button>
+          <button class="btn small ghost" type="button" data-acc-mode="week">Week</button>
+          <button class="btn small ghost" type="button" data-acc-mode="range">Range</button>
+          <div class="fld" style="margin:0">
+            <label for="accDay"><b>Day</b></label>
+            <input type="date" id="accDay">
+          </div>
+          <div class="fld" id="accRangeBox" style="margin:0;display:none">
+            <label for="accFrom"><b>From</b></label>
+            <input type="date" id="accFrom">
+            <label for="accTo"><b>To</b></label>
+            <input type="date" id="accTo">
+          </div>
+          <button class="btn small ghost" id="accRefresh" type="button">↻ Refresh</button>
+        </div>
+        <p class="fineprint" style="margin:.6rem 0 0">Preset windows end now: TODAY is the local calendar day, THIS WEEK runs Monday 00:00 through now (the week starts Monday), and THIS MONTH runs from the 1st through now.</p>
+        <p class="fineprint" id="accJurLine" style="margin:.6rem 0 0"></p>
+        <div class="statgrid">
+          <div class="stat"><div class="sl">GROSS SALES — FINISHED RECEIPTS</div><div class="sv gold" id="accGross">$0.00</div></div>
+          <div class="stat"><div class="sl">FINISHED ORDERS</div><div class="sv" id="accCount">0</div></div>
+          <div class="stat"><div class="sl">TAX COLLECTED</div><div class="sv" id="accTax">$0.00</div></div>
+          <div class="stat"><div class="sl">NET — GROSS MINUS TAX</div><div class="sv" id="accNet">$0.00</div></div>
+        </div>
+        <div class="tenderline" id="accTenderLine"></div>
+        <p class="fineprint" id="accVoidLine" style="margin:.6rem 0 0"></p>
+        <p class="fineprint" id="accCouponLine" style="margin:.35rem 0 0"></p>
+        <p class="fineprint" id="accPayreqLine" style="margin:.35rem 0 0"></p>
+        <p class="fineprint" style="margin:.6rem 0 0">Sources, in plain words: gross, tax, and tenders are summed from the period's DONE order records; voids are the period's VOID orders, listed and never counted as sales; coupon discounts are the coupon blocks the register wrote onto finished orders; pay requests are the payreq: records /payment logged. Orders still on the board (not yet X'd off) are in none of these numbers.</p>
+      </div>
+
+      <div class="card">
+        <h2>⏱️ Labor — the clock's own hours</h2>
+        <p class="fineprint" style="margin-top:0">From the clock: and break: records: a shift's hours are its in → out span with its closed breaks taken out. An unclosed break at clock-out ends with the out punch. A shift with no recorded out is flagged, never guessed — its hours stay uncounted.</p>
+        <div id="accLabor"><p class="empty">Reading the clock…</p></div>
+      </div>
+      <div class="card">
+        <h2>🕐 Time Clock — everyone's hours, day by day</h2>
+        <p class="fineprint" style="margin-top:0">Every session in the period, read from the same clock: and break: records as Labor above: in → out, with break minutes taken out of the hours. Hours count closed shifts only — an open shift is listed as on the clock (or clock-out not recorded), and its hours are never invented. A session a manager fixed carries its ✎ mark.</p>
+        <div id="accClock"><p class="empty">Reading the clock…</p></div>
+      </div>
+
+
+      <div class="card">
+        <h2>🧾 Finished orders in the period</h2>
+        <div id="accOrders"><p class="empty">Reading the books…</p></div>
+        <p class="noprint" style="margin-top:.9rem">
+          <button class="btn small" id="accPrint" type="button">🖨️ Print the period</button>
+          <button class="btn small ghost" id="accCsv" type="button">⬇ Download CSV — the period's finished orders</button>
+        </p>
+      </div>
+      <div class="card">
+        <h2>📧 Email the accountant</h2>
+        <p class="fineprint" style="margin-top:0">One report, two parts — the period's time clock and the period's point-of-sale numbers, exactly as they stand on this page. The report is <b>composed in your own Mail app</b>: POW never sends email itself, and nothing leaves this device until you press Send in Mail.</p>
+        <div class="fld">
+          <label for="accAcctEmail"><b>Accountant's email</b> — saved to this workplace's settings</label>
+          <div class="addrow">
+            <input type="text" id="accAcctEmail" class="f-name" placeholder="accountant@example.com" autocomplete="off">
+            <button class="btn small" id="accAcctSave" type="button">💾 Save</button>
+          </div>
+        </div>
+        <p class="sentnote" id="accAcctNote"></p>
+        <p><a class="btn bigsend" id="accMailBtn" href="mailto:">📧 EMAIL TIME CLOCK + POS TO THE ACCOUNTANT</a></p>
+        <p><button class="btn ghost" id="accCsvBoth" type="button">⬇ DOWNLOAD CSV — timeclock.csv + pos-summary.csv</button></p>
+        <p class="fineprint">The CSV files carry the same numbers: timeclock.csv is one row per session; pos-summary.csv is the period's POS totals as line items.</p>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, sales, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">POW is not a tax advisor — these are your records, figured from your own books. Check filings with your accountant. Privacy: this desk rides POW's own network; workplace kits live in your browser only; nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>ACCOUNTANT 🧮 · The numbers home of the Point of Work · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+
+</div>
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== 🧮 ACCOUNTANT — the workplace's numbers home (Trevor, Dec 4, 2026).
+   Every figure is read from the workplace's OWN orders room: order: /
+   status: / shift: / clock: / break: / coupon blocks / payreq: records.
+   THE X-OFF RULE is the sales rule, the same derivation /receipts runs:
+   finished receipts = orders whose latest status: is DONE; VOID is
+   listed, never a sale; OPEN orders are in no total. Labor comes from
+   the clock: shifts (grouped by hero + sid, the /controls derivation)
+   with break: spans netted out. Seats: owner/manager lead: records only.
+   This page writes nothing and keeps no keys of its own. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function todayKey() { return dayKey(new Date()); }
+  function rowDay(iso) { try { return dayKey(new Date(iso)); } catch (e) { return ''; } }
+  function fmtHours(ms) {
+    var mins = Math.round(Number(ms || 0) / 60000);
+    var h = Math.floor(mins / 60), m = mins % 60;
+    if (h && m) return h + 'h ' + m + 'm';
+    if (h) return h + 'h';
+    return m + 'm';
+  }
+  function fmtDec(ms) { return String(Math.round(Number(ms || 0) / 36000) / 100); }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel), 'crew:' + slug(k.est)];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function kitFromParams() {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (!q) return null;
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+    if (!wp && !ch && !code) return null;
+    for (var i = 0; i < kits.length; i++) {
+      var k = kits[i];
+      if (ch && slug(k.channel) !== slug(ch)) continue;
+      if (code && trim(k.code) !== code) continue;
+      if (!ch && !code && wp && slug(k.est) !== slug(wp)) continue;
+      return k;
+    }
+    if (ch && code) {
+      var joined = { id: 'wp' + Date.now().toString(36), est: wp || ch, channel: ch, code: code, room: 'wt:u:' + slug(ch) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(joined); saveKits();
+      return joined;
+    }
+    return null;
+  }
+
+  /* ---------- record parsing — the family's own, faithfully ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseLead(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('lead:') !== 0) return null;
+    try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
+    return null;
+  }
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o === 'object') {
+      var inMs = Number(o.in);
+      if (isNaN(inMs) || !inMs) return null;
+      var outMs = (o.out === null || o.out === undefined || o.out === '') ? null : Number(o.out);
+      if (outMs !== null && (isNaN(outMs) || !outMs)) outMs = null;
+      var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : dayKey(new Date(inMs));
+      var sid = Number(o.sid);
+      if (isNaN(sid) || !sid) sid = inMs;
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+    } } catch (e) {}
+    return null;
+  }
+  function parseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  function parsePayReq(body) {
+    if (String(body || '').indexOf('payreq:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseSettings(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- state ---------- */
+  var roomRows = [];
+  var mySeat = null;
+  var mode = 'day';
+  var daySel = todayKey();
+
+  function periodRange() {
+    if (mode === 'preset-today' || mode === 'preset-week' || mode === 'preset-month') {
+      var now = new Date();
+      var to = dayKey(now);
+      if (mode === 'preset-today') return { from: to, to: to };
+      if (mode === 'preset-week') {
+        var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+        return { from: dayKey(monday), to: to };
+      }
+      return { from: dayKey(new Date(now.getFullYear(), now.getMonth(), 1)), to: to };
+    }
+    if (mode === 'day') return { from: daySel, to: daySel };
+    if (mode === 'week') {
+      var p = daySel.split('-');
+      var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+      d.setDate(d.getDate() - 6);
+      return { from: dayKey(d), to: daySel };
+    }
+    var f = trim($('accFrom').value) || daySel, t = trim($('accTo').value) || daySel;
+    if (f > t) { var tmp = f; f = t; t = tmp; }
+    return { from: f, to: t };
+  }
+  function inPeriod(dayStr, r) { return !!dayStr && dayStr >= r.from && dayStr <= r.to; }
+  function periodLabel(r) {
+    if (mode === 'preset-month') {
+      var mp = r.from.split('-');
+      var md = new Date(Number(mp[0]), Number(mp[1]) - 1, Number(mp[2]));
+      return md.toLocaleDateString([], { month: 'long', year: 'numeric' }) + ', month to date';
+    }
+    if (mode === 'preset-week') {
+      var wp = r.from.split('-'), tp = r.to.split('-');
+      var wf = new Date(Number(wp[0]), Number(wp[1]) - 1, Number(wp[2]));
+      var wt = new Date(Number(tp[0]), Number(tp[1]) - 1, Number(tp[2]));
+      return 'This week · ' + wf.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }) + ' → ' + wt.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }) + ' (week starts Monday)';
+    }
+    if (r.from === r.to) {
+      var p = r.from.split('-');
+      var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+      return (r.from === todayKey() ? 'Today · ' : '') + d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    }
+    return r.from + ' → ' + r.to;
+  }
+
+  /* Clock records group by shift — (hero, sid): rows arrive newest-first,
+     so the first record seen per shift is its latest state; an earlier
+     record for the same sid can only move the shift's start earlier.
+     (The /controls derivation, word for word.) */
+  function latestClockRecs() {
+    var byKey = {}, out = [];
+    roomRows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c) return;
+      if (!c.hero) c.hero = r.hero_name || '';
+      if (!c.hero) return;
+      var key = c.hero.toLowerCase() + '|' + c.sid;
+      var prev = byKey[key];
+      if (!prev) { byKey[key] = c; out.push(c); }
+      else if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
+    });
+    return out;
+  }
+  function breakMsFor(hero, sid, inMs, outMs) {
+    var evs = [];
+    roomRows.forEach(function (r) {
+      var b = parseBreak(r.body);
+      if (b && b.hero === hero && b.sid === sid) evs.push(b);
+    });
+    evs.sort(function (a, b) { return a.at - b.at; });
+    var total = 0, pending = null;
+    evs.forEach(function (b) {
+      if (b.kind === 'start') { if (pending == null) pending = b.at; }
+      else if (pending != null) { total += Math.max(0, Math.min(b.at, outMs) - Math.max(pending, inMs)); pending = null; }
+    });
+    if (pending != null) total += Math.max(0, outMs - Math.max(pending, inMs)); /* an open break ends with the out punch */
+    return total;
+  }
+
+  function compute() {
+    var r = periodRange();
+    var statusByOid = {};
+    roomRows.forEach(function (row) {
+      var s = parseStatus(row.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+    });
+    var sales = [], voids = [], payreqs = 0;
+    roomRows.forEach(function (row) {
+      if (parsePayReq(row.body) && inPeriod(rowDay(row.created_at), r)) payreqs++;
+      var o = parseOrder(row.body);
+      if (!o || !inPeriod(rowDay(row.created_at), r)) return;
+      var s = statusByOid[row.id];
+      if (s && s.st === 'VOID') voids.push({ row: row, o: o });
+      else if (s && s.st === 'DONE') sales.push({ row: row, o: o });
+    });
+    var gross = 0, tax = 0, couponOff = 0;
+    var byT = { CASH: 0, CARD: 0, SQUARE: 0, OTHER: 0 };
+    sales.forEach(function (e) {
+      gross += e.o.total;
+      tax += (typeof e.o.tax === 'number' ? e.o.tax : 0);
+      if (e.o.coupon && typeof e.o.coupon.off === 'number') couponOff += e.o.coupon.off;
+      var t = (e.o.tender === 'CASH' || e.o.tender === 'CARD' || e.o.tender === 'SQUARE') ? e.o.tender : 'OTHER';
+      byT[t] += e.o.total;
+    });
+    var voidVal = 0;
+    voids.forEach(function (e) { voidVal += e.o.total; });
+    /* labor */
+    var shifts = latestClockRecs().filter(function (c) { return inPeriod(c.day, r); });
+    var laborBy = {}, laborNames = [];
+    shifts.forEach(function (c) {
+      var key = c.hero.toLowerCase();
+      if (!laborBy[key]) { laborBy[key] = { name: c.hero, shifts: 0, netMs: 0, breakMs: 0, unclosed: 0 }; laborNames.push(key); }
+      var L = laborBy[key];
+      L.shifts++;
+      if (c.out !== null && c.out > c.in) {
+        var bms = breakMsFor(c.hero, c.sid, c.in, c.out);
+        L.breakMs += bms;
+        L.netMs += (c.out - c.in) - bms;
+      } else L.unclosed++;
+    });
+    return {
+      range: r, sales: sales, voids: voids, voidVal: round2(voidVal), payreqs: payreqs,
+      gross: round2(gross), tax: round2(tax), net: round2(gross - tax), couponOff: round2(couponOff),
+      byT: { CASH: round2(byT.CASH), CARD: round2(byT.CARD), SQUARE: round2(byT.SQUARE), OTHER: round2(byT.OTHER) },
+      laborBy: laborBy, laborNames: laborNames
+    };
+  }
+
+  var lastCompute = null;
+  function render() {
+    var d = compute();
+    lastCompute = d;
+    $('accPeriodLabel').textContent = periodLabel(d.range);
+    $('accGross').textContent = money(d.gross);
+    $('accCount').textContent = String(d.sales.length);
+    $('accTax').textContent = money(d.tax);
+    $('accNet').textContent = money(d.net);
+    $('accTenderLine').innerHTML =
+      '<span class="chip">💵 Cash ' + money(d.byT.CASH) + '</span>' +
+      '<span class="chip">💳 Card ' + money(d.byT.CARD) + '</span>' +
+      '<span class="chip">🟩 Square ' + money(d.byT.SQUARE) + '</span>' +
+      '<span class="chip">Other ' + money(d.byT.OTHER) + '</span>';
+    $('accVoidLine').textContent = d.voids.length ? ('🚫 Voids in the period: ' + d.voids.length + ' — ' + money(d.voidVal) + ' — listed, never counted as sales.') : '🚫 No voids in the period.';
+    $('accCouponLine').textContent = '🎟️ Coupon discounts given on finished orders: ' + money(d.couponOff) + '.';
+    $('accPayreqLine').textContent = '🔗 Pay requests composed in the period: ' + d.payreqs + ' (from /payment’s payreq: records — composed in the cashier’s own apps, never claimed delivered).';
+    /* jurisdiction line */
+    var jurTxt = '';
+    for (var i = 0; i < roomRows.length; i++) {
+      var st = parseSettings(roomRows[i].body);
+      if (st) {
+        if (st.taxJur && st.taxJur.region && typeof st.taxRate === 'number') jurTxt = '🌎 Tax rate set by the business for ' + st.taxJur.region + ', ' + st.taxJur.country + ' — ' + st.taxRate + '%. (The owner sets it in Settings.)';
+        break;
+      }
+    }
+    if (!jurTxt && cur && cur.taxJur && cur.taxJur.region) jurTxt = '🌎 Tax jurisdiction chosen at Establish for ' + cur.taxJur.region + ', ' + cur.taxJur.country + (typeof cur.taxRate === 'number' ? ' — base ' + cur.taxRate + '%' : '') + '. The owner confirms the exact rate in Settings.';
+    $('accJurLine').textContent = jurTxt || '🌎 No tax jurisdiction set yet — the register is using the menu’s own tax rate. The owner sets the jurisdiction in Settings.';
+    /* labor table */
+    var lb = $('accLabor');
+    if (!d.laborNames.length) lb.innerHTML = '<p class="empty">No clock records in the period.</p>';
+    else {
+      var totNet = 0, totBrk = 0, rowsHtml = '';
+      d.laborNames.sort(function (a, b) { return d.laborBy[b].netMs - d.laborBy[a].netMs; });
+      d.laborNames.forEach(function (key) {
+        var L = d.laborBy[key];
+        totNet += L.netMs; totBrk += L.breakMs;
+        rowsHtml += '<tr><td>' + esc(L.name) + '</td><td>' + L.shifts + '</td><td>' + fmtHours(L.netMs) + ' (' + fmtDec(L.netMs) + ' h)</td><td>' + fmtHours(L.breakMs) + '</td><td>' + (L.unclosed ? '⚠️ ' + L.unclosed + ' unclosed' : '—') + '</td></tr>';
+      });
+      lb.innerHTML = '<table class="acctable"><thead><tr><th>Employee</th><th>Shifts</th><th>Hours (breaks out)</th><th>Break time</th><th>Flags</th></tr></thead><tbody>' + rowsHtml +
+        '<tr><td><b>Total</b></td><td></td><td><b>' + fmtHours(totNet) + ' (' + fmtDec(totNet) + ' h)</b></td><td>' + fmtHours(totBrk) + '</td><td></td></tr></tbody></table>';
+    }
+    /* finished orders table */
+    var ob = $('accOrders');
+    if (!d.sales.length) ob.innerHTML = '<p class="empty">No finished orders in the period — nothing has been X’d off the board into the books yet.</p>';
+    else {
+      var oh = '';
+      var sorted = d.sales.slice().sort(function (a, b) { return a.row.created_at < b.row.created_at ? -1 : 1; });
+      sorted.forEach(function (e) {
+        oh += '<tr><td>#' + e.o.n + '</td><td>' + esc(new Date(e.row.created_at).toLocaleString()) + '</td><td>' + esc(e.o.forName || '') + '</td><td>' + esc(e.o.by || e.row.hero_name || '') + '</td><td>' + esc(e.o.tender || '—') + '</td><td>' + money(e.o.subtotal != null ? e.o.subtotal : e.o.total) + '</td><td>' + money(e.o.tax || 0) + '</td><td>' + money(e.o.total) + '</td><td>' + (e.o.coupon ? esc(e.o.coupon.code || '') + ' −' + money(e.o.coupon.off || 0) : '—') + '</td></tr>';
+      });
+      ob.innerHTML = '<table class="acctable"><thead><tr><th>#</th><th>When</th><th>For</th><th>Taken by</th><th>Tender</th><th>Subtotal</th><th>Tax</th><th>Total</th><th>Coupon</th></tr></thead><tbody>' + oh + '</tbody></table>';
+    }
+  }
+
+  function csvText() {
+    if (!lastCompute) return '';
+    var L = ['n,date,for,taken_by,tender,subtotal,tax,total,coupon_code,coupon_off'];
+    function cell(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+    var sorted = lastCompute.sales.slice().sort(function (a, b) { return a.row.created_at < b.row.created_at ? -1 : 1; });
+    sorted.forEach(function (e) {
+      L.push([e.o.n, e.row.created_at, cell(e.o.forName || ''), cell(e.o.by || e.row.hero_name || ''), cell(e.o.tender || ''), (e.o.subtotal != null ? e.o.subtotal : e.o.total), (e.o.tax || 0), e.o.total, cell(e.o.coupon ? (e.o.coupon.code || '') : ''), (e.o.coupon ? (e.o.coupon.off || 0) : '')].join(','));
+    });
+    return L.join('\n');
+  }
+
+  /* ---------- workplace + seat ---------- */
+  function renderWorkplace() {
+    var sel = $('accSelect');
+    sel.innerHTML = '';
+    if (!kits.length) {
+      $('accNoKit').style.display = 'block';
+      $('accKitBox').style.display = 'none';
+      cur = null;
+      return;
+    }
+    $('accNoKit').style.display = 'none';
+    $('accKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = k.est + ' — channel "' + k.channel + '"';
+      sel.appendChild(o);
+    });
+    var start = kitFromParams() || kits[0];
+    pick(start.room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('accSelect').value = cur.room;
+    $('accKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span>';
+    mySeat = null;
+    $('accRefuse').style.display = 'none';
+    $('accMain').style.display = 'none';
+    loadAll();
+  }
+  $('accSelect').addEventListener('change', function () { pick(this.value); });
+
+  function loadAll() {
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    var jobs = [fetchRoom(room, 1000)];
+    crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+    Promise.all(jobs).then(function (per) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = per[0];
+      var crows = [];
+      for (var i = 1; i < per.length; i++) crows = crows.concat(per[i]);
+      mySeat = null;
+      if (myName) {
+        var seen = {};
+        crows.forEach(function (r) {
+          var L = parseLead(r.body);
+          if (!L) return;
+          var k = String(L.display).toLowerCase();
+          if (seen[k]) return;
+          seen[k] = true;
+          if (L.left) return;
+          if (k === myName.toLowerCase()) mySeat = L.role;
+        });
+      }
+      if (mySeat === 'owner' || mySeat === 'manager') {
+        $('accRefuse').style.display = 'none';
+        $('accMain').style.display = 'block';
+        render();
+      } else {
+        $('accMain').style.display = 'none';
+        $('accRefuse').style.display = 'block';
+      }
+    });
+  }
+
+  /* ---------- period controls ---------- */
+  function markPeriodButton(active) {
+    document.querySelectorAll('[data-acc-mode], [data-acc-preset]').forEach(function (x) { x.className = 'btn small' + (x === active ? '' : ' ghost'); });
+  }
+  document.querySelectorAll('[data-acc-mode]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mode = b.getAttribute('data-acc-mode');
+      markPeriodButton(b);
+      $('accRangeBox').style.display = mode === 'range' ? 'block' : 'none';
+      if (mySeat) render();
+    });
+  });
+  document.querySelectorAll('[data-acc-preset]').forEach(function (b) {
+    b.addEventListener('click', function () {
+      mode = b.getAttribute('data-acc-preset');
+      markPeriodButton(b);
+      $('accRangeBox').style.display = 'none';
+      if (mySeat) render();
+    });
+  });
+  $('accDay').addEventListener('change', function () { daySel = this.value || todayKey(); if (mySeat) render(); });
+  $('accFrom').addEventListener('change', function () { if (mySeat) render(); });
+  $('accTo').addEventListener('change', function () { if (mySeat) render(); });
+  $('accRefresh').addEventListener('click', function () { loadAll(); });
+  $('accPrint').addEventListener('click', function () { window.print(); });
+  $('accCsv').addEventListener('click', function () {
+    var blob = new Blob([csvText()], { type: 'text/csv' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    var r = periodRange();
+    a.download = 'pow-accountant-' + r.from + '-to-' + r.to + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  });
+
+  /* ---------- 🕐 TIME CLOCK detail + 📧 ACCOUNTANT EMAIL (Trevor, Dec 5, 2026) ----------
+     Added on top of the Accountant's books, changing none of its math:
+     a per-person, per-day, per-session time clock for the selected period
+     (the same (hero, sid) grouping and break netting as Labor above, with
+     empno: numbers and manager-fix ✎ marks), and one email report — time
+     clock + POS — composed in the reader's own Mail app via mailto:,
+     plus the same numbers as two CSV downloads. The accountant's address
+     rides the workplace settings: record as acctEmail, written the
+     family's way (every known field carried forward, by/at stamped). */
+  function tcFmtT(ms) { try { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function tcParseClockFull(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o === 'object') {
+      var inMs = Number(o.in);
+      if (isNaN(inMs) || !inMs) return null;
+      var outMs = (o.out === null || o.out === undefined || o.out === '') ? null : Number(o.out);
+      if (outMs !== null && (isNaN(outMs) || !outMs)) outMs = null;
+      var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : dayKey(new Date(inMs));
+      var sid = Number(o.sid);
+      if (isNaN(sid) || !sid) sid = inMs;
+      var edit = null;
+      if (o.edit && typeof o.edit === 'object' && o.edit.by) edit = { by: String(o.edit.by) };
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid, edit: edit };
+    } } catch (e) {}
+    return null;
+  }
+  /* The (hero, sid) grouping of latestClockRecs above, word for word —
+     rows arrive newest-first, the first record per shift is its latest
+     state, an earlier record can only move the shift's start earlier —
+     keeping the manager-fix edit mark as well. */
+  function tcSessionsAll() {
+    var byKey = {}, out = [];
+    roomRows.forEach(function (r) {
+      var c = tcParseClockFull(r.body);
+      if (!c) return;
+      if (!c.hero) c.hero = r.hero_name || '';
+      if (!c.hero) return;
+      var key = c.hero.toLowerCase() + '|' + c.sid;
+      var prev = byKey[key];
+      if (!prev) { byKey[key] = c; out.push(c); }
+      else {
+        if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
+        if (!prev.edit && c.edit) prev.edit = c.edit;
+      }
+    });
+    return out;
+  }
+  /* empno: {v:1, hero, at} — the number is the record's rank among the
+     room's empno: records in creation order; the earliest per hero stands
+     (the /deep derivation). */
+  function tcEmpNos() {
+    var recs = [];
+    roomRows.forEach(function (r) {
+      var b = String(r.body || '');
+      if (b.indexOf('empno:') !== 0) return;
+      try { var o = JSON.parse(b.slice(6)); if (o && o.hero) recs.push({ hero: String(o.hero), at: Number(o.at) || 0, ca: r.created_at || '' }); } catch (e) {}
+    });
+    recs.sort(function (a, b) { if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1; return a.at - b.at; });
+    var map = {}, n = 0;
+    recs.forEach(function (e) { var k = e.hero.toLowerCase(); if (!map[k]) { n++; map[k] = n; } });
+    return map;
+  }
+  function tcEmpLabel(map, hero) {
+    var n = map[String(hero || '').toLowerCase()];
+    if (!n) return '';
+    var s = String(n); while (s.length < 3) s = '0' + s;
+    return 'EMP #' + s;
+  }
+  /* One detailed model for the period: the screen table, the email, and
+     the CSVs all render from this — the numbers cannot drift apart. */
+  function tcCompute() {
+    var r = periodRange();
+    var emp = tcEmpNos();
+    var people = {}, order = [];
+    tcSessionsAll().filter(function (c) { return inPeriod(c.day, r); }).forEach(function (c) {
+      var key = c.hero.toLowerCase();
+      if (!people[key]) { people[key] = { name: c.hero, emp: tcEmpLabel(emp, c.hero), sessions: [], totalMs: 0, open: 0 }; order.push(key); }
+      var P = people[key];
+      var closed = (c.out !== null && c.out > c.in);
+      var bms = 0, net = 0;
+      if (closed) { bms = breakMsFor(c.hero, c.sid, c.in, c.out); net = (c.out - c.in) - bms; P.totalMs += net; }
+      else P.open++;
+      P.sessions.push({ day: c.day, in: c.in, out: c.out, closed: closed, breakMs: bms, netMs: net, edit: c.edit });
+    });
+    order.forEach(function (k) { people[k].sessions.sort(function (a, b) { if (a.day !== b.day) return a.day < b.day ? -1 : 1; return a.in - b.in; }); });
+    order.sort(function (a, b) { return people[a].name.toLowerCase() < people[b].name.toLowerCase() ? -1 : 1; });
+    var wpMs = 0;
+    order.forEach(function (k) { wpMs += people[k].totalMs; });
+    return { range: r, people: people, order: order, wpMs: wpMs };
+  }
+  var tcDetail = null;
+  function tcRender() {
+    var box = $('accClock');
+    if (!box) return;
+    var d = tcCompute();
+    tcDetail = d;
+    if (!d.order.length) box.innerHTML = '<p class="empty">No clock records in the period.</p>';
+    else {
+      var html = '<table class="acctable"><thead><tr><th>Employee</th><th>Day</th><th>In</th><th>Out</th><th>Break</th><th>Hours</th><th>Notes</th></tr></thead><tbody>';
+      d.order.forEach(function (k) {
+        var P = d.people[k];
+        P.sessions.forEach(function (s, i) {
+          html += '<tr><td>' + (i === 0 ? '<b>' + esc(P.name) + '</b>' + (P.emp ? '<br><span class="mono">' + esc(P.emp) + '</span>' : '') : '') + '</td>' +
+            '<td>' + esc(s.day) + '</td><td>' + tcFmtT(s.in) + '</td>' +
+            '<td>' + (s.closed ? tcFmtT(s.out) : (s.day === todayKey() ? 'on the clock' : 'clock-out not recorded')) + '</td>' +
+            '<td>' + (s.closed ? fmtHours(s.breakMs) : '—') + '</td>' +
+            '<td>' + (s.closed ? fmtHours(s.netMs) + ' (' + fmtDec(s.netMs) + ' h)' : '—') + '</td>' +
+            '<td>' + (s.edit ? '✎ fixed by ' + esc(s.edit.by) : '') + '</td></tr>';
+        });
+        html += '<tr><td colspan="5" style="text-align:right"><b>' + esc(P.name) + ' — period total</b></td><td><b>' + fmtHours(P.totalMs) + ' (' + fmtDec(P.totalMs) + ' h)</b></td><td>' + (P.open ? P.open + ' open' : '') + '</td></tr>';
+      });
+      html += '<tr><td colspan="5" style="text-align:right"><b>Workplace total</b></td><td><b>' + fmtHours(d.wpMs) + ' (' + fmtDec(d.wpMs) + ' h)</b></td><td></td></tr>';
+      html += '</tbody></table>';
+      html += '<p class="fineprint" style="margin:.6rem 0 0">Open shifts are listed but their hours are not counted until a clock-out is recorded — no time is ever invented.</p>';
+      box.innerHTML = html;
+    }
+    tcBuildMail();
+  }
+  /* ---------- settings: — read + write, the family's way ---------- */
+  function tcSettings() {
+    var s = { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', taxJur: null, taxRate: null, guestPay: null, acctEmail: '' };
+    for (var i = 0; i < roomRows.length; i++) {
+      var b = String(roomRows[i].body || '');
+      if (b.indexOf('settings:') !== 0) continue;
+      try {
+        var j = JSON.parse(b.slice(9));
+        if (j && typeof j === 'object') {
+          if (j.themeDefault === 'light' || j.themeDefault === 'dark') s.themeDefault = j.themeDefault;
+          if (j.radioStyle === 'duck' || j.radioStyle === 'pause' || j.radioStyle === 'off') s.radioStyle = j.radioStyle;
+          if (j.managerMay) { s.managerMay.theme = !!j.managerMay.theme; s.managerMay.radio = !!j.managerMay.radio; }
+          if (typeof j.sqApp === 'string') s.sqApp = trim(j.sqApp);
+          if (typeof j.sqLoc === 'string') s.sqLoc = trim(j.sqLoc);
+          if (typeof j.sqLink === 'string') s.sqLink = trim(j.sqLink);
+          if (j.taxJur && (j.taxJur.country === 'US' || j.taxJur.country === 'CA') && typeof j.taxJur.region === 'string' && j.taxJur.region) s.taxJur = { country: j.taxJur.country, region: j.taxJur.region };
+          if (typeof j.taxRate === 'number' && j.taxRate >= 0) s.taxRate = Math.round(j.taxRate * 1000) / 1000;
+          if (typeof j.guestPay === 'string') s.guestPay = j.guestPay;
+          if (typeof j.acctEmail === 'string') s.acctEmail = trim(j.acctEmail);
+        }
+      } catch (e) {}
+      break; /* rows arrive newest-first: the first settings: record is the truth */
+    }
+    return s;
+  }
+  function tcSaveAcctEmail() {
+    var inp = $('accAcctEmail'), note = $('accAcctNote');
+    if (!inp || !cur) return;
+    var val = trim(inp.value);
+    if (val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { note.textContent = 'That does not look like an email address yet — check it and save again.'; return; }
+    var s = tcSettings();
+    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', taxJur: s.taxJur || null, taxRate: (typeof s.taxRate === 'number') ? s.taxRate : null, acctEmail: val, by: myName, at: Date.now() };
+    if (s.guestPay) next.guestPay = s.guestPay;
+    note.textContent = 'Saving…';
+    insertMsg(ordersRoom(cur), 'settings:' + JSON.stringify(next), function (row) {
+      if (row) {
+        roomRows.unshift(row);
+        note.textContent = val ? ('✓ Accountant email saved: ' + val) : '✓ Accountant email cleared.';
+        tcBuildMail();
+      } else note.textContent = 'The save did not land — check the connection and try again.';
+    });
+  }
+  /* ---------- the report — one text for Mail, numbers shared with CSV ---------- */
+  function tcJurLine() {
+    var el = $('accJurLine');
+    var t = el ? (el.textContent || '') : '';
+    return t.replace(/^🌎\s*/, '');
+  }
+  function tcReportText() {
+    var d = tcDetail || tcCompute();
+    var c = lastCompute || compute();
+    var L = [];
+    L.push('POW REPORT — ' + (cur ? cur.est : 'Workplace'));
+    L.push('Period: ' + periodLabel(d.range) + ' (' + d.range.from + ' → ' + d.range.to + ')');
+    L.push('Prepared by ' + myName + ' · from the workplace’s own records');
+    L.push('');
+    L.push('— TIME CLOCK —');
+    if (!d.order.length) L.push('No clock records in the period.');
+    d.order.forEach(function (k) {
+      var P = d.people[k];
+      L.push(P.name + (P.emp ? ' · ' + P.emp : '') + ' — total ' + fmtHours(P.totalMs) + ' (' + fmtDec(P.totalMs) + ' h)');
+      P.sessions.forEach(function (s) {
+        var line = '  ' + s.day + ' · ' + tcFmtT(s.in) + ' → ' + (s.closed ? tcFmtT(s.out) : (s.day === todayKey() ? 'on the clock' : 'clock-out not recorded'));
+        line += ' · break ' + (s.closed ? fmtHours(s.breakMs) : '—');
+        line += ' · ' + (s.closed ? fmtHours(s.netMs) + ' (' + fmtDec(s.netMs) + ' h)' : 'hours not counted yet');
+        if (s.edit) line += ' · ✎ fixed by ' + s.edit.by;
+        L.push(line);
+      });
+    });
+    if (d.order.length) L.push('Workplace total: ' + fmtHours(d.wpMs) + ' (' + fmtDec(d.wpMs) + ' h) — closed shifts only; open shifts are listed but never counted.');
+    L.push('');
+    L.push('— POINT OF SALE —');
+    L.push('Gross sales (finished receipts): ' + money(c.gross));
+    L.push('Finished orders: ' + c.sales.length);
+    L.push('Tax collected: ' + money(c.tax));
+    var jur = tcJurLine();
+    if (jur) L.push(jur);
+    L.push('Net (gross minus tax): ' + money(c.net));
+    L.push('Tenders: Cash ' + money(c.byT.CASH) + ' · Card ' + money(c.byT.CARD) + ' · Square ' + money(c.byT.SQUARE) + ' · Other ' + money(c.byT.OTHER));
+    L.push('Voids: ' + c.voids.length + ' — ' + money(c.voidVal) + ' (listed, never counted as sales)');
+    L.push('Coupon discounts on finished orders: ' + money(c.couponOff));
+    L.push('Pay requests composed: ' + c.payreqs);
+    L.push('Labor hours (closed shifts, breaks out): ' + fmtHours(d.wpMs) + ' (' + fmtDec(d.wpMs) + ' h)');
+    L.push('');
+    L.push('From POW — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO');
+    return L.join('\n');
+  }
+  function tcBuildMail() {
+    var a = $('accMailBtn');
+    if (!a || !cur) return;
+    var s = tcSettings();
+    var inp = $('accAcctEmail');
+    if (inp && document.activeElement !== inp) inp.value = s.acctEmail || '';
+    var d = tcDetail || tcCompute();
+    var subject = 'POW Report — ' + cur.est + ' — ' + periodLabel(d.range);
+    a.href = 'mailto:' + (s.acctEmail ? encodeURIComponent(s.acctEmail) : '') + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(tcReportText());
+  }
+  function tcCell(v) { v = String(v == null ? '' : v); return /[",\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+  function tcTimeclockCsv() {
+    var d = tcDetail || tcCompute();
+    var L = ['name,emp_no,day,in,out,break_minutes,hours,notes'];
+    d.order.forEach(function (k) {
+      var P = d.people[k];
+      P.sessions.forEach(function (s) {
+        var notes = [];
+        if (!s.closed) notes.push(s.day === todayKey() ? 'on the clock' : 'clock-out not recorded');
+        if (s.edit) notes.push('fixed by ' + s.edit.by);
+        L.push([tcCell(P.name), tcCell(P.emp), s.day, new Date(s.in).toISOString(), s.closed ? new Date(s.out).toISOString() : '', s.closed ? String(Math.round(s.breakMs / 60000)) : '', s.closed ? fmtDec(s.netMs) : '', tcCell(notes.join('; '))].join(','));
+      });
+    });
+    return L.join('\n');
+  }
+  function tcPosCsv() {
+    var d = tcDetail || tcCompute();
+    var c = lastCompute || compute();
+    var L = ['item,value'];
+    function row(k, v) { L.push(tcCell(k) + ',' + tcCell(v)); }
+    row('workplace', cur ? cur.est : '');
+    row('period_from', d.range.from);
+    row('period_to', d.range.to);
+    row('period_label', periodLabel(d.range));
+    row('gross_sales', c.gross.toFixed(2));
+    row('finished_orders', c.sales.length);
+    row('tax_collected', c.tax.toFixed(2));
+    row('tax_jurisdiction', tcJurLine());
+    row('net_gross_minus_tax', c.net.toFixed(2));
+    row('tender_cash', c.byT.CASH.toFixed(2));
+    row('tender_card', c.byT.CARD.toFixed(2));
+    row('tender_square', c.byT.SQUARE.toFixed(2));
+    row('tender_other', c.byT.OTHER.toFixed(2));
+    row('voids_count', c.voids.length);
+    row('voids_value', c.voidVal.toFixed(2));
+    row('coupon_discounts', c.couponOff.toFixed(2));
+    row('pay_requests', c.payreqs);
+    row('labor_hours_closed_shifts', fmtDec(d.wpMs));
+    return L.join('\n');
+  }
+  function tcDownload(name, text) {
+    var blob = new Blob([text], { type: 'text/csv' });
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 400);
+  }
+  var tcCsvBtn = $('accCsvBoth');
+  if (tcCsvBtn) tcCsvBtn.addEventListener('click', function () {
+    tcDownload('timeclock.csv', tcTimeclockCsv());
+    setTimeout(function () { tcDownload('pos-summary.csv', tcPosCsv()); }, 350);
+  });
+  var tcSaveBtn = $('accAcctSave');
+  if (tcSaveBtn) tcSaveBtn.addEventListener('click', tcSaveAcctEmail);
+  /* render() is the page's own refresh point — every period change and
+     every reload flows through it, so the clock table, the mailto: href,
+     and the CSVs rebuild right behind it from the same numbers. */
+  var tcRenderBase = render;
+  render = function () { tcRenderBase(); tcRender(); };
+
+  /* ---------- boot ---------- */
+  $('accDay').value = todayKey();
+  $('accFrom').value = todayKey();
+  $('accTo').value = todayKey();
+  bootCore(function () { renderWorkplace(); });
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>
