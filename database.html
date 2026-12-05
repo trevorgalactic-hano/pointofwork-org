@@ -205,6 +205,53 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="btnrow"><a class="btn small" href="/activity">🧾 Activity — who did what →</a></div>
     </div>
 
+    <div class="card" id="dbGuestCard" style="display:none">
+      <h2>👥 Guest Book</h2>
+      <p class="fineprint" style="margin:.2rem 0 .6rem">Every guest of <b>this</b> business who left an email or phone — at the pay screen, or from the guest menu — with their visits counted. Marketing goes only to guests who said yes. Your guests belong to your business. POW never shares or sells a guest list — not to other businesses, not to anyone.</p>
+      <div id="dbGuestBox"><p class="empty">Reading the guest book…</p></div>
+      <h3>➕ Add a guest</h3>
+      <div class="fld">
+        <label for="gbName"><b>Name</b> (optional)</label>
+        <input type="text" id="gbName" maxlength="60" placeholder="Guest's name" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="gbEmail"><b>Email</b></label>
+        <input type="text" id="gbEmail" maxlength="80" placeholder="guest@example.com" autocomplete="off" inputmode="email">
+      </div>
+      <div class="fld">
+        <label for="gbPhone"><b>Phone</b></label>
+        <input type="text" id="gbPhone" maxlength="24" placeholder="(555) 555-5555" autocomplete="off" inputmode="tel">
+      </div>
+      <div class="fld">
+        <label style="display:flex;gap:.55rem;align-items:flex-start;cursor:pointer;color:var(--ink);font-size:.95rem">
+          <input type="checkbox" id="gbMkt" style="width:1.2rem;height:1.2rem;margin-top:.1rem;flex:0 0 auto">
+          <span><b>📣 This guest said yes</b> to specials from this business — only check it when they really agreed.</span>
+        </label>
+      </div>
+      <div class="btnrow"><button class="btn small" id="gbAdd" type="button">➕ Add to the Guest Book</button></div>
+      <div class="statusline" id="gbAddStatus"></div>
+      <h3>📣 Send a special</h3>
+      <div class="fld">
+        <label for="gbMsg"><b>Your message</b> — it goes to this business's guests who said yes, and no one else</label>
+        <textarea id="gbMsg" rows="3" maxlength="600" placeholder="e.g. Friday 4–8 PM: free fries with any burger. Show this message!"></textarea>
+      </div>
+      <div class="fld">
+        <label for="gbVia"><b>Send by</b></label>
+        <select id="gbVia">
+          <option value="email">📧 Email</option>
+          <option value="text">📱 Text</option>
+        </select>
+      </div>
+      <p class="fineprint" id="gbCount">No guests have said yes yet.</p>
+      <div class="btnrow">
+        <button class="btn small" id="gbQueue" type="button" disabled>📣 Queue the special in POW</button>
+        <a class="btn small ghost" id="gbMailBtn" href="#" style="display:none">📧 Open in my Mail</a>
+        <a class="btn small ghost" id="gbSmsBtn" href="#" style="display:none">📱 Open in my Messages</a>
+      </div>
+      <div class="statusline" id="gbSendStatus"></div>
+      <p class="fineprint" style="margin:.5rem 0 0">Queued in POW + your own app sends today; automatic sending turns on when your business connects a sending service.</p>
+    </div>
+
     <div class="card" id="dbRosterCard" style="display:none">
       <h2>👥 The roster</h2>
       <div class="scopebar" role="group" aria-label="Record scope">
@@ -227,7 +274,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — tasks, orders, and points, that's all.</div>
-  <p class="fineprint" style="margin-top:1.1rem">Privacy: the Employee Database rides POW's own network and only reads. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, and points. Nothing is copied out, and this page writes nothing. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: the Employee Database rides POW's own network. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, and points. Nothing is copied out. The one writing desk is the Guest Book: a guest you add and a special you queue are written to your workplace's own room, and nowhere else. Nothing about you is collected, tracked, or shared. Ever.</p>
   <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>EMPLOYEE DATABASE 🗄️ · one record per employee, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
 </div>
 
@@ -818,7 +865,173 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     } else h += '<p class="empty">No tasks in this scope.</p>';
     body.innerHTML = h;
   }
-  function renderAll() { renderKit(); renderSummary(); renderScope(); renderRoster(); renderSheet(); }
+  /* ---------- 👥 the Guest Book — this workplace's own guests ----------
+     Trevor's order (Dec 5, 2026): a database of the business's guests,
+     owned by the business they attend, with marketing ONLY to guests
+     who said yes. The book reads cust: records from THIS workplace's
+     orders room (ordRows — fetched from ordersRoom(cur), never anywhere
+     else), so a business only ever sees its own guests.
+       cust: {v:1, email?, phone?, name?, at, visits, lastOrder?,
+              mkt?, mktAt?}
+     Consent: mkt:1 stamped at mktAt is the guest's yes to specials from
+     THIS business. The decision that stands is the one with the newest
+     stamp (mktAt, else the record's own at) among records carrying a
+     decision — so a newer opt-out beats an older yes, forever after,
+     and a plain contact grab (no mkt) never changes the decision.
+     Records sharing an email or a phone are one guest; the newest
+     record's visits count stands, as the family's writers keep it. */
+  function gbParseCust(body) {
+    if (String(body || '').indexOf('cust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && (o.email || o.phone)) return o; } catch (e) {}
+    return null;
+  }
+  function gbDigits(p) { return String(p || '').replace(/[^0-9]/g, ''); }
+  function gbMergeGuests(rows) {
+    var recs = [];
+    (rows || []).forEach(function (r) { var c = gbParseCust(r && r.body); if (c) recs.push({ rec: c, at: String((r && r.created_at) || c.at || '') }); });
+    var parent = recs.map(function (_, i) { return i; });
+    function find(x) { while (parent[x] !== x) { parent[x] = parent[parent[x]]; x = parent[x]; } return x; }
+    function union(a, b) { a = find(a); b = find(b); if (a !== b) parent[b] = a; }
+    var byEmail = {}, byPhone = {};
+    recs.forEach(function (w, i) {
+      var e = w.rec.email ? String(w.rec.email).toLowerCase() : '', p = gbDigits(w.rec.phone);
+      if (e) { if (byEmail[e] != null) union(i, byEmail[e]); else byEmail[e] = i; }
+      if (p) { if (byPhone[p] != null) union(i, byPhone[p]); else byPhone[p] = i; }
+    });
+    var groups = {};
+    recs.forEach(function (w, i) { var k = find(i); (groups[k] = groups[k] || []).push(w); });
+    var guests = Object.keys(groups).map(function (k) {
+      var ws = groups[k].slice().sort(function (a, b) { return a.at < b.at ? 1 : (a.at > b.at ? -1 : 0); });
+      var g = { name: '', email: '', phone: '', visits: 0, lastVisit: '', mkt: 0 };
+      ws.forEach(function (w) {
+        if (!g.name && w.rec.name) g.name = String(w.rec.name);
+        if (!g.email && w.rec.email) g.email = String(w.rec.email);
+        if (!g.phone && w.rec.phone) g.phone = String(w.rec.phone);
+      });
+      var latest = ws[0];
+      g.visits = (latest && typeof latest.rec.visits === 'number') ? latest.rec.visits : ws.length;
+      g.lastVisit = (latest && (latest.rec.at || latest.at)) || '';
+      var dec = null, decAt = '';
+      ws.forEach(function (w) {
+        if (typeof w.rec.mkt !== 'number') return;
+        var t = String(w.rec.mktAt || w.rec.at || w.at || '');
+        if (!dec || t >= decAt) { dec = w.rec; decAt = t; }
+      });
+      g.mkt = dec ? (dec.mkt ? 1 : 0) : 0;
+      return g;
+    });
+    guests.sort(function (a, b) { return a.lastVisit < b.lastVisit ? 1 : (a.lastVisit > b.lastVisit ? -1 : 0); });
+    return guests;
+  }
+  /* the composer's math: only guests who said yes, only on a channel
+     they actually gave, deduped by that channel's address. */
+  function gbRecipients(guests, via) {
+    var seen = {}, out = [];
+    (guests || []).forEach(function (g) {
+      if (!g.mkt) return;
+      var addr = via === 'text' ? gbDigits(g.phone) : String(g.email || '').toLowerCase();
+      if (!addr) return;
+      if (via === 'email' && addr.indexOf('@') <= 0) return;
+      if (via === 'text' && addr.length < 7) return;
+      if (seen[addr]) return;
+      seen[addr] = 1;
+      out.push({ name: g.name || '', email: g.email || '', phone: g.phone || '', to: via === 'text' ? g.phone : g.email });
+    });
+    return out;
+  }
+  var gbGuests = [];
+  function gbInsert(body, after) {
+    if (!sb || !cur) { if (after) after(null); return; }
+    try {
+      sb.from('chat_messages').insert({ hero_name: myHero || 'Guest Book', body: body, room: ordersRoom(cur) }).select('id,hero_name,body,created_at')
+        .then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+    } catch (e) { if (after) after(null); }
+  }
+  function gbVia() { var s = $('gbVia'); return s && s.value === 'text' ? 'text' : 'email'; }
+  function gbDay(iso) { try { return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } }
+  function gbCountLine() {
+    var n = gbRecipients(gbGuests, gbVia()).length;
+    var el = $('gbCount');
+    if (el) el.innerHTML = n ? ('This goes to <b style="color:var(--ink)">' + n + '</b> guest' + (n === 1 ? '' : 's') + ' who said yes.') : 'No guests have said yes yet.';
+    var q = $('gbQueue');
+    if (q) q.disabled = !n || !trim(($('gbMsg') || {}).value || '');
+    return n;
+  }
+  function renderGuests() {
+    var card = $('dbGuestCard');
+    if (!card) return;
+    if (!cur) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    gbGuests = gbMergeGuests(ordRows);
+    var box = $('dbGuestBox');
+    if (!loaded) { box.innerHTML = '<p class="empty">Reading the guest book…</p>'; }
+    else if (!gbGuests.length) {
+      box.innerHTML = '<p class="empty">No guests yet. Guests land here when they leave an email or phone — at the pay screen, or from the guest menu when they say yes to specials — or add one below.</p>';
+    } else {
+      var h = '<table class="dbtab"><tr><th>Guest</th><th>Email</th><th>Phone</th><th>Visits</th><th>Last visit</th><th>📣 Specials</th></tr>';
+      gbGuests.forEach(function (g) {
+        h += '<tr><td>' + esc(g.name || '—') + '</td><td>' + esc(g.email || '—') + '</td><td>' + esc(g.phone || '—') + '</td><td>' + g.visits + '</td><td>' + esc(gbDay(g.lastVisit)) + '</td><td>' + (g.mkt ? '📣 Yes' : 'No') + '</td></tr>';
+      });
+      h += '</table>';
+      box.innerHTML = h;
+    }
+    gbCountLine();
+  }
+  function gbAddGuest() {
+    var name = trim($('gbName').value), email = trim($('gbEmail').value).toLowerCase(), phone = trim($('gbPhone').value);
+    var st = $('gbAddStatus');
+    var cust = {};
+    if (email && email.indexOf('@') > 0) cust.email = email;
+    if (phone && gbDigits(phone).length >= 7) cust.phone = phone;
+    if (!cust.email && !cust.phone) { st.textContent = 'Add an email or a phone number — a guest needs one way to reach them.'; return; }
+    var rec = { v: 1, at: new Date().toISOString(), visits: 1 };
+    if (cust.email) rec.email = cust.email;
+    if (cust.phone) rec.phone = cust.phone;
+    if (name) rec.name = name;
+    if ($('gbMkt').checked) { rec.mkt = 1; rec.mktAt = rec.at; }
+    st.textContent = 'Adding…';
+    gbInsert('cust:' + JSON.stringify(rec), function (row) {
+      if (!row) { st.textContent = 'That did not land — check your connection and try again.'; return; }
+      st.textContent = '✅ ' + (name || cust.email || cust.phone) + ' is in the Guest Book' + (rec.mkt ? ', and said yes to specials.' : '.');
+      $('gbName').value = ''; $('gbEmail').value = ''; $('gbPhone').value = ''; $('gbMkt').checked = false;
+      loadData().then(renderAll);
+    });
+  }
+  var gbSending = false;
+  function gbSend() {
+    if (gbSending) return;
+    var via = gbVia(), msg = trim(($('gbMsg') || {}).value || ''), st = $('gbSendStatus');
+    var rcpts = gbRecipients(gbGuests, via);
+    if (!msg) { st.textContent = 'Write the message first — nothing was queued.'; return; }
+    if (!rcpts.length) { st.textContent = 'No guests have said yes yet — nothing was queued.'; return; }
+    gbSending = true;
+    var by = myHero || sessionRole || 'Guest Book', at = new Date().toISOString(), done = 0, failed = 0;
+    rcpts.forEach(function (g) {
+      var out = { v: 1, kind: 'marketing', to: g.to, email: g.email || '', phone: g.phone || '', via: via, body: msg, at: at, by: by, sent: 0 };
+      gbInsert('notify:' + JSON.stringify(out), function (row) {
+        if (row) done++; else failed++;
+        if (done + failed < rcpts.length) return;
+        gbSending = false;
+        var first = rcpts.slice(0, 40);
+        var openBtn = via === 'email' ? $('gbMailBtn') : $('gbSmsBtn');
+        var otherBtn = via === 'email' ? $('gbSmsBtn') : $('gbMailBtn');
+        if (otherBtn) otherBtn.style.display = 'none';
+        if (openBtn) {
+          if (via === 'email') {
+            openBtn.href = 'mailto:?bcc=' + first.map(function (g) { return g.to; }).join(',') + '&subject=' + encodeURIComponent('A special from ' + kitEst(cur)) + '&body=' + encodeURIComponent(msg);
+            openBtn.textContent = '📧 Open in my Mail — the first ' + first.length;
+          } else {
+            openBtn.href = 'sms:' + first.map(function (g) { return g.to; }).join(',') + '&body=' + encodeURIComponent(msg);
+            openBtn.textContent = '📱 Open in my Messages — the first ' + first.length;
+          }
+          openBtn.style.display = '';
+        }
+        st.textContent = '📣 Queued in POW for ' + done + ' guest' + (done === 1 ? '' : 's') + (failed ? ' (' + failed + ' did not land — refresh and try again)' : '') + '. Your own app sends today — open it above for the first ' + first.length + (rcpts.length > 40 ? '; the rest stand queued in POW.' : '.') + ' Automatic sending turns on when your business connects a sending service.';
+      });
+    });
+  }
+
+  function renderAll() { renderKit(); renderSummary(); renderScope(); renderRoster(); renderSheet(); renderGuests(); }
   function openSheet(key) { openKey = key; renderSheet(); var c = $('dbSheet'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
 
   /* ---------- the seat gate ---------- */
@@ -857,6 +1070,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     loadData().then(renderAll);
   });
   $('dbRefresh').addEventListener('click', function () { loadData().then(renderAll); });
+  $('gbAdd').addEventListener('click', gbAddGuest);
+  $('gbQueue').addEventListener('click', gbSend);
+  $('gbMsg').addEventListener('input', gbCountLine);
+  $('gbVia').addEventListener('change', gbCountLine);
   $('dbSearch').addEventListener('input', renderRoster);
   $('scopeToday').addEventListener('click', function () { scope = 'today'; renderScope(); renderRoster(); renderSheet(); });
   $('scopeWeek').addEventListener('click', function () { scope = 'week'; renderScope(); renderRoster(); renderSheet(); });
