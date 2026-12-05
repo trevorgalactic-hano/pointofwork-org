@@ -534,52 +534,110 @@ function memoParts(body) {
    points at the keyboard's own 🎙️, which does the same job. Either way
    the DEVICE transcribes and hands over words, never sound. The words
    wait in the box for the member to look over and edit — recognition
-   stopping never sends anything. SEND, and only SEND, posts the burst. */
-var wtSR = null, wtListening = false, wtBase = '';
+   stopping never sends anything. SEND, and only SEND, posts the burst.
+
+   REPEATABILITY — Trevor's fix, Dec 5, 2026 (the first dictation worked,
+   the second tap did not): every start builds a BRAND-NEW recognition
+   object stamped with a fresh session number. A handler may touch the
+   state only while its session number is still the current one, and
+   every exit — end, error, the member's own stop tap, the page going
+   hidden — resets the whole state in the same breath. No session can
+   latch the button or poison the next one: the next tap always starts
+   cleanly, the tenth time the same as the first. */
+var wtSR = null, wtListening = false, wtBase = '', wtSession = 0;
 var WT_HINT_DEFAULT = '🎙️ uses your device\'s own dictation — talk, review, send. Nothing is recorded.';
+var WT_HINT_KEYBOARD = 'Tap the 🎙️ on your keyboard and talk — your words land here.';
+var WT_HINT_LISTENING = '🎙️ Listening — talk now, tap 🎙️ again to stop';
+var WT_HINT_STOPPED = 'Dictation stopped — review the box, then SEND.';
 function wtSRFactory() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
 function wtMicReset(msg) {
   wtListening = false;
   var b = document.getElementById('wtMic'); if (b) b.classList.remove('listening');
   var h = document.getElementById('wtMicHint'); if (h && msg != null) h.textContent = msg;
 }
+function wtEndSession(msg) {
+  /* The one and only way a dictation session ends: bump the session
+     number so every handler the old session ever had is stale, detach
+     those handlers, stop the session, and clear the flag — all of it
+     synchronously, in one breath, so nothing the old session does
+     later can touch the state the next session starts from. */
+  wtSession++;
+  var sr = wtSR; wtSR = null;
+  if (sr) {
+    try { sr.onend = null; sr.onresult = null; sr.onerror = null; } catch (e) {}
+    try { sr.stop(); } catch (e) {}
+  }
+  wtMicReset(msg);
+}
 function wtStopDictate() {
-  if (wtSR) { var sr = wtSR; wtSR = null; try { sr.onend = null; sr.onresult = null; sr.onerror = null; sr.stop(); } catch (e) {} }
-  if (wtListening) wtMicReset(WT_HINT_DEFAULT); else wtMicReset(null);
+  /* SEND and housekeeping call this: end any live session quietly. */
+  if (wtSR || wtListening) wtEndSession(WT_HINT_DEFAULT);
+  else wtMicReset(null);
+}
+function wtDictateErrorLine(code) {
+  var what = 'it stopped early';
+  if (code === 'not-allowed' || code === 'service-not-allowed') what = 'the microphone is blocked for this page';
+  else if (code === 'audio-capture') what = 'no microphone was found';
+  else if (code === 'no-speech') what = 'it didn\'t hear anything';
+  else if (code === 'network') what = 'the speech service didn\'t answer';
+  else if (code === 'aborted') what = 'it was cut off';
+  else if (code) what = 'it stopped early (' + code + ')';
+  return 'Dictation stopped — ' + what + '. Review the box, then SEND — or tap the 🎙️ on your keyboard and talk.';
 }
 function wtToggleDictate(input, btn, hint) {
-  if (wtListening) { wtStopDictate(); return; }
+  if (wtListening || wtSR) { wtEndSession(WT_HINT_STOPPED); return; }
   var SR = wtSRFactory();
   if (!SR) {
-    /* no recognition in this browser — the keyboard's own mic is the device dictation here */
-    if (hint) hint.textContent = 'Tap the 🎙️ on your keyboard and talk — your words land here.';
+    /* no recognition in this browser — the keyboard's own mic is the device
+       dictation here. This path never enters the session state machine:
+       it only focuses the box and shows the keyboard line, identically
+       on the first tap and the fiftieth. */
+    if (hint) hint.textContent = WT_HINT_KEYBOARD;
     if (input) { try { input.focus(); } catch (e) {} }
     return;
   }
   wtBase = input ? input.value.replace(/\s+$/g, '') : '';
   var sr;
-  try { sr = new SR(); } catch (e) { if (hint) hint.textContent = 'Dictation didn\'t start — type your burst instead.'; return; }
+  try { sr = new SR(); } catch (e) { if (hint) hint.textContent = 'Dictation didn\'t start — tap 🎙️ to try again, or tap the 🎙️ on your keyboard and talk.'; return; }
+  var session = ++wtSession;
   wtSR = sr;
   sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
   sr.onresult = function (ev) {
+    if (session !== wtSession || wtSR !== sr) return;
     var words = '';
     for (var i = 0; i < ev.results.length; i++) words += ev.results[i][0].transcript;
     words = words.replace(/^\s+|\s+$/g, '');
     if (input) input.value = ((wtBase ? wtBase + ' ' : '') + words).slice(0, 200);
   };
-  sr.onerror = function () {
-    if (wtSR === sr) { wtSR = null; wtMicReset('Dictation stopped — review the box, then SEND. Or tap the 🎙️ on your keyboard and talk.'); }
+  sr.onerror = function (ev) {
+    if (session !== wtSession || wtSR !== sr) return;
+    wtEndSession(wtDictateErrorLine(ev && ev.error ? String(ev.error) : ''));
   };
   sr.onend = function () {
-    if (wtSR === sr) { wtSR = null; wtMicReset(WT_HINT_DEFAULT); }
+    if (session !== wtSession || wtSR !== sr) return;
+    wtEndSession(WT_HINT_STOPPED);
   };
   try {
     sr.start();
-    wtListening = true;
-    if (btn) btn.classList.add('listening');
-    if (hint) hint.textContent = '🔴 Listening… your words land in the box. Tap 🎙️ again to stop — then review and SEND.';
-  } catch (e) { wtSR = null; if (hint) hint.textContent = 'Dictation didn\'t start — type your burst instead.'; }
+  } catch (e) {
+    /* start() refused — e.g. the device speech service is still letting
+       go of the previous session. Leave NO state behind, so the very
+       next tap builds another fresh session and tries again. */
+    if (wtSR === sr) wtSR = null;
+    wtSession++;
+    if (hint) hint.textContent = 'Dictation didn\'t start — tap 🎙️ to try again, or tap the 🎙️ on your keyboard and talk.';
+    return;
+  }
+  wtListening = true;
+  if (btn) btn.classList.add('listening');
+  if (hint) hint.textContent = WT_HINT_LISTENING;
 }
+/* If the page goes hidden mid-dictation (app switch, screen lock, tab
+   change), the device kills the session without always delivering an
+   end or error event — reset on the way out, so the member never comes
+   back to a latched 🎙️ button. */
+document.addEventListener('visibilitychange', function () { if (document.hidden) wtStopDictate(); });
+window.addEventListener('pagehide', function () { wtStopDictate(); });
 function audioEl(body) { var a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = String(body).slice(6); return a; }
 function insertMsg(room, body, after) {
   if (!sb || !me) return;
