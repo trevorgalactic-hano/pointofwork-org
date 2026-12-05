@@ -87,6 +87,19 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
   .acctable th,.acctable td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;vertical-align:top}
   .acctable th{color:var(--dim);font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}
   @media print{ .noprint{display:none!important} .card{box-shadow:none} }
+  /* 📅 END OF WEEK close-out — the print sheet carries the report only,
+     black on white, no page furniture (the receipts' printer standard). */
+  #wkPrintSheet{display:none}
+  @media print{
+    html.wk-printing .wrap{display:none!important}
+    html.wk-printing #wkPrintSheet{display:block!important;background:#fff!important;color:#000!important;padding:0}
+    html.wk-printing #wkPrintSheet h2,html.wk-printing #wkPrintSheet h3{color:#000!important}
+    html.wk-printing #wkPrintSheet .stat{background:#fff!important;border:1px solid #000!important}
+    html.wk-printing #wkPrintSheet .stat .sl,html.wk-printing #wkPrintSheet .stat .sv{color:#000!important}
+    html.wk-printing #wkPrintSheet .chip{border:1px solid #000!important;color:#000!important;background:#fff!important}
+    html.wk-printing #wkPrintSheet .acctable th,html.wk-printing #wkPrintSheet .acctable td{border-bottom:1px solid #000!important;color:#000!important}
+    html.wk-printing #wkPrintSheet .fineprint{color:#000!important}
+  }
 </style>
 <script id="gala-child-mode-script">
 /* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
@@ -469,6 +482,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <p><button class="btn ghost" id="accCsvBoth" type="button">⬇ DOWNLOAD CSV — timeclock.csv + pos-summary.csv</button></p>
         <p class="fineprint">The CSV files carry the same numbers: timeclock.csv is one row per session; pos-summary.csv is the period's POS totals as line items.</p>
       </div>
+      <div class="card" id="accWeekCard">
+        <h2>📅 End of Week — the close-out</h2>
+        <p class="fineprint" style="margin-top:0">The whole week in one report — sales, the time clock, and gross pay — compiled once from this workplace's own records and rendered three ways: on this screen, on paper, and in Mail, so every rendering carries the same numbers. Weeks run Monday → Sunday.</p>
+        <div class="dayrow noprint">
+          <button class="btn small" type="button" id="wkThis">📅 THIS WEEK</button>
+          <button class="btn small ghost" type="button" id="wkLast">📆 LAST WEEK</button>
+          <button class="btn small ghost" type="button" id="wkRefresh">↻ Refresh</button>
+        </div>
+        <p class="fineprint" id="wkRangeLabel" style="margin:.6rem 0 0"></p>
+        <div id="wkReport"><p class="empty">Reading the week…</p></div>
+        <p class="noprint" style="margin-top:.9rem">
+          <button class="btn small" id="wkPrint" type="button">🖨️ Print the week report</button>
+          <a class="btn small" id="wkMailOwner" href="mailto:">✉️ Open Mail to email the owner</a>
+          <a class="btn small ghost" id="wkMailAcct" href="mailto:">✉️ Open Mail to send the accountant</a>
+        </p>
+        <p class="sentnote" id="wkOwnerNote"></p>
+        <p class="sentnote" id="wkMailNote"></p>
+        <p class="fineprint">The emails are <b>composed in your own Mail app</b> — POW never sends email itself, and nothing leaves this device until you press Send in Mail. The owner's copy is this week report; the accountant's packet is the full time clock (every shift, in and out) plus the sales report, addressed to the accountant's email saved in the card above.</p>
+      </div>
 
     </div>
   </div>
@@ -478,6 +510,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>ACCOUNTANT 🧮 · The numbers home of the Point of Work · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
 
 </div>
+<div id="wkPrintSheet" aria-hidden="true"></div>
 <script>
 /* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
    same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
@@ -1227,6 +1260,392 @@ function fetchRoom(room, limit) {
      and the CSVs rebuild right behind it from the same numbers. */
   var tcRenderBase = render;
   render = function () { tcRenderBase(); tcRender(); };
+
+  /* ---------- 📅 END OF WEEK — the close-out (Trevor, Dec 5, 2026) ----------
+     The week's whole story in one report, compiled ONCE from the
+     workplace's own records (the same roomRows every other number on
+     this page reads) and rendered three ways — on screen, on paper,
+     and in two Mail compositions — so the print and the emails carry
+     exactly the numbers on the screen. Weeks run Monday → Sunday, the
+     family's own convention (the THIS WEEK preset above, /earnings'
+     week view). Sales follow the X-off rule: DONE orders only, VOIDs
+     listed and never counted; tips ride the order record. Hours are
+     closed shifts only, breaks netted, read through the page's own
+     tcSessionsAll derivation — an open shift is named, never counted,
+     and no time is invented. Gross pay follows /earnings exactly:
+     hourly — each closed shift's hours × rate, rounded per shift and
+     summed; salary — the annual rate ÷ 52 for the week; no payrate:
+     on record → hours only, never an invented wage. The emails are
+     composed in the reader's own Mail app via mailto: (POW never
+     sends email itself): the owner's copy goes to the owner email(s)
+     on this workplace's POW logins (pow:logins, role owner, this
+     entity — latest record per member wins); the accountant's packet
+     (the full time clock + the sales report) goes to the accountant's
+     email the workplace settings: already keeps (acctEmail, the field
+     the 📧 card above saves) — and with none saved, the button says
+     so plainly instead of composing to nobody. The print button
+     prints JUST this report through #wkPrintSheet. Seats: this card
+     lives inside #accMain, which this page already opens for owner +
+     manager seats only. This block writes nothing. */
+  var wkWhich = 'this';            /* 'this' | 'last' */
+  var wkLogins = null, wkLoginsFor = '';
+  var wkModel = null;
+
+  function wkRange() {
+    var now = new Date();
+    var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    if (wkWhich === 'last') monday.setDate(monday.getDate() - 7);
+    var sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    return { from: dayKey(monday), to: dayKey(sunday) };
+  }
+  function wkFmtDay(dayStr, withYear) {
+    var p = String(dayStr || '').split('-');
+    if (p.length !== 3) return String(dayStr || '');
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    var o = { weekday: 'short', month: 'short', day: 'numeric' };
+    if (withYear) o.year = 'numeric';
+    return d.toLocaleDateString([], o);
+  }
+  function wkDayKeys(r) {
+    var p = r.from.split('-');
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    var out = [];
+    for (var i = 0; i < 7; i++) { out.push(dayKey(d)); d.setDate(d.getDate() + 1); }
+    return out;
+  }
+  /* payrate: — /earnings' parser, word for word: latest valid word
+     per hero wins (rows arrive newest-first); a record with no kind
+     is an hourly rate. */
+  function wkParsePayRate(body) {
+    if (String(body || '').indexOf('payrate:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(8));
+      if (o && o.hero && typeof o.rate === 'number' && isFinite(o.rate) && o.rate > 0) {
+        return { hero: String(o.hero), kind: (o.kind === 'salary' ? 'salary' : 'hourly'), rate: o.rate };
+      }
+    } catch (e) {}
+    return null;
+  }
+  /* powlogin: — the front door's own login record, full shape. */
+  function wkParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  function wkRates() {
+    var map = {};
+    roomRows.forEach(function (r) {
+      var pr = wkParsePayRate(r.body);
+      if (!pr) return;
+      var k = pr.hero.toLowerCase();
+      if (!map[k]) map[k] = pr;
+    });
+    return map;
+  }
+  /* The owner's email(s) for THIS workplace: latest powlogin per
+     member, role owner, entity matched to this kit the way /earnings'
+     tag map matches it (entitySlug against the kit's names). */
+  function wkOwnerEmails() {
+    if (!wkLogins || !cur) return [];
+    var slugs = {};
+    [cur.est, cur.channel].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    wkLogins.forEach(function (r) {
+      var o = wkParseLogin(r.body);
+      if (!o || byUid[o.uid]) return;
+      byUid[o.uid] = o;
+    });
+    var out = [];
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid];
+      if (o.role !== 'owner') return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!slugs[s]) return;
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email)) return;
+      if (out.indexOf(o.email) === -1) out.push(o.email);
+    });
+    return out;
+  }
+
+  /* ---------- the one compiler ---------- */
+  function wkCompute() {
+    var r = wkRange();
+    var statusByOid = {};
+    roomRows.forEach(function (row) {
+      var s = parseStatus(row.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+    });
+    var sales = [], voids = [];
+    roomRows.forEach(function (row) {
+      var o = parseOrder(row.body);
+      if (!o) return;
+      var day = rowDay(row.created_at);
+      if (!inPeriod(day, r)) return;
+      var s = statusByOid[row.id];
+      if (s && s.st === 'VOID') voids.push({ o: o, day: day });
+      else if (s && s.st === 'DONE') sales.push({ o: o, day: day });
+    });
+    var gross = 0, tax = 0, tips = 0, couponOff = 0;
+    var byT = { CASH: 0, CARD: 0, SQUARE: 0, OTHER: 0 };
+    var dayMap = {};
+    wkDayKeys(r).forEach(function (k) { dayMap[k] = { day: k, n: 0, total: 0, tips: 0 }; });
+    sales.forEach(function (e) {
+      var tip = (typeof e.o.tip === 'number' && e.o.tip > 0) ? round2(e.o.tip) : 0;
+      gross += e.o.total; tips += tip;
+      tax += (typeof e.o.tax === 'number' ? e.o.tax : 0);
+      if (e.o.coupon && typeof e.o.coupon.off === 'number') couponOff += e.o.coupon.off;
+      var t = (e.o.tender === 'CASH' || e.o.tender === 'CARD' || e.o.tender === 'SQUARE') ? e.o.tender : 'OTHER';
+      byT[t] += e.o.total;
+      if (dayMap[e.day]) { dayMap[e.day].n++; dayMap[e.day].total += e.o.total; dayMap[e.day].tips += tip; }
+    });
+    var voidVal = 0;
+    voids.forEach(function (e) { voidVal += e.o.total; });
+    /* the time clock — the page's own session derivation, week-scoped */
+    var rates = wkRates();
+    var ppl = {}, order = [];
+    function ensureP(hero) {
+      var k = String(hero || '').toLowerCase();
+      if (!k) return null;
+      if (!ppl[k]) { ppl[k] = { key: k, name: String(hero), sessions: [], closedN: 0, open: [], netMs: 0, gross: null, rate: null }; order.push(k); }
+      return ppl[k];
+    }
+    tcSessionsAll().forEach(function (c) {
+      if (!inPeriod(c.day, r)) return;
+      var P = ensureP(c.hero);
+      if (!P) return;
+      var closed = (c.out !== null && c.out > c.in);
+      var bms = closed ? breakMsFor(c.hero, c.sid, c.in, c.out) : 0;
+      var s = { day: c.day, in: c.in, out: c.out, closed: closed, breakMs: bms, netMs: closed ? (c.out - c.in) - bms : 0, edit: c.edit };
+      P.sessions.push(s);
+      if (closed) { P.closedN++; P.netMs += s.netMs; }
+      else P.open.push(s);
+    });
+    /* a salaried member draws their week share even with no shifts
+       in it — the /earnings week view's own rule */
+    Object.keys(rates).forEach(function (k) { if (rates[k].kind === 'salary') ensureP(rates[k].hero); });
+    order.forEach(function (k) {
+      var P = ppl[k];
+      P.rate = rates[k] || null;
+      P.sessions.sort(function (a, b) { if (a.day !== b.day) return a.day < b.day ? -1 : 1; return a.in - b.in; });
+      if (P.rate) {
+        if (P.rate.kind === 'salary') P.gross = round2(P.rate.rate / 52);
+        else {
+          var g = 0;
+          P.sessions.forEach(function (s) { if (s.closed) g += round2((s.netMs / 3600000) * P.rate.rate); });
+          P.gross = round2(g);
+        }
+      }
+    });
+    order.sort(function (a, b) { return ppl[a].name.toLowerCase() < ppl[b].name.toLowerCase() ? -1 : 1; });
+    var totMs = 0, totGross = 0, openN = 0, unratedHours = false;
+    order.forEach(function (k) {
+      var P = ppl[k];
+      totMs += P.netMs; openN += P.open.length;
+      if (P.gross !== null) totGross += P.gross;
+      else if (P.netMs > 0) unratedHours = true;
+    });
+    return {
+      range: r,
+      label: (wkWhich === 'last' ? 'Last week' : 'This week') + ' · ' + wkFmtDay(r.from) + ' → ' + wkFmtDay(r.to, true),
+      salesN: sales.length, gross: round2(gross), tax: round2(tax), net: round2(gross - tax),
+      avg: sales.length ? round2(gross / sales.length) : 0,
+      tips: round2(tips), couponOff: round2(couponOff),
+      byT: { CASH: round2(byT.CASH), CARD: round2(byT.CARD), SQUARE: round2(byT.SQUARE), OTHER: round2(byT.OTHER) },
+      days: wkDayKeys(r).map(function (k) { var d = dayMap[k]; return { day: k, n: d.n, total: round2(d.total), tips: round2(d.tips) }; }),
+      voidsN: voids.length, voidVal: round2(voidVal),
+      people: order.map(function (k) { return ppl[k]; }),
+      totMs: totMs, totGross: round2(totGross), openN: openN, unratedHours: unratedHours,
+      anySalary: order.some(function (k) { return ppl[k].rate && ppl[k].rate.kind === 'salary'; })
+    };
+  }
+
+  /* ---------- rendering 1 of 3: the screen (and the print sheet) ---------- */
+  function wkSalesHtml(m) {
+    var h = '<h3>💰 Sales</h3>';
+    h += '<div class="statgrid">' +
+      '<div class="stat"><div class="sl">TOTAL SALES — FINISHED RECEIPTS</div><div class="sv gold">' + money(m.gross) + '</div></div>' +
+      '<div class="stat"><div class="sl">FINISHED ORDERS</div><div class="sv">' + m.salesN + '</div></div>' +
+      '<div class="stat"><div class="sl">AVERAGE ORDER</div><div class="sv">' + money(m.avg) + '</div></div>' +
+      '<div class="stat"><div class="sl">TIPS</div><div class="sv">' + money(m.tips) + '</div></div></div>';
+    h += '<div class="tenderline"><span class="chip">💵 Cash ' + money(m.byT.CASH) + '</span><span class="chip">💳 Card ' + money(m.byT.CARD) + '</span><span class="chip">🟩 Square ' + money(m.byT.SQUARE) + '</span><span class="chip">Other ' + money(m.byT.OTHER) + '</span></div>';
+    h += '<p class="fineprint" style="margin:.6rem 0 0">Tax collected ' + money(m.tax) + ' · Net (gross minus tax) ' + money(m.net) + ' · Coupon discounts ' + money(m.couponOff) + '.</p>';
+    h += '<p class="fineprint" style="margin:.35rem 0 0">' + (m.voidsN ? ('🚫 Voids: ' + m.voidsN + ' — ' + money(m.voidVal) + ' — listed, never counted as sales.') : '🚫 No voids in this week.') + '</p>';
+    h += '<h3 style="margin-top:1rem">🗓️ Sales by day</h3>';
+    h += '<table class="acctable"><thead><tr><th>Day</th><th>Orders</th><th>Sales</th><th>Tips</th></tr></thead><tbody>';
+    m.days.forEach(function (d) {
+      h += '<tr><td>' + esc(wkFmtDay(d.day)) + '</td><td>' + d.n + '</td><td>' + money(d.total) + '</td><td>' + money(d.tips) + '</td></tr>';
+    });
+    h += '<tr><td><b>Week</b></td><td><b>' + m.salesN + '</b></td><td><b>' + money(m.gross) + '</b></td><td><b>' + money(m.tips) + '</b></td></tr>';
+    h += '</tbody></table>';
+    return h;
+  }
+  function wkClockHtml(m) {
+    var h = '<h3 style="margin-top:1.1rem">🕐 Time clock</h3>';
+    if (!m.people.length) return h + '<p class="empty">No clock records in this week.</p>';
+    h += '<table class="acctable"><thead><tr><th>Employee</th><th>Shifts</th><th>Hours (breaks out)</th><th>Gross pay</th></tr></thead><tbody>';
+    m.people.forEach(function (P) {
+      h += '<tr><td>' + esc(P.name) + '</td><td>' + P.closedN + (P.open.length ? ' <span class="mono">(+ ' + P.open.length + ' not counted)</span>' : '') + '</td><td>' + fmtHours(P.netMs) + ' (' + fmtDec(P.netMs) + ' h)</td><td>' + (P.gross !== null ? money(P.gross) + (P.rate && P.rate.kind === 'salary' ? ' <span class="mono">(salary)</span>' : '') : '—') + '</td></tr>';
+    });
+    h += '<tr><td><b>Workplace total</b></td><td></td><td><b>' + fmtHours(m.totMs) + ' (' + fmtDec(m.totMs) + ' h)</b></td><td><b>' + money(m.totGross) + '</b></td></tr>';
+    h += '</tbody></table>';
+    m.people.forEach(function (P) {
+      P.open.forEach(function (s) {
+        h += '<p class="fineprint" style="margin:.35rem 0 0">⚠️ ' + esc(P.name) + ' · ' + esc(wkFmtDay(s.day)) + ' — ' + (s.day === todayKey() ? 'on the clock now' : 'clock-out not recorded') + '; its hours are not counted until a clock-out is recorded — no time is ever invented.</p>';
+      });
+    });
+    if (m.anySalary) h += '<p class="fineprint" style="margin:.35rem 0 0">Salary pay is the annual salary ÷ 52 for the week — the hours beside it are shown for the record, as on /earnings.</p>';
+    if (m.unratedHours) h += '<p class="fineprint" style="margin:.35rem 0 0">The gross pay total covers the members with a pay rate on record (the owner sets rates on /earnings). A member with hours but no rate shows — and adds their hours, never an invented wage.</p>';
+    return h;
+  }
+  function wkReportHtml(m) { return wkSalesHtml(m) + wkClockHtml(m); }
+
+  /* ---------- renderings 2 + 3: the two Mail compositions ---------- */
+  function wkSalesText(m) {
+    var L = [];
+    L.push('— SALES —');
+    L.push('Total sales (finished receipts): ' + money(m.gross));
+    L.push('Finished orders: ' + m.salesN + ' · Average order: ' + money(m.avg));
+    L.push('Tips: ' + money(m.tips));
+    L.push('Tax collected: ' + money(m.tax) + ' · Net (gross minus tax): ' + money(m.net));
+    L.push('Tenders: Cash ' + money(m.byT.CASH) + ' · Card ' + money(m.byT.CARD) + ' · Square ' + money(m.byT.SQUARE) + ' · Other ' + money(m.byT.OTHER));
+    L.push('Voids: ' + m.voidsN + ' — ' + money(m.voidVal) + ' (listed, never counted as sales)');
+    L.push('Coupon discounts on finished orders: ' + money(m.couponOff));
+    L.push('Sales by day:');
+    m.days.forEach(function (d) { L.push('  ' + wkFmtDay(d.day) + ': ' + d.n + (d.n === 1 ? ' order' : ' orders') + ' · ' + money(d.total) + (d.tips ? ' · tips ' + money(d.tips) : '')); });
+    return L;
+  }
+  function wkGrossWords(P) {
+    return P.gross !== null ? money(P.gross) + (P.rate && P.rate.kind === 'salary' ? ' (salary — annual ÷ 52)' : '') : '— (no pay rate set)';
+  }
+  function wkClockSummaryText(m) {
+    var L = [];
+    L.push('— TIME CLOCK —');
+    if (!m.people.length) L.push('No clock records in this week.');
+    m.people.forEach(function (P) {
+      L.push(P.name + ' — ' + P.closedN + (P.closedN === 1 ? ' shift' : ' shifts') + ' · ' + fmtHours(P.netMs) + ' (' + fmtDec(P.netMs) + ' h) · gross ' + wkGrossWords(P));
+      P.open.forEach(function (s) { L.push('  ⚠️ ' + wkFmtDay(s.day) + ' — ' + (s.day === todayKey() ? 'on the clock now' : 'clock-out not recorded') + '; hours not counted.'); });
+    });
+    if (m.people.length) L.push('Workplace total: ' + fmtHours(m.totMs) + ' (' + fmtDec(m.totMs) + ' h) · gross pay ' + money(m.totGross) + (m.unratedHours ? ' (members with a pay rate only — hours without a rate carry no wage)' : '') + ' — closed shifts only; open shifts are listed but never counted.');
+    return L;
+  }
+  function wkClockDetailText(m) {
+    var L = [];
+    L.push('— TIME CLOCK — every shift —');
+    if (!m.people.length) L.push('No clock records in this week.');
+    m.people.forEach(function (P) {
+      L.push(P.name + ' — total ' + fmtHours(P.netMs) + ' (' + fmtDec(P.netMs) + ' h) · gross ' + wkGrossWords(P));
+      P.sessions.forEach(function (s) {
+        var line = '  ' + s.day + ' · ' + tcFmtT(s.in) + ' → ' + (s.closed ? tcFmtT(s.out) : (s.day === todayKey() ? 'on the clock' : 'clock-out not recorded'));
+        line += ' · break ' + (s.closed ? fmtHours(s.breakMs) : '—');
+        line += ' · ' + (s.closed ? fmtHours(s.netMs) + ' (' + fmtDec(s.netMs) + ' h)' : 'hours not counted');
+        if (s.edit) line += ' · ✎ fixed by ' + s.edit.by;
+        L.push(line);
+      });
+    });
+    if (m.people.length) L.push('Workplace total: ' + fmtHours(m.totMs) + ' (' + fmtDec(m.totMs) + ' h) — closed shifts only; open shifts are listed but never counted.');
+    return L;
+  }
+  function wkHeadText(m, title) {
+    return [title + ' — ' + (cur ? cur.est : 'Workplace'),
+      'Week: ' + wkFmtDay(m.range.from) + ' → ' + wkFmtDay(m.range.to, true) + ' (Monday → Sunday)',
+      'Prepared by ' + myName + ' · from the workplace’s own records', ''];
+  }
+  function wkOwnerText(m) {
+    var L = wkHeadText(m, '📅 WEEK REPORT');
+    L = L.concat(wkSalesText(m)); L.push('');
+    L = L.concat(wkClockSummaryText(m)); L.push('');
+    L.push('From POW — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO');
+    return L.join('\n');
+  }
+  function wkAcctText(m) {
+    var L = wkHeadText(m, '📅 ACCOUNTANT PACKET');
+    L = L.concat(wkClockDetailText(m)); L.push('');
+    L = L.concat(wkSalesText(m)); L.push('');
+    L.push('From POW — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO');
+    return L.join('\n');
+  }
+  function wkOwnerSubject(m) { return '📅 Week report — ' + (cur ? cur.est : 'Workplace') + ' — ' + wkFmtDay(m.range.from) + ' to ' + wkFmtDay(m.range.to, true); }
+  function wkAcctSubject(m) { return '📅 Accountant packet — ' + (cur ? cur.est : 'Workplace') + ' — ' + wkFmtDay(m.range.from) + ' to ' + wkFmtDay(m.range.to, true); }
+  function wkBuildMails() {
+    if (!wkModel || !cur) return;
+    var owners = wkOwnerEmails();
+    var oa = $('wkMailOwner');
+    if (oa) oa.href = 'mailto:' + owners.map(function (e) { return encodeURIComponent(e); }).join(',') + '?subject=' + encodeURIComponent(wkOwnerSubject(wkModel)) + '&body=' + encodeURIComponent(wkOwnerText(wkModel));
+    var on = $('wkOwnerNote');
+    if (on) on.textContent = owners.length ? ('Owner copy goes to: ' + owners.join(', ') + ' — the owner email(s) on this workplace’s POW logins.') : 'No owner email on this workplace’s POW logins yet — the button opens Mail with the report ready; type the owner’s address there.';
+    var aa = $('wkMailAcct');
+    if (aa) {
+      var em = '';
+      try { em = tcSettings().acctEmail || ''; } catch (e) {}
+      aa.href = em ? ('mailto:' + encodeURIComponent(em) + '?subject=' + encodeURIComponent(wkAcctSubject(wkModel)) + '&body=' + encodeURIComponent(wkAcctText(wkModel))) : 'mailto:';
+    }
+  }
+
+  /* ---------- render + wiring ---------- */
+  function wkRender() {
+    var box = $('wkReport');
+    if (!box || !cur) return;
+    var m = wkCompute();
+    wkModel = m;
+    var lbl = $('wkRangeLabel');
+    if (lbl) lbl.textContent = '🗓️ ' + m.label + ' — the week runs Monday → Sunday.';
+    box.innerHTML = wkReportHtml(m);
+    /* the owner emails ride pow:logins — fetched once per workplace */
+    var key = slug(cur.est) + '|' + slug(cur.channel);
+    if (wkLoginsFor !== key) {
+      wkLoginsFor = key; wkLogins = null;
+      fetchRoom('pow:logins', 800).then(function (rows) { wkLogins = rows || []; wkBuildMails(); });
+    }
+    wkBuildMails();
+  }
+  function wkMarkToggle() {
+    var t = $('wkThis'), l = $('wkLast');
+    if (t) t.className = 'btn small' + (wkWhich === 'this' ? '' : ' ghost');
+    if (l) l.className = 'btn small' + (wkWhich === 'last' ? '' : ' ghost');
+  }
+  var wkThisBtn = $('wkThis'), wkLastBtn = $('wkLast'), wkRefBtn = $('wkRefresh');
+  if (wkThisBtn) wkThisBtn.addEventListener('click', function () { wkWhich = 'this'; wkMarkToggle(); wkRender(); });
+  if (wkLastBtn) wkLastBtn.addEventListener('click', function () { wkWhich = 'last'; wkMarkToggle(); wkRender(); });
+  if (wkRefBtn) wkRefBtn.addEventListener('click', function () { loadAll(); });
+  var wkPrintBtn = $('wkPrint');
+  if (wkPrintBtn) wkPrintBtn.addEventListener('click', function () {
+    if (!wkModel || !cur) return;
+    var sheet = $('wkPrintSheet');
+    if (sheet) sheet.innerHTML = '<h2>📅 WEEK REPORT — ' + esc(cur.est) + '</h2><p>Week: ' + esc(wkFmtDay(wkModel.range.from)) + ' → ' + esc(wkFmtDay(wkModel.range.to, true)) + ' (Monday → Sunday) · Prepared by ' + esc(myName) + ' · from the workplace’s own records</p>' + wkReportHtml(wkModel);
+    document.documentElement.classList.add('wk-printing');
+    window.print();
+    setTimeout(function () { document.documentElement.classList.remove('wk-printing'); }, 600);
+  });
+  window.addEventListener('afterprint', function () { document.documentElement.classList.remove('wk-printing'); });
+  /* a click rebuilds the href from the freshest records before the
+     Mail app opens — the same numbers, never a stale composition */
+  var wkOwnerBtn = $('wkMailOwner');
+  if (wkOwnerBtn) wkOwnerBtn.addEventListener('click', function () { wkBuildMails(); });
+  var wkAcctBtn = $('wkMailAcct');
+  if (wkAcctBtn) wkAcctBtn.addEventListener('click', function (ev) {
+    var em = '';
+    try { em = tcSettings().acctEmail || ''; } catch (e) {}
+    var note = $('wkMailNote');
+    if (!em) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      if (note) note.textContent = 'No accountant email saved yet — add it in the 📧 Email the accountant card above and press Save, then this button carries the packet there.';
+      return;
+    }
+    if (note) note.textContent = '';
+    wkBuildMails();
+  });
+  /* keep the packet's address fresh right after the address is saved */
+  var wkSaveWatch = $('accAcctSave');
+  if (wkSaveWatch) wkSaveWatch.addEventListener('click', function () { setTimeout(wkBuildMails, 1200); });
+  /* ride the page's own refresh point, behind the time-clock addition —
+     every kit pick, reload, and period change flows through it */
+  var wkRenderBase = render;
+  render = function () { wkRenderBase(); wkRender(); };
+
 
   /* ---------- boot ---------- */
   $('accDay').value = todayKey();
