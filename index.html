@@ -451,6 +451,43 @@ function fetchRoom(room, limit) {
       localStorage.setItem('galaWorkplacesV1', JSON.stringify(kits));
     } catch (e) {}
   }
+  /* ---------- OWNER SIGN-UP ESTABLISHES THE WORKPLACE (fix pass, Dec 5, 2026) ----------
+     An owner who names a NEW business at this door creates its entity in
+     the directory — and now the workplace kit too, on this device, in the
+     family's exact shape: channel = the business name, a join code minted
+     the way /pow, /deep and POW OS mint one (the first slugged word +
+     three digits), room wt:u:<slug>:<code>. The owner lands in POW OS
+     with the workplace ready — no separate Establish trip. An entity
+     that already stands in the directory is NOT new: no kit is minted,
+     so a business never gains a second code from a later sign-up. A kit
+     for the business already on this device blocks the mint as well. */
+  function entityKnown(s) {
+    for (var i = 0; i < entities.length; i++) if (entities[i] && entities[i].slug === s) return true;
+    return false;
+  }
+  function writeOwnerEstablishKit(ent) {
+    if (!ent || !ent.name) return;
+    try {
+      var kits = [];
+      try { var rawKits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(rawKits)) kits = rawKits; } catch (e) {}
+      var s = ent.slug || slug(ent.name);
+      for (var i = 0; i < kits.length; i++) {
+        var k = kits[i];
+        if (k && (slug(k.channel || '') === s || slug(k.est || '') === s)) return; /* this business already has a kit on this device */
+      }
+      var base = s.split('-')[0] || 'crew';
+      var code = '', room = '', tries = 0, clash = true;
+      while (clash && tries < 60) {
+        code = base + Math.floor(100 + Math.random() * 900);
+        room = 'wt:u:' + s + ':' + code;
+        clash = kits.some(function (kk) { return kk && kk.room === room; });
+        tries++;
+      }
+      if (clash) return;
+      kits.push({ id: 'wp' + Date.now().toString(36), est: ent.name, channel: ent.name, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 });
+      localStorage.setItem('galaWorkplacesV1', JSON.stringify(kits));
+    } catch (e) {}
+  }
   function applyInviteEntity() {
     if (!INVITE || !INVITE.name) return;
     var s = slug(INVITE.name), found = false;
@@ -937,9 +974,13 @@ function fetchRoom(room, limit) {
       if (role === 'owner') {
         /* The owner creates their entity in the directory — from then on,
            their employees and managers pick it at sign-up, and it is the
-           owner's own database of people. */
+           owner's own database of people. A NEW entity also establishes
+           its workplace kit on this device (writeOwnerEstablishKit); an
+           entity that already stands in the directory mints nothing.
+           Invite mode keeps the invite's own kit + code, untouched. */
+        var isNewEntity = !INVITE && !entityKnown(ent.slug);
         var body = 'entity:' + JSON.stringify({ v: 1, name: ent.name, slug: ent.slug, ownerHero: name, ownerUid: user.id, at: Date.now() });
-        insertMsg(ENT_ROOM, body, function () { writeLogin(); });
+        insertMsg(ENT_ROOM, body, function () { if (isNewEntity) writeOwnerEstablishKit(ent); writeLogin(); });
       } else {
         writeLogin();
       }

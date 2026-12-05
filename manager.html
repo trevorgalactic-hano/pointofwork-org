@@ -339,6 +339,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div id="appView">
+    <div style="text-align:center;margin:.1rem auto .9rem"><button class="btn small ghost" id="mgSignOut" type="button">Sign out</button></div>
     <div class="card">
       <h2>🏢 Your Workplace</h2>
       <div id="mgNoKit" style="display:none">
@@ -565,13 +566,15 @@ function insertMsg(room, body, after) {
   }
 
   /* Invite links (/manager?wp=…&ch=…&code=…) name a workplace: when that kit
-     is on this device, the console opens on it. An aid, never a requirement. */
+     is on this device, the console opens on it. An aid, never a requirement.
+     Returns -1 when the address names no kit on this device, so the boot
+     can fall through to the member's own organization (fix pass below). */
   function kitIndexFromParams() {
     var q = null;
     try { q = new URLSearchParams(location.search); } catch (e) {}
-    if (!q) return 0;
+    if (!q) return -1;
     var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
-    if (!wp && !ch && !code) return 0;
+    if (!wp && !ch && !code) return -1;
     for (var i = 0; i < kits.length; i++) {
       var k = kits[i];
       if (ch && slug(kChannel(k)) !== slug(ch)) continue;
@@ -579,7 +582,29 @@ function insertMsg(room, body, after) {
       if (!ch && !code && wp && slug(kEst(k)) !== slug(wp)) continue;
       return i;
     }
-    return 0;
+    return -1;
+  }
+
+  /* Your own organization is the default workplace (fix pass, Dec 5, 2026):
+     with no invite in the address, the console opens on the kit whose
+     establishment/channel slugged equals the entity on the member's own
+     POW session flag — the organization they picked at the front door.
+     No match → -1, and the boot keeps the old first-kit default. A manual
+     switch in the picker still sticks: this only chooses the OPENING kit. */
+  function myEntitySlug() {
+    try {
+      var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      if (f) return f.entitySlug || (f.entity ? slug(f.entity) : '');
+    } catch (e) {}
+    return '';
+  }
+  function kitIndexFromEntity() {
+    var s = myEntitySlug();
+    if (!s) return -1;
+    for (var i = 0; i < kits.length; i++) {
+      if (slug(kEst(kits[i])) === s || slug(kChannel(kits[i])) === s) return i;
+    }
+    return -1;
   }
 
   var cur = null;               /* the picked kit, normalized view below */
@@ -920,7 +945,9 @@ function insertMsg(room, body, after) {
     }
     $('mgKitBox').style.display = 'block';
     renderSwitcher();
-    pick(kitIndexFromParams());
+    var startIdx = kitIndexFromParams();
+    if (startIdx < 0) startIdx = kitIndexFromEntity();
+    pick(startIdx < 0 ? 0 : startIdx);
   });
 
   /* ---------- 👑 Leadership seats + 📇 Contact an Employee (Leads patch · Dec 4, 2026) ----------
@@ -2142,6 +2169,15 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
         return k;
       }
     }
+    /* the member's own organization aims this card before the newest-kit
+       fallback (fix pass, Dec 5, 2026 — the same default rule as the desk) */
+    var es = '';
+    try { var sf = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (sf) es = sf.entitySlug || (sf.entity ? slug(sf.entity) : ''); } catch (e) {}
+    if (es) {
+      for (var j = 0; j < kits.length; j++) {
+        if (slug(kitEst(kits[j])) === es || slug(kitChannel(kits[j])) === es) return kits[j];
+      }
+    }
     var best = kits[0], bt = -1;
     kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
@@ -2331,6 +2367,40 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
       }
     } else if (waited >= 20000) clearInterval(iv);
   }, 400);
+})();
+</script>
+<script>
+/* ===== INVITE LINKS SURVIVE SIGN-UP (fix pass · Dec 5, 2026) =====
+   An invited member lands on this seat page with ?wp=&ch=&code= in the
+   address; the gate's Sign Up Free door used to drop them, sending the
+   member on to a bare sign-up with no workplace attached. The door now
+   carries this page's own query string through to /signup — whose door
+   forwards it to the front door, which already honors the invite.
+   Nothing else changes. */
+(function () {
+  try {
+    if (!location.search) return;
+    var a = document.querySelector('#gateView a[href="/signup"]');
+    if (a) a.setAttribute('href', '/signup' + location.search);
+  } catch (e) {}
+})();
+</script>
+<script>
+/* ===== SIGN OUT (fix pass · Dec 5, 2026) =====
+   The Manager's Console gets the front door's own sign-out: clear the
+   POW session flag, sign the Supabase session out through this page's
+   own client, and return to the front door. */
+(function () {
+  var btn = document.getElementById('mgSignOut');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    try { localStorage.removeItem('powSessionV1'); } catch (e) {}
+    function go() { location.replace('/'); }
+    try {
+      if (typeof sb !== 'undefined' && sb && sb.auth) { sb.auth.signOut().then(go, go); return; }
+    } catch (e) {}
+    go();
+  });
 })();
 </script>
 </body>
