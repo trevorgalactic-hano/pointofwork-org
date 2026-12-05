@@ -296,6 +296,29 @@ html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-colo
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
+<style id="pow-phone-order-css">
+/* 🍽️ PHONE ORDER panel · Dec 5, 2026 — the servers' order slide-over on the POW Phone */
+#phOrderBtn{display:none;width:100%;margin:0 0 1rem;padding:.85rem 1.1rem;font-size:1.08rem}
+#phoOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.78);z-index:900;overflow:auto;padding:1rem .6rem 2rem}
+#phoPanel{background:var(--panel);border:1px solid var(--line2);border-radius:16px;max-width:560px;margin:0 auto;padding:1.1rem 1.15rem}
+#phoPanel h2{margin:.1rem 0 .4rem;font-size:1.25rem}
+#phoPanel h3{margin:1rem 0 .3rem;font-size:1rem}
+.pho-mrow{display:flex;align-items:center;gap:.7rem;border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.6rem .75rem;margin-top:.55rem}
+.pho-mrow .mthumb{width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto;border:1px solid var(--line)}
+.pho-mrow .mname{flex:1 1 auto;text-align:left}
+.pho-mrow .mprice{color:var(--dim);font-size:.88rem}
+.pho-qty{display:flex;align-items:center;gap:.4rem;flex:0 0 auto}
+.pho-qbtn{background:var(--panel);border:1px solid var(--line2);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.pho-qn{min-width:1.6rem;text-align:center;font-weight:700}
+.pho-line{display:flex;align-items:center;gap:.55rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+.pho-line .lname{flex:1 1 auto}
+.pho-line .ltot{min-width:4.2rem;text-align:right;font-weight:700}
+.pho-totrow{display:flex;justify-content:space-between;padding:.28rem 0}
+.pho-totrow.grand{font-size:1.08rem;font-weight:800;border-top:1px solid var(--line2);margin-top:.35rem;padding-top:.55rem}
+.pho-fld{margin:.65rem 0}
+.pho-fld label{display:block;margin-bottom:.3rem}
+#phoPanel input[type=text],#phoPanel select{width:100%}
+</style>
 </head>
 <body>
 <script>
@@ -340,6 +363,28 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div id="appView">
+    <button class="btn" id="phOrderBtn" type="button">🍽️ ORDER — take an order</button>
+    <div id="phoOverlay" role="dialog" aria-label="Take an order">
+      <div id="phoPanel">
+        <div style="display:flex;align-items:flex-start;gap:.6rem">
+          <h2 style="flex:1 1 auto">🍽️ ORDER — <span id="phoWpName">your workplace</span></h2>
+          <button class="btn small ghost" id="phoClose" type="button">✕ Close</button>
+        </div>
+        <p class="fineprint" style="text-align:left">Tap the menu, set the quantities, and send it — the order lands on the board as NEW, exactly like a register order. It goes in unpaid; the guest pays at the register.</p>
+        <div class="pho-fld" id="phoPickWrap" style="display:none"><label for="phoPick"><b>Workplace</b></label><select id="phoPick"></select></div>
+        <div id="phoMenuBox"><p class="empty">Reading the menu…</p></div>
+        <h3>🧾 The order</h3>
+        <div id="phoPadLines"><p class="empty">Nothing yet — tap menu items above and they land here.</p></div>
+        <div class="pho-totrow"><span>Subtotal</span><span id="phoSub">$0.00</span></div>
+        <div class="pho-totrow"><span>Tax <span id="phoTaxRate"></span></span><span id="phoTax">$0.00</span></div>
+        <div class="pho-totrow grand"><span>TOTAL</span><span id="phoTotal">$0.00</span></div>
+        <div class="pho-fld"><label for="phoFor"><b>For</b> — the name on the order</label><input type="text" id="phoFor" maxlength="40" placeholder="Who is this order for?" autocomplete="off"></div>
+        <div class="pho-fld"><label for="phoNote">Note — anything the crew should know</label><input type="text" id="phoNote" maxlength="120" placeholder="e.g. extra napkins, no onions…" autocomplete="off"></div>
+        <button class="btn" id="phoSend" type="button" style="width:100%;margin-top:.7rem">📤 SEND TO STATION</button>
+        <div class="statusline" id="phoStatus"></div>
+      </div>
+    </div>
+
     <div class="card" id="phHome">
       <h2>📇 Directory — the Supers</h2>
       <p class="mynum">Your POW Phone number: <b id="phMyNum">…</b></p>
@@ -1629,6 +1674,254 @@ function insertMsg(room, body, after) {
     if (client() && hero()) { clearInterval(bootTimer); start(); }
     else if (bootTicks > 1500) clearInterval(bootTimer); /* ~15 min: signed-out screens stay quiet */
   }, 600);
+})();
+</script>
+
+<script id="pow-phone-order">
+/* ===== 🍽️ PHONE ORDER — Dec 5, 2026 (Trevor's order: "Use phone to get orders
+   and send orders to station" · "Order button for servers" · "Menu to order") =====
+   The servers' order button on the POW Phone. The panel reads the workplace's
+   OWN menu: record out of its orders room (orders:<slug>:<code>) — parsed
+   exactly as the register parses it — and SEND TO STATION writes the order
+   EXACTLY as the register writes it: the same order: record, the same
+   numbering (1 + today's orders standing in the room), the same open-shift
+   gate, and the same Walkie Talkie burst into the kit's room, so the order
+   lands on the board and the station screens as NEW and the receipts/X-off
+   flow works on it unchanged. One difference, by the payment-honesty law:
+   a phone order goes in UNPAID — no tender is written at all, the same
+   unpaid shape the guest menu's pay-after orders carry — and the register
+   settles it later through the normal flow. Payment is never faked. */
+(function () {
+  'use strict';
+  function phoTrim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function phoSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function phoRound2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function phoMoney(n) { return '$' + phoRound2(n).toFixed(2); }
+  function phoIsToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  /* the register's own parsers, copied from /pos (its parseMenuRec keeps
+     {name, price, img?} and drops anything else a menu item carries) */
+  function phoParseMenuRec(body) {
+    if (String(body || '').indexOf('menu:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: phoRound2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? phoRound2(o.tax) : 0 }; } catch (e) {}
+    return null;
+  }
+  function phoParseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function phoParseShift(body) {
+    if (String(body || '').indexOf('shift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && (o.act === 'open' || o.act === 'close')) return o; } catch (e) {}
+    return null;
+  }
+  function phoLatestShift(rows) {
+    for (var i = 0; i < rows.length; i++) { var s = phoParseShift(rows[i].body); if (s) return { rec: s, row: rows[i] }; }
+    return null;
+  }
+
+  /* the pad math — the register's, over an explicit pad */
+  function phoPadQty(pad, name) { for (var i = 0; i < pad.length; i++) if (pad[i].name === name) return pad[i].qty; return 0; }
+  function phoPadSubtotal(pad) { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return phoRound2(t); }
+  function phoPadTax(pad, taxRate) { return phoRound2(phoPadSubtotal(pad) * taxRate / 100); }
+  function phoPadTotal(pad, taxRate) { return phoRound2(phoPadSubtotal(pad) + phoPadTax(pad, taxRate)); }
+  function phoPadCount(pad) { var c = 0; pad.forEach(function (l) { c += l.qty; }); return c; }
+
+  /* the order record — the register's send-path construction, minus the
+     tender trio: a phone order is sent before payment, so no tender,
+     tendered or change is written (the guest menu's pay-after orders
+     carry the same unpaid shape). No tip either — the phone takes no tip. */
+  function phoBuildRecord(pad, taxRate, forName, note, byName, n, nowIso) {
+    var items = pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; });
+    var subtotal = phoPadSubtotal(pad), tax = phoPadTax(pad, taxRate);
+    return { v: 2, n: n, items: items, subtotal: subtotal, taxRate: taxRate, tax: tax, total: phoRound2(subtotal + tax), forName: forName, note: note, by: byName, at: nowIso };
+  }
+
+  /* the register's menu cache (powPosMenuCacheV1), read and written the same way */
+  function phoCacheMenu(room, items, tax) {
+    try { var c = JSON.parse(localStorage.getItem('powPosMenuCacheV1') || '{}'); c[room] = { items: items, tax: tax || 0, at: new Date().toISOString() }; localStorage.setItem('powPosMenuCacheV1', JSON.stringify(c)); } catch (e) {}
+  }
+  function phoCachedMenu(room) {
+    try { var c = JSON.parse(localStorage.getItem('powPosMenuCacheV1') || '{}'); var e = c[room]; return e && Array.isArray(e.items) ? { items: e.items, tax: (typeof e.tax === 'number' && e.tax >= 0) ? e.tax : 0 } : null; } catch (e) { return null; }
+  }
+
+  function phoLoadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function phoKEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function phoKChannel(k) { return k.channel || k.name || phoKEst(k); }
+  function phoOrdersRoom(k) { return 'orders:' + phoSlug(phoKChannel(k)) + ':' + phoTrim(k.code || ''); }
+  function phoFetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+
+  var phoKits = [], phoKit = null, phoMenuItems = [], phoTaxRate = 0, phoPad = [], phoSending = false, phoInited = false;
+
+  function phoPickKit(kits) {
+    var wp = null;
+    try { wp = new URLSearchParams(window.location.search).get('wp'); } catch (e) {}
+    if (wp) { var w = String(wp).toLowerCase(); for (var i = 0; i < kits.length; i++) { if (phoKEst(kits[i]).toLowerCase() === w || phoKChannel(kits[i]).toLowerCase() === w) return kits[i]; } }
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+
+  function phoRenderMenu() {
+    var box = $('phoMenuBox'); if (!box) return;
+    box.innerHTML = '';
+    if (!phoMenuItems.length) { box.innerHTML = '<p class="empty">No menu yet at this workplace — the menu is built in the register\'s menu editor.</p>'; return; }
+    phoMenuItems.forEach(function (it) {
+      var row = document.createElement('div'); row.className = 'pho-mrow';
+      if (it.img) { var im = document.createElement('img'); im.className = 'mthumb'; im.src = it.img; im.alt = ''; row.appendChild(im); }
+      var nm = document.createElement('div'); nm.className = 'mname';
+      nm.innerHTML = esc(it.name) + '<div class="mprice">' + phoMoney(it.price) + '</div>';
+      nm.style.cursor = 'pointer';
+      nm.title = 'Tap to add one';
+      nm.addEventListener('click', function () { phoAdd(it.name, it.price); });
+      row.appendChild(nm);
+      var q = document.createElement('div'); q.className = 'pho-qty';
+      var minus = document.createElement('button'); minus.type = 'button'; minus.className = 'pho-qbtn'; minus.textContent = '−';
+      minus.addEventListener('click', function () { phoDec(it.name); });
+      var qn = document.createElement('span'); qn.className = 'pho-qn'; qn.textContent = '× ' + phoPadQty(phoPad, it.name);
+      var plus = document.createElement('button'); plus.type = 'button'; plus.className = 'pho-qbtn'; plus.textContent = '+';
+      plus.addEventListener('click', function () { phoAdd(it.name, it.price); });
+      q.appendChild(minus); q.appendChild(qn); q.appendChild(plus);
+      row.appendChild(q);
+      box.appendChild(row);
+    });
+  }
+  function phoRenderPad() {
+    var box = $('phoPadLines'); if (!box) return;
+    box.innerHTML = '';
+    if (!phoPad.length) box.innerHTML = '<p class="empty">Nothing yet — tap menu items above and they land here.</p>';
+    phoPad.forEach(function (l, idx) {
+      var row = document.createElement('div'); row.className = 'pho-line';
+      var nm = document.createElement('span'); nm.className = 'lname';
+      nm.innerHTML = esc(l.name) + '<span style="color:var(--dim)"> · ' + phoMoney(l.price) + ' each</span>';
+      row.appendChild(nm);
+      var minus = document.createElement('button'); minus.type = 'button'; minus.className = 'pho-qbtn'; minus.textContent = '−';
+      minus.addEventListener('click', function () { l.qty--; if (l.qty <= 0) phoPad.splice(idx, 1); phoRenderPad(); phoRenderMenu(); });
+      var q = document.createElement('span'); q.className = 'pho-qn'; q.textContent = '× ' + l.qty;
+      var plus = document.createElement('button'); plus.type = 'button'; plus.className = 'pho-qbtn'; plus.textContent = '+';
+      plus.addEventListener('click', function () { l.qty++; phoRenderPad(); phoRenderMenu(); });
+      var tot = document.createElement('span'); tot.className = 'ltot'; tot.textContent = phoMoney(l.price * l.qty);
+      row.appendChild(minus); row.appendChild(q); row.appendChild(plus); row.appendChild(tot);
+      box.appendChild(row);
+    });
+    $('phoSub').textContent = phoMoney(phoPadSubtotal(phoPad));
+    $('phoTaxRate').textContent = phoTaxRate ? '(' + String(phoRound2(phoTaxRate)) + '%)' : '';
+    $('phoTax').textContent = phoMoney(phoPadTax(phoPad, phoTaxRate));
+    $('phoTotal').textContent = phoMoney(phoPadTotal(phoPad, phoTaxRate));
+  }
+  function phoAdd(name, price) {
+    for (var i = 0; i < phoPad.length; i++) if (phoPad[i].name === name) { phoPad[i].qty++; phoRenderPad(); phoRenderMenu(); return; }
+    phoPad.push({ name: name, price: price, qty: 1 });
+    phoRenderPad(); phoRenderMenu();
+  }
+  function phoDec(name) {
+    for (var i = 0; i < phoPad.length; i++) if (phoPad[i].name === name) { phoPad[i].qty--; if (phoPad[i].qty <= 0) phoPad.splice(i, 1); phoRenderPad(); phoRenderMenu(); return; }
+  }
+
+  function phoLoadMenu() {
+    if (!phoKit) return;
+    var room = phoOrdersRoom(phoKit);
+    $('phoWpName').textContent = phoKEst(phoKit);
+    var cached = phoCachedMenu(room);
+    if (cached) { phoMenuItems = cached.items; phoTaxRate = cached.tax; phoRenderMenu(); phoRenderPad(); }
+    phoFetchRoom(room, 300).then(function (rows) {
+      for (var i = 0; i < rows.length; i++) {
+        var m = phoParseMenuRec(rows[i].body);
+        if (m) { phoMenuItems = m.items; phoTaxRate = m.tax; phoCacheMenu(room, m.items, m.tax); break; }
+      }
+      phoRenderMenu(); phoRenderPad();
+    });
+  }
+
+  function phoSendOrder() {
+    var st = $('phoStatus');
+    if (!phoKit) { st.textContent = 'Pick a workplace first.'; return; }
+    if (phoSending) return;
+    if (!sb || !me) { st.textContent = 'Sign in first — the phone sends under your own name.'; return; }
+    if (!phoPad.length) { st.textContent = 'The order is empty — tap a menu item first.'; return; }
+    phoSending = true;
+    $('phoSend').disabled = true;
+    st.textContent = 'Transmitting…';
+    var room = phoOrdersRoom(phoKit);
+    phoFetchRoom(room, 300).then(function (rows) {
+      var sh = phoLatestShift(rows);
+      if (!sh || sh.rec.act !== 'open') {
+        st.textContent = '🔐 The register is closed — open a shift at the register before sending orders.';
+        phoSending = false; $('phoSend').disabled = false;
+        return;
+      }
+      var n = 1;
+      rows.forEach(function (r) { if (phoParseOrder(r.body) && phoIsToday(r.created_at)) n++; });
+      var count = phoPadCount(phoPad);
+      var total = phoPadTotal(phoPad, phoTaxRate);
+      var forName = phoTrim($('phoFor').value) || 'the counter';
+      var rec = phoBuildRecord(phoPad, phoTaxRate, forName, phoTrim($('phoNote').value), myName, n, new Date().toISOString());
+      insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
+        if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; phoSending = false; $('phoSend').disabled = false; return; }
+        var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + phoMoney(total) + ' — for ' + forName;
+        insertMsg(phoKit.room, burst, function () {
+          st.textContent = '✅ Order #' + n + ' sent — it stands on the board as NEW, unpaid. The guest pays at the register.';
+          phoPad = [];
+          $('phoFor').value = ''; $('phoNote').value = '';
+          phoRenderPad(); phoRenderMenu();
+          phoSending = false; $('phoSend').disabled = false;
+        });
+      });
+    });
+  }
+
+  function phoInit(kits) {
+    if (phoInited) return;
+    phoInited = true;
+    phoKits = kits;
+    phoKit = phoPickKit(kits);
+    var btn = $('phOrderBtn');
+    btn.style.display = 'block';
+    btn.addEventListener('click', function () {
+      $('phoOverlay').style.display = 'block';
+      phoLoadMenu();
+    });
+    $('phoClose').addEventListener('click', function () { $('phoOverlay').style.display = 'none'; });
+    $('phoOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
+    $('phoSend').addEventListener('click', phoSendOrder);
+    var wrap = $('phoPickWrap'), sel = $('phoPick');
+    if (kits.length > 1) {
+      wrap.style.display = 'block';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = phoOrdersRoom(k);
+        o.textContent = phoKEst(k);
+        if (k === phoKit) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', function () {
+        for (var i = 0; i < phoKits.length; i++) if (phoOrdersRoom(phoKits[i]) === sel.value) { phoKit = phoKits[i]; break; }
+        phoPad = [];
+        phoLoadMenu(); phoRenderPad();
+      });
+    }
+    phoRenderPad();
+  }
+
+  /* The ORDER button appears only for a signed-in member with a workplace
+     on this device — a visitor without one never sees it, and the panel
+     stays closed. */
+  var phoTicks = 0;
+  var phoBoot = setInterval(function () {
+    phoTicks++;
+    if (phoInited || phoTicks > 1200) { clearInterval(phoBoot); return; }
+    if (window.sb && window.me) {
+      var kits = phoLoadKits();
+      if (kits.length) phoInit(kits);
+    }
+  }, 500);
 })();
 </script>
 
