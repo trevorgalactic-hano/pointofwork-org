@@ -208,6 +208,12 @@ audio{max-width:100%;height:36px}
 .composer input{flex:1 1 auto;min-width:0}
 .micbtn{flex:0 0 auto;padding:.55rem .8rem;border-radius:14px;font-size:1.05rem;background:var(--panel2);border:1px solid var(--line);color:var(--ink);cursor:pointer}
 #wtMic.listening{background:var(--red);border-color:#7a2020;color:#2a0606}
+.kbdb{display:flex;align-items:center;gap:.6rem;border:2px solid var(--ink);border-radius:14px;padding:.7rem .9rem;margin-top:.6rem;font-size:1rem;line-height:1.45;background:var(--panel2);color:var(--ink)}
+.kbdb span{flex:1}
+.kbdx{flex:0 0 auto;background:transparent;border:1px solid var(--line2);color:var(--ink);border-radius:8px;padding:.25rem .6rem;cursor:pointer;font:inherit}
+.memob{display:flex;align-items:center;gap:.6rem;margin-top:.6rem;border:1px solid var(--line);border-radius:14px;padding:.5rem .7rem;background:var(--panel2)}
+.memob audio{flex:1;min-width:0;height:36px}
+.memob-label{font-size:.9rem;color:var(--dim);white-space:nowrap}
 .memotext{margin-top:.3rem;color:var(--dim);font-size:.92rem;line-height:1.45}
 #wtMsgs{min-height:180px;max-height:380px;overflow-y:auto;padding:.4rem 0}
 .memberrow{display:flex;align-items:center;gap:.55rem;padding:.4rem .2rem;border-bottom:1px solid var(--line)}
@@ -349,12 +355,14 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
       <div class="statusline" id="wtNotice"></div>
       <div id="wtMsgs"><p class="empty">Tuning in…</p></div>
       <p class="fineprint" style="text-align:left;margin-top:.5rem">📣 Orders post to the whole crew. Once you've seen an order, clear it — it leaves the channel for everyone.</p>
+      <div id="wtKbdBar" class="kbdb" style="display:none"><span>⌨️ Your keyboard is open — tap the 🎙️ ON THE KEYBOARD and talk. Your words land in the box. Then tap SEND.</span><button id="wtKbdDismiss" type="button" class="kbdx" aria-label="Dismiss the keyboard instructions">✕</button></div>
       <div class="composer">
-        <button id="wtMic" type="button" class="micbtn" aria-label="Dictate — talk, and your words land in the box">🎙️</button>
-        <input type="text" id="wtText" maxlength="200" placeholder="Quick text burst — keep it short, walkie-style…">
-        <button class="btn" id="wtSendText" type="button">📤 SEND</button>
+        <button id="wtMic" type="button" class="micbtn" aria-label="Record a voice memo — tap to start, tap again to stop">🎙️</button>
+        <input type="text" id="wtText" maxlength="200" autocomplete="off" placeholder="Quick text burst — keep it short, walkie-style…">
+        <button class="btn" id="wtSendText" type="button">SEND</button>
       </div>
-      <div class="fineprint" id="wtMicHint" style="margin-top:.5rem">🎙️ uses your device's own dictation — talk, review, send. Nothing is recorded.</div>
+      <div id="wtMemoBar" class="memob" style="display:none"><span class="memob-label">▶ Your memo:</span><audio id="wtMemoPlay" controls preload="metadata"></audio><button id="wtMemoDiscard" type="button" class="kbdx" aria-label="Discard this memo">✕</button></div>
+      <div class="fineprint" id="wtMicHint" style="margin-top:.5rem">🎙️ Tap 🎙️ to record a voice memo — or just type. SEND posts it.</div>
     </div>
 
     <div class="card">
@@ -533,80 +541,111 @@ function memoParts(body) {
   try { t = decodeURIComponent(s.slice(i + 5)); } catch (e) { t = ''; }
   return { audio: s.slice(0, i), text: t };
 }
-/* ===== Dictation: the DEVICE'S own speech-to-text, words into the box =====
-   POW builds no recognizer of its own and records nothing — there is no
-   microphone capture anywhere on this page. Where the browser offers
-   SpeechRecognition (Chrome / Android — there it IS the device's speech
-   service), 🎙️ starts it and the words stream into the text box, live.
-   Everywhere else (iPhone Safari web pages), 🎙️ focuses the box and
-   points at the keyboard's own 🎙️, which does the same job. Either way
-   the DEVICE transcribes and hands over words, never sound. The words
-   wait in the box for the member to look over and edit — recognition
-   stopping never sends anything. SEND, and only SEND, posts the burst.
+/* ===== The microphone: click to record a voice memo — the words ride with it =====
+   Trevor's final model, Dec 5, 2026. 🎙️ is CLICK-TO-TOGGLE, never hold
+   (the hold interaction was a proven failure — press-and-hold fights the
+   page on a phone, and the memo died with it). First click starts the
+   memo: the MediaRecorder road this page's bursts have always used takes
+   the sound, and — where the browser offers one — its own speech
+   recognition listens alongside, streaming the words into the text box
+   where the member can read and fix them. Second click stops into a
+   PREVIEW: ▶ play the memo back, check the words, then SEND — or ✕ to
+   throw it away. SEND while recording ends the recording and posts the
+   memo in the same tap, with the transcript exactly as the box stands at
+   that moment. SEND, and only SEND, ever posts anything.
 
-   REPEATABILITY — Trevor's fix, Dec 5, 2026 (the first dictation worked,
-   the second tap did not): every start builds a BRAND-NEW recognition
-   object stamped with a fresh session number. A handler may touch the
-   state only while its session number is still the current one, and
-   every exit — end, error, the member's own stop tap, the page going
-   hidden — resets the whole state in the same breath. No session can
-   latch the button or poison the next one: the next tap always starts
-   cleanly, the tenth time the same as the first. */
+   The memo rides the wire format this page has always sent: 'audio:' +
+   dataURL, with '#txt:' + the URI-encoded transcript appended only when
+   words were actually heard — a memo without words is byte-for-byte the
+   burst this page has always sent, and no transcript is ever invented.
+   The read side (memoParts + the player with its 📝 line underneath) is
+   untouched.
+
+   NO DEAD ENDS — the keyboard road. A web page's own dictation is not
+   something iOS allows: inside an in-app webview the page's recognition
+   is absent or refused (not-allowed / service-not-allowed), which is
+   why the earlier dictation builds could never be the ear on Trevor's
+   phone — the one dictation that always works there is the KEYBOARD's
+   own 🎙️ in a focused text field. So the microphone routes by what the
+   device can actually do, not by what it claims to be:
+     · No recording API at all (no getUserMedia / MediaRecorder) → the
+       keyboard road, directly, every tap.
+     · Recording asked and refused (permission denied, a webview with no
+       mic to give, a recorder that won't start) → the SAME tap lands on
+       the keyboard road with the reason in plain words, and the device
+       remembers (localStorage powWtKeyboardV1): every later tap goes
+       straight to the keyboard. No error-loop, ever.
+     · Recognition refusing with not-allowed / service-not-allowed /
+       network → the same memory: a memo already recording keeps its
+       sound and simply goes out without words, and later taps take the
+       keyboard road.
+   On the keyboard road, 🎙️ focuses the box and raises the big
+   instruction bar above the composer, and the status line never claims
+   POW is listening — on that road POW never hears a voice at all. The
+   device's keyboard turns the talk into typed words, and SEND posts
+   them like any typed burst. */
+var WT_KBD_FLAG = 'powWtKeyboardV1';
+var WT_HINT_DEFAULT = '🎙️ Tap 🎙️ to record a voice memo — or just type. SEND posts it.';
+var WT_HINT_KBD = '🎙️ = your keyboard\'s dictation. POW never hears or keeps your voice.';
+var WT_HINT_CANTREC = 'This browser can\'t record here — use your keyboard\'s 🎙️ instead.';
+var WT_HINT_REC = '🎙️ Recording — tap 🎙️ to stop and review, or tap SEND to send it now';
+var WT_HINT_REC_VOICE_ONLY = '🎙️ Recording — voice only here (the words aren\'t being caught). Tap 🎙️ to stop, or SEND to send';
+var WT_HINT_PREVIEW = 'Memo ready — ▶ play it back, check the words in the box, then SEND. ✕ throws it away.';
+var WT_HINT_TOOSHORT = 'Too quick — that memo came out empty. Tap 🎙️, talk, then tap 🎙️ again when you\'re done.';
+var WT_HINT_EMPTY = 'That memo couldn\'t be saved — tap 🎙️ and try again, or just type.';
+var WT_KBD_TEACH = 'Tap here, then tap your keyboard\'s 🎙️ to talk…';
 var wtSR = null, wtListening = false, wtBase = '', wtSession = 0;
-var WT_HINT_DEFAULT = '🎙️ uses your device\'s own dictation — talk, review, send. Nothing is recorded.';
-var WT_HINT_KEYBOARD = 'Tap the 🎙️ on your keyboard and talk — your words land here.';
-var WT_HINT_LISTENING = '🎙️ Listening — talk now, tap 🎙️ again to stop';
-var WT_HINT_STOPPED = 'Dictation stopped — review the box, then SEND.';
-function wtSRFactory() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
-function wtMicReset(msg) {
-  wtListening = false;
-  var b = document.getElementById('wtMic'); if (b) b.classList.remove('listening');
-  var h = document.getElementById('wtMicHint'); if (h && msg != null) h.textContent = msg;
+var wtRec = null, wtMemo = null, wtStarting = false;
+function wtEl(id) { return document.getElementById(id); }
+function wtHint(msg) { var h = wtEl('wtMicHint'); if (h && msg != null) h.textContent = msg; }
+function wtBoxText() { var i = wtEl('wtText'); return i ? i.value.replace(/^\s+|\s+$/g, '') : ''; }
+function wtKbdFlag() { try { return localStorage.getItem(WT_KBD_FLAG) === '1'; } catch (e) { return false; } }
+function wtSetKbdFlag() { try { localStorage.setItem(WT_KBD_FLAG, '1'); } catch (e) {} }
+function wtRecSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+function wtKeyboardRoad() { return wtKbdFlag() || !wtRecSupported(); }
+/* ----- the keyboard road ----- */
+function wtShowKbdBar() {
+  var bar = wtEl('wtKbdBar'); if (bar) bar.style.display = '';
+  var input = wtEl('wtText'); if (input) input.setAttribute('placeholder', WT_KBD_TEACH);
 }
-function wtEndSession(msg) {
-  /* The one and only way a dictation session ends: bump the session
-     number so every handler the old session ever had is stale, detach
-     those handlers, stop the session, and clear the flag — all of it
-     synchronously, in one breath, so nothing the old session does
-     later can touch the state the next session starts from. */
+function wtHideKbdBar() { var bar = wtEl('wtKbdBar'); if (bar) bar.style.display = 'none'; }
+function wtKeyboardTap(input, hint) {
+  /* The keyboard road never enters any session state machine: focus the
+     box, raise the bar, say whose dictation it is. Identical on the
+     first tap and the fiftieth. */
+  wtShowKbdBar();
+  if (hint) hint.textContent = WT_HINT_KBD;
+  if (input) { try { input.focus(); } catch (e) {} }
+}
+function wtFallToKeyboard(hint) {
+  /* Recording was asked and this device refused: remember it, land on
+     the keyboard road in the same tap, and say why in plain words. */
+  wtSetKbdFlag();
+  wtShowKbdBar();
+  if (hint) hint.textContent = WT_HINT_CANTREC;
+  var input = wtEl('wtText'); if (input) { try { input.focus(); } catch (e) {} }
+}
+/* ----- recognition: the scribe that rides with the memo -----
+   The fresh-session discipline of the dictation fix stands: every start
+   builds a brand-new recognition object stamped with a fresh session
+   number; a handler may touch the state only while its session is
+   current; every exit resets everything in one breath. Recognition is
+   the memo's scribe, never its gatekeeper — when it refuses or hears
+   nothing, the memo still goes out, as voice alone. */
+function wtSRFactory() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
+function wtEndSR() {
   wtSession++;
-  var sr = wtSR; wtSR = null;
+  var sr = wtSR; wtSR = null; wtListening = false;
   if (sr) {
     try { sr.onend = null; sr.onresult = null; sr.onerror = null; } catch (e) {}
     try { sr.stop(); } catch (e) {}
   }
-  wtMicReset(msg);
 }
-function wtStopDictate() {
-  /* SEND and housekeeping call this: end any live session quietly. */
-  if (wtSR || wtListening) wtEndSession(WT_HINT_DEFAULT);
-  else wtMicReset(null);
-}
-function wtDictateErrorLine(code) {
-  var what = 'it stopped early';
-  if (code === 'not-allowed' || code === 'service-not-allowed') what = 'the microphone is blocked for this page';
-  else if (code === 'audio-capture') what = 'no microphone was found';
-  else if (code === 'no-speech') what = 'it didn\'t hear anything';
-  else if (code === 'network') what = 'the speech service didn\'t answer';
-  else if (code === 'aborted') what = 'it was cut off';
-  else if (code) what = 'it stopped early (' + code + ')';
-  return 'Dictation stopped — ' + what + '. Review the box, then SEND — or tap the 🎙️ on your keyboard and talk.';
-}
-function wtToggleDictate(input, btn, hint) {
-  if (wtListening || wtSR) { wtEndSession(WT_HINT_STOPPED); return; }
-  var SR = wtSRFactory();
-  if (!SR) {
-    /* no recognition in this browser — the keyboard's own mic is the device
-       dictation here. This path never enters the session state machine:
-       it only focuses the box and shows the keyboard line, identically
-       on the first tap and the fiftieth. */
-    if (hint) hint.textContent = WT_HINT_KEYBOARD;
-    if (input) { try { input.focus(); } catch (e) {} }
-    return;
-  }
+function wtStartSR(input) {
+  var SR = wtSRFactory(); if (!SR) return;
   wtBase = input ? input.value.replace(/\s+$/g, '') : '';
   var sr;
-  try { sr = new SR(); } catch (e) { if (hint) hint.textContent = 'Dictation didn\'t start — tap 🎙️ to try again, or tap the 🎙️ on your keyboard and talk.'; return; }
+  try { sr = new SR(); } catch (e) { return; }
   var session = ++wtSession;
   wtSR = sr;
   sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
@@ -615,37 +654,144 @@ function wtToggleDictate(input, btn, hint) {
     var words = '';
     for (var i = 0; i < ev.results.length; i++) words += ev.results[i][0].transcript;
     words = words.replace(/^\s+|\s+$/g, '');
-    if (input) input.value = ((wtBase ? wtBase + ' ' : '') + words).slice(0, 200);
+    var box = wtEl('wtText');
+    if (box) box.value = ((wtBase ? wtBase + ' ' : '') + words).slice(0, 200);
   };
   sr.onerror = function (ev) {
     if (session !== wtSession || wtSR !== sr) return;
-    wtEndSession(wtDictateErrorLine(ev && ev.error ? String(ev.error) : ''));
+    var code = ev && ev.error ? String(ev.error) : '';
+    /* a hard refusal teaches this device the keyboard road for good;
+       either way the recording keeps its sound, and this memo simply
+       goes out without words — a transcript is never invented */
+    if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') wtSetKbdFlag();
+    wtEndSR();
+    if (wtRec) wtHint(WT_HINT_REC_VOICE_ONLY);
   };
   sr.onend = function () {
     if (session !== wtSession || wtSR !== sr) return;
-    wtEndSession(WT_HINT_STOPPED);
+    wtEndSR();
   };
-  try {
-    sr.start();
-  } catch (e) {
-    /* start() refused — e.g. the device speech service is still letting
-       go of the previous session. Leave NO state behind, so the very
-       next tap builds another fresh session and tries again. */
-    if (wtSR === sr) wtSR = null;
-    wtSession++;
-    if (hint) hint.textContent = 'Dictation didn\'t start — tap 🎙️ to try again, or tap the 🎙️ on your keyboard and talk.';
-    return;
-  }
+  try { sr.start(); } catch (e) { if (wtSR === sr) wtSR = null; wtSession++; return; }
   wtListening = true;
-  if (btn) btn.classList.add('listening');
-  if (hint) hint.textContent = WT_HINT_LISTENING;
 }
-/* If the page goes hidden mid-dictation (app switch, screen lock, tab
-   change), the device kills the session without always delivering an
-   end or error event — reset on the way out, so the member never comes
-   back to a latched 🎙️ button. */
+/* ----- the recorder: the MediaRecorder road the bursts have always used ----- */
+function wtRecMime() {
+  var cands = ['audio/webm', 'audio/mp4', 'audio/ogg'];
+  try {
+    if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
+      for (var i = 0; i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) return cands[i];
+    }
+  } catch (e) {}
+  return '';
+}
+function wtStartRecording(input, btn, hint) {
+  wtStarting = true;
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    wtStarting = false;
+    var mime = wtRecMime();
+    var mr;
+    try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
+    catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); wtFallToKeyboard(hint); return; }
+    var ctx = { mr: mr, stream: stream, chunks: [], t0: Date.now(), sendAfter: false, timer: null, done: false };
+    wtRec = ctx;
+    mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) ctx.chunks.push(ev.data); };
+    mr.onstop = function () { wtRecStopped(ctx); };
+    try { mr.start(); }
+    catch (e) { if (wtRec === ctx) wtRec = null; stream.getTracks().forEach(function (t) { t.stop(); }); wtFallToKeyboard(hint); return; }
+    if (btn) btn.classList.add('listening');
+    wtHint(WT_HINT_REC);
+    wtStartSR(input);
+    ctx.timer = setTimeout(function () { if (wtRec === ctx) wtStopRecording(false); }, 30000);
+  }, function () { wtStarting = false; wtFallToKeyboard(hint); });
+}
+function wtStopRecording(sendAfter) {
+  var ctx = wtRec; if (!ctx) return;
+  ctx.sendAfter = !!sendAfter;
+  if (ctx.timer) { clearTimeout(ctx.timer); ctx.timer = null; }
+  wtEndSR();   /* the words freeze exactly as the box stands at this tap */
+  try {
+    if (ctx.mr.state !== 'inactive') ctx.mr.stop();
+    else wtRecStopped(ctx);
+  } catch (e) { wtRecStopped(ctx); }
+}
+function wtRecStopped(ctx) {
+  if (ctx.done) return; ctx.done = true;
+  if (wtRec === ctx) wtRec = null;
+  try { ctx.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+  var btn = wtEl('wtMic'); if (btn) btn.classList.remove('listening');
+  var dur = Date.now() - ctx.t0;
+  var blob = new Blob(ctx.chunks, { type: (ctx.mr && ctx.mr.mimeType) || 'audio/webm' });
+  if (!blob.size || dur < 400) { wtHint(dur < 400 ? WT_HINT_TOOSHORT : WT_HINT_EMPTY); return; }
+  var rd = new FileReader();
+  rd.onload = function () {
+    var audio = 'audio:' + rd.result;
+    if (ctx.sendAfter) wtPostMemo(audio, wtBoxText());
+    else { wtMemo = { audio: audio }; wtShowPreview(); wtHint(WT_HINT_PREVIEW); }
+  };
+  rd.onerror = function () { wtHint(WT_HINT_EMPTY); };
+  rd.readAsDataURL(blob);
+}
+/* ----- the waiting memo: preview, post, discard ----- */
+function wtMemoBody(audioBody, transcript) {
+  var t = String(transcript || '').replace(/^\s+|\s+$/g, '');
+  if (!t) return audioBody;
+  return audioBody + '#txt:' + encodeURIComponent(t.slice(0, 1000));
+}
+function wtShowPreview() {
+  var bar = wtEl('wtMemoBar'); if (!bar) return;
+  var au = wtEl('wtMemoPlay');
+  if (au && wtMemo) { try { au.src = wtMemo.audio.slice(6); } catch (e) {} }
+  bar.style.display = '';
+}
+function wtClearMemo() {
+  wtMemo = null;
+  var bar = wtEl('wtMemoBar'); if (bar) bar.style.display = 'none';
+  var au = wtEl('wtMemoPlay');
+  if (au) { try { au.pause(); } catch (e) {} try { au.removeAttribute('src'); } catch (e) {} }
+}
+function wtPostMemo(audio, transcript) {
+  var body = wtMemoBody(audio, transcript);
+  wtClearMemo();
+  var input = wtEl('wtText'); if (input) input.value = '';
+  wtHint(WT_HINT_DEFAULT);
+  if (window.wtPostBurst) window.wtPostBurst(body);
+}
+/* ----- the two buttons ----- */
+function wtToggleDictate(input, btn, hint) {
+  if (wtRec) { wtStopRecording(false); return; }   /* second click: stop → preview */
+  if (wtStarting) return;                          /* a mic request is already out — let it land */
+  if (wtMemo) { wtClearMemo(); if (input) input.value = ''; }   /* 🎙️ over a waiting memo starts a fresh one */
+  if (wtKeyboardRoad()) { wtKeyboardTap(input, hint); return; }
+  wtStartRecording(input, btn, hint);
+}
+function wtOnSend() {
+  /* SEND is the only send action, and it is also a stop: tapped
+     mid-recording it ends the memo and posts it in the same tap, with
+     the transcript exactly as the box stands. Tapped over a preview it
+     posts that memo. Tapped over plain typed words it steps aside and
+     lets the typed burst go. Returns true when SEND was consumed. */
+  wtHideKbdBar();   /* the keyboard bar's job ends at SEND, whatever SEND carries */
+  if (wtRec) { wtStopRecording(true); return true; }
+  if (wtMemo) { wtPostMemo(wtMemo.audio, wtBoxText()); return true; }
+  wtEndSR();
+  return false;
+}
+function wtStopDictate() {
+  /* housekeeping (the page hiding, a channel change): a live recording
+     settles into its preview rather than vanishing — nothing a member
+     said is ever lost to a screen lock */
+  if (wtRec) { wtStopRecording(false); return; }
+  wtEndSR();
+}
 document.addEventListener('visibilitychange', function () { if (document.hidden) wtStopDictate(); });
 window.addEventListener('pagehide', function () { wtStopDictate(); });
+(function () {
+  var d = wtEl('wtMemoDiscard');
+  if (d) d.addEventListener('click', function () { wtClearMemo(); var i = wtEl('wtText'); if (i) i.value = ''; wtHint(WT_HINT_DEFAULT); });
+  var x = wtEl('wtKbdDismiss');
+  if (x) x.addEventListener('click', function () { wtHideKbdBar(); wtHint(WT_HINT_DEFAULT); });
+  if (wtKeyboardRoad()) { var i2 = wtEl('wtText'); if (i2) i2.setAttribute('placeholder', WT_KBD_TEACH); }
+})();
 function audioEl(body) { var a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = String(body).slice(6); return a; }
 function insertMsg(room, body, after) {
   if (!sb || !me) return;
@@ -1099,8 +1245,9 @@ function insertMsg(room, body, after) {
   $('wpSelect').addEventListener('change', function () { pickWp(parseInt($('wpSelect').value, 10) || 0); });
   $('wpAdd').addEventListener('click', addWpChan);
   $('wpNewDept').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addWpChan(); });
+  window.wtPostBurst = function (body) { var ch = cur(); insertMsg(ch.room, body, function (row) { if (row) { liveRender = true; renderMsg(row); liveRender = false; } }); };
   function sendText() {
-    wtStopDictate();
+    if (wtOnSend()) return;
     var t = $('wtText').value.replace(/^\s+|\s+$/g, ''); if (!t) return;
     var ch = cur();
     insertMsg(ch.room, t, function (row) { if (row) { liveRender = true; renderMsg(row); liveRender = false; } });
