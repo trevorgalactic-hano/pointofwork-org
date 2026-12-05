@@ -1311,7 +1311,8 @@ function insertMsg(room, body, after) {
        🧑‍💼 crew    — one personal choice: the takeover theme (powThemeV1).
      The workplace settings record: body "settings:" + JSON
      {v:1, themeDefault:"dark"|"light", radioStyle:"duck"|"pause"|"off",
-      managerMay:{theme,radio}, by, at} in the orders room
+      managerMay:{theme,radio}, market (the home market id the owner
+     sets, or ""), by, at} in the orders room
      orders:<slug>:<code> — the latest record wins. Requests: body
      "setreq:" + {v:1, key:"theme"|"radio", value, by, at}; resolutions:
      body "setreq-done:" + {v:1, reqBy, reqAt, key, value, approved, by,
@@ -1335,12 +1336,15 @@ function insertMsg(room, body, after) {
      belong in a web page. The register (/pos) reads them to hand card
      payments to Square's own app; Square takes every card. */
   var STG_RADIO = [['duck', '🦆 Duck — dip under pages'], ['pause', '⏸ Pause for pages'], ['off', '🔇 Off — pages stay silent']];
+  var STG_MARKETS = [['', '🏠 No home market'], ['greenbay', '📻 Green Bay'], ['milwaukee', '📻 Milwaukee'], ['madison', '📻 Madison'], ['chicago', '📻 Chicago'], ['twincities', '📻 Minneapolis–St. Paul']];
+  function stgMarketOk(v) { for (var i = 0; i < STG_MARKETS.length; i++) if (STG_MARKETS[i][0] === v) return true; return false; }
+  function stgMarketLabel(v) { for (var i = 0; i < STG_MARKETS.length; i++) if (STG_MARKETS[i][0] === v) return STG_MARKETS[i][1]; return '🏠 No home market'; }
   var stg = null;          /* { settings, mySeat, reqs } */
   var stgPick = { theme: null, radio: null };
   var stgOpenFlag = false;
 
   function stgOrdersRoom() { return 'orders:' + slug(cur.channel) + ':' + trim(cur.code); }
-  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', guestPay: 'after', by: '', at: 0 }; }
+  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', guestPay: 'after', market: '', by: '', at: 0 }; }
   function stgParseSettings(rows) {
     var s = stgDefaults();
     for (var i = 0; i < rows.length; i++) {
@@ -1351,6 +1355,7 @@ function insertMsg(room, body, after) {
         if (j && typeof j === 'object') {
           if (j.themeDefault === 'light' || j.themeDefault === 'dark') s.themeDefault = j.themeDefault;
           if (j.radioStyle === 'duck' || j.radioStyle === 'pause' || j.radioStyle === 'off') s.radioStyle = j.radioStyle;
+          if (typeof j.market === 'string' && stgMarketOk(j.market)) s.market = j.market;
           if (j.managerMay) { s.managerMay.theme = !!j.managerMay.theme; s.managerMay.radio = !!j.managerMay.radio; }
           if (typeof j.sqApp === 'string') s.sqApp = j.sqApp.replace(/^\s+|\s+$/g, '');
           if (typeof j.sqLoc === 'string') s.sqLoc = j.sqLoc.replace(/^\s+|\s+$/g, '');
@@ -1426,14 +1431,16 @@ function insertMsg(room, body, after) {
       stg = { settings: settings, mySeat: stgParseSeat(crows, acctRole), reqs: stgParseReqs(orows) };
       window.__powThemeDefault = settings.themeDefault;
       window.__powRadioDefault = settings.radioStyle;
+      window.__powMarketDefault = settings.market || '';
       if (after) after();
     });
   }
   function stgWriteSettings(patch, after) {
     var s = stg ? stg.settings : stgDefaults();
-    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', guestPay: s.guestPay === 'first' ? 'first' : 'after', by: myName, at: Date.now() };
+    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', guestPay: s.guestPay === 'first' ? 'first' : 'after', market: s.market || '', by: myName, at: Date.now() };
     if (patch.themeDefault) next.themeDefault = patch.themeDefault;
     if (patch.radioStyle) next.radioStyle = patch.radioStyle;
+    if (patch.market != null && stgMarketOk(patch.market)) next.market = patch.market;
     if (patch.managerMay) next.managerMay = { theme: !!patch.managerMay.theme, radio: !!patch.managerMay.radio };
     if (patch.sqApp != null) next.sqApp = String(patch.sqApp).replace(/^\s+|\s+$/g, '');
     if (patch.sqLoc != null) next.sqLoc = String(patch.sqLoc).replace(/^\s+|\s+$/g, '');
@@ -1441,9 +1448,10 @@ function insertMsg(room, body, after) {
     if (patch.guestPay === 'first' || patch.guestPay === 'after') next.guestPay = patch.guestPay;
     insertMsg(stgOrdersRoom(), 'settings:' + JSON.stringify(next), function (row) {
       if (row) {
-        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, guestPay: next.guestPay, by: next.by, at: next.at };
+        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, guestPay: next.guestPay, market: next.market, by: next.by, at: next.at };
         window.__powThemeDefault = next.themeDefault;
         window.__powRadioDefault = next.radioStyle;
+        window.__powMarketDefault = next.market || '';
       }
       if (after) after(row);
     });
@@ -1523,6 +1531,15 @@ function insertMsg(room, body, after) {
       if (v === stg.settings.radioStyle) return;
       stgStatus('Saving…');
       stgWriteSettings({ radioStyle: v }, function (row) { stgStatus(row ? '✓ Radio style is now ' + v + '.' : 'That could not be saved — check your connection and try again.'); stgRender(); });
+    }));
+    body.appendChild(sec);
+    sec = stgEl('div', 'powst-sec');
+    sec.appendChild(stgEl('h4', '', '🏠 Our home market'));
+    sec.appendChild(stgEl('p', 'powst-note', 'The local radio market the background radio opens on for the crew, for anyone who has not picked their own market on their device. A personal pick always wins — POW never tracks where anyone is.'));
+    sec.appendChild(stgSeg(STG_MARKETS, s.market || '', function (v) {
+      if (v === (stg.settings.market || '')) return;
+      stgStatus('Saving…');
+      stgWriteSettings({ market: v }, function (row) { stgStatus(row ? '✓ Home market is now ' + stgMarketLabel(v) + '.' : 'That could not be saved — check your connection and try again.'); stgRender(); });
     }));
     body.appendChild(sec);
     sec = stgEl('div', 'powst-sec');
@@ -1670,6 +1687,10 @@ function insertMsg(room, body, after) {
       }
       body.appendChild(sec);
     });
+    var msec = stgEl('div', 'powst-sec');
+    msec.appendChild(stgEl('h4', '', '🏠 Our home market'));
+    msec.appendChild(stgEl('p', 'powst-note', 'Current: ' + stgMarketLabel(s.market || '') + ' — the owner sets the home market. On the radio itself, your own market pick is always yours.'));
+    body.appendChild(msec);
     var mine = stg.reqs.filter(function (r) { return r.by.toLowerCase() === myName.toLowerCase(); });
     var sec2 = stgEl('div', 'powst-sec');
     sec2.appendChild(stgEl('h4', '', '📨 Your requests'));

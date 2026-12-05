@@ -406,6 +406,14 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
         <button type="button" data-stn="gst">🎙️ GST Radio</button>
         <button type="button" data-stn="advt">📡 ADVT HQ</button>
       </div>
+      <div id="radioLocalHead" style="margin-top:.9rem;font-weight:800;letter-spacing:.05em">📻 LOCAL — GREEN BAY</div>
+      <div class="chanlist" id="radioLocal"></div>
+      <div class="formgrid" style="align-items:center;margin-top:.7rem">
+        <label class="fineprint" for="radioMarket">📍 Your market:</label>
+        <select id="radioMarket"></select>
+        <span class="fineprint" id="radioMarketNote"></span>
+      </div>
+      <p class="fineprint" style="text-align:left">Your market is your pick — POW never tracks where you are.</p>
       <div class="formgrid" style="align-items:center;margin-top:.7rem">
         <button class="btn" id="radioToggle" type="button">▶ Play Radio</button>
         <label class="fineprint" for="radioStyle">When the work breaks in:</label>
@@ -1125,11 +1133,12 @@ function insertMsg(room, body, after) {
 (function () {
   'use strict';
   var KEY = 'powRadioV1';
-  var state = { on: false, station: 'tgr', style: 'duck', vol: 0.9, tuner: null };
+  var state = { on: false, station: 'tgr', style: 'duck', vol: 0.9, tuner: null, market: '' };
   try {
     var saved = JSON.parse(localStorage.getItem(KEY) || 'null');
     if (saved) {
       if (saved.station) state.station = saved.station;
+      if (saved.market) state.market = String(saved.market);
       if (saved.tuner && saved.tuner.url && saved.tuner.name) state.tuner = { kind: saved.tuner.kind === 'tv' ? 'tv' : 'tuner', name: String(saved.tuner.name), url: String(saved.tuner.url) };
       if (saved.style) state.style = saved.style;
       if (typeof saved.vol === 'number' && saved.vol > 0 && saved.vol <= 1) state.vol = saved.vol;
@@ -1377,6 +1386,133 @@ function insertMsg(room, body, after) {
   }
   if (state.station === 'tuner' && state.tuner) { STN_NAMES.tuner = (state.tuner.kind === 'tv' ? '📺 ' : '📻 ') + state.tuner.name; setMediaSession(state.tuner); }
 
+  /* --- 📻 LOCAL MARKETS — local to the member's CHOSEN market, never a
+     tracked location --- Trevor's refinement, Dec 5, 2026: "It does the
+     local radio stations depending on where they are or sign up from in
+     the country." POW's standing law: NO location tracking, NO GPS reads,
+     ever — locality is a CHOSEN market. The member picks their market
+     once; the pick lives on this device only, in powRadioV1.market. Until
+     they pick, their workplace's home market (the settings: record's
+     market field, set by the owner) is the default; until either exists,
+     Green Bay — POW's home — opens. A member's own pick always wins, and
+     picking a market never changes what is playing: a local station plays
+     through the tuner's own seat (state.tuner), exactly like a station
+     found in the tuner search, so the saved station choice is never
+     overridden — the local group is an added choice, not a new default.
+     Every stream below is the station's own published internet stream,
+     verified live over HTTPS when this shipped; a market ships only with
+     at least three verified stations, else it lists as coming soon with
+     no buttons. */
+  var POW_MARKETS = [
+    { id: 'greenbay', name: 'Green Bay', head: 'GREEN BAY', stations: [
+      { label: 'WIXX 101.1', name: 'WIXX 101.1 — Pop', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WIXXFMAAC.aac' },
+      { label: 'WTAQ 97.5', name: 'WTAQ 97.5 / 1360 — News Talk', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WTAQAMAAC.aac' },
+      { label: 'WAPL 105.7', name: 'WAPL 105.7 — Classic Rock', url: 'https://woodward-radio.streamb.live/SB00020' },
+      { label: 'WOGB 103.1', name: 'WOGB 103.1 — Classic Hits', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WOGBFMAAC.aac' },
+      { label: 'WNCY 100.3', name: 'WNCY 100.3 — Country', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WNCYFMAAC.aac' },
+      { label: 'WPR Ideas', name: 'Wisconsin Public Radio — Ideas', url: 'https://wpr-ice.streamguys1.com/wpr-ideas-mp3-64' }
+    ] },
+    { id: 'milwaukee', name: 'Milwaukee', head: 'MILWAUKEE', stations: [
+      { label: 'WTMJ 620', name: 'WTMJ 620 — News Talk', url: 'https://live.amperwave.net/manifest/goodkarma-wtmjamaac-ibc' },
+      { label: 'WISN 1130', name: 'WISN 1130 — News Talk', url: 'https://stream.revma.ihrhls.com/zc4245' },
+      { label: 'WMYX 99.1', name: 'WMYX 99.1 The Mix — Pop', url: 'https://live.amperwave.net/direct/audacy-wmyxfmaac-imc' },
+      { label: 'WMIL 106.1', name: 'WMIL 106.1 — Country', url: 'https://stream.revma.ihrhls.com/zc2677' },
+      { label: 'WPR Ideas 90.7', name: 'Wisconsin Public Radio — Ideas (WHAD 90.7)', url: 'https://wpr-ice.streamguys1.com/wpr-ideas-mp3-64' }
+    ] },
+    { id: 'madison', name: 'Madison', head: 'MADISON', stations: [
+      { label: 'WIBA 1310', name: 'WIBA 1310 — News Talk', url: 'https://stream.revma.ihrhls.com/zc2661' },
+      { label: 'WIBA-FM 101.5', name: 'WIBA-FM 101.5 — Classic Rock', url: 'https://stream.revma.ihrhls.com/zc3466' },
+      { label: 'WOLX 94.9', name: 'WOLX 94.9 — Classic Hits', url: 'https://live.amperwave.net/direct/audacy-wolxfmaac-imc' },
+      { label: 'WMMM 105.5', name: 'WMMM 105.5 Triple M — Pop · Rock', url: 'https://live.amperwave.net/direct/audacy-wmmmfmaac-imc' },
+      { label: 'WWQM 106.3', name: 'WWQM 106.3 Q106 — Country', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WWQMFMAAC.aac' },
+      { label: 'WPR Ideas 970', name: 'Wisconsin Public Radio — Ideas (WHA 970)', url: 'https://wpr-ice.streamguys1.com/wpr-ideas-mp3-64' }
+    ] },
+    { id: 'chicago', name: 'Chicago', head: 'CHICAGO', stations: [
+      { label: 'WGN 720', name: 'WGN 720 — News Talk', url: 'https://live.amperwave.net/direct/wgnam-wgnamaac-imc2' },
+      { label: 'WBBM 780', name: 'WBBM Newsradio 780 — News', url: 'https://live.amperwave.net/direct/audacy-wbbmamaac-imc' },
+      { label: 'WBEZ 91.5', name: 'WBEZ 91.5 — Public Radio', url: 'https://stream.wbez.org/wbez64-web.aac' },
+      { label: 'WDRV 97.1', name: 'WDRV 97.1 The Drive — Classic Rock', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/WDRVFMAAC.aac' },
+      { label: 'WXRT 93.1', name: 'WXRT 93.1 — Rock', url: 'https://live.amperwave.net/direct/audacy-wxrtfmaac-imc' },
+      { label: 'WUSN 99.5', name: 'WUSN US99 99.5 — Country', url: 'https://live.amperwave.net/direct/audacy-wusnfmaac-imc' }
+    ] },
+    { id: 'twincities', name: 'Minneapolis–St. Paul', head: 'MINNEAPOLIS–ST. PAUL', stations: [
+      { label: 'WCCO 830', name: 'WCCO 830 — News Talk', url: 'https://live.amperwave.net/direct/audacy-wccoamaac-imc' },
+      { label: 'KS95 94.5', name: 'KS95 94.5 — Pop', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KSTPFMAAC.aac' },
+      { label: 'KQRS 92.5', name: 'KQRS 92.5 — Classic Rock', url: 'https://playerservices.streamtheworld.com/api/livestream-redirect/KQRSFMAAC.aac' },
+      { label: 'MPR News 91.1', name: 'MPR News — KNOW 91.1 · Public Radio', url: 'https://nis.stream.publicradio.org/nis.mp3' }
+    ] }
+  ];
+  var POW_MARKET_FALLBACK = 'greenbay';
+  var wpMarket = '';   /* the workplace's home market, read from its settings: record */
+  function powMarketById(id) { for (var mi = 0; mi < POW_MARKETS.length; mi++) if (POW_MARKETS[mi].id === id) return POW_MARKETS[mi]; return null; }
+  function powMarketEffective() { if (state.market && powMarketById(state.market)) return state.market; if (wpMarket && powMarketById(wpMarket)) return wpMarket; return POW_MARKET_FALLBACK; }
+  var localHead = $('radioLocalHead'), localBox = $('radioLocal'), marketSel = $('radioMarket'), marketNote = $('radioMarketNote');
+  function renderLocal() {
+    if (!localBox || !marketSel) return;
+    var m = powMarketById(powMarketEffective()); if (!m) return;
+    if (localHead) localHead.textContent = '📻 LOCAL — ' + m.head;
+    localBox.innerHTML = '';
+    if (!m.stations || !m.stations.length) {
+      var soon = document.createElement('span'); soon.className = 'fineprint';
+      soon.textContent = 'Local stations for ' + m.name + ' are coming soon — the tuner below can still find them by name.';
+      localBox.appendChild(soon);
+    } else {
+      m.stations.forEach(function (st) {
+        var b = document.createElement('button'); b.type = 'button'; b.textContent = st.label;
+        if (state.station === 'tuner' && state.tuner && state.tuner.url === st.url) b.classList.add('on');
+        b.addEventListener('click', function () { selectTunerStation({ kind: 'tuner', name: st.name, url: st.url }); renderLocal(); });
+        localBox.appendChild(b);
+      });
+    }
+    if (!marketSel.options.length) {
+      var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '🏠 Follow my workplace'; marketSel.appendChild(o0);
+      POW_MARKETS.forEach(function (mm) { var o = document.createElement('option'); o.value = mm.id; o.textContent = '📻 ' + mm.name + ((mm.stations && mm.stations.length) ? '' : ' — coming soon'); marketSel.appendChild(o); });
+    }
+    marketSel.value = (state.market && powMarketById(state.market)) ? state.market : '';
+    if (marketNote) marketNote.textContent = (state.market && powMarketById(state.market)) ? 'Your pick, saved on this device.' : ((wpMarket && powMarketById(wpMarket)) ? 'Your workplace home market — your own pick always wins.' : 'Green Bay — the POW home market, until you or your workplace pick one.');
+  }
+  if (marketSel) marketSel.addEventListener('change', function () {
+    var v = marketSel.value;
+    state.market = (v && powMarketById(v)) ? v : '';
+    save();
+    renderLocal();
+  });
+  function powLocalSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function powLocalKit() {
+    var kits = [];
+    try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(r)) kits = r; } catch (e) {}
+    if (!kits.length) return null;
+    var q = null; try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q) {
+      var wp = q.get('wp') || '', ch = q.get('ch') || '', code = q.get('code') || '';
+      if (wp || ch || code) {
+        for (var i = 0; i < kits.length; i++) {
+          var k = kits[i], kc = k.channel || k.name || k.est || '';
+          if (ch && powLocalSlug(kc) !== powLocalSlug(ch)) continue;
+          if (code && String(k.code || '') !== code) continue;
+          if (!ch && !code && wp && powLocalSlug(k.est || k.name || '') !== powLocalSlug(wp)) continue;
+          return k;
+        }
+      }
+    }
+    return kits[0];
+  }
+  function powLocalReadWpMarket() {
+    var k = powLocalKit(); if (!k || typeof fetch !== 'function') return;
+    var room = 'orders:' + powLocalSlug(k.channel || k.name || k.est || '') + ':' + String(k.code || '');
+    var url = SB_URL + '/rest/v1/chat_messages?select=body&room=eq.' + encodeURIComponent(room) + '&order=created_at.desc&limit=300';
+    fetch(url, { headers: { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY } }).then(function (r) { return r.ok ? r.json() : []; }).then(function (rows) {
+      if (!Array.isArray(rows)) return;
+      for (var i = 0; i < rows.length; i++) {
+        var b = String(rows[i].body || '');
+        if (b.indexOf('settings:') !== 0) continue;
+        try { var j = JSON.parse(b.slice(9)); if (j && j.market && powMarketById(String(j.market))) { wpMarket = String(j.market); renderLocal(); } } catch (e) {}
+        break; /* the newest settings: record is the truth */
+      }
+    }).catch(function () {});
+  }
+  renderLocal();
+  powLocalReadWpMarket();
   ensureProgram(state.station, null);
   paint();
   if (state.on) nowEl.textContent = STN_NAMES[state.station] + ' was on — tap ▶ to bring the radio back up.';
