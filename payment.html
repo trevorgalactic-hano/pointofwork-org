@@ -1,0 +1,790 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Payment 💳 · POW</title>
+<meta name="description" content="Payment — the pay-from-your-phone door of POW. Send a payment request by email or text; your customer taps the workplace's Square link and pays from their phone. POW — the Point of Work system by INSPIRE, created by Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigclock{width:100%;font-size:1.25rem;padding:1rem 1.1rem;margin-top:.7rem;letter-spacing:.04em}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.kitmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.45rem}
+.kitmeta b{color:var(--ink)}
+.loginas{font-size:1.05rem;color:#fff;text-align:center;margin:.2rem 0 0}
+.loginas b{color:var(--gold)}
+.clockstate{font-size:1.3rem;color:#fff;font-weight:800;margin:.2rem 0 .1rem}
+.elapsed{font-size:2.2rem;font-weight:800;color:var(--gold);letter-spacing:.06em;font-variant-numeric:tabular-nums;line-height:1.15}
+.shiftline{color:var(--dim);font-size:.95rem;margin-top:.3rem}
+.shiftline b{color:var(--ink)}
+.syswrap{position:relative;margin-top:.4rem}
+.sysbtn{width:100%;font-size:1.02rem;padding:.8rem 1rem}
+.sysmenu{position:absolute;left:0;right:0;top:calc(100% + .4rem);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:.45rem;z-index:40;box-shadow:0 14px 34px rgba(0,0,0,.6);max-height:60vh;overflow:auto}
+.sysmenu a{display:flex;justify-content:space-between;gap:.6rem;align-items:center;color:var(--ink);text-decoration:none;padding:.55rem .7rem;border-radius:9px;font-size:.97rem}
+.sysmenu a:hover,.sysmenu a:focus{background:rgba(255,255,255,.12);color:#fff;outline:none}
+.sysmenu a .go{color:var(--dim);font-size:.82rem;white-space:nowrap}
+.dbrow{display:flex;flex-wrap:wrap;gap:.4rem .8rem;align-items:baseline;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
+.dbrow:last-child{border-bottom:none}
+.dbrow .nm{color:#fff;font-weight:700;min-width:8.5rem}
+.dbrow .tm{color:var(--dim);font-size:.9rem}
+.dbrow .tm b{color:var(--ink)}
+.dbrow .hrs{margin-left:auto;color:var(--gold);font-weight:700;white-space:nowrap}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.on{color:var(--green);border-color:var(--green)}
+.chip.done{color:var(--blue);border-color:var(--blue)}
+.joinrow{display:flex;gap:.5rem;flex-wrap:wrap}
+.joinrow .f-est{flex:2 1 170px}
+.joinrow .f-chan{flex:2 1 150px}
+.joinrow .f-code{flex:1 1 110px}
+.empnoline{border:1px solid var(--line);border-radius:12px;padding:.6rem .85rem;background:var(--panel);color:var(--ink);font-size:1rem;margin:.1rem 0 .7rem}
+.empnoline b{color:var(--gold);font-size:1.12rem}
+.empnoline.dim{border-color:var(--line);background:transparent;color:var(--dim)}
+.empnochip{color:var(--gold);font-weight:700;font-size:.82rem;white-space:nowrap}
+.empnochip.dim{color:var(--dim)}
+</style>
+<style id="pay-extra-style">
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.btn.bigr{width:100%;font-size:1.05rem;padding:.75rem 1rem;margin-top:.55rem;text-align:center}
+input[type=number]{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=number]:focus{outline:none;border-color:var(--gold)}
+.tabrow{display:flex;gap:.5rem;margin:.6rem 0 .2rem}
+.tabbtn{flex:1;background:transparent;color:var(--dim);border:1px solid var(--line2);border-radius:999px;padding:.55rem .8rem;font:inherit;font-weight:700;cursor:pointer}
+.tabbtn.on{background:#fff;color:#000;border-color:#fff}
+.payrow{display:flex;flex-wrap:wrap;gap:.3rem .6rem;align-items:baseline;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;margin-top:.5rem}
+.payrow .pamt{color:#fff;font-weight:800}
+.payrow .pmeta{color:var(--dim);font-size:.84rem}
+</style>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>💳 PAYMENT — POW</h1>
+    <p class="byline">Send a payment request with <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">💳 <b>Pay from your phone.</b> Put in the amount and your customer's email or phone number. POW writes the request, your own Mail or Messages app sends it, and your customer taps the workplace's Square link and pays — right on their phone. <b>Cards are taken by Square at the link. POW never sees a card.</b></div>
+
+  <div class="doors">
+    <a href="/pos">🧾 POS — the Register</a>
+    <a href="/receipt">🧾 Customer Receipt</a>
+    <a href="/controls">🗂️ Controls — the Records Office</a>
+  </div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Payment rides on your POW account — the same sign-in as every POW door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <p class="loginas" id="payAsLine"></p>
+
+    <div class="card">
+      <h2>🏢 The workplace</h2>
+      <p class="fineprint" style="margin-top:0">Pick the workplace you're working at. The Square payment link and the request log on this page read and write <b style="color:var(--ink)">that one workplace's room only</b>.</p>
+      <div id="pyNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. Join with the invite your owner handed you, below — or a kit built at Deep lands here on its own.</p>
+      </div>
+      <div id="pyKitBox" style="display:none">
+        <div class="fld">
+          <label for="pySelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="pySelect"></select>
+        </div>
+        <p class="kitmeta" id="pyKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+      <h3>🚪 Join by invite</h3>
+      <p class="fineprint" style="margin-top:0">Your owner hands you three things: the workplace name, its crew channel, and the join code. Type them once — the kit stays on this device.</p>
+      <div class="joinrow">
+        <div class="f-est"><input type="text" id="pyEst" maxlength="60" placeholder="Workplace name — e.g. Happy Joe's" autocomplete="off"></div>
+        <div class="f-chan"><input type="text" id="pyChan" maxlength="60" placeholder="Crew channel name" autocomplete="off"></div>
+        <div class="f-code"><input type="text" id="pyCode" maxlength="24" placeholder="Join code" autocomplete="off"></div>
+      </div>
+      <div style="margin-top:.6rem">
+        <button class="btn small" id="pyJoin" type="button">Join this workplace 🚪</button>
+        <span class="statusline" id="pyJoinStatus"></span>
+      </div>
+    </div>
+
+    <div class="card" id="payCard">
+      <h2>💳 Send a payment request</h2>
+      <div id="payNoPick"><p class="empty">Pick your workplace above and the payment form wakes up.</p></div>
+      <div id="payNoLink" style="display:none">
+        <p style="margin-top:0">Square isn't linked at this workplace yet — the owner links it in Settings (Owner desk → ⚙️ → Square). Until then there is no payment link to send, so there is nothing to compose here.</p>
+        <p><a class="btn small" id="payOwnerDoor" href="/owner">🏢 Owner desk — link Square in Settings</a></p>
+      </div>
+      <div id="payForm" style="display:none">
+        <p class="statusline" id="payReady" style="margin-top:0"></p>
+        <div class="tabrow" role="tablist" aria-label="Send by email or text">
+          <button class="tabbtn on" id="tabEmail" type="button" aria-pressed="true">📧 EMAIL</button>
+          <button class="tabbtn" id="tabText" type="button" aria-pressed="false">📱 TEXT</button>
+        </div>
+        <div class="fld">
+          <label for="payAmount"><b>Amount</b> — what the customer pays, in dollars</label>
+          <input type="number" id="payAmount" min="0" step="0.01" placeholder="e.g. 12.50" inputmode="decimal">
+        </div>
+        <div class="fld">
+          <label for="payFor"><b>For</b> — what it's for (an order #, a name, a table…)</label>
+          <input type="text" id="payFor" maxlength="60" placeholder="e.g. Order #3" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="payContact" id="payContactLabel"><b>Customer email</b> — where the request goes</label>
+          <input type="email" id="payContact" maxlength="80" placeholder="e.g. sam@example.com" autocomplete="off">
+        </div>
+        <a class="btn bigr" id="paySendBtn" href="#">📧 SEND BY EMAIL — open in Mail</a>
+        <div class="statusline" id="payStatus"></div>
+        <p class="fineprint">The button opens <b style="color:var(--ink)">your own</b> Mail or Messages app with the request already written — you press send there, so the request rides from this device, not from a server. The amount stands in your message; at the link your customer pays it. Use a Square payment link that lets the buyer enter the amount, and it matches to the cent.</p>
+        <p class="fineprint"><b style="color:var(--ink)">Cards are taken by Square at the link. POW never sees a card.</b></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>📋 Sent from this device</h2>
+      <p class="fineprint" style="margin-top:0">Every request composed at this workplace, newest first. Each one was <b style="color:var(--ink)">composed in your own Mail or Messages app — you pressed send there</b>. POW doesn't send, so this list says "composed," never "delivered" — delivery is the app's.</p>
+      <div id="payLogBody"><p class="empty">Pick a workplace above and its composed requests stand here.</p></div>
+      <p style="margin-top:.6rem"><button class="btn small ghost" id="payRefresh" type="button">↻ Refresh the log</button></p>
+    </div>
+
+    <div class="card">
+      <h2>⚡ Point of Work Systems</h2>
+      <p class="fineprint" style="margin-top:0">Every POW door, one tap away. The seat doors carry your workplace with them.</p>
+      <div class="syswrap">
+        <button class="btn blue sysbtn" id="sysBtn" type="button" aria-haspopup="true" aria-expanded="false">⚡ POINT OF WORK SYSTEMS — where are you working today? ▾</button>
+        <div class="sysmenu" id="sysMenu" hidden role="menu" aria-label="Point of Work Systems"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this page reads the workplace's orders room — POW's own network — for the Square link the owner set, and writes one work record per composed request (a payreq: line in that same room). The customer's email or phone is typed at send time and rides only inside the message your own app sends — POW never sends it anywhere. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>PAYMENT 💳 · POW — the Point of Work system · POW by Totally New Technologies<br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · Totally New Technologies · HANO</div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== PAYMENT — send a payment request by email or text, to pay from a phone.
+   The cashier puts in the amount, what it's for, and the customer's email or
+   phone; the page composes the request through the phone's own Mail /
+   Messages app (mailto: / sms: — the family's handoff pattern), carrying the
+   workplace's Square payment link from the settings: record the owner set
+   (sqLink, beside sqApp / sqLoc, in the orders room orders:<slug>:<code>).
+   The customer taps the link on their phone and pays in Square — cards are
+   taken by Square at the link; POW never sees a card. Each composed request
+   also writes one work record: body "payreq:" + JSON
+   {v:1, amount, for, via:"email"|"text", to, at, by} in the same room, and
+   the log below reads those records back — labeled honestly as composed in
+   the sender's own app, never as delivered. No Square link set → no form. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+  var roomRows = [];
+  var settings = { sqApp: '', sqLoc: '', sqLink: '' };
+  var mode = 'email';
+
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+
+  /* ---------- the settings record — the owner's Square link lives here ---------- */
+  function parseSettings(rows) {
+    var out = { sqApp: '', sqLoc: '', sqLink: '' };
+    for (var i = 0; i < rows.length; i++) {
+      var b = String(rows[i].body || '');
+      if (b.indexOf('settings:') !== 0) continue;
+      try {
+        var j = JSON.parse(b.slice(9));
+        if (j && typeof j === 'object') {
+          out.sqApp = trim(String(j.sqApp || ''));
+          out.sqLoc = trim(String(j.sqLoc || ''));
+          out.sqLink = trim(String(j.sqLink || ''));
+        }
+      } catch (e) {}
+      break; /* rows arrive newest-first: the first settings: record is the truth */
+    }
+    return out;
+  }
+  function parsePayreq(body) {
+    if (String(body || '').indexOf('payreq:') !== 0) return null;
+    try { var p = JSON.parse(String(body).slice(7)); if (p && typeof p.amount === 'number') return p; } catch (e) {}
+    return null;
+  }
+
+  function loadRoom() {
+    if (!cur) return;
+    fetchRoom(ordersRoom(cur), 300).then(function (rows) {
+      roomRows = rows;
+      settings = parseSettings(rows);
+      renderPayState();
+      renderLog();
+    });
+  }
+
+  /* ---------- the payment card: three honest states ---------- */
+  function renderPayState() {
+    var noPick = $('payNoPick'), noLink = $('payNoLink'), form = $('payForm');
+    if (!cur) { noPick.style.display = 'block'; noLink.style.display = 'none'; form.style.display = 'none'; return; }
+    noPick.style.display = 'none';
+    if (settings.sqLink) {
+      noLink.style.display = 'none';
+      form.style.display = 'block';
+      $('payReady').textContent = '🏢 ' + cur.est + ' takes payment by Square link — send a request and your customer pays from their phone.';
+      refreshSend();
+    } else {
+      form.style.display = 'none';
+      noLink.style.display = 'block';
+      $('payOwnerDoor').href = '/owner?wp=' + encodeURIComponent(cur.est) + '&ch=' + encodeURIComponent(cur.channel) + '&code=' + encodeURIComponent(cur.code);
+    }
+  }
+
+  /* ---------- composing — the family's mailto: / sms: handoff ---------- */
+  function amountVal() {
+    var n = parseFloat($('payAmount').value);
+    if (!isFinite(n)) return null;
+    var r = round2(n);
+    return r > 0 ? r : null;
+  }
+  function contactOk() {
+    var to = trim($('payContact').value);
+    if (mode === 'email') return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to);
+    return to.replace(/[^0-9]/g, '').length >= 7;
+  }
+  function composeParts() {
+    var amt = amountVal();
+    var forText = trim($('payFor').value);
+    var to = trim($('payContact').value);
+    var subject = 'Payment for ' + cur.est + ' — ' + money(amt || 0);
+    var L = [];
+    L.push('Hello from ' + cur.est + ' — here\'s your payment request.');
+    L.push('');
+    L.push('Amount: ' + money(amt || 0));
+    if (forText) L.push('For: ' + forText);
+    L.push('');
+    L.push('Pay from your phone with Square:');
+    L.push(settings.sqLink);
+    L.push('');
+    L.push('Cards are taken by Square at the link. Thank you!');
+    return { amt: amt, forText: forText, to: to, subject: subject, body: L.join('\n') };
+  }
+  function refreshSend() {
+    var btn = $('paySendBtn');
+    btn.textContent = mode === 'email' ? '📧 SEND BY EMAIL — open in Mail' : '📱 SEND BY TEXT — open in Messages';
+    if (!cur || !settings.sqLink) { btn.href = '#'; return; }
+    var p = composeParts();
+    if (p.amt == null || !contactOk()) { btn.href = '#'; return; }
+    if (mode === 'email') btn.href = 'mailto:' + p.to + '?subject=' + encodeURIComponent(p.subject) + '&body=' + encodeURIComponent(p.body);
+    else btn.href = 'sms:' + p.to.replace(/[^0-9+]/g, '') + '?&body=' + encodeURIComponent(p.body);
+  }
+  ['payAmount', 'payFor', 'payContact'].forEach(function (id) {
+    $(id).addEventListener('input', refreshSend);
+  });
+
+  function setMode(m) {
+    mode = m;
+    $('tabEmail').classList.toggle('on', m === 'email');
+    $('tabText').classList.toggle('on', m === 'text');
+    $('tabEmail').setAttribute('aria-pressed', m === 'email' ? 'true' : 'false');
+    $('tabText').setAttribute('aria-pressed', m === 'text' ? 'true' : 'false');
+    var c = $('payContact');
+    if (m === 'email') {
+      c.type = 'email'; c.maxLength = 80; c.placeholder = 'e.g. sam@example.com'; c.setAttribute('inputmode', 'email');
+      $('payContactLabel').innerHTML = '<b>Customer email</b> — where the request goes';
+    } else {
+      c.type = 'tel'; c.maxLength = 24; c.placeholder = 'e.g. 9205551234'; c.setAttribute('inputmode', 'tel');
+      $('payContactLabel').innerHTML = '<b>Customer phone</b> — where the request goes';
+    }
+    refreshSend();
+  }
+  $('tabEmail').addEventListener('click', function () { setMode('email'); });
+  $('tabText').addEventListener('click', function () { setMode('text'); });
+
+  $('paySendBtn').addEventListener('click', function (ev) {
+    if (!cur || !settings.sqLink) { ev.preventDefault(); return; }
+    var p = composeParts();
+    if (p.amt == null) { ev.preventDefault(); $('payStatus').textContent = 'Put the amount in dollars first — e.g. 12.50.'; return; }
+    if (!contactOk()) {
+      ev.preventDefault();
+      $('payStatus').textContent = mode === 'email' ? 'That email doesn\'t look complete — check it and try again.' : 'That phone number doesn\'t look complete — check it and try again.';
+      return;
+    }
+    /* The composer opens from the href itself; the work record rides along. */
+    var rec = { v: 1, amount: p.amt, for: p.forText, via: mode, to: p.to, at: Date.now(), by: myName };
+    insertMsg(ordersRoom(cur), 'payreq:' + JSON.stringify(rec), function (row) {
+      $('payStatus').textContent = (mode === 'email' ? '📧 Composed in your Mail app' : '📱 Composed in your Messages app') +
+        ' — you press send there; delivery is the app\'s.' + (row ? ' Logged above as composed.' : ' (The log write didn\'t land — check your connection.)');
+      if (row) loadRoom();
+    });
+  });
+
+  /* ---------- the log — this workplace's composed requests ---------- */
+  function renderLog() {
+    var box = $('payLogBody');
+    if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace above and its composed requests stand here.</p>'; return; }
+    var list = [];
+    roomRows.forEach(function (r) { var p = parsePayreq(r.body); if (p) list.push({ row: r, p: p }); });
+    if (!list.length) { box.innerHTML = '<p class="empty">No payment requests composed yet at this workplace — the first one you send stands here.</p>'; return; }
+    box.innerHTML = '';
+    list.forEach(function (e) {
+      var p = e.p;
+      var d = document.createElement('div');
+      d.className = 'payrow';
+      d.innerHTML = '<span class="pamt">' + esc(money(p.amount)) + '</span>' +
+        (p.for ? '<span>For: ' + esc(p.for) + '</span>' : '<span>Payment</span>') +
+        '<span class="pmeta">' + (p.via === 'text' ? '📱 text to ' : '📧 email to ') + esc(p.to) +
+        ' · ' + esc(fmtWhen(e.row.created_at)) + (p.by ? ' · by ' + esc(p.by) : '') + ' · composed in your app</span>';
+      box.appendChild(d);
+    });
+  }
+  $('payRefresh').addEventListener('click', function () { loadRoom(); });
+
+/* ---------- ⚡ Point of Work Systems — the dropdown ---------- */
+  var DOORS = [
+    { e: '🧾', t: 'POS — the Register', h: '/pos' },
+    { e: '📺', t: 'Work Screen', h: '/screen' },
+    { e: '📻', t: 'Walkie Talkie', h: '/walkietalkie' },
+    { e: '📟', t: 'Pager', h: '/pager' },
+    { e: '📞', t: 'Magic Phone', h: '/phone' },
+    { e: '👥', t: 'Employees', h: '/employees' },
+    { e: '🗂️', t: 'Screens Control', h: '/screens' },
+    { e: '🎛️', t: 'Control', h: '/control' },
+    { e: '🗂️', t: 'Controls — the Records Office', h: '/controls' },
+    { e: '🧾', t: 'Receipts & Sales', h: '/receipts' },
+    { e: '🧾', t: 'Customer Receipt', h: '/receipt' },
+    { e: '🏢', t: 'Owner', h: '/owner', seat: 1 },
+    { e: '🗂️', t: 'Manager', h: '/manager', seat: 1 },
+    { e: '🧑‍💼', t: 'Employee', h: '/employee', seat: 1 },
+    { e: '📡', t: 'Deep', h: '/deep' },
+    { e: '📃', t: 'What is POW?', h: '/pointofwork' }
+  ];
+  function renderSysMenu() {
+    var menu = $('sysMenu');
+    menu.innerHTML = '';
+    DOORS.forEach(function (d) {
+      var href = d.h;
+      if (d.seat && cur) href += '?wp=' + encodeURIComponent(cur.est) + '&ch=' + encodeURIComponent(cur.channel) + '&code=' + encodeURIComponent(cur.code);
+      var a = document.createElement('a');
+      a.href = href;
+      a.setAttribute('role', 'menuitem');
+      a.innerHTML = '<span>' + d.e + ' ' + esc(d.t) + '</span><span class="go">Open →</span>';
+      a.addEventListener('click', function () { closeSysMenu(); });
+      menu.appendChild(a);
+    });
+  }
+  function closeSysMenu() { $('sysMenu').hidden = true; $('sysBtn').setAttribute('aria-expanded', 'false'); }
+  $('sysBtn').addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var menu = $('sysMenu'), open = menu.hidden;
+    menu.hidden = !open;
+    this.setAttribute('aria-expanded', open ? 'true' : 'false');
+  });
+  document.addEventListener('click', function (ev) {
+    var wrap = document.querySelector('.syswrap');
+    if (wrap && !wrap.contains(ev.target)) closeSysMenu();
+  });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape') closeSysMenu(); });
+
+  /* ---------- the workplace: picker + invite join ---------- */
+  function renderPicker() {
+    var sel = $('pySelect');
+    sel.innerHTML = '';
+    if (!kits.length) {
+      $('pyNoKit').style.display = 'block';
+      $('pyKitBox').style.display = 'none';
+      cur = null;
+      renderPayState(); renderLog(); renderSysMenu();
+      return;
+    }
+    $('pyNoKit').style.display = 'none';
+    $('pyKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = k.est + ' — channel "' + k.channel + '"';
+      sel.appendChild(o);
+    });
+    var fromLink = kitFromParams();
+    pick(fromLink ? fromLink.room : kits[0].room);
+  }
+  function renderPickerKeep(room) {
+    var sel = $('pySelect');
+    sel.innerHTML = '';
+    $('pyNoKit').style.display = 'none';
+    $('pyKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = k.est + ' — channel "' + k.channel + '"';
+      sel.appendChild(o);
+    });
+    pick(room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('pySelect').value = cur.room;
+    $('pyKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> — this workplace\'s own room, and no one else\'s.';
+    roomRows = [];
+    settings = { sqApp: '', sqLoc: '', sqLink: '' };
+    renderPayState(); renderLog(); renderSysMenu();
+    loadRoom();
+  }
+  $('pySelect').addEventListener('change', function () { pick(this.value); });
+
+  $('pyJoin').addEventListener('click', function () {
+    var est = trim($('pyEst').value), channel = trim($('pyChan').value), code = trim($('pyCode').value);
+    var st = $('pyJoinStatus');
+    if (!channel) { st.textContent = 'The crew channel name your owner handed you goes in the middle box.'; return; }
+    if (!code) { st.textContent = 'The join code goes with the channel name — the two together are the key.'; return; }
+    if (!est) est = channel;
+    var room = 'wt:u:' + slug(channel) + ':' + code;
+    var found = null;
+    kits.forEach(function (k) { if (k.room === room) found = k; });
+    if (!found) {
+      found = { id: 'wp' + Date.now().toString(36), est: est, channel: channel, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.unshift(found);
+      saveKits();
+    }
+    st.textContent = '🚪 ' + est + ' is on this device — your workplace is picked above.';
+    renderPickerKeep(found.room);
+  });
+
+  /* Invite links (/payment?wp=…&ch=…&code=…) name a workplace: when that kit
+     is on this device, the page opens on it; the fields are pre-filled
+     either way. An aid, never a requirement. */
+  function inviteParams() {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (!q) return null;
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+    if (!wp && !ch && !code) return null;
+    return { wp: wp, ch: ch, code: code };
+  }
+  function kitFromParams() {
+    var p = inviteParams();
+    if (!p) return null;
+    for (var i = 0; i < kits.length; i++) {
+      var k = kits[i];
+      if (p.ch && slug(k.channel) !== slug(p.ch)) continue;
+      if (p.code && trim(k.code) !== p.code) continue;
+      if (!p.ch && !p.code && p.wp && slug(k.est) !== slug(p.wp)) continue;
+      return k;
+    }
+    return null;
+  }
+  (function prefillInvite() {
+    var p = inviteParams();
+    if (!p) return;
+    if (p.wp) $('pyEst').value = p.wp;
+    if (p.ch) $('pyChan').value = p.ch;
+    if (p.code) $('pyCode').value = p.code;
+  })();
+
+  /* ---------- boot ---------- */
+  bootCore(function () {
+    $('payAsLine').innerHTML = 'Signed in as <b>' + esc(myName) + '</b> — ready to take payment.';
+    renderPicker();
+    renderSysMenu();
+    setInterval(function () { if (cur) loadRoom(); }, 20000);
+  });
+})();
+</script>
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>

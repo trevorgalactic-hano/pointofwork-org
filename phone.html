@@ -1,0 +1,1410 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>PHONE 📞 · POW — Point of Work</title>
+<meta name="description" content="PHONE — the crew phone of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Dial your crew by number, live push-to-talk voice, voice memos, multiway calls, and one-to-one video.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--line:#2b2b2b;--line2:#3d3d3d;--gold:#ffffff;--blue:#e6e6e6;--green:#ffffff;--red:#f0f0f0}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:#fff;font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:#fff}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:#fff;margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:#fff;color:#000;font-weight:700;border:1px solid #fff;border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:var(--panel2);border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.recording{background:#d9d9d9;border-color:#d9d9d9;color:#000}
+input[type=text],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:#fff}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;flex:0 0 auto}
+.dot.on{background:#fff;box-shadow:0 0 6px #fff}
+.friend{display:flex;align-items:center;gap:.6rem;padding:.5rem .35rem;border-bottom:1px solid var(--line)}
+.friend:last-child{border-bottom:none}
+.friend .avatar{width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex:0 0 auto}
+.friend .who{flex:1;min-width:0}
+.friend .nm{color:#fff;font-weight:600}
+.friend .st{color:var(--dim);font-size:.82rem}
+.badge{display:inline-block;min-width:20px;text-align:center;background:#fff;color:#000;border-radius:999px;font-size:.75rem;font-weight:800;padding:.05rem .4rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+audio{max-width:100%;height:36px}
+.msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.msgrow:last-child{border-bottom:none}
+.msgrow .who{color:#fff;font-size:.84rem;font-weight:600}
+.msgrow .when{color:var(--dim);font-size:.78rem;margin-left:.45rem}
+.msgrow .what{margin-top:.15rem;word-wrap:break-word}
+.sysline{text-align:center;color:var(--dim);font-size:.85rem;padding:.4rem 0;font-style:italic}
+.talkbtn{touch-action:none;user-select:none;-webkit-user-select:none}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--ink)}
+.houserule{border:1px solid var(--line2);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.05);color:var(--ink);font-size:.93rem;line-height:1.55}
+</style>
+<style>
+.mynum{font-size:1.05rem;color:#fff}
+.mynum b{color:#fff;font-size:1.3rem;letter-spacing:.08em}
+.pad{display:grid;grid-template-columns:repeat(3,76px);gap:.5rem;justify-content:center;margin-top:.7rem}
+.padkey{background:var(--panel2);border:1px solid var(--line);color:#fff;border-radius:14px;font-size:1.3rem;font-weight:700;padding:.65rem 0;cursor:pointer}
+.padkey:hover{border-color:#fff}
+.padkey small{display:block;font-size:.62rem;color:var(--dim);font-weight:400;letter-spacing:.15em}
+#phDialDisplay{text-align:center;font-size:1.7rem;letter-spacing:.25em;color:#fff;min-height:2.2rem;font-weight:700}
+.dirrow{display:flex;align-items:center;gap:.6rem;padding:.5rem .35rem;border-bottom:1px solid var(--line)}
+.dirrow:last-child{border-bottom:none}
+.dirrow .who{flex:1;min-width:0}
+.dirrow .nm{color:#fff;font-weight:600}
+.dirrow .al{color:var(--dim);font-size:.82rem}
+.dirrow .num{color:#fff;font-weight:800;letter-spacing:.1em;font-size:1.02rem}
+#phBursts,#phGrpMsgs,#phInboxList{min-height:60px;max-height:340px;overflow-y:auto;padding:.3rem 0}
+.talkrow{text-align:center;padding:.5rem 0}
+.talkbig{width:150px;height:150px;border-radius:50%;font-size:1.05rem;font-weight:800;background:var(--panel2);border:6px solid var(--line2);color:#fff;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.talkbig.recording{background:#fff;border-color:#fff;color:#000}
+.talkbig:disabled{opacity:.45}
+#videoPanel{display:none;margin-top:.9rem}
+.videowrap{position:relative;background:#050505;border:1px solid var(--line);border-radius:14px;overflow:hidden;aspect-ratio:4/3;max-height:430px}
+.videowrap video{width:100%;height:100%;object-fit:cover;display:block;background:#050505}
+#localVideo{position:absolute;right:.6rem;bottom:.6rem;width:26%;aspect-ratio:3/4;object-fit:cover;border:2px solid #fff;border-radius:10px;background:#111}
+#vcStatus{position:absolute;left:0;right:0;top:0;padding:.6rem .8rem;background:rgba(0,0,0,.65);color:#fff;font-size:.95rem;text-align:center}
+#incomingCard{display:none;position:fixed;left:50%;transform:translateX(-50%);bottom:1.1rem;z-index:90;width:min(430px,92vw);background:var(--panel);border:2px solid #fff;border-radius:18px;padding:1rem 1.1rem;box-shadow:0 14px 44px rgba(0,0,0,.75);text-align:center}
+#incomingCard .who2{font-size:1.15rem;color:#fff;font-weight:700}
+.addrow2{display:flex;align-items:center;gap:.55rem;padding:.4rem .2rem;border-bottom:1px solid var(--line)}
+.addrow2:last-child{border-bottom:none}
+.addrow2 .who{flex:1}
+.crewlight{font-size:1.02rem;flex:0 0 auto}
+#phCrewPick{max-width:100%}
+</style>
+<style id="pow-seamless-style">
+/* POW Seamless Pass · Dec 4, 2026 — one console strip on every desk: every seat one tap away */
+.powstrip{margin-top:.55rem;align-items:center}
+.powstrip .powlabel{color:var(--ink);font-weight:800;letter-spacing:.14em;font-size:.8rem;padding:.42rem .3rem}
+.powstrip a.here{border-color:#fff;color:#fff;font-weight:700;background:rgba(255,255,255,.12)}
+</style>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>📞 POW PHONE — call your crew.</h1>
+    <p class="byline">The crew phone of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="max-width:640px;margin:.35rem auto 0">🪄 Magic hosts this network to protect the Super Humans of America. We the People are super, and we believe in law and order. We love America. 🇺🇸</p>
+    <nav class="doors powstrip" aria-label="POW Consoles">
+      <span class="powlabel">⚡ POW CONSOLES</span><a href="/owner">🏢 Owner</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POS</a><a href="/deep">📡 Deep</a><a href="/walkietalkie">📻 Walkie Talkie</a><a href="/pager">📟 Pager</a>
+    </nav>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="card" id="gateView">
+    <h2>Sign in to use your POW Phone</h2>
+    <p style="color:var(--dim);max-width:540px">POW Phone rides on your free account — the same sign-in as every POW door. One account, every door. Your hero name is your phone book name, and your number below is yours alone.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card" id="phHome">
+      <h2>📇 Directory — the Supers</h2>
+      <p class="mynum">Your POW Phone number: <b id="phMyNum">…</b></p>
+      <div id="phDir"><p class="empty">Opening the directory…</p></div>
+      <h3>🦸 Your friends</h3>
+      <div id="phDirFriends"><p class="empty">Your messenger friends appear here with their numbers.</p></div>
+      <h3>👥 Workplace Crew — <span id="phCrewWp"></span></h3>
+      <p class="fineprint" style="text-align:left">Calls ring first. The other person answers and turns on their own camera — nobody can be watched without answering. We track work, never people.</p>
+      <div id="phCrewPickWrap" style="display:none;margin-bottom:.6rem"><select id="phCrewPick" aria-label="Pick a workplace"></select></div>
+      <div id="phCrewList"><p class="empty">Reading the crew…</p></div>
+      <p class="fineprint" id="phCrewNote"></p>
+      <h3>☎️ Dial</h3>
+      <div id="phDialDisplay"></div>
+      <div class="pad" id="phPad"></div>
+      <div style="text-align:center;margin-top:.7rem">
+        <button class="btn" id="phCallBtn" type="button">📞 Call</button>
+        <button class="btn ghost" id="phDialClear" type="button">⌫</button>
+      </div>
+      <div class="statusline" id="phDialStatus" style="text-align:center"></div>
+      <h3>📥 Your phone inbox <span id="phInboxBadge"></span></h3>
+      <div id="phInboxList"><p class="empty">Messages left for you land here — voice memos you can play any time.</p></div>
+    </div>
+
+    <div class="card" id="phCall" style="display:none">
+      <button class="btn small blue" id="phBack" type="button">← Directory</button>
+      <h2 style="margin-top:.6rem"><span class="dot" id="phCallDot"></span> <span id="phCallName">—</span> <span class="fineprint" id="phCallNum"></span></h2>
+      <p class="fineprint" id="phCallState" style="text-align:left"></p>
+
+      <div id="phLiveSec" style="display:none">
+        <h3>🎙️ Live Voice — hold to talk</h3>
+        <div id="phBursts"><p class="empty">You are both online. Hold the button and talk — your voice flies to them near-instantly.</p></div>
+        <div class="talkrow">
+          <button id="phTalk" type="button" class="talkbig talkbtn">HOLD<br>TO TALK</button>
+          <div class="fineprint" id="phTalkLabel" style="margin-top:.45rem">Live Voice is push-to-talk: hold, speak, let go.</div>
+        </div>
+        <div style="text-align:center;margin-top:.4rem">
+          <button class="btn blue" id="phVideoBtn" type="button">📹 Video Call</button>
+        </div>
+        <div id="videoPanel">
+          <div class="videowrap">
+            <video id="remoteVideo" autoplay playsinline></video>
+            <video id="localVideo" autoplay playsinline muted></video>
+            <div id="vcStatus">Starting video…</div>
+          </div>
+          <p class="houserule" style="margin-top:.7rem">🏠 <strong>House rule: everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie.</strong></p>
+          <div style="text-align:center;margin-top:.6rem">
+            <button class="btn ghost" id="vcEndBtn" type="button">📵 End Video</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="phMemoSec">
+        <h3>✉️ Leave a message</h3>
+        <p class="fineprint" style="text-align:left">Not online? No problem — record a voice memo or type one. It waits in their Magic Phone inbox until they pick it up.</p>
+        <div class="talkrow">
+          <button id="phMemoTalk" type="button" class="talkbig talkbtn" style="width:118px;height:118px;font-size:.92rem">HOLD TO<br>RECORD MEMO</button>
+          <div class="fineprint" id="phMemoLabel" style="margin-top:.45rem">Hold to record a voice memo (max 30s).</div>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:.5rem">
+          <input type="text" id="phMemoText" maxlength="600" placeholder="…or type a message to leave" style="flex:2 1 240px">
+          <button class="btn" id="phMemoSend" type="button">Leave Message</button>
+        </div>
+        <div class="statusline" id="phMemoStatus"></div>
+      </div>
+
+      <div style="margin-top:1rem">
+        <button class="btn ghost" id="phAddBtn" type="button">➕ Add to call — multiway</button>
+        <div id="phAddPanel" style="display:none;margin-top:.5rem"></div>
+        <p class="fineprint">Multiway calls are voice — video is one-to-one.</p>
+      </div>
+    </div>
+
+    <div class="card" id="phGroup" style="display:none">
+      <button class="btn small blue" id="phGrpBack" type="button">← Leave the call</button>
+      <h2 style="margin-top:.6rem">📞 Multiway call</h2>
+      <p class="fineprint" style="text-align:left">Everyone here can hold-to-talk and hear each other. Multiway is voice — video is one-to-one.</p>
+      <h3>👥 On the call</h3>
+      <div id="phGrpMembers"><p class="empty">Gathering the call…</p></div>
+      <div id="phGrpMsgs"><p class="empty">Say hello — hold the button and talk.</p></div>
+      <div class="talkrow">
+        <button id="phGrpTalk" type="button" class="talkbig talkbtn">HOLD<br>TO TALK</button>
+        <div class="fineprint" id="phGrpLabel" style="margin-top:.45rem">Hold to talk to the whole call.</div>
+      </div>
+    </div>
+  </div>
+
+  <div id="incomingCard">
+    <div style="font-size:2rem">📹</div>
+    <div class="who2" id="incText">Video call coming in…</div>
+    <p class="fineprint">Your camera and microphone turn on only if you accept.</p>
+    <button class="btn" id="incAccept" type="button">✅ Accept</button>
+    <button class="btn ghost" id="incDecline" type="button">✖ Decline</button>
+  </div>
+
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: calls, voice bursts, and memos ride the site's own network — the same GALA chat system as the messengers — and nothing leaves it. POW Phone never reads your location. Nothing about you is collected, tracked, or shared. Ever. Hero names only · Family-safe under the GALA District Law.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>POW PHONE 📞 · The crew phone of the Point of Work<br>POW v1 · Super Intelligence Workplace System · Created by HANO · Totally New Technologies<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function initials(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase(); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+function pairRoom(prefix, a, b) { var pair = [String(a), String(b)].sort(function (x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1; }); return prefix + pair.map(function (n) { return encodeURIComponent(n); }).join(':'); }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function saveFriendsCloud() { if (!sb || !me) return; sb.from('member_state').upsert([{ user_id: me.id, state_key: 'fairyim_friends', state_value: JSON.stringify(friends) }], { onConflict: 'user_id,state_key' }).then(function () {}, function () {}); }
+function saveFriends() { saveFriendsLocal(); saveFriendsCloud(); onFriendsChanged(); }
+function isFriend(name) { return friends.some(function (f) { return f.name.toLowerCase() === String(name).toLowerCase(); }); }
+function addFriend(name) {
+  name = String(name || '').replace(/^\s+|\s+$/g, '');
+  if (!name || (myName && name.toLowerCase() === myName.toLowerCase()) || isFriend(name)) return false;
+  friends.push({ name: name }); saveFriends(); return true;
+}
+function lastRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); return m[room] || ''; } catch (e) { return ''; } }
+function markRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); m[room] = new Date().toISOString(); localStorage.setItem('fairyimLastReadV1', JSON.stringify(m)); } catch (e) {} }
+
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+
+/* ===== Voice bursts: MediaRecorder → 'audio:' + dataURL, the messengers' img: trick for sound ===== */
+var recCtx = null;
+function recSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
+function startRec(maxMs, onDone, onErr) {
+  if (!recSupported()) { if (onErr) onErr('nomic'); return; }
+  navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    var mime = '';
+    try { if (MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported('audio/webm')) mime = 'audio/webm'; } catch (e) {}
+    var mr; try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); if (onErr) onErr('recfail'); return; }
+    var chunks = [];
+    mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) chunks.push(ev.data); };
+    mr.onstop = function () {
+      stream.getTracks().forEach(function (t) { t.stop(); });
+      var blob = new Blob(chunks, { type: mr.mimeType || 'audio/webm' });
+      var rd = new FileReader();
+      rd.onload = function () { onDone('audio:' + rd.result); };
+      rd.onerror = function () { if (onErr) onErr('readfail'); };
+      rd.readAsDataURL(blob);
+    };
+    recCtx = { mr: mr, timer: setTimeout(function () { stopRec(); }, maxMs || 30000) };
+    mr.start();
+  }, function () { if (onErr) onErr('nomic'); });
+}
+function stopRec() { if (recCtx) { clearTimeout(recCtx.timer); var mr = recCtx.mr; recCtx = null; try { if (mr.state !== 'inactive') mr.stop(); } catch (e) {} } }
+function isRec() { return !!recCtx; }
+/* Hold-to-talk wiring: press & hold to record, release to send. */
+function holdToTalk(btn, maxMs, sendFn, labelEl) {
+  var holding = false;
+  function begin(ev) {
+    if (ev) ev.preventDefault();
+    if (isRec() || btn.disabled) return;
+    holding = true; btn.classList.add('recording');
+    if (labelEl) labelEl.textContent = '🔴 Recording… release to send (max ' + Math.round((maxMs || 30000) / 1000) + 's)';
+    startRec(maxMs, function (body) {
+      btn.classList.remove('recording');
+      if (labelEl) labelEl.textContent = '';
+      sendFn(body);
+    }, function () {
+      btn.classList.remove('recording');
+      if (labelEl) labelEl.textContent = '🎙️ Your browser did not allow the microphone — a typed message works too.';
+    });
+  }
+  function end(ev) { if (ev) ev.preventDefault(); if (holding) { holding = false; stopRec(); } }
+  btn.addEventListener('pointerdown', begin);
+  btn.addEventListener('pointerup', end);
+  btn.addEventListener('pointerleave', end);
+  btn.addEventListener('pointercancel', end);
+}
+function audioEl(body) { var a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = String(body).slice(6); return a; }
+function insertMsg(room, body, after) {
+  if (!sb || !me) return;
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+
+(function () {
+  var team = [], numByName = {}, nameByNum = {};
+  var crewNames = []; /* workplace crew hero names — they take directory numbers too */
+  function hashStr(s) { var h = 5381; for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return Math.abs(h); }
+  function isSuper(name) { return team.some(function (s) { return s.name.toLowerCase() === String(name).toLowerCase(); }); }
+  function buildNumbers() {
+    numByName = {}; nameByNum = {};
+    var used = {};
+    function assign(name) {
+      var key = name.toLowerCase(); if (numByName[key]) return;
+      var ext = 200 + (hashStr(key) % 800), tries = 0;
+      while (used[ext] && tries < 800) { ext = 200 + ((ext - 200 + 1) % 800); tries++; }
+      used[ext] = name; numByName[key] = String(ext); nameByNum[String(ext)] = name;
+    }
+    team.forEach(function (s) { assign(s.name); });
+    if (myName) assign(myName);
+    friends.map(function (f) { return f.name; }).sort().forEach(assign);
+    crewNames.slice().sort().forEach(assign);
+  }
+  function numOf(name) { return numByName[String(name).toLowerCase()] || '—'; }
+  function inboxRoom(name) { return 'phone:' + encodeURIComponent(name); }
+
+  /* ---------- directory & dial ---------- */
+  function dirRow(name, sub, house) {
+    var on = !house && !!online[name.toLowerCase()];
+    var row = document.createElement('div'); row.className = 'dirrow';
+    row.innerHTML = '<span class="avatar" style="width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">' + esc(initials(name)) + '</span><span class="who"><span class="nm">' + esc(name) + '</span><br><span class="al">' + esc(sub || '') + '</span></span>' + (house ? '<span class="al">House Super</span>' : '<span class="dot' + (on ? ' on' : '') + '"></span>') + '<span class="num">' + esc(numOf(name)) + '</span>';
+    var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📞';
+    b.addEventListener('click', function () { openCall(name); });
+    row.appendChild(b);
+    return row;
+  }
+  function renderDirectory() {
+    $('phMyNum').textContent = myName ? numOf(myName) : '…';
+    var d = $('phDir'); d.innerHTML = '';
+    if (!team.length) d.innerHTML = '<p class="empty">The directory is still opening…</p>';
+    team.forEach(function (s) { d.appendChild(dirRow(s.name, (s.alias && s.alias !== s.name) ? s.alias : 'GALA Super', true)); });
+    var f = $('phDirFriends'); f.innerHTML = '';
+    if (!friends.length) f.innerHTML = '<p class="empty">No friends yet — add them by hero name in Fairy IM or Genie IM; the same list rides here, numbers included.</p>';
+    friends.forEach(function (fr) { f.appendChild(dirRow(fr.name, online[fr.name.toLowerCase()] ? 'Online now' : 'Offline', false)); });
+  }
+  var dialStr = '';
+  function renderDial() { $('phDialDisplay').textContent = dialStr; }
+  function buildPad() {
+    var keys = [['1', ''], ['2', 'ABC'], ['3', 'DEF'], ['4', 'GHI'], ['5', 'JKL'], ['6', 'MNO'], ['7', 'PQRS'], ['8', 'TUV'], ['9', 'WXYZ'], ['*', ''], ['0', '+'], ['#', '']];
+    var pad = $('phPad');
+    keys.forEach(function (k) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'padkey'; b.innerHTML = esc(k[0]) + (k[1] ? '<small>' + esc(k[1]) + '</small>' : '');
+      b.addEventListener('click', function () { if (dialStr.length < 7) { dialStr += k[0]; renderDial(); } });
+      pad.appendChild(b);
+    });
+  }
+  function dialCall() {
+    var st = $('phDialStatus');
+    var name = nameByNum[dialStr];
+    if (!dialStr) { st.textContent = 'Dial a number from the directory first.'; return; }
+    if (!name) { st.textContent = 'That number is not in the POW Phone directory yet — dial a Super or a friend.'; return; }
+    if (name.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own number, hero. 📞'; return; }
+    st.textContent = ''; openCall(name);
+  }
+
+  /* ---------- my phone inbox ---------- */
+  var inboxCh = null;
+  function renderInboxRow(m) {
+    var row = document.createElement('div'); row.className = 'msgrow';
+    var body = String(m.body || '');
+    row.innerHTML = '<span class="who">' + esc(m.hero_name) + '</span><span class="when">' + esc(fmtWhen(Date.parse(m.created_at) || Date.now())) + '</span>';
+    var what = document.createElement('div'); what.className = 'what';
+    if (body.indexOf('audio:') === 0) what.appendChild(audioEl(body));
+    else if (body.indexOf('callinvite:') === 0) {
+      var rest = body.slice(12), cut = rest.indexOf(':');
+      var gid = cut > -1 ? rest.slice(0, cut) : rest, host = cut > -1 ? rest.slice(cut + 1) : '';
+      what.innerHTML = '📞 <strong>' + esc(host) + '</strong> started a multiway call and saved you a seat. ';
+      var jb = document.createElement('button'); jb.type = 'button'; jb.className = 'btn small'; jb.textContent = 'Join the call';
+      jb.addEventListener('click', function () { openGroup(gid); });
+      what.appendChild(jb);
+    } else what.textContent = body;
+    row.appendChild(what);
+    return row;
+  }
+  function fetchInbox() {
+    var room = inboxRoom(myName);
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(40).then(function (r) {
+      var rows = (r && r.data) || [];
+      var since = lastRead(room), unread = rows.filter(function (m) { return m.hero_name !== myName && (!since || m.created_at > since); }).length;
+      $('phInboxBadge').innerHTML = unread ? '<span class="badge">' + unread + ' new</span>' : '';
+      var box = $('phInboxList'); box.innerHTML = '';
+      if (!rows.length) { box.innerHTML = '<p class="empty">No messages yet. When a friend leaves you a memo, it waits right here.</p>'; return; }
+      rows.forEach(function (m) { box.appendChild(renderInboxRow(m)); });
+    }, function () {});
+  }
+  function subscribeInbox() {
+    fetchInbox();
+    try { inboxCh = sb.channel('phone-inbox-live').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + inboxRoom(myName) }, function () { fetchInbox(); }).subscribe(); } catch (e) {}
+    setInterval(fetchInbox, 25000);
+    $('phInboxList').addEventListener('click', function () { markRead(inboxRoom(myName)); $('phInboxBadge').innerHTML = ''; });
+  }
+
+  /* ---------- 1:1 call screen ---------- */
+  var callTarget = null, callPair = '', callCh = null, callPoll = null, callSeen = {};
+  function teardownCall() {
+    if (callPoll) { clearInterval(callPoll); callPoll = null; }
+    if (callCh && sb) { try { sb.removeChannel(callCh); } catch (e) {} callCh = null; }
+  }
+  function renderBurst(m) {
+    if (!m || callSeen[m.id]) return; callSeen[m.id] = true;
+    var box = $('phBursts'); var empty = box.querySelector('.empty'); if (empty) empty.remove();
+    var body = String(m.body || ''); if (body.indexOf('sys:') === 0) return;
+    var row = document.createElement('div'); row.className = 'msgrow';
+    row.innerHTML = '<span class="who">' + (m.hero_name === myName ? 'You' : esc(m.hero_name)) + '</span><span class="when">' + esc(fmtTime(m.created_at)) + '</span>';
+    var what = document.createElement('div'); what.className = 'what';
+    if (body.indexOf('audio:') === 0) { var a = audioEl(body); what.appendChild(a); if (m.hero_name !== myName) { try { a.play().catch(function () {}); } catch (e) {} } }
+    else what.textContent = body;
+    row.appendChild(what); box.appendChild(row); box.scrollTop = box.scrollHeight;
+  }
+  function loadBursts() {
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', callPair).order('created_at', { ascending: true }).limit(80).then(function (r) { (r && r.data || []).forEach(renderBurst); }, function () {});
+  }
+  function refreshCallPresence() {
+    if (!callTarget) return;
+    var on = !!online[callTarget.toLowerCase()];
+    $('phCallDot').className = 'dot' + (on ? ' on' : '');
+    $('phLiveSec').style.display = on ? 'block' : 'none';
+    if (!isSuper(callTarget)) $('phCallState').textContent = on ? callTarget + ' is online — Live Voice and Video are open.' : callTarget + ' is not online right now — leave a message below and it will wait in their inbox.';
+  }
+  function openCall(name) {
+    if (vc.mode !== 'idle') vcHangup(true);
+    teardownCall(); teardownGroup();
+    callTarget = name; callPair = pairRoom('phone:', myName, name); callSeen = {};
+    $('phHome').style.display = 'none'; $('phGroup').style.display = 'none'; $('phCall').style.display = 'block';
+    $('phCallName').textContent = name;
+    $('phCallNum').textContent = '· ☎ ' + numOf(name);
+    $('phBursts').innerHTML = '';
+    $('phAddPanel').style.display = 'none';
+    if (isSuper(name)) {
+      $('phLiveSec').style.display = 'none';
+      $('phCallDot').className = 'dot';
+      $('phCallState').textContent = name + ' is a House Super on the GALA Team. The Supers answer in Fairy IM and Genie IM — for a live call here, dial a friend: friends are real people on this network.';
+      $('phMemoSec').style.display = 'none';
+      return;
+    }
+    $('phMemoSec').style.display = 'block';
+    refreshCallPresence();
+    loadBursts();
+    try { callCh = sb.channel('phone-live-' + callPair).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + callPair }, function (p) { if (p && p.new) renderBurst(p.new); }).subscribe(); } catch (e) {}
+    callPoll = setInterval(loadBursts, 15000);
+  }
+  function closeCall() {
+    if (vc.mode !== 'idle') vcHangup(true);
+    teardownCall(); callTarget = null;
+    $('phCall').style.display = 'none'; $('phGroup').style.display = 'none'; $('phHome').style.display = 'block';
+    fetchInbox();
+  }
+
+  /* ---------- multiway (voice) ---------- */
+  var grpRoom = '', grpCh = null, grpPres = null, grpPoll = null, grpSeen = {}, grpMembers = {};
+  function teardownGroup() {
+    if (grpPoll) { clearInterval(grpPoll); grpPoll = null; }
+    if (sb) { if (grpCh) { try { sb.removeChannel(grpCh); } catch (e) {} grpCh = null; } if (grpPres) { try { sb.removeChannel(grpPres); } catch (e) {} grpPres = null; } }
+    grpRoom = '';
+  }
+  function renderGrpMsg(m) {
+    if (!m || grpSeen[m.id]) return; grpSeen[m.id] = true;
+    var box = $('phGrpMsgs'); var empty = box.querySelector('.empty'); if (empty) empty.remove();
+    var body = String(m.body || ''); if (body.indexOf('sys:') === 0) return;
+    var row = document.createElement('div'); row.className = 'msgrow';
+    row.innerHTML = '<span class="who">' + (m.hero_name === myName ? 'You' : esc(m.hero_name)) + '</span><span class="when">' + esc(fmtTime(m.created_at)) + '</span>';
+    var what = document.createElement('div'); what.className = 'what';
+    if (body.indexOf('audio:') === 0) { var a = audioEl(body); what.appendChild(a); if (m.hero_name !== myName) { try { a.play().catch(function () {}); } catch (e) {} } }
+    else what.textContent = body;
+    row.appendChild(what); box.appendChild(row); box.scrollTop = box.scrollHeight;
+  }
+  function renderGrpMembers() {
+    var box = $('phGrpMembers'); box.innerHTML = '';
+    var names = Object.keys(grpMembers).map(function (k) { return grpMembers[k]; }).filter(Boolean);
+    if (!names.length) { box.innerHTML = '<p class="empty">Just you so far — the others join from the invite in their phone inbox.</p>'; return; }
+    names.sort().forEach(function (n) {
+      var row = document.createElement('div'); row.className = 'memberrow';
+      row.innerHTML = '<span class="dot on"></span><span class="who">' + esc(n) + (n.toLowerCase() === myName.toLowerCase() ? ' (you)' : '') + '</span>';
+      box.appendChild(row);
+    });
+  }
+  function loadGrpMsgs() { if (grpRoom) sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', grpRoom).order('created_at', { ascending: true }).limit(80).then(function (r) { (r && r.data || []).forEach(renderGrpMsg); }, function () {}); }
+  function openGroup(gid) {
+    if (vc.mode !== 'idle') vcHangup(true);
+    teardownCall(); teardownGroup();
+    grpRoom = 'phone-group:' + gid; grpSeen = {}; grpMembers = {};
+    $('phHome').style.display = 'none'; $('phCall').style.display = 'none'; $('phGroup').style.display = 'block';
+    $('phGrpMsgs').innerHTML = '';
+    loadGrpMsgs(); renderGrpMembers();
+    try { grpCh = sb.channel('phone-grp-live-' + grpRoom).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + grpRoom }, function (p) { if (p && p.new) renderGrpMsg(p.new); }).subscribe(); } catch (e) {}
+    grpPoll = setInterval(loadGrpMsgs, 15000);
+    try {
+      grpPres = sb.channel('phone-presence-' + grpRoom, { config: { presence: { key: myName.toLowerCase() } } });
+      grpPres.on('presence', { event: 'sync' }, function () {
+        var st = grpPres.presenceState(); grpMembers = {};
+        Object.keys(st).forEach(function (k) { var ms = st[k]; if (ms && ms[0] && ms[0].hero_name) grpMembers[k] = ms[0].hero_name; });
+        renderGrpMembers();
+      }).subscribe(function (status) { if (status === 'SUBSCRIBED') grpPres.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+    } catch (e) {}
+  }
+  function showAddPanel() {
+    var panel = $('phAddPanel');
+    if (panel.style.display !== 'none') { panel.style.display = 'none'; return; }
+    panel.innerHTML = '';
+    var gid = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    var head = document.createElement('p'); head.className = 'fineprint'; head.style.textAlign = 'left';
+    head.textContent = friends.length ? 'Tap Add next to each friend — the invite lands in their POW Phone inbox. Then enter the call and wait for them there.' : 'Add friends first (in Fairy IM or Genie IM) — then you can pull them into a call.';
+    panel.appendChild(head);
+    friends.forEach(function (f) {
+      if (callTarget && f.name.toLowerCase() === callTarget.toLowerCase()) return;
+      var row = document.createElement('div'); row.className = 'addrow2';
+      row.innerHTML = '<span class="who">' + esc(f.name) + '</span>' + (online[f.name.toLowerCase()] ? '<span class="dot on"></span>' : '<span class="dot"></span>');
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '➕ Add';
+      b.addEventListener('click', function () {
+        insertMsg(inboxRoom(f.name), 'callinvite:' + gid + ':' + myName, function () {});
+        b.textContent = '✓ Invited'; b.disabled = true;
+      });
+      row.appendChild(b); panel.appendChild(row);
+    });
+    if (callTarget && !isSuper(callTarget)) {
+      var row2 = document.createElement('div'); row2.className = 'addrow2';
+      row2.innerHTML = '<span class="who">' + esc(callTarget) + ' (you are talking now)</span>';
+      var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'btn small'; b2.textContent = '➕ Add';
+      b2.addEventListener('click', function () { insertMsg(inboxRoom(callTarget), 'callinvite:' + gid + ':' + myName, function () {}); b2.textContent = '✓ Invited'; b2.disabled = true; });
+      row2.appendChild(b2); panel.appendChild(row2);
+    }
+    var enter = document.createElement('button'); enter.type = 'button'; enter.className = 'btn blue'; enter.textContent = '📞 Enter the multiway call';
+    enter.style.marginTop = '.6rem';
+    enter.addEventListener('click', function () { openGroup(gid); });
+    panel.appendChild(enter);
+    panel.style.display = 'block';
+  }
+
+  /* ---------- 📹 VIDEO CALL (WebRTC, signaling over Supabase Realtime broadcast) ---------- */
+  var vc = { mode: 'idle', pc: null, stream: null, ch: null, peer: '', pair: '', ringTimer: null, iceQ: [], remoteSet: false, answered: false };
+  var pendingRing = null, sigCh = null;
+  function vcStatus(t) { var s = $('vcStatus'); if (s) s.textContent = t; }
+  function vcSend(event, payload) { if (vc.ch) { try { vc.ch.send({ type: 'broadcast', event: event, payload: payload }); } catch (e) {} } }
+  function vcCleanup(note) {
+    if (vc.ringTimer) { clearTimeout(vc.ringTimer); vc.ringTimer = null; }
+    if (vc.stream) { vc.stream.getTracks().forEach(function (t) { try { t.stop(); } catch (e) {} }); vc.stream = null; }
+    if (vc.pc) { try { vc.pc.close(); } catch (e) {} vc.pc = null; }
+    if (vc.ch && sb) { try { sb.removeChannel(vc.ch); } catch (e) {} vc.ch = null; }
+    var lv = $('localVideo'), rv = $('remoteVideo'); if (lv) lv.srcObject = null; if (rv) rv.srcObject = null;
+    $('videoPanel').style.display = 'none';
+    vc.mode = 'idle'; vc.iceQ = []; vc.remoteSet = false; vc.answered = false; vc.peer = ''; vc.pair = '';
+    if (note) $('phCallState').textContent = note;
+  }
+  function vcHangup(silent) { if (vc.mode !== 'idle') vcSend('hangup', { from: myName }); vcCleanup(silent ? '' : '📵 You ended the video call.'); }
+  function vcFallback(msg) { vcCleanup(); $('phCallState').textContent = msg; }
+  function addIce(c) {
+    if (!c) return;
+    if (vc.pc && vc.remoteSet) { try { vc.pc.addIceCandidate(c).catch(function () {}); } catch (e) {} }
+    else vc.iceQ.push(c);
+  }
+  function flushIce() { var q = vc.iceQ; vc.iceQ = []; q.forEach(addIce); }
+  function makePC() {
+    var pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+    vc.pc = pc;
+    pc.onicecandidate = function (e) { if (e.candidate) vcSend('ice', { candidate: e.candidate }); };
+    pc.ontrack = function (e) {
+      if (e.streams && e.streams[0]) { $('remoteVideo').srcObject = e.streams[0]; vcStatus('🎥 On video with ' + vc.peer); }
+    };
+    pc.onconnectionstatechange = function () {
+      if ((pc.connectionState === 'failed' || pc.connectionState === 'disconnected') && vc.mode !== 'idle') vcFallback("📹 Video couldn't connect — try Live Voice.");
+    };
+    if (vc.stream) vc.stream.getTracks().forEach(function (t) { pc.addTrack(t, vc.stream); });
+    return pc;
+  }
+  function joinCallChannel(isCaller) {
+    vc.ch = sb.channel('phonecall-' + vc.pair);
+    vc.ch.on('broadcast', { event: 'accepted' }, function () { if (isCaller && vc.mode === 'ringing') onAccepted(); });
+    vc.ch.on('broadcast', { event: 'offer' }, function (msg) { if (!isCaller) onOffer(msg.payload); });
+    vc.ch.on('broadcast', { event: 'answer' }, function (msg) {
+      if (isCaller && vc.pc && msg.payload && msg.payload.sdp) vc.pc.setRemoteDescription(msg.payload.sdp).then(function () { vc.remoteSet = true; flushIce(); }, function () {});
+    });
+    vc.ch.on('broadcast', { event: 'ice' }, function (msg) { if (msg.payload) addIce(msg.payload.candidate); });
+    vc.ch.on('broadcast', { event: 'declined' }, function () { if (isCaller) vcFallback('📞 ' + vc.peer + ' declined the video call — Live Voice still works.'); });
+    vc.ch.on('broadcast', { event: 'hangup' }, function () { if (vc.mode !== 'idle') vcCleanup('📵 Video call ended.'); });
+    return vc.ch;
+  }
+  function onAccepted() {
+    vc.answered = true;
+    if (vc.ringTimer) { clearTimeout(vc.ringTimer); vc.ringTimer = null; }
+    vc.mode = 'in'; vcStatus('Connecting…');
+    var pc = makePC();
+    pc.createOffer().then(function (offer) { return pc.setLocalDescription(offer); }).then(function () { vcSend('offer', { sdp: pc.localDescription }); }, function () { vcFallback("📹 Video couldn't connect — try Live Voice."); });
+  }
+  function onOffer(payload) {
+    if (!payload || !payload.sdp) return;
+    vc.mode = 'in'; vcStatus('Connecting…');
+    var pc = makePC();
+    pc.setRemoteDescription(payload.sdp).then(function () {
+      vc.remoteSet = true; flushIce();
+      return pc.createAnswer();
+    }).then(function (ans) { return pc.setLocalDescription(ans); }).then(function () { vcSend('answer', { sdp: pc.localDescription }); }, function () { vcFallback("📹 Video couldn't connect — try Live Voice."); });
+  }
+  function startVideo() {
+    if (!callTarget || isSuper(callTarget)) return;
+    if (vc.mode !== 'idle') return;
+    if (!online[callTarget.toLowerCase()]) { $('phCallState').textContent = callTarget + ' is not online — video needs you both here. Leave a message instead.'; return; }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) { $('phCallState').textContent = 'This browser cannot do video calls — Live Voice still works.'; return; }
+    vc.peer = callTarget; vc.pair = callPair; vc.mode = 'ringing';
+    $('phLiveSec').style.display = 'block';
+    $('videoPanel').style.display = 'block'; vcStatus('Asking your camera and microphone…');
+    navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(function (stream) {
+      vc.stream = stream; $('localVideo').srcObject = stream;
+      var ch = joinCallChannel(true);
+      ch.subscribe(function (status) {
+        if (status !== 'SUBSCRIBED') return;
+        vcStatus('📞 Ringing ' + vc.peer + '…');
+        var sig = sb.channel('phone-sig-' + encodeURIComponent(vc.peer));
+        sig.subscribe(function (st) {
+          if (st === 'SUBSCRIBED') { try { sig.send({ type: 'broadcast', event: 'ring', payload: { from: myName, pair: vc.pair } }); } catch (e) {} setTimeout(function () { try { sb.removeChannel(sig); } catch (e) {} }, 900); }
+        });
+        vc.ringTimer = setTimeout(function () {
+          if (vc.mode === 'ringing' && !vc.answered) vcFallback('📞 No answer — video couldn\'t connect. Try Live Voice, or leave a message below.');
+        }, window.__MAGIC_RING_MS || 30000);
+      });
+    }, function () { vcFallback('📹 Camera or microphone was not allowed — Live Voice still works.'); });
+  }
+  function onRing(payload) {
+    if (!payload || !payload.from || !payload.pair) return;
+    if (vc.mode !== 'idle' || pendingRing) {
+      var ch = sb.channel('phonecall-' + payload.pair);
+      ch.subscribe(function (st) { if (st === 'SUBSCRIBED') { try { ch.send({ type: 'broadcast', event: 'declined', payload: { from: myName } }); } catch (e) {} setTimeout(function () { try { sb.removeChannel(ch); } catch (e) {} }, 700); } });
+      return;
+    }
+    pendingRing = { from: payload.from, pair: payload.pair };
+    $('incText').textContent = '📹 Video call from ' + payload.from;
+    $('incomingCard').style.display = 'block';
+  }
+  function acceptRing() {
+    if (!pendingRing) return;
+    var ring = pendingRing; pendingRing = null;
+    $('incomingCard').style.display = 'none';
+    openCall(ring.from);
+    vc.peer = ring.from; vc.pair = ring.pair; vc.mode = 'ring-in';
+    $('phLiveSec').style.display = 'block';
+    $('videoPanel').style.display = 'block'; vcStatus('Starting your camera…');
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) { declineRing(ring, true); $('phCallState').textContent = 'This browser cannot do video calls — Live Voice still works.'; return; }
+    navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then(function (stream) {
+      vc.stream = stream; $('localVideo').srcObject = stream;
+      var ch = joinCallChannel(false);
+      ch.subscribe(function (status) { if (status === 'SUBSCRIBED') { vc.mode = 'in'; vcStatus('Connecting…'); vcSend('accepted', { from: myName }); } });
+    }, function () { declineRing(ring, true); $('phCallState').textContent = '📹 Camera or microphone was not allowed — you can still talk with Live Voice.'; });
+  }
+  function declineRing(ring, already) {
+    ring = ring || pendingRing; pendingRing = null;
+    $('incomingCard').style.display = 'none';
+    if (!ring) { if (!already) vcCleanup(); return; }
+    if (vc.ch && vc.pair === ring.pair) { vcSend('declined', { from: myName }); setTimeout(function () { vcCleanup(); }, 300); return; }
+    var ch = sb.channel('phonecall-' + ring.pair);
+    ch.subscribe(function (st) { if (st === 'SUBSCRIBED') { try { ch.send({ type: 'broadcast', event: 'declined', payload: { from: myName } }); } catch (e) {} setTimeout(function () { try { sb.removeChannel(ch); } catch (e) {} }, 700); } });
+    if (vc.mode !== 'idle' && vc.pair === ring.pair) vcCleanup();
+    vc.mode = 'idle';
+  }
+  function startSig() {
+    try {
+      sigCh = sb.channel('phone-sig-' + encodeURIComponent(myName));
+      sigCh.on('broadcast', { event: 'ring' }, function (msg) { onRing(msg.payload); }).subscribe();
+    } catch (e) {}
+  }
+
+  /* ---------- 👥 WORKPLACE CREW — the crew joins the phone ----------
+     The workplace kits on this device (galaWorkplacesV1) name the crew:
+     the roster in crew:<slug> (latest per hero wins, "left" retires a
+     member), lead: seats laid over it, and clock: / break: / empno: in
+     orders:<slug>:<code> — the same records DEEP's crew board reads,
+     parsed the same way. 🟢 = on the clock today (an open session, or on
+     break), 🔴 = off work. A missed clock-out is never invented: a
+     session with an in and no out simply reads on the clock.
+     The buttons drive this page's own call machinery: 📞 Call opens the
+     call screen (openCall), 📹 Video Call opens it and runs startVideo()
+     — the same video start a friend's call uses. It rings first, and the
+     other side's camera opens only when they accept. Work state only:
+     we track work, never people. */
+  var crewMembers = [], crewKits = [], crewKit = null, crewSettled = false, preselectDone = false;
+  function qpGet(k) { try { return new URLSearchParams(window.location.search).get(k); } catch (e) { return null; } }
+  function cTrim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function cSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function cPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function cDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + cPad2(d.getMonth() + 1) + '-' + cPad2(d.getDate()); }
+  function cFmtClock(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kChannel(k) { return k.channel || k.name || kEst(k); }
+  function kCode(k) { return cTrim(k.code || ''); }
+  function kitKey(k) { return k.id || (kEst(k) + '|' + kCode(k)); }
+  function ordersRoomFor(k) { return 'orders:' + cSlug(kChannel(k)) + ':' + kCode(k); }
+  function crewRoomsFor(k) {
+    var out = [], a = 'crew:' + cSlug(kChannel(k)), b = 'crew:' + cSlug(kEst(k));
+    out.push(a); if (b !== a) out.push(b);
+    return out;
+  }
+  function fetchRoomP(room, limit) {
+    return new Promise(function (res) {
+      if (!sb) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  /* The roster of record — crew:<slug>. Tolerant parse, exactly as
+     /manager and DEEP read it: JSON, or "crew:<hero>:<display>:<wp>",
+     or plain text. Latest per hero wins; "left" retires the member. */
+  function parseRosterRow(row) {
+    if (String(row.body || '').indexOf('lead:') === 0) return { hero: '', display: '', workplace: '', left: false };
+    if (String(row.body || '').indexOf('photo:') === 0) return { hero: '', display: '', workplace: '', left: false }; /* photo: records are profile photos, not roster lines (Profile Photo patch, Dec 5 2026) */
+    var hero = row.hero_name || '', display = '', wp = '', left = false;
+    var b = String(row.body || '');
+    if (b.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(b);
+        if (j) {
+          hero = j.hero || j.hero_name || j.name || hero;
+          display = j.display || j.display_name || '';
+          wp = j.workplace || j.est || j.workplace_name || '';
+          left = !!j.left;
+          if (!display && j.name && j.name !== hero) display = j.name;
+        }
+      } catch (e) {}
+    } else if (b.indexOf('crew:') === 0) {
+      var p = b.split(':');
+      if (p[1]) { try { hero = decodeURIComponent(p[1]); } catch (e) { hero = p[1]; } }
+      if (p[2]) { try { display = decodeURIComponent(p[2]); } catch (e) { display = p[2]; } }
+      if (p.length > 3) { var w = p.slice(3).join(':'); try { wp = decodeURIComponent(w); } catch (e) { wp = w; } }
+    } else if (b) {
+      display = b;
+    }
+    return { hero: hero, display: display, workplace: wp, left: left };
+  }
+  /* lead: seats {v, role:'owner'|'manager', display, at} — latest per
+     hero wins, a "left" note retires the seat. As /control parses them. */
+  function parseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left };
+    } catch (e) {}
+    return null;
+  }
+  /* clock: {v:1, hero, day, in, out, sid} — latest record per hero + sid
+     wins; an open shift (out still null) is what "on the clock" means. */
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  /* break: {v:1, hero, day, sid, at, kind:'start'|'end'} */
+  function parseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  /* empno: {v:1, hero, at} — the number is the record's rank among the
+     room's empno: records in creation order; the earliest per hero stands. */
+  function parseEmpNo(body) {
+    if (String(body || '').indexOf('empno:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) return { hero: String(o.hero), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* photo: {v:1, hero, img, at} — profile photos ride this same room
+     (Profile Photo patch, Dec 5 2026): the newest word per hero wins,
+     img:"" retires the photo. */
+  function parsePhoto(body) {
+    if (String(body || '').indexOf('photo:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) {
+        var img = String(o.img || '');
+        if (img && img.indexOf('data:image/') !== 0) img = '';
+        return { hero: String(o.hero), img: img };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  function analyzeCrew(roster, leads, rows) {
+    var today = cDayStr(Date.now());
+    var recs = [];
+    rows.forEach(function (r) { var e = parseEmpNo(r.body); if (e) recs.push({ hero: e.hero, at: e.at, ca: r.created_at || '' }); });
+    recs.sort(function (a, b) { if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1; return a.at - b.at; });
+    var empByKey = {}, next = 0;
+    recs.forEach(function (e) { var k = e.hero.toLowerCase(); if (empByKey[k]) return; empByKey[k] = ++next; });
+    var latest = {};
+    rows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c || c.day !== today) return;
+      var key = String(c.hero).toLowerCase() + '|' + c.sid;
+      if (!latest[key]) latest[key] = c;
+    });
+    var sessions = {};
+    Object.keys(latest).forEach(function (k) {
+      var c = latest[k], hk = String(c.hero).toLowerCase();
+      (sessions[hk] = sessions[hk] || []).push(c);
+    });
+    var breaks = {};
+    rows.forEach(function (r) {
+      var b = parseBreak(r.body);
+      if (!b) return;
+      var key = String(b.hero).toLowerCase() + '|' + b.sid;
+      if (!breaks[key] || b.at > breaks[key].at) breaks[key] = b;
+    });
+    var members = {};
+    Object.keys(roster).forEach(function (k) {
+      if (roster[k].left) return;
+      members[k] = { name: roster[k].hero, display: roster[k].display || '', role: '' };
+    });
+    Object.keys(leads).forEach(function (k) {
+      var ld = leads[k];
+      if (ld.left) { if (members[k]) members[k].role = ''; return; }
+      if (!members[k]) members[k] = { name: ld.hero, display: '', role: '' };
+      members[k].role = ld.role;
+      if (ld.display) members[k].display = ld.display;
+    });
+    var out = [];
+    Object.keys(members).forEach(function (k) {
+      var m = members[k];
+      var ss = sessions[k] || [];
+      var open = null, lastOut = 0;
+      ss.forEach(function (c) {
+        if (c.out == null) { if (!open || c.in > open.in) open = c; }
+        else if (c.out > lastOut) lastOut = c.out;
+      });
+      var st;
+      if (open) {
+        var br = breaks[k + '|' + open.sid];
+        st = (br && br.kind === 'start')
+          ? { on: true, label: 'On break · on the clock since ' + cFmtClock(open.in) }
+          : { on: true, label: 'On the clock since ' + cFmtClock(open.in) };
+      } else if (ss.length) st = { on: false, label: 'Clocked out ' + cFmtClock(lastOut) };
+      else st = { on: false, label: 'Off work' };
+      out.push({
+        key: k, name: m.name, display: m.display, role: m.role,
+        emp: empByKey[k] || null, on: st.on, label: st.label,
+        me: !!(myName && k === String(myName).toLowerCase())
+      });
+    });
+    out.sort(function (a, b) {
+      if (a.on !== b.on) return a.on ? -1 : 1;
+      var an = a.name.toLowerCase(), bn = b.name.toLowerCase();
+      return an < bn ? -1 : (an > bn ? 1 : 0);
+    });
+    return out;
+  }
+  function crewRowEl(m) {
+    var row = document.createElement('div'); row.className = 'dirrow';
+    var sub = [];
+    if (m.role === 'owner') sub.push('👑 Owner');
+    else if (m.role === 'manager') sub.push('🎛️ Manager');
+    if (m.emp) sub.push(fmtEmpNo(m.emp));
+    sub.push(m.label);
+    row.innerHTML = '<span class="avatar" style="width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">' + (m.photo ? '<img src="' + esc(m.photo) + '" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">' : esc(initials(m.display || m.name))) + '</span><span class="who"><span class="nm">' + esc(m.display || m.name) + '</span><br><span class="al">' + esc(sub.join(' · ')) + '</span></span><span class="crewlight">' + (m.on ? '🟢' : '🔴') + '</span><span class="num">' + esc(numOf(m.name)) + '</span>';
+    var b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'btn small'; b1.textContent = '📞 Call';
+    b1.addEventListener('click', function () { openCall(m.name); });
+    var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'btn small'; b2.textContent = '📹 Video';
+    b2.addEventListener('click', function () { openCall(m.name); startVideo(); });
+    row.appendChild(b1); row.appendChild(b2);
+    return row;
+  }
+  function renderCrew() {
+    var wpEl = $('phCrewWp'); if (wpEl) wpEl.textContent = crewKit ? kEst(crewKit) : '';
+    var box = $('phCrewList'); if (!box) return;
+    box.innerHTML = '';
+    if (!crewKit) { box.innerHTML = '<p class="empty">Open a workplace on this device to call your crew.</p>'; return; }
+    if (!crewMembers.length) { box.innerHTML = '<p class="empty">No crew on the roster yet for this workplace.</p>'; return; }
+    crewMembers.forEach(function (m) { box.appendChild(crewRowEl(m)); });
+  }
+  function renderCrewPicker() {
+    var wrap = $('phCrewPickWrap'), sel = $('phCrewPick');
+    if (!wrap || !sel) return;
+    if (crewKits.length < 2) { wrap.style.display = 'none'; return; }
+    wrap.style.display = 'block';
+    sel.innerHTML = '';
+    crewKits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = kitKey(k);
+      o.textContent = '🏢 ' + kEst(k) + ' — 📻 ' + kChannel(k);
+      if (crewKit && o.value === kitKey(crewKit)) o.selected = true;
+      sel.appendChild(o);
+    });
+  }
+  function loadCrew() {
+    if (!crewKit) { crewSettled = true; renderCrew(); maybePreselect(); return; }
+    var roster = {}, leads = {}, photos = {};
+    var seq = Promise.resolve();
+    crewRoomsFor(crewKit).forEach(function (room) {
+      seq = seq.then(function () { return fetchRoomP(room, 200); }).then(function (rows) {
+        /* rows arrive newest first — the first sighting of a hero is
+           their latest word, exactly as /manager's roster load reads them */
+        rows.forEach(function (r) {
+          var ph = parsePhoto(r.body);
+          if (ph) { var pk = String(ph.hero).toLowerCase(); if (!(pk in photos)) photos[pk] = ph.img; return; }
+          var ld = parseLead(r.body, r.hero_name);
+          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; return; }
+          var e = parseRosterRow(r);
+          if (!e.hero) return;
+          var k = String(e.hero).toLowerCase();
+          if (roster[k]) return;
+          if (e.workplace) {
+            var wp = e.workplace.toLowerCase();
+            if (wp !== kEst(crewKit).toLowerCase() && wp !== kChannel(crewKit).toLowerCase()) return;
+          }
+          roster[k] = e;
+        });
+      });
+    });
+    seq.then(function () { return fetchRoomP(ordersRoomFor(crewKit), 400); }).then(function (rows) {
+      rows.forEach(function (r) {
+        var ld = parseLead(r.body, r.hero_name);
+        if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
+      });
+      var all = analyzeCrew(roster, leads, rows);
+      all.forEach(function (m) { m.photo = photos[m.key] || ''; });
+      crewMembers = all.filter(function (m) { return !m.me; });
+      crewNames = crewMembers.map(function (m) { return m.name; });
+      buildNumbers(); renderDirectory();
+      crewSettled = true;
+      renderCrew(); maybePreselect();
+    });
+  }
+  function pickParamKit() {
+    var wp = qpGet('wp'), ch = qpGet('ch'), code = qpGet('code');
+    if (wp == null && ch == null && code == null) return null;
+    var found = null;
+    crewKits.forEach(function (k) {
+      if (found) return;
+      if (code != null && cTrim(code) !== kCode(k)) return;
+      if (ch != null && cSlug(ch) !== cSlug(kChannel(k))) return;
+      if (wp != null && cSlug(wp) !== cSlug(kEst(k)) && cSlug(wp) !== cSlug(kChannel(k))) return;
+      found = k;
+    });
+    return found;
+  }
+  function pickDefaultKit() {
+    if (!crewKits.length) return null;
+    var best = crewKits[0], bt = -1;
+    crewKits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+  function initCrew() {
+    crewKits = loadKits();
+    if (!crewKits.length) { crewKit = null; crewSettled = true; renderCrew(); maybePreselect(); return; }
+    crewKit = pickParamKit() || pickDefaultKit();
+    renderCrewPicker();
+    loadCrew();
+  }
+  /* ?call=<hero name> — open that person's call panel ready to dial.
+     This only opens the panel (openCall): no call starts here, and no
+     camera or microphone is touched — the caller still taps 📞 Call or
+     📹 Video Call themselves. */
+  function maybePreselect() {
+    if (preselectDone || !crewSettled) return;
+    var want = qpGet('call');
+    if (want == null || !cTrim(want)) { preselectDone = true; return; }
+    var w = cTrim(want).toLowerCase(), hit = '';
+    crewMembers.forEach(function (m) { if (!hit && (m.name.toLowerCase() === w || (m.display && m.display.toLowerCase() === w))) hit = m.name; });
+    if (!hit) friends.forEach(function (f) { if (!hit && f.name.toLowerCase() === w) hit = f.name; });
+    if (!hit) team.forEach(function (s) { if (!hit && s.name.toLowerCase() === w) hit = s.name; });
+    preselectDone = true;
+    if (hit) { openCall(hit); return; }
+    var note = $('phCrewNote'); if (note) note.textContent = "That person is not in this workplace's crew.";
+  }
+
+  /* ---------- wiring ---------- */
+  onFriendsChanged = function () { buildNumbers(); renderDirectory(); };
+  onPresenceChanged = function () { renderDirectory(); refreshCallPresence(); };
+  buildPad(); renderDial();
+  $('phDialClear').addEventListener('click', function () { dialStr = dialStr.slice(0, -1); renderDial(); });
+  $('phCallBtn').addEventListener('click', dialCall);
+  $('phCrewPick').addEventListener('change', function () {
+    var v = $('phCrewPick').value;
+    for (var i = 0; i < crewKits.length; i++) { if (kitKey(crewKits[i]) === v) { crewKit = crewKits[i]; break; } }
+    crewSettled = false; crewMembers = []; crewNames = []; buildNumbers(); renderDirectory();
+    var box = $('phCrewList'); if (box) box.innerHTML = '<p class="empty">Reading the crew…</p>';
+    var wpEl = $('phCrewWp'); if (wpEl && crewKit) wpEl.textContent = kEst(crewKit);
+    loadCrew();
+  });
+  $('phBack').addEventListener('click', closeCall);
+  $('phGrpBack').addEventListener('click', function () { teardownGroup(); $('phGroup').style.display = 'none'; $('phHome').style.display = 'block'; fetchInbox(); });
+  $('phAddBtn').addEventListener('click', showAddPanel);
+  $('phVideoBtn').addEventListener('click', startVideo);
+  $('vcEndBtn').addEventListener('click', function () { vcHangup(false); });
+  $('incAccept').addEventListener('click', acceptRing);
+  $('incDecline').addEventListener('click', function () { declineRing(); });
+  $('phMemoSend').addEventListener('click', function () {
+    var t = $('phMemoText').value.replace(/^\s+|\s+$/g, ''); if (!t || !callTarget) return;
+    insertMsg(inboxRoom(callTarget), t, function (row) { $('phMemoStatus').textContent = row ? '✉️ Message left for ' + callTarget + '.' : 'The message could not be left — check your connection.'; if (row) $('phMemoText').value = ''; });
+  });
+  holdToTalk($('phTalk'), 30000, function (body) { insertMsg(callPair, body, function (row) { if (row) renderBurst(row); }); }, $('phTalkLabel'));
+  holdToTalk($('phMemoTalk'), 30000, function (body) {
+    insertMsg(inboxRoom(callTarget), body, function (row) { $('phMemoStatus').textContent = row ? '🎙️ Voice memo left for ' + callTarget + '.' : 'The memo could not be left — check your connection.'; });
+  }, $('phMemoLabel'));
+  holdToTalk($('phGrpTalk'), 30000, function (body) { insertMsg(grpRoom, body, function (row) { if (row) renderGrpMsg(row); }); }, $('phGrpLabel'));
+
+  bootCore(function () {
+    fetch('/fairy-team.json').then(function (r) { return r.json(); }).then(function (j) { team = (j && j.supers) || []; }, function () { team = []; }).then(function () {
+      buildNumbers(); renderDirectory(); subscribeInbox(); startSig(); initCrew();
+    });
+  });
+})();
+
+</script>
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+<!-- POWPAGERPOP · pager memo popups (Dec 5, 2026) — Trevor's order: "Make it so
+     a memo could pop up from a pager on any screen the employee is on."
+     A watcher on this page keeps an eye on the signed-in hero's own pager room
+     ('pager:' + encodeURIComponent(hero), the /pager page's own room). When a
+     fresh page lands there that the hero has not read yet (the pager's own
+     read marks in galaPagerV1, srv<rowId> entries), a card pops up at the
+     bottom of THIS screen: who paged, the memo, and the time — ✓ GOT IT marks
+     it read in galaPagerV1 exactly as the pager page does; ↩️ REPLY is a door
+     to /pager. Polling every 20 seconds + on tab-visible is the baseline; the
+     hero and the Supabase client are this page's own (myName / sb / me) — no
+     second identity, no second stack. No sound. Nothing pops before the hero
+     is known, and nothing pops for a signed-out screen. -->
+<style>
+#powPagerPop{position:fixed;left:50%;transform:translateX(-50%);bottom:1rem;z-index:9999;width:min(430px,92vw);background:#050505;border:2px solid #fff;border-radius:16px;padding:.9rem 1rem;box-shadow:0 14px 44px rgba(0,0,0,.8);color:#fff;display:none;text-align:left}
+#powPagerPop .pp-head{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}
+#powPagerPop .pp-from{font-weight:800;font-size:1rem}
+#powPagerPop .pp-when{font-size:.78rem;opacity:.75;white-space:nowrap}
+#powPagerPop .pp-body{margin:.5rem 0 .7rem;font-size:.98rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+#powPagerPop .pp-row{display:flex;gap:.55rem;align-items:center}
+#powPagerPop .pp-got{flex:1;background:#fff;color:#000;border:2px solid #fff;border-radius:10px;padding:.55rem .4rem;font-weight:800;font-size:.95rem;cursor:pointer}
+#powPagerPop .pp-reply{flex:1;background:transparent;color:#fff;border:2px solid #fff;border-radius:10px;padding:.55rem .4rem;font-weight:700;font-size:.95rem;cursor:pointer;text-align:center;text-decoration:none;display:block}
+#powPagerPop .pp-count{font-size:.75rem;opacity:.75;white-space:nowrap}
+</style>
+<script>
+(function () {
+  var PAGER_KEY = 'galaPagerV1';
+  var FRESH_MS = 2 * 60 * 60 * 1000; /* a page older than 2 hours never pops */
+  var started = false, showing = null, queue = [];
+
+  function pollMs() {
+    var v = window.POW_PAGERPOP_POLL_MS;
+    return (typeof v === 'number' && v >= 250) ? v : 20000;
+  }
+  function hero() { try { return (typeof myName !== 'undefined' && myName) ? String(myName) : ''; } catch (e) { return ''; } }
+  function client() { try { return (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me) ? sb : null; } catch (e) { return null; } }
+
+  /* the pager's own read state: galaPagerV1 entries, srv<rowId> = a server page */
+  function readSet() {
+    var set = {};
+    try {
+      var raw = JSON.parse(localStorage.getItem(PAGER_KEY) || '[]');
+      if (Array.isArray(raw)) raw.forEach(function (e) { if (e && e.id && e.read) set[String(e.id)] = true; });
+    } catch (e) {}
+    return set;
+  }
+  /* mark read exactly as the pager page does: the srv<rowId> entry, read:true */
+  function markRead(row) {
+    var id = 'srv' + row.id, arr = [], found = false;
+    try { var raw = JSON.parse(localStorage.getItem(PAGER_KEY) || '[]'); if (Array.isArray(raw)) arr = raw; } catch (e) {}
+    arr.forEach(function (e) { if (e && String(e.id) === id) { e.read = true; found = true; } });
+    if (!found) arr.push({ id: id, from: row.hero_name || 'HQ', body: String(row.body || ''), ts: Date.parse(row.created_at) || Date.now(), read: true, hidden: false, src: 'net' });
+    try { localStorage.setItem(PAGER_KEY, JSON.stringify(arr)); } catch (e) {}
+  }
+
+  /* image pages carry a caption line + an img: data URL — show the caption only */
+  function displayBody(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), out = [], hasImg = false;
+    lines.forEach(function (ln) {
+      var t = ln.replace(/^\s+|\s+$/g, '');
+      if (t.indexOf('img:') === 0 || t.indexOf('data:image/') === 0) { hasImg = true; return; }
+      if (t) out.push(t);
+    });
+    if (!out.length) return hasImg ? '📷 Image page' : '';
+    return out.join('\n');
+  }
+
+  function pagerHref() {
+    var qs = '';
+    try {
+      var q = new URLSearchParams(location.search);
+      var wp = q.get('wp'), ch = q.get('ch'), code = q.get('code');
+      if (wp || ch || code) {
+        qs = '?wp=' + encodeURIComponent(wp || '') + '&ch=' + encodeURIComponent(ch || '') + '&code=' + encodeURIComponent(code || '');
+      } else {
+        var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+        if (Array.isArray(kits) && kits.length) {
+          var k = kits[kits.length - 1];
+          if (k && (k.est || k.channel) && k.code) qs = '?wp=' + encodeURIComponent(k.est || k.channel) + '&ch=' + encodeURIComponent(k.channel || '') + '&code=' + encodeURIComponent(k.code);
+        }
+      }
+    } catch (e) {}
+    return '/pager' + qs;
+  }
+
+  var card = null, elFrom, elWhen, elBody, elCount, elReply;
+  function ensureCard() {
+    if (card) return card;
+    card = document.createElement('div');
+    card.id = 'powPagerPop';
+    card.setAttribute('role', 'alert');
+    var head = document.createElement('div'); head.className = 'pp-head';
+    elFrom = document.createElement('span'); elFrom.className = 'pp-from';
+    elWhen = document.createElement('span'); elWhen.className = 'pp-when';
+    head.appendChild(elFrom); head.appendChild(elWhen);
+    elBody = document.createElement('div'); elBody.className = 'pp-body';
+    var row = document.createElement('div'); row.className = 'pp-row';
+    var got = document.createElement('button'); got.type = 'button'; got.className = 'pp-got'; got.textContent = '✓ GOT IT';
+    got.addEventListener('click', function () {
+      if (showing) markRead(showing);
+      showing = null;
+      next();
+    });
+    elReply = document.createElement('a'); elReply.className = 'pp-reply'; elReply.textContent = '↩️ REPLY';
+    elCount = document.createElement('span'); elCount.className = 'pp-count';
+    row.appendChild(got); row.appendChild(elReply); row.appendChild(elCount);
+    card.appendChild(head); card.appendChild(elBody); card.appendChild(row);
+    document.body.appendChild(card);
+    return card;
+  }
+  function render() {
+    var c = ensureCard();
+    if (!showing) { c.style.display = 'none'; return; }
+    elFrom.textContent = '📟 PAGE — from ' + (showing.hero_name || 'HQ');
+    var ts = Date.parse(showing.created_at) || Date.now();
+    elWhen.textContent = new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    elBody.textContent = displayBody(showing.body);
+    elReply.href = pagerHref();
+    var n = queue.length + 1;
+    elCount.textContent = n > 1 ? ('1 of ' + n) : '';
+    c.style.display = 'block';
+  }
+  function next() { showing = queue.shift() || null; render(); }
+
+  function offer(rows) {
+    var h = hero().toLowerCase(), read = readSet(), now = Date.now(), fresh = [];
+    (rows || []).forEach(function (row) {
+      if (!row || row.id == null) return;
+      if (String(row.hero_name || '').toLowerCase() === h) return; /* my own sent copy never pops */
+      var ts = Date.parse(row.created_at) || 0;
+      if (!ts || now - ts > FRESH_MS) return;
+      if (read['srv' + row.id]) return;
+      fresh.push(row);
+    });
+    fresh.sort(function (a, b) { return (Date.parse(a.created_at) || 0) - (Date.parse(b.created_at) || 0); });
+    fresh.forEach(function (row) {
+      var id = 'srv' + row.id;
+      if (showing && 'srv' + showing.id === id) return;
+      for (var i = 0; i < queue.length; i++) if ('srv' + queue[i].id === id) return;
+      queue.push(row);
+    });
+    if (!showing && queue.length) next();
+  }
+
+  function check() {
+    var c = client(), h = hero();
+    if (!c || !h) return;
+    c.from('chat_messages').select('id,user_id,hero_name,body,created_at')
+      .eq('room', 'pager:' + encodeURIComponent(h))
+      .order('created_at', { ascending: false }).limit(60)
+      .then(function (r) { if (r && r.data) offer(r.data); }, function () {});
+  }
+
+  function start() {
+    if (started) return;
+    started = true;
+    check();
+    setInterval(check, pollMs());
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) check(); });
+  }
+  var bootTicks = 0;
+  var bootTimer = setInterval(function () {
+    bootTicks++;
+    if (client() && hero()) { clearInterval(bootTimer); start(); }
+    else if (bootTicks > 1500) clearInterval(bootTimer); /* ~15 min: signed-out screens stay quiet */
+  }, 600);
+})();
+</script>
+
+</body>
+</html>

@@ -1,0 +1,457 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>MENU 🍽️ · POW — the Point of Work System</title>
+<meta name="description" content="The guest menu of a POW workplace — scan, order from the menu, and the crew brings it to you. POW moves the order, never the money: you pay at the counter or with your server.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:760px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn.big{width:100%;text-align:center;font-size:1.12rem;padding:.85rem 1.1rem;margin-top:.9rem}
+.btn:disabled{opacity:.45;cursor:default}
+input[type=text],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,textarea:focus{outline:none;border-color:var(--gold)}
+textarea{resize:vertical}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .stamp{color:var(--ink);font-weight:600}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.chip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.1rem .65rem;font-size:.8rem;font-weight:800;letter-spacing:.06em;color:var(--ink);white-space:nowrap}
+/* the menu rows */
+.mrow{display:flex;align-items:center;gap:.7rem;border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.65rem .8rem;margin-top:.55rem;width:100%;text-align:left;color:var(--ink);font:inherit;cursor:pointer}
+.mrow:hover{border-color:var(--line2)}
+.mrow .mname{font-weight:700;flex:1 1 auto}
+.mrow .mprice{color:var(--ink);font-weight:700;white-space:nowrap}
+.mrow .madd{border:1px solid #fff;border-radius:999px;padding:.15rem .7rem;font-weight:800;font-size:.85rem;white-space:nowrap}
+/* the ticket lines */
+.tline{display:flex;align-items:center;gap:.6rem;padding:.45rem 0;border-bottom:1px solid var(--line)}
+.tline:last-of-type{border-bottom:none}
+.tline .tname{flex:1 1 auto}
+.tline .tqty{display:flex;align-items:center;gap:.35rem}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.tline .tamt{font-weight:700;min-width:4.2em;text-align:right}
+.totrow{display:flex;justify-content:space-between;padding:.3rem 0;font-size:.97rem}
+.totrow.grand{font-size:1.15rem;font-weight:800;color:#fff;border-top:1px solid var(--line2);margin-top:.4rem;padding-top:.6rem}
+/* the confirmation */
+.codebig{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:clamp(2rem,9vw,3rem);font-weight:800;letter-spacing:.12em;text-align:center;color:#fff;border:2px solid #fff;border-radius:16px;padding:.7rem .5rem;margin:.8rem 0;background:var(--panel2)}
+.confitem{display:flex;justify-content:space-between;gap:1rem;padding:.3rem 0;border-bottom:1px solid var(--line);font-size:1rem}
+.confitem:last-of-type{border-bottom:none}
+</style>
+<style id="pow-osd-style">
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🍽️ Menu</h1>
+    <p class="purpose" id="gmPurpose">🍽️ THE MENU — order right from your table.</p>
+    <p class="byline" id="gmBiz">A guest menu of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+  </header>
+
+  <div class="card" id="gmBadLink" style="display:none">
+    <h2>🔗 This link is missing its workplace</h2>
+    <p class="empty">This menu link doesn't carry a business. Scan the QR code on your table or at the counter — it carries the business with it — or ask your server and they'll take your order in person.</p>
+  </div>
+
+  <div id="gmMain" style="display:none">
+    <div class="card">
+      <h2 id="gmMenuHead">🍽️ The menu</h2>
+      <p class="fineprint" id="gmForLine" style="margin-top:0"></p>
+      <div id="gmMenuBox"><p class="empty">Reading the menu…</p></div>
+      <div class="statusline" id="gmLoadStatus"></div>
+      <button class="btn small ghost" id="gmRetry" type="button" style="display:none">↻ Try reading the menu again</button>
+    </div>
+
+    <div class="card" id="gmTicketCard">
+      <h2>🧾 Your order</h2>
+      <div id="gmTicketBox"><p class="empty">Nothing yet — tap a dish above and it lands here.</p></div>
+      <div id="gmTotals" style="display:none">
+        <div class="totrow"><span>Subtotal</span><span id="gmSub">$0.00</span></div>
+        <div class="totrow"><span>Tax</span><span id="gmTax">$0.00</span></div>
+        <div class="totrow grand"><span>Total</span><span id="gmTotal">$0.00</span></div>
+      </div>
+      <div class="fld">
+        <label for="gmName"><b>Your name</b> (optional) — so the crew can call it out</label>
+        <input type="text" id="gmName" maxlength="40" placeholder="Your name (optional)" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="gmNote"><b>A note for the kitchen</b> (optional)</label>
+        <input type="text" id="gmNote" maxlength="200" placeholder="e.g. no onions, extra napkins…" autocomplete="off">
+      </div>
+      <div class="houserule" id="gmPayLine">Pay at the counter or with your server — this page sends your order to the kitchen.</div>
+      <button class="btn big" id="gmPlace" type="button" disabled>📋 PLACE ORDER</button>
+      <div class="statusline" id="gmPlaceStatus"></div>
+    </div>
+
+    <div class="card" id="gmConfCard" style="display:none">
+      <h2 id="gmConfHead">🧾 Your order</h2>
+      <div id="gmConfBody"></div>
+    </div>
+  </div>
+
+  <div class="foot">MENU 🍽️ · a guest door of POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() { try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+  var rootEl = document.documentElement;
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  document.getElementById('powMark').addEventListener('click', function () {
+    if (fsOn()) { var ex = document.exitFullscreen || document.webkitExitFullscreen; if (ex) { try { ex.call(document); } catch (e) {} } rootEl.classList.remove('pow-fs'); return; }
+    if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { var p = null; try { p = req.call(rootEl); } catch (e) { p = null; } if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); }); } }
+    else rootEl.classList.add('pow-fs');
+  });
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); });
+})();
+</script>
+<script>
+/* ===== 🍽️ GUEST MENU — /menu · Dec 4, 2026 (Trevor's order, 23:56 CST) =====
+   A guest scans the QR on their table (or at the counter), this page reads
+   the workplace's OWN menu: record out of its orders room
+   (orders:<slug>:<code> — the room named by the link's ch + code), builds
+   the order, and hands it to the crew.
+
+   THE HONEST WRITE VERDICT (settled from the tree, not faked): anonymous
+   READS of chat_messages are proven on the live site — the TGT television
+   page reads its comments room signed out. Anonymous WRITES are NOT
+   proven: every chat_messages writer in the tree (the POW pages, the
+   messengers, TGT itself) writes under a signed-in session, TGT refuses
+   a signed-out post in plain words, and no page uses anonymous sign-in.
+   So PLACE ORDER first ATTEMPTS the direct write (an insert carrying the
+   order in the register's own order: shape, no account invented) and
+   VERIFIES it — the confirmation only claims the order landed when the
+   database hands the row back. When the write does not land — the
+   standing posture today — the page falls back to the PROVEN flow: a
+   short ORDER CODE + the itemized order, big and plain, for the server
+   to key in at the register. The button never silently fails, and if the
+   business's database ever opens guest writes, this same page starts
+   landing orders directly with no edit.
+
+   PAYMENT: POW moves the order, not the money. The workplace's
+   settings: record chooses how guests pay (Trevor, Dec 4, 23:57 CST):
+     guestPay "after" (the default, absent = after) — the order goes
+       straight to the kitchen as NEW; the guest pays at the register
+       when they're done, on the table's tab.
+     guestPay "first" — the order carries payFirst:1 + awaitingPay:1 and
+       every reader treats it as NOT STARTED (⏳ PAY FIRST) until a crew
+       member releases it after payment. If the business saved its own
+       Square pay link (settings: sqLink), the guest is offered that
+       link — the business's Square, the business's money; POW never
+       touches the payment and never fakes a confirmation: a human at
+       the counter releases the order.
+   In the fallback flow the flags ride the ORDER CODE card in words, and
+   the server keying the order in writes the same flags (the rule is
+   specced with this build's report). ===== */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function money(n) { return '$' + round2(n).toFixed(2); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+
+  var q = {};
+  try { q = new URLSearchParams(location.search || ''); } catch (e) {}
+  var wp = trim(q.get ? q.get('wp') : ''), ch = trim(q.get ? q.get('ch') : ''), code = trim(q.get ? q.get('code') : ''), table = trim(q.get ? q.get('table') : '');
+  var bizName = wp || ch || 'this business';
+  var room = (ch && code) ? ('orders:' + slug(ch) + ':' + code) : '';
+
+  var sb = null;
+  var menuItems = [], taxRate = 0, menuSeen = false;
+  var guestPay = 'after', sqLink = '';
+  var pad = [];           /* [{name, price, qty}] */
+  var todayOrders = 0;    /* order: rows standing today — the next n */
+  var placing = false, placed = false;
+
+  if (!room) { $('gmBadLink').style.display = 'block'; return; }
+  $('gmMain').style.display = 'block';
+  document.title = 'MENU 🍽️ · ' + bizName + ' · POW';
+  $('gmBiz').innerHTML = 'The guest menu of <b>' + esc(bizName) + '</b> · a room of <b>POW — the Point of Work system</b>';
+  $('gmMenuHead').textContent = '🍽️ The menu at ' + bizName;
+  $('gmForLine').innerHTML = table
+    ? 'You are ordering for <span class="chip">🍽️ ' + esc(table) + '</span> — your order goes to the crew under this table.'
+    : 'Ordering to pick up at the counter — your order goes to the crew as a QR guest order.';
+
+  function parseMenuRec(body) {
+    if (String(body || '').indexOf('menu:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { return { name: String(i.name), price: round2(i.price) }; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    return null;
+  }
+  function parseSettingsRec(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+
+  function fetchRoom(limit) {
+    return new Promise(function (res) {
+      if (!sb) { res(null); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 300)
+        .then(function (r) { res(r && !r.error && Array.isArray(r.data) ? r.data : null); }, function () { res(null); });
+    });
+  }
+
+  function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
+  function padTax() { return round2(padSubtotal() * taxRate / 100); }
+  function padTotal() { return round2(padSubtotal() + padTax()); }
+  function padCount() { var t = 0; pad.forEach(function (l) { t += l.qty; }); return t; }
+  function forName() { if (table) return table; var nm = trim($('gmName').value); return nm || 'QR Guest'; }
+  function takenBy() { return table ? ('QR · ' + table) : 'QR Guest'; }
+
+  function renderMenu() {
+    var box = $('gmMenuBox');
+    if (!menuSeen) { box.innerHTML = '<p class="empty">Reading the menu…</p>'; return; }
+    if (!menuItems.length) { box.innerHTML = '<p class="empty">This business hasn\'t posted its menu yet — ask your server and they\'ll take your order in person.</p>'; return; }
+    box.innerHTML = '';
+    menuItems.forEach(function (it) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mrow';
+      b.innerHTML = '<span class="mname">' + esc(it.name) + '</span><span class="mprice">' + money(it.price) + '</span><span class="madd">+ ADD</span>';
+      b.addEventListener('click', function () {
+        for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name) { pad[i].qty++; renderTicket(); return; }
+        pad.push({ name: it.name, price: it.price, qty: 1 });
+        renderTicket();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function renderTicket() {
+    var box = $('gmTicketBox');
+    if (!pad.length) {
+      box.innerHTML = '<p class="empty">Nothing yet — tap a dish above and it lands here.</p>';
+      $('gmTotals').style.display = 'none';
+    } else {
+      box.innerHTML = '';
+      pad.forEach(function (l, idx) {
+        var row = document.createElement('div'); row.className = 'tline';
+        var nm = document.createElement('span'); nm.className = 'tname'; nm.textContent = l.name + ' — ' + money(l.price);
+        var qty = document.createElement('span'); qty.className = 'tqty';
+        var minus = document.createElement('button'); minus.type = 'button'; minus.className = 'qtybtn'; minus.textContent = '−'; minus.setAttribute('aria-label', 'One less ' + l.name);
+        minus.addEventListener('click', function () { l.qty--; if (l.qty <= 0) pad.splice(idx, 1); renderTicket(); });
+        var qv = document.createElement('b'); qv.textContent = String(l.qty);
+        var plus = document.createElement('button'); plus.type = 'button'; plus.className = 'qtybtn'; plus.textContent = '+'; plus.setAttribute('aria-label', 'One more ' + l.name);
+        plus.addEventListener('click', function () { l.qty++; renderTicket(); });
+        qty.appendChild(minus); qty.appendChild(qv); qty.appendChild(plus);
+        var amt = document.createElement('span'); amt.className = 'tamt'; amt.textContent = money(l.price * l.qty);
+        row.appendChild(nm); row.appendChild(qty); row.appendChild(amt);
+        box.appendChild(row);
+      });
+      $('gmTotals').style.display = 'block';
+      $('gmSub').textContent = money(padSubtotal());
+      $('gmTax').textContent = money(padTax());
+      $('gmTotal').textContent = money(padTotal());
+    }
+    $('gmPlace').disabled = !pad.length || placing || placed || !menuSeen;
+  }
+
+  function renderPayLine() {
+    var el = $('gmPayLine');
+    if (guestPay === 'first') {
+      el.innerHTML = '⏳ <b>' + esc(bizName) + ' takes payment first.</b> Send your order, then pay at the counter' + (sqLink ? ' or with the Pay now button after you send it' : '') + ' — the kitchen starts your order once the counter confirms your payment. POW never takes your payment itself.';
+    } else {
+      el.textContent = 'Pay at the counter or with your server — this page sends your order to the kitchen.';
+    }
+  }
+
+  function loadRoom() {
+    $('gmRetry').style.display = 'none';
+    fetchRoom(300).then(function (rows) {
+      if (!rows) {
+        $('gmLoadStatus').textContent = 'The menu didn\'t load — check your connection and try again.';
+        $('gmRetry').style.display = 'inline-block';
+        return;
+      }
+      $('gmLoadStatus').textContent = '';
+      for (var i = 0; i < rows.length; i++) {
+        var mr = parseMenuRec(rows[i].body);
+        if (mr) { menuItems = mr.items; taxRate = mr.tax; break; }
+      }
+      for (var j = 0; j < rows.length; j++) {
+        var st = parseSettingsRec(rows[j].body);
+        if (st) {
+          guestPay = (st.guestPay === 'first') ? 'first' : 'after';
+          sqLink = (typeof st.sqLink === 'string' && /^https?:\/\//i.test(st.sqLink)) ? st.sqLink : '';
+          break;
+        }
+      }
+      todayOrders = 0;
+      rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) todayOrders++; });
+      menuSeen = true;
+      renderMenu(); renderPayLine(); renderTicket();
+    });
+  }
+
+  /* the order code: a short human code over the order itself — the guest
+     shows it, the server reads the same screen and keys the order in. */
+  function orderCode(rec) {
+    var s = room + '|' + rec.items.map(function (i) { return i.name + 'x' + i.qty; }).join(',') + '|' + rec.total.toFixed(2) + '|' + rec.at;
+    var h = 0x811c9dc5;
+    for (var i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = (h * 0x01000193) >>> 0; }
+    var alpha = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', out = 'Q';
+    for (var k = 0; k < 5; k++) { out += alpha.charAt(h % alpha.length); h = Math.floor(h / alpha.length) + k * 7; }
+    return out;
+  }
+
+  function confItemsHtml(rec) {
+    var h = '';
+    rec.items.forEach(function (i) { h += '<div class="confitem"><span>' + esc(i.qty) + ' × ' + esc(i.name) + '</span><span>' + money(i.price * i.qty) + '</span></div>'; });
+    if (rec.note) h += '<p class="fineprint" style="margin:.6rem 0 0">📝 Note: ' + esc(rec.note) + '</p>';
+    h += '<div class="totrow" style="margin-top:.5rem"><span>Subtotal</span><span>' + money(rec.subtotal) + '</span></div>';
+    h += '<div class="totrow"><span>Tax</span><span>' + money(rec.tax) + '</span></div>';
+    h += '<div class="totrow grand"><span>Total</span><span>' + money(rec.total) + '</span></div>';
+    h += '<p class="fineprint" style="margin:.5rem 0 0">For: <b style="color:var(--ink)">' + esc(rec.forName) + '</b> · taken as <b style="color:var(--ink)">' + esc(rec.by) + '</b></p>';
+    return h;
+  }
+  function payNowHtml() {
+    if (guestPay !== 'first' || !sqLink) return '';
+    return '<a class="btn big" href="' + esc(sqLink) + '" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">💳 Pay now — ' + esc(bizName) + '\'s own Square page</a>' +
+      '<p class="fineprint">That button opens the business\'s own Square page — their Square, their money. POW never touches the payment. After you pay, tell the counter — a person there confirms it and starts your order.</p>';
+  }
+
+  function showConfirmation(rec, landedRow) {
+    placed = true;
+    $('gmTicketCard').style.display = 'none';
+    var card = $('gmConfCard'); card.style.display = 'block';
+    var head = $('gmConfHead'), body = $('gmConfBody');
+    if (landedRow) {
+      if (guestPay === 'first') {
+        head.textContent = '⏳ Order #' + rec.n + ' — pay first, then we cook';
+        body.innerHTML = confItemsHtml(rec) +
+          '<div class="houserule" style="margin-top:.8rem">Your order is with the crew as <b>⏳ PAY FIRST — NOT STARTED</b>. Pay at the counter and we\'ll start your order — we start it once the counter confirms payment.</div>' + payNowHtml();
+      } else {
+        head.textContent = '✅ Order #' + rec.n + ' — it\'s with the kitchen';
+        body.innerHTML = confItemsHtml(rec) +
+          '<div class="houserule" style="margin-top:.8rem">Your order is with the kitchen' + (table ? ' — they\'ll bring it to <b>' + esc(table) + '</b>' : '') + '. Pay with your server or at the counter when you\'re ready.</div>';
+      }
+    } else {
+      var codeTxt = orderCode(rec);
+      head.textContent = '📋 Show this code to your server';
+      body.innerHTML =
+        '<p style="margin:.2rem 0 0">Your order is written and ready — one thing stands between it and the kitchen: <b>show this code to your server</b> (or read it out) and they\'ll key it in at the register and send it through.</p>' +
+        '<div class="codebig" id="gmCodeBig">' + esc(codeTxt) + '</div>' +
+        confItemsHtml(rec) +
+        (guestPay === 'first'
+          ? '<div class="houserule" style="margin-top:.8rem">⏳ <b>' + esc(bizName) + ' takes payment first.</b> Show the code at the counter and pay — the crew starts your order once the counter confirms payment.</div>' + payNowHtml()
+          : '<div class="houserule" style="margin-top:.8rem">Pay with your server or at the counter when you\'re ready — this page sends your order to the kitchen once your server keys it in.</div>');
+    }
+    try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  }
+
+  function buildRecord() {
+    var rec = {
+      v: 2, n: todayOrders + 1,
+      items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }),
+      subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), total: padTotal(),
+      forName: forName(), note: trim($('gmNote').value), by: takenBy(),
+      at: new Date().toISOString(), via: 'qr'
+    };
+    if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
+    return rec;
+  }
+
+  $('gmPlace').addEventListener('click', function () {
+    if (placing || placed || !pad.length) return;
+    placing = true; renderTicket();
+    var st = $('gmPlaceStatus');
+    st.textContent = 'Sending your order to the crew…';
+    var rec = buildRecord();
+    var done = function (row) {
+      placing = false;
+      showConfirmation(rec, row);
+    };
+    if (!sb) { done(null); return; }
+    /* The direct-write attempt: no account, no invented user — the row
+       either comes back (the order stands on the board) or it doesn't
+       (the code flow). Nothing is claimed before it is verified. */
+    var settled = false;
+    try {
+      sb.from('chat_messages').insert({ hero_name: rec.by, body: 'order:' + JSON.stringify(rec), room: room })
+        .select('id,hero_name,body,created_at')
+        .then(function (r) {
+          if (settled) return; settled = true;
+          if (r && !r.error && r.data && r.data[0]) { done(r.data[0]); return; }
+          if (r && r.error) { done(null); return; }
+          /* ambiguous — verify by reading the room back for our own body */
+          var want = 'order:' + JSON.stringify(rec);
+          fetchRoom(60).then(function (rows) {
+            var found = null;
+            if (rows) for (var i = 0; i < rows.length; i++) if (rows[i].body === want) { found = rows[i]; break; }
+            done(found);
+          });
+        }, function () { if (!settled) { settled = true; done(null); } });
+    } catch (e) { done(null); }
+  });
+
+  $('gmName').addEventListener('input', function () { /* forName reads live at build time */ });
+  $('gmRetry').addEventListener('click', function () { $('gmLoadStatus').textContent = 'Reading the menu…'; loadRoom(); });
+
+  if (!window.supabase || !window.supabase.createClient) {
+    $('gmLoadStatus').textContent = 'The menu library could not load — check your connection and refresh.';
+    return;
+  }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  loadRoom();
+})();
+</script>
+</body>
+</html>
