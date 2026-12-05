@@ -238,6 +238,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="scMineCard">
       <h2 id="scMineHead">🙋 MY SHIFTS</h2>
+      <p style="margin:.1rem 0 .55rem"><button class="btn small" id="scReadBtn" type="button" data-powra-ui>🔊 READ MY SHIFTS</button> <button class="btn small ghost" type="button" data-powra-stop data-powra-ui style="display:none">⏹ STOP</button></p>
       <div id="scMine"><p class="empty">Reading the schedule…</p></div>
       <div id="scMyReqs"></div>
       <h3>📬 Get my schedule by…</h3>
@@ -966,6 +967,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     bindShiftButtons(box);
   }
 
+  /* 🔊 READ MY SHIFTS — the visible week's shifts, in date order,
+     spoken by the read-aloud module */
+  var scReadBtn = $('scReadBtn');
+  if (scReadBtn) scReadBtn.addEventListener('click', function () {
+    if (!window.powRA) return;
+    var mine = weekShifts().filter(function (s) { return isMine(s.hero); });
+    var lines = ['Your shifts for the week of ' + fmtDayFull(shownMonday()) + '.'];
+    if (!mine.length) lines.push('You have no shifts this week.');
+    mine.forEach(function (s) { lines.push(shiftDesc(s)); });
+    window.powRA.speakList(lines);
+  });
+
   function setPrefWay(w) {
     prefWay = w === 'text' ? 'text' : 'email';
     $('scPrefEmail').setAttribute('aria-pressed', prefWay === 'email' ? 'true' : 'false');
@@ -1550,5 +1563,212 @@ document.body.appendChild(btn);
 label();
 })();
 </script>
+<style id="pow-readaloud-style">
+.powra-off [data-powra-ui]{display:none!important}
+</style>
+<script>
+/* ===== 🔊 READ-ALOUD · Dec 5, 2026 =====
+   Trevor's order: "Can it read pages out loud to the person if they had
+   headphones in while at work?" Yes — with the browser's own on-device
+   voice (speechSynthesis). Nothing is recorded and nothing is sent
+   anywhere: the words never leave the device. The switch is ONE
+   per-device key, powReadAloudV1 = {on:0|1}, default OFF, flipped by the
+   🔊 READ TO ME toggle on the dashboard. While it is ON, a page that
+   lands on the dashboard or the pager speaks itself once — "Page from
+   <name>: <text>", latched by row id so it never speaks twice. The 🔊
+   buttons on the pager, tasks, schedule, manual and house standard read
+   on demand, toggle or not. iPhone Safari speaks only after a tap — the
+   toggle tap (and every 🔊 tap) is that tap. Where a browser has no
+   voice at all, every read-aloud control hides and nothing errors.
+   This block is pasted IDENTICALLY into every carrier page.
+   POW-READALOUD-MODULE-START */
+(function () {
+  if (window.powRA) return;
+  var KEY = 'powReadAloudV1';
+  var synth = null;
+  try { if ('speechSynthesis' in window && typeof SpeechSynthesisUtterance !== 'undefined') synth = window.speechSynthesis; } catch (e) { synth = null; }
+  function supported() { return !!synth; }
+  function isOn() {
+    try { var o = JSON.parse(localStorage.getItem(KEY) || 'null'); return !!(o && o.on); } catch (e) { return false; }
+  }
+  function setOn(v) {
+    try { localStorage.setItem(KEY, JSON.stringify({ on: v ? 1 : 0 })); } catch (e) {}
+    paintToggle();
+  }
+
+  /* ---------- text prep: speech never reads markup or payloads ---------- */
+  function clean(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), out = [];
+    for (var i = 0; i < lines.length; i++) {
+      var t = lines[i].replace(/^\s+|\s+$/g, '');
+      if (!t) continue;
+      if (t.indexOf('img:') === 0 || t.indexOf('data:image/') === 0) continue;
+      if (t.indexOf('audio:') === 0) { out.push('A voice message.'); continue; }
+      out.push(t);
+    }
+    return out.join(' ').replace(/\s+/g, ' ').replace(/^\s+|\s+$/g, '');
+  }
+  function chunkText(text, max) {
+    var out = [], rest = String(text == null ? '' : text);
+    max = max || 200;
+    while (rest.length > max) {
+      var head = rest.slice(0, max + 1), cut = -1, i, c;
+      for (i = head.length - 1; i > 60; i--) { c = head.charAt(i); if (c === '.' || c === '!' || c === '?') { cut = i + 1; break; } }
+      if (cut < 0) { var sp = head.lastIndexOf(' '); cut = sp > 60 ? sp : max; }
+      var piece = rest.slice(0, cut).replace(/^\s+|\s+$/g, '');
+      if (piece) out.push(piece);
+      rest = rest.slice(cut).replace(/^\s+/, '');
+    }
+    if (rest) out.push(rest);
+    return out;
+  }
+
+  /* ---------- the voice: a chunk queue over speechSynthesis ---------- */
+  var queue = [], speaking = false;
+  function pump() {
+    if (speaking || !synth) { paintSpeaking(); return; }
+    var next = queue.shift();
+    if (next == null) { paintSpeaking(); return; }
+    speaking = true; paintSpeaking();
+    var u = null;
+    try { u = new SpeechSynthesisUtterance(next); } catch (e) { speaking = false; pump(); return; }
+    var done = function () { speaking = false; pump(); };
+    u.onend = done; u.onerror = done;
+    try { synth.speak(u); } catch (e) { done(); }
+  }
+  function speak(text) {
+    if (!supported()) return false;
+    var t = clean(text);
+    if (!t) return false;
+    chunkText(t, 200).forEach(function (c) { queue.push(c); });
+    pump();
+    return true;
+  }
+  function stop() {
+    queue = [];
+    speaking = false;
+    if (synth) { try { synth.cancel(); } catch (e) {} }
+    paintSpeaking();
+  }
+  function speakList(lines) {
+    if (!supported()) return false;
+    stop();
+    var ok = false;
+    (lines || []).forEach(function (ln) { if (speak(ln)) ok = true; });
+    return ok;
+  }
+
+  /* ---------- pages (pager memos): speak once, latched by row id ---------- */
+  var latched = {}, seeded = false, popLatched = {};
+  function memoText(m) { return 'Page from ' + (m && m.from ? m.from : 'HQ') + ': ' + clean(m ? m.body : ''); }
+  function speakMemo(m, force) {
+    if (!supported() || !m) return false;
+    if (force) stop();
+    return speak(memoText(m));
+  }
+  /* the dashboard's poll: the first look seeds the latch (history stays
+     silent); a row that lands after that speaks once, oldest first */
+  function noteDashPages(rows) {
+    if (!rows) return;
+    var fresh = [];
+    rows.forEach(function (r) { var k = 'srv' + r.id; if (!latched[k]) { latched[k] = 1; fresh.push(r); } });
+    if (!seeded) { seeded = true; return; }
+    if (!isOn()) return;
+    fresh.reverse().forEach(function (r) { speakMemo({ from: r.hero_name, body: r.body }); });
+  }
+  /* the pager's merge: entries arrive only when truly new; the initial
+     (non-live) merge latches without speaking */
+  function noteInbox(entries, live) {
+    if (!entries) return;
+    entries.forEach(function (e) {
+      if (!e || latched[e.id]) return;
+      latched[e.id] = 1;
+      if (live && isOn()) speakMemo({ from: e.from, body: e.body });
+    });
+  }
+  /* the dashboard's memo popup: speaking it is the popup's own latch, so
+     a page the poll already seeded can still be heard from its popup —
+     but never twice from the popup itself */
+  function speakPop(row) {
+    if (!row || !isOn()) return;
+    var k = 'srv' + row.id;
+    if (popLatched[k]) return;
+    popLatched[k] = 1;
+    speakMemo({ from: row.hero_name, body: row.body });
+  }
+
+  /* ---------- documents (manual / house standard) ---------- */
+  var doc = null;
+  function setDoc(d) { doc = (d && (d.title || d.body)) ? { title: d.title || '', body: d.body || '' } : null; }
+  function speakDoc() {
+    if (!supported()) return false;
+    stop();
+    if (!doc) return speak('There is nothing written here yet.');
+    var ok = doc.title ? speak(doc.title) : false;
+    if (doc.body) ok = speak(doc.body) || ok;
+    return ok;
+  }
+
+  /* ---------- task lists ---------- */
+  var WORDS = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve', 'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty'];
+  function numWord(n) { return WORDS[n - 1] || String(n); }
+  function taskLines(tasks) {
+    var list = tasks || [], lines = [];
+    if (!list.length) { lines.push('You have no tasks for today.'); return lines; }
+    lines.push('Your tasks for today — ' + list.length + (list.length === 1 ? ' task.' : ' tasks.'));
+    list.forEach(function (t, i) {
+      lines.push('Task ' + numWord(i + 1) + ': ' + (t.text || '') + ' — from ' + (t.by || 'your manager') + ' — ' + (t.state || 'open') + '.');
+    });
+    return lines;
+  }
+
+  /* ---------- painting the controls ---------- */
+  function paintToggle() {
+    var b = null;
+    try { b = document.getElementById('powRaToggle'); } catch (e) {}
+    if (b) b.textContent = isOn() ? '🔊 READ TO ME: ON' : '🔊 READ TO ME: OFF';
+  }
+  function paintSpeaking() {
+    try {
+      var stops = document.querySelectorAll('[data-powra-stop]');
+      for (var i = 0; i < stops.length; i++) stops[i].style.display = speaking ? '' : 'none';
+    } catch (e) {}
+  }
+  function bind() {
+    if (!supported()) {
+      try { document.documentElement.classList.add('powra-off'); } catch (e) {}
+      return;
+    }
+    var t = null;
+    try { t = document.getElementById('powRaToggle'); } catch (e) {}
+    if (t) {
+      paintToggle();
+      t.addEventListener('click', function () {
+        var now = !isOn();
+        setOn(now);
+        if (now) speak('Read-aloud on.'); else stop();
+      });
+    }
+    try {
+      var stops = document.querySelectorAll('[data-powra-stop]');
+      for (var i = 0; i < stops.length; i++) stops[i].addEventListener('click', function () { stop(); });
+      var rd = document.querySelectorAll('[data-powra-read-doc]');
+      for (var j = 0; j < rd.length; j++) rd[j].addEventListener('click', function () { speakDoc(); });
+    } catch (e) {}
+    paintSpeaking();
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', bind); else bind();
+
+  window.powRA = {
+    supported: supported, isOn: isOn, setOn: setOn,
+    speak: speak, stop: stop, speakList: speakList,
+    speakMemo: speakMemo, noteDashPages: noteDashPages, noteInbox: noteInbox, speakPop: speakPop,
+    setDoc: setDoc, speakDoc: speakDoc,
+    taskLines: taskLines, chunkText: chunkText, clean: clean
+  };
+  /* POW-READALOUD-MODULE-END */
+})();
+</script>
+
 </body>
 </html>
