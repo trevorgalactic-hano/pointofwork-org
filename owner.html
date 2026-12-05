@@ -373,6 +373,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
     <!-- POWMEMBER-END -->
 
+    <!-- POWUPDATES-START — Point of Work's word to subscribed owners:
+         the newest update: records from the central book (pow:members),
+         read fresh on every load by the POWUPDATES script at the end of
+         this page. The card stands hidden until the script proves this
+         business is in the program (subscribed or grandfathered). -->
+    <div class="card" id="owUpdatesCard" style="display:none">
+      <h2 style="margin:.1em 0 .3em">📣 POW UPDATES</h2>
+      <p class="fineprint" style="margin:0;font-size:.95rem">From Point of Work, for the businesses in the program — fresh every time you open this desk.</p>
+      <div id="owUpdatesList" style="margin-top:.4rem"></div>
+    </div>
+    <!-- POWUPDATES-END -->
+
     <!-- POWADDOWNER-START — add an owner to a business that has its tier.
          Paid owners only (the POWMEMBER script gates it on the standing
          sub: record; the house is always eligible): pick one of the
@@ -2527,6 +2539,101 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
         if (rk !== lastRoom) { lastRoom = rk; refresh(); }
       }, 900);
     } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
+})();
+</script>
+<script>
+/* ===== POWUPDATES — the word from Point of Work =======================
+   Trevor's order (Dec 5, 2026): the subscriber database must
+   "automatically update and send them the updates." Updates are
+   update: {v:1, title, body, at, by} records in the central book
+   (room pow:members), posted from Trevor's /ownership desk. This card
+   is how they arrive: it reads the book fresh on every load and shows
+   the newest three — and it stands ONLY for an owner whose business
+   is in the program: a standing member: record for their business, or
+   grandfathered (a grandfather: record, or a founding business), or
+   the house itself. Everyone else's desk never shows the card.
+   Email delivery of updates turns on when the email service is
+   connected; until then, this desk is the delivery — it says so on
+   /ownership, where updates are posted. Self-contained: it reads
+   through the desk's own signed-in client (the global sb/me). */
+(function () {
+  'use strict';
+  var HOUSE_EMAIL = 'trevorgalactic@gmail.com';
+  var MEMBERS_ROOM = 'pow:members';
+  var FOUNDING = { 'test-bistro': 1, 'galactic-super-corporation': 1 };
+  function $(id) { return document.getElementById(id); }
+  function updEsc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function updSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function updParseUpdate(body) {
+    if (String(body || '').indexOf('update:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && typeof o === 'object' && (String(o.title || '') || String(o.body || ''))) return { title: String(o.title || ''), body: String(o.body || ''), by: String(o.by || ''), at: +o.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function updPickUpdates(rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var u = updParseUpdate(r.body); if (u) out.push(u); });
+    out.sort(function (a, b) { return b.at - a.at; });
+    return out;
+  }
+  function updMemberSlug(body) {
+    if (String(body || '').indexOf('member:') !== 0) return '';
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.entitySlug) return String(o.entitySlug); } catch (e) {}
+    return '';
+  }
+  function updGrandSlug(body) {
+    if (String(body || '').indexOf('grandfather:') !== 0) return '';
+    try { var o = JSON.parse(String(body).slice(12)); if (o && o.entitySlug) return String(o.entitySlug); } catch (e) {}
+    return '';
+  }
+  function updEligible(isHouse, mySlug, memberSlugs, grandSlugs) {
+    if (isHouse) return true;
+    if (!mySlug) return false;
+    return !!(memberSlugs[mySlug] || grandSlugs[mySlug] || FOUNDING[mySlug]);
+  }
+  window.__powUpdates = { parseUpdate: updParseUpdate, pickUpdates: updPickUpdates, memberSlug: updMemberSlug, grandSlug: updGrandSlug, eligible: updEligible, FOUNDING: FOUNDING, HOUSE_EMAIL: HOUSE_EMAIL };
+  function fmtDay(ts) { try { return ts ? new Date(ts).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } }
+  /* whose business is this desk showing? the session stamp first, then
+     the workplace switcher's room, then the first kit on this device */
+  function mySlug() {
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) return String(s.entitySlug); if (s && s.entity) return updSlug(s.entity); } catch (e) {}
+    var sel = $('owSelect');
+    if (sel && sel.value) { var parts = String(sel.value).split(':'); if (parts.length >= 3 && parts[0] === 'orders') return parts.slice(1, parts.length - 1).join(':'); }
+    try { var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (kits && kits.length) return updSlug(kits[0].est || kits[0].channel || ''); } catch (e) {}
+    return '';
+  }
+  function renderCard(list) {
+    var card = $('owUpdatesCard'), box = $('owUpdatesList');
+    if (!card || !box) return;
+    if (!list.length) box.innerHTML = '<p class="fineprint" style="margin:0;font-size:.95rem">No updates yet — when Point of Work sends word, it lands here.</p>';
+    else box.innerHTML = list.slice(0, 3).map(function (u) {
+      return '<div style="padding:.55rem 0;border-bottom:1px solid var(--line)"><b>' + updEsc(u.title) + '</b>' + (u.at ? ' · ' + updEsc(fmtDay(u.at)) : '') + '<br>' + updEsc(u.body) + '</div>';
+    }).join('');
+    card.style.display = 'block';
+  }
+  var ran = false;
+  function run() {
+    if (ran) return; ran = true;
+    var house = false;
+    try { house = !!me && String(me.email || '').toLowerCase() === HOUSE_EMAIL; } catch (e) {}
+    sb.from('chat_messages').select('id,body,created_at').eq('room', MEMBERS_ROOM).order('created_at', { ascending: false }).limit(400)
+      .then(function (r) {
+        var rows = (r && r.data) || [], ms = {}, gs = {};
+        rows.forEach(function (row) { var a = updMemberSlug(row.body); if (a) ms[a] = 1; var b = updGrandSlug(row.body); if (b) gs[b] = 1; });
+        if (!updEligible(house, mySlug(), ms, gs)) return;
+        renderCard(updPickUpdates(rows));
+      }, function () {});
+  }
+  var waited = 0;
+  var iv = setInterval(function () {
+    waited += 400;
+    var ready = false;
+    try { ready = typeof sb !== 'undefined' && !!sb && typeof me !== 'undefined' && !!me; } catch (e) {}
+    if (ready) { clearInterval(iv); run(); }
+    else if (waited >= 20000) clearInterval(iv);
   }, 400);
 })();
 </script>

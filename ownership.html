@@ -50,6 +50,9 @@ h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.45rem 0 .1rem;color:#fff;font-weig
 .btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
 input[type=number]{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:7rem}
 input[type=number]:focus{outline:none;border-color:var(--gold)}
+input[type=text],textarea{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,textarea:focus{outline:none;border-color:var(--gold)}
+textarea{min-height:5.5rem;resize:vertical;line-height:1.55}
 label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25rem}
 .fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
 .statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
@@ -160,9 +163,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
 
     <div class="card">
-      <h2>👥 WHO'S IN THE PROGRAM</h2>
-      <p class="fineprint" style="margin-top:0">Real payment status lives in Stripe — the Standing column records what each business told POW when they were asked.</p>
+      <h2>👥 SUBSCRIBERS</h2>
+      <p class="fineprint" style="margin-top:0">This register updates itself — every new subscription lands here the moment it happens. It reads the live book (room pow:members) on every load: who subscribes, and what they subscribe to.</p>
+      <p class="bigstat" id="ownSubCounts">Reading the book…</p>
+      <p class="fineprint">Real payment status lives in Stripe — the Standing column records what each business told POW when they were asked. Grandfathered businesses are subscribers for life at $0 — counted as subscribers, never as revenue.</p>
       <div id="ownMemberList"><p class="empty">Reading the book…</p></div>
+    </div>
+
+    <div class="card">
+      <h2>📣 SEND AN UPDATE TO SUBSCRIBERS</h2>
+      <p class="fineprint" style="margin-top:0">Write it once, here — it lands on every subscribed owner's POW desk (their Owner console and their POW OS) the next time they sign in, fresh on every load. Grandfathered owners are subscribers too — they get the word the same way.</p>
+      <label class="flabel" for="ownUpdTitle">Title</label>
+      <input type="text" id="ownUpdTitle" maxlength="120" placeholder="e.g. New at POW: …" autocomplete="off">
+      <label class="flabel" for="ownUpdBody">The update</label>
+      <textarea id="ownUpdBody" maxlength="2000" placeholder="What changed, in plain words…"></textarea>
+      <div class="btnrow"><button class="btn small" id="ownUpdSend" type="button">📣 Post the update</button></div>
+      <div class="statusline" id="ownUpdStatus"></div>
+      <p class="fineprint">Email delivery of updates turns on when the email service is connected — until then, updates reach every owner on their POW desk the moment they sign in.</p>
+      <h3 style="margin-top:1.2rem">Past updates</h3>
+      <div id="ownUpdList"><p class="empty">No updates posted yet.</p></div>
     </div>
   </div>
 
@@ -260,6 +279,79 @@ function fetchRoom(room, limit) {
     return null;
   }
   function pickHqset(rows) { for (var i = 0; i < rows.length; i++) { var h = parseHqset(rows[i].body); if (h) return h; } return null; }
+  /* ===== THE SUBSCRIBER REGISTER + UPDATES (Trevor, Dec 5, 2026) =====
+     "make a database to collect who subscribes, what they subscribe to,
+     and make it work and automatically update and send them the
+     updates." The database is this book (room pow:members), completed:
+       grandfather: {v:1, entity, entitySlug, by, at} — a business the
+                    Grandfather Program carries at $0, for life. The two
+                    founding businesses stand grandfathered even before
+                    any record is written (FOUNDING below).
+       update:      {v:1, title, body, at, by} — one per announcement
+                    from this desk; subscribed + grandfathered owners
+                    read the newest on their own desks (see POWUPDATES
+                    on /owner and POW OS). NOT latest-wins: every
+                    update stands, newest first.
+     The register merges member: + grandfather: into one row per
+     business, newest first; a grandfathered business counts as a
+     subscriber and never as revenue. It updates automatically because
+     it is re-read from the live book on every load — nothing is copied
+     anywhere. This is a BUSINESS subscription ledger — businesses and
+     tiers. We track work, never people. ===== */
+  var FOUNDING = { 'test-bistro': 'Test Bistro', 'galactic-super-corporation': 'Galactic Super Corporation' };
+  function parseGrandfather(body) {
+    if (String(body || '').indexOf('grandfather:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(12));
+      if (o && typeof o === 'object' && o.entitySlug) return { entity: String(o.entity || ''), entitySlug: String(o.entitySlug), by: String(o.by || ''), at: +o.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* rows arrive newest-first: the first record per entitySlug stands;
+     the founding businesses are seeded in even with no record yet */
+  function pickGrandfathers(rows) {
+    var out = {};
+    (rows || []).forEach(function (r) { var g = parseGrandfather(r.body); if (g && !out[g.entitySlug]) out[g.entitySlug] = g; });
+    Object.keys(FOUNDING).forEach(function (s) { if (!out[s]) out[s] = { entity: FOUNDING[s], entitySlug: s, by: '', at: 0, founding: true }; });
+    return out;
+  }
+  function buildRegister(members, grandBySlug, standings) {
+    var out = [], seen = {};
+    (members || []).forEach(function (m) {
+      seen[m.entitySlug] = true;
+      if (grandBySlug && grandBySlug[m.entitySlug]) out.push({ entity: m.entity, entitySlug: m.entitySlug, owner: m.ownerHero, email: m.ownerEmail, tierKey: 'grandfathered', price: 0, grace: null, at: m.at, standing: 'Grandfathered — no payment' });
+      else out.push({ entity: m.entity, entitySlug: m.entitySlug, owner: m.ownerHero, email: m.ownerEmail, tierKey: m.tier, price: m.price, grace: m.grace, at: m.at, standing: standingText(standings ? standings[m.entitySlug] : null) });
+    });
+    Object.keys(grandBySlug || {}).forEach(function (s) {
+      if (seen[s]) return;
+      var g = grandBySlug[s];
+      out.push({ entity: g.entity || s, entitySlug: s, owner: '', email: '', tierKey: 'grandfathered', price: 0, grace: null, at: g.at || 0, standing: 'Grandfathered — no payment' });
+    });
+    out.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });
+    return out;
+  }
+  function registerTotals(reg) {
+    var t = { total: reg.length, mrr: 0, perTier: { starter: 0, business: 0, enterprise: 0, grandfathered: 0 } };
+    reg.forEach(function (e) { if (t.perTier[e.tierKey] != null) t.perTier[e.tierKey]++; if (e.tierKey !== 'grandfathered') t.mrr += e.price || 0; });
+    return t;
+  }
+  function parseUpdate(body) {
+    if (String(body || '').indexOf('update:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && typeof o === 'object' && (String(o.title || '') || String(o.body || ''))) return { title: String(o.title || ''), body: String(o.body || ''), by: String(o.by || ''), at: +o.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function pickUpdates(rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var u = parseUpdate(r.body); if (u) out.push(u); });
+    out.sort(function (a, b) { return b.at - a.at; });
+    return out;
+  }
+  function buildUpdateBody(title, body, by, at) {
+    return 'update:' + JSON.stringify({ v: 1, title: String(title || ''), body: String(body || ''), at: +at || 0, by: String(by || '') });
+  }
   function totals(members) {
     var t = { count: members.length, mrr: 0, annual: 0, perTier: { starter: 0, business: 0, enterprise: 0 } };
     members.forEach(function (m) { t.mrr += m.price; if (t.perTier[m.tier] != null) t.perTier[m.tier]++; });
@@ -271,9 +363,10 @@ function fetchRoom(room, limit) {
     if (standing.want === 'continue') return 'Behind — continuing (grace ' + standing.grace + 'd)';
     return 'Behind — stopped';
   }
-  window.__powOwnership = { parseMember: parseMember, pickMembers: pickMembers, parseMemberStanding: parseMemberStanding, pickStandings: pickStandings, parseHqset: parseHqset, pickHqset: pickHqset, totals: totals, standingText: standingText, money: money, tierName: tierName, HOUSE_EMAIL: HOUSE_EMAIL };
+  window.__powOwnership = { parseMember: parseMember, pickMembers: pickMembers, parseMemberStanding: parseMemberStanding, pickStandings: pickStandings, parseHqset: parseHqset, pickHqset: pickHqset, totals: totals, standingText: standingText, money: money, tierName: tierName, HOUSE_EMAIL: HOUSE_EMAIL, parseGrandfather: parseGrandfather, pickGrandfathers: pickGrandfathers, buildRegister: buildRegister, registerTotals: registerTotals, parseUpdate: parseUpdate, pickUpdates: pickUpdates, buildUpdateBody: buildUpdateBody, FOUNDING: FOUNDING };
 
   var members = [], standings = {}, taxPct = 25, taxLoaded = false;
+  var grandBySlug = {}, updates = [];
 
   function fmtDay(ts) { try { return ts ? new Date(ts).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } }
   function renderTax() {
@@ -286,24 +379,56 @@ function fetchRoom(room, limit) {
     var t = totals(members);
     $('ownTotals').textContent = t.count + (t.count === 1 ? ' member business' : ' member businesses') + ' · MRR ' + money(t.mrr) + '/mo · Annual run-rate ' + money(t.annual);
     $('ownTierCounts').innerHTML = 'Starter ×' + t.perTier.starter + ' · Business ×' + t.perTier.business + ' · Enterprise ×' + t.perTier.enterprise;
-    var box = $('ownMemberList');
-    if (!members.length) { box.innerHTML = '<p class="empty">No member businesses yet — the book fills as owners subscribe on /pricing.</p>'; }
-    else {
-      box.innerHTML = members.map(function (m) {
-        var st = standingText(standings[m.entitySlug]);
-        return '<div class="lawrow"><b>' + esc(m.entity || m.entitySlug) + '</b> — ' + esc(m.ownerHero || 'Owner') + (m.ownerEmail ? ' · ' + esc(m.ownerEmail) : '') + '<br>' +
-          esc(tierName(m.tier)) + ' · ' + money(m.price) + '/mo · grace ' + m.grace + 'd · Standing: <b>' + esc(st) + '</b>' + (m.at ? ' · since ' + esc(fmtDay(m.at)) : '') + '</div>';
-      }).join('');
-    }
+    renderRegister();
     renderTax();
+  }
+  function renderRegister() {
+    var reg = buildRegister(members, grandBySlug, standings);
+    var rt = registerTotals(reg);
+    var counts = $('ownSubCounts');
+    if (counts) counts.textContent = rt.total + (rt.total === 1 ? ' subscriber' : ' subscribers') + ' · Starter ×' + rt.perTier.starter + ' · Business ×' + rt.perTier.business + ' · Enterprise ×' + rt.perTier.enterprise + ' · 🎖️ Grandfathered ×' + rt.perTier.grandfathered + ' · MRR ' + money(rt.mrr) + '/mo';
+    var box = $('ownMemberList');
+    if (!box) return;
+    var house = '<div class="lawrow"><b>Point of Work Systems</b> — Trevor John Hanold<br>🏠 House · no membership payment — the house built the place.</div>';
+    if (!reg.length) { box.innerHTML = house + '<p class="empty">No subscriber businesses yet — the register fills as owners subscribe on /pricing.</p>'; return; }
+    box.innerHTML = house + reg.map(function (e) {
+      if (e.tierKey === 'grandfathered') return '<div class="lawrow"><b>' + esc(e.entity || e.entitySlug) + '</b>' + (e.owner ? ' — ' + esc(e.owner) : '') + (e.email ? ' · ' + esc(e.email) : '') + '<br>🎖️ Grandfathered · $0/mo — no payment, ever · Standing: <b>Grandfathered — no payment</b>' + (e.at ? ' · since ' + esc(fmtDay(e.at)) : '') + '</div>';
+      return '<div class="lawrow"><b>' + esc(e.entity || e.entitySlug) + '</b> — ' + esc(e.owner || 'Owner') + (e.email ? ' · ' + esc(e.email) : '') + '<br>' +
+        esc(tierName(e.tierKey)) + ' · ' + money(e.price) + '/mo · grace ' + e.grace + 'd · Standing: <b>' + esc(e.standing) + '</b>' + (e.at ? ' · since ' + esc(fmtDay(e.at)) : '') + '</div>';
+    }).join('');
+  }
+  function renderUpdates() {
+    var box = $('ownUpdList');
+    if (!box) return;
+    if (!updates.length) { box.innerHTML = '<p class="empty">No updates posted yet — the first one you write lands here, and on every subscribed owner\'s desk.</p>'; return; }
+    box.innerHTML = updates.map(function (u) {
+      return '<div class="lawrow"><b>' + esc(u.title) + '</b>' + (u.at ? ' · ' + esc(fmtDay(u.at)) : '') + '<br>' + esc(u.body) + '</div>';
+    }).join('');
+  }
+  function sendUpdate() {
+    var st = $('ownUpdStatus');
+    var title = String(($('ownUpdTitle') || {}).value || '').replace(/^\s+|\s+$/g, '');
+    var body = String(($('ownUpdBody') || {}).value || '').replace(/^\s+|\s+$/g, '');
+    if (!title || !body) { if (st) st.textContent = 'Give the update a title and a few words first — nothing was posted.'; return; }
+    if (st) st.textContent = 'Posting…';
+    insertMsg(MEMBERS_ROOM, buildUpdateBody(title, body, myName, Date.now()), function (row) {
+      if (!row) { if (st) st.textContent = 'The update did not land — check your connection and try again.'; return; }
+      updates.unshift({ title: title, body: body, by: myName, at: Date.now() });
+      renderUpdates();
+      $('ownUpdTitle').value = ''; $('ownUpdBody').value = '';
+      if (st) st.textContent = '📣 Posted — subscribed owners see it on their POW desk the next time they sign in.';
+    });
   }
   function loadBook() {
     fetchRoom(MEMBERS_ROOM, 800).then(function (rows) {
       members = pickMembers(rows);
       standings = pickStandings(rows);
+      grandBySlug = pickGrandfathers(rows);
+      updates = pickUpdates(rows);
       var h = pickHqset(rows);
       if (h) taxPct = h.pct;
       render();
+      renderUpdates();
     });
   }
   function saveTax() {
@@ -346,6 +471,7 @@ function fetchRoom(room, limit) {
 
   document.addEventListener('DOMContentLoaded', function () {
     var sv = $('ownTaxSave'); if (sv) sv.addEventListener('click', saveTax);
+    var ub = $('ownUpdSend'); if (ub) ub.addEventListener('click', sendUpdate);
     bootOwnership(loadBook);
   });
 })();
