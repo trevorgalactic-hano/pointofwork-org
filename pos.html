@@ -1371,10 +1371,12 @@ function fetchRoom(room, limit) {
   /* ---------- the order board ---------- */
   function renderBoard() {
     var box = $('posBoard');
-    var statusByOid = {}, orders = [];
+    var statusByOid = {}, orders = [], pagedByOid = {};
     roomRows.forEach(function (r) {
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var pg = powParsePaged(r.body);
+      if (pg && !pagedByOid[pg.oid]) pagedByOid[pg.oid] = pg;
       var o = parseOrder(r.body);
       if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
     });
@@ -1393,7 +1395,8 @@ function fetchRoom(room, limit) {
         '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(o.total) + '</b>' + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
         (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
-        '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>';
+        '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
+        (st === 'DONE' && pagedByOid[e.row.id] ? '<div class="onote">' + (pagedByOid[e.row.id].to ? '🍽️ Server paged: ' + esc(pagedByOid[e.row.id].to) + ' — order ready' : '🍽️ No server on record — nobody was paged') + '</div>' : '');
       div.innerHTML = html;
       var act = document.createElement('div'); act.className = 'oact';
       if (voidForOid === e.row.id) {
@@ -1435,6 +1438,98 @@ function fetchRoom(room, limit) {
     if (!doneNames.length) { dc.innerHTML = '<p class="empty">No completed orders yet today.</p>'; return; }
     dc.innerHTML = doneNames.map(function (nm) { return '<span class="chip st-done" style="margin:0 .35rem .35rem 0">⭐ ' + esc(nm) + ' — ' + doneBy[nm] + ' done</span>'; }).join('');
   }
+  /* ---------- 🍽️ DONE pages the server (Trevor's rule, Dec 5, 2026) ----------
+     When an order's status becomes DONE, the server responsible for that
+     order is paged, exactly once: "🍽️ ORDER READY — Order #<n> for <name>
+     is DONE and ready to serve." into pager:<server>. The server resolves
+     from the workplace's own records, in this order:
+       1. a server named on the order record itself (o.server);
+       2. the server of the order's section today — the order's table (its
+          For, matched to the floor's labels the /pay way; a guest order's
+          table rides its "QR · <table>" mark) names a section in the
+          layout: record, and the latest section-assign: for that section
+          + today names the hero (the /orders read, mirrored);
+       3. the crew member who took the order (o.by, or the order row's
+          hero) — guest marks (QR Guest / QR · <table>) are not a person.
+     Nobody resolves → no page goes out; the paged: marker below carries
+     the note "no server on record" in the orders room for the boards.
+     The paged: marker {v:1, oid, n, to, by, at} is also the latch: a DONE
+     re-tap, a second device, a finish retry — none page twice. MAKING,
+     NEW and VOID never page. The block is mirrored, identical, in /pos,
+     /screen, /pay, /control and /screens — the five DONE writers. */
+  var powPagedLatch = {};
+  function powParsePaged(body) {
+    if (String(body || '').indexOf('paged:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function powParseAssign(body) {
+    if (String(body || '').indexOf('section-assign:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(15)); if (o && typeof o.section === 'string' && o.section && typeof o.day === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function powParseLayoutSecs(body) {
+    if (String(body || '').indexOf('layout:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (!o || !Array.isArray(o.tables)) return null;
+      var labels = {}, byLabel = {};
+      o.tables.forEach(function (t) {
+        if (t && t.label) {
+          labels[trim(t.label).toLowerCase()] = String(t.label);
+          if (t.section) byLabel[trim(t.label).toLowerCase()] = String(t.section);
+        }
+      });
+      return { labels: labels, byLabel: byLabel };
+    } catch (e) {}
+    return null;
+  }
+  function powTodayKey() {
+    var d = new Date(); function p(x) { return (x < 10 ? '0' : '') + x; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+  function powOrderTable(o, lay) {
+    var by = String((o && o.by) || '');
+    if (by.indexOf('QR · ') === 0) return trim(by.slice(5));
+    if (o && o.forName && lay && lay.labels[trim(o.forName).toLowerCase()]) return String(o.forName);
+    return '';
+  }
+  function powResolveServer(rows, o, rowHero) {
+    if (o && o.server && trim(o.server)) return String(o.server);
+    var lay = null, assigns = {}, tk = powTodayKey();
+    for (var i = 0; i < rows.length; i++) {
+      if (!lay) lay = powParseLayoutSecs(rows[i].body);
+      var a = powParseAssign(rows[i].body);
+      if (a && a.day === tk) { var k = a.section.toLowerCase(); if (!(k in assigns)) assigns[k] = String(a.hero || ''); }
+    }
+    var table = powOrderTable(o, lay);
+    if (table && lay) {
+      var sec = lay.byLabel[trim(table).toLowerCase()];
+      if (sec && assigns[sec.toLowerCase()]) return assigns[sec.toLowerCase()];
+    }
+    var taker = String((o && o.by) || rowHero || '');
+    if (taker && taker !== 'QR Guest' && taker.indexOf('QR · ') !== 0 && taker.indexOf('QR ') !== 0) return taker;
+    return '';
+  }
+  function powPageServerOnDone(roomStr, oid, n) {
+    if (!roomStr || !oid || powPagedLatch[oid]) return;
+    var o = null, rowHero = '';
+    for (var i = 0; i < roomRows.length; i++) {
+      var pg = powParsePaged(roomRows[i].body);
+      if (pg && pg.oid === oid) { powPagedLatch[oid] = true; return; }
+      if (String(roomRows[i].id) === String(oid)) { o = parseOrder(roomRows[i].body); rowHero = roomRows[i].hero_name || ''; }
+    }
+    powPagedLatch[oid] = true;
+    var hero = powResolveServer(roomRows, o, rowHero);
+    var marker = { v: 1, oid: oid, n: n, to: hero || '', by: myName, at: new Date().toISOString() };
+    if (!hero) marker.note = 'no server on record';
+    insertMsg(roomStr, 'paged:' + JSON.stringify(marker), function () {});
+    if (hero) {
+      var who = (o && o.forName) ? String(o.forName) : 'the counter';
+      insertMsg('pager:' + encodeURIComponent(hero), '🍽️ ORDER READY — Order #' + n + ' for ' + who + ' is DONE and ready to serve.', function () {});
+    }
+  }
+
   function advance(oid, n, next, taker, btn) {
     if (!cur) return;
     if (btn) btn.disabled = true;
@@ -1443,6 +1538,7 @@ function fetchRoom(room, limit) {
       if (btn) btn.disabled = false;
       if (row) {
         if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
+        if (next === 'DONE') powPageServerOnDone(ordersRoom(cur), oid, n);
         loadRoom();
       }
     });
