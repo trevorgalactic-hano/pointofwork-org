@@ -678,11 +678,13 @@ function insertMsg(room, body, after) {
     $('phCallDot').className = 'dot' + (on ? ' on' : '');
     $('phLiveSec').style.display = on ? 'block' : 'none';
     if (!isSuper(callTarget)) $('phCallState').textContent = on ? callTarget + ' is online — Live Voice and Video are open.' : callTarget + ' is not online right now — leave a message below and it will wait in their inbox.';
+    if (!isSuper(callTarget)) { if (on) cancelCallFallback(); else scheduleCallFallback(); }
   }
   function openCall(name) {
     if (vc.mode !== 'idle') vcHangup(true);
     teardownCall(); teardownGroup();
     callTarget = name; callPair = pairRoom('phone:', myName, name); callSeen = {};
+    notifyLatch = ''; cancelCallFallback();
     $('phHome').style.display = 'none'; $('phGroup').style.display = 'none'; $('phCall').style.display = 'block';
     $('phCallName').textContent = name;
     $('phCallNum').textContent = '· ☎ ' + numOf(name);
@@ -703,10 +705,116 @@ function insertMsg(room, body, after) {
   }
   function closeCall() {
     if (vc.mode !== 'idle') vcHangup(true);
-    teardownCall(); callTarget = null;
+    teardownCall(); cancelCallFallback(); callTarget = null;
     $('phCall').style.display = 'none'; $('phGroup').style.display = 'none'; $('phHome').style.display = 'block';
     fetchInbox();
   }
+
+  /* POW-CALL-NOTIFY-BEGIN */
+  /* ---------- 📞 CALL FALLBACK NOTIFY · Dec 5, 2026 ----------
+     Trevor's order: when a call can't reach the employee — they are
+     not online, or the video ring goes unanswered — the memo still
+     reaches them. It lands in their pager room ('pager:' + encoded
+     hero, the fleet's own memo room, so it pops on their screens and
+     the dashboard deep link opens it), and ONE notify: outbox record
+     is written into this workplace's orders room carrying their
+     email / phone / reach preference for the sending service POW
+     connects later. THIS PAGE SENDS NO EMAIL AND NO TEXT — the
+     record is a queue (sent: 0), and the caller's line says
+     "queued for", never "sent".
+     The reach preference is the member's own powlogin: record in
+     pow:logins — phone + notify {byEmail, byText} — the same store
+     the front door, /login and the dashboard's 🔔 NOTIFY ME card
+     read and write; nothing parallel is kept here. Defaults match
+     theirs exactly: no notify field → byEmail ON, byText OFF, and
+     a text counts only while a phone is on the record. The deep
+     link is the foundation's own: /dashboard?page=<pager row id>
+     (a failed pager write falls back to ?page=latest). */
+  var notifyLatch = '', notifyTimer = null;
+  function parsePowLoginRow(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), phone: String(o.phone || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null };
+    } catch (e) {}
+    return null;
+  }
+  function findLoginFor(hero, after) {
+    fetchRoomP('pow:logins', 400).then(function (rows) {
+      var pick = null, want = String(hero || '').toLowerCase();
+      (rows || []).forEach(function (r) {
+        if (pick) return;
+        var o = parsePowLoginRow(r && r.body);
+        if (o && o.hero.toLowerCase() === want) pick = o;   /* rows arrive newest-first: the first match is the current record */
+      });
+      after(pick);
+    }, function () { after(null); });
+  }
+  /* the channel the memo may queue for, or null when nothing can
+     be queued (no contact on file, or the preference opens none) */
+  function notifyViaFor(rec) {
+    if (!rec) return null;
+    var email = String(rec.email || ''), phone = String(rec.phone || '');
+    if (!email && !phone) return null;
+    var n = rec.notify;
+    var byEmail = n ? n.byEmail !== false : true;
+    var byText = n ? n.byText === true : false;
+    var canEmail = byEmail && !!email;
+    var canText = byText && !!phone;
+    if (canEmail && canText) return 'both';
+    if (canText) return 'text';
+    if (canEmail) return 'email';
+    return null;
+  }
+  function callMemoText(note) {
+    var t = '📞 ' + myName + ' tried to call you on POW — ' + fmtTime(new Date().toISOString()) + '. Open POW to call back.';
+    if (note) t += '\n' + note;
+    return t;
+  }
+  function queueCallFallback() {
+    if (!callTarget || isSuper(callTarget)) return;
+    var key = callTarget.toLowerCase();
+    if (notifyLatch === key) return;   /* once per call screen per person */
+    notifyLatch = key;
+    var note = '';
+    var mt = $('phMemoText');
+    if (mt) note = String(mt.value || '').replace(/^\s+|\s+$/g, '');
+    var memo = callMemoText(note);
+    insertMsg('pager:' + encodeURIComponent(callTarget), memo, function (row) {
+      var link = location.origin + '/dashboard?page=' + (row && row.id != null ? String(row.id) : 'latest');
+      findLoginFor(callTarget, function (rec) {
+        var st = $('phMemoStatus');
+        var via = notifyViaFor(rec);
+        if (!via) {
+          var noContact = !rec || (!String(rec.email || '') && !String(rec.phone || ''));
+          if (st) st.textContent = noContact
+            ? '📞 Couldn\'t reach ' + callTarget + ' — no email or phone on file — memo left in POW only.'
+            : '📞 Couldn\'t reach ' + callTarget + ' — memo left in POW only (no email or text alert set up for them).';
+          return;
+        }
+        if (!crewKit) {
+          if (st) st.textContent = '📞 Couldn\'t reach ' + callTarget + ' — memo left in POW only (no workplace open on this device to queue an alert from).';
+          return;
+        }
+        var out = { v: 1, kind: 'call-missed', to: callTarget, email: String(rec.email || ''), phone: String(rec.phone || ''), via: via, body: memo, link: link, at: new Date().toISOString(), by: myName, sent: 0 };
+        insertMsg(ordersRoomFor(crewKit), 'notify:' + JSON.stringify(out), function () {});
+        if (st) st.textContent = '📞 Couldn\'t reach ' + callTarget + ' — memo left in POW and queued for ' + (via === 'both' ? 'email + text' : via) + ' with a link to their dashboard.';
+      });
+    });
+  }
+  /* presence says "not online": give presence a moment to settle,
+     then fire once — and stand down if they show up in the meantime */
+  function scheduleCallFallback() {
+    cancelCallFallback();
+    notifyTimer = setTimeout(function () {
+      notifyTimer = null;
+      if (callTarget && !isSuper(callTarget) && !online[callTarget.toLowerCase()]) queueCallFallback();
+    }, 2500);
+  }
+  function cancelCallFallback() {
+    if (notifyTimer) { clearTimeout(notifyTimer); notifyTimer = null; }
+  }
+  /* POW-CALL-NOTIFY-END */
 
   /* ---------- multiway (voice) ---------- */
   var grpRoom = '', grpCh = null, grpPres = null, grpPoll = null, grpSeen = {}, grpMembers = {};
@@ -871,7 +979,7 @@ function insertMsg(room, body, after) {
           if (st === 'SUBSCRIBED') { try { sig.send({ type: 'broadcast', event: 'ring', payload: { from: myName, pair: vc.pair } }); } catch (e) {} setTimeout(function () { try { sb.removeChannel(sig); } catch (e) {} }, 900); }
         });
         vc.ringTimer = setTimeout(function () {
-          if (vc.mode === 'ringing' && !vc.answered) vcFallback('📞 No answer — video couldn\'t connect. Try Live Voice, or leave a message below.');
+          if (vc.mode === 'ringing' && !vc.answered) { vcFallback('📞 No answer — video couldn\'t connect. Try Live Voice, or leave a message below.'); queueCallFallback(); }
         }, window.__MAGIC_RING_MS || 30000);
       });
     }, function () { vcFallback('📹 Camera or microphone was not allowed — Live Voice still works.'); });
