@@ -375,7 +375,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <button class="btn blue" id="mgContactPageBtn" type="button">📟 Page them</button>
         </div>
         <p class="fineprint" style="margin:.4rem 0 0">📟 <strong>Pages are one-way. No reply</strong> — the pager law stands.</p>
-        <div class="statusline" id="mgContactStatus"></div>
+                <div class="statusline" id="mgContactStatus"></div>
+        <div class="leadgrid" style="margin-top:.7rem">
+          <select id="mgRemindProg" aria-label="The reminder opens">
+            <option value="dashboard">⏰ Reminder opens: Dashboard</option>
+            <option value="schedule">⏰ Reminder opens: Schedule</option>
+            <option value="tasks">⏰ Reminder opens: Tasks</option>
+            <option value="timeclock">⏰ Reminder opens: Time Clock</option>
+          </select>
+          <button class="btn" id="mgRemindBtn" type="button">⏰ Send reminder</button>
+        </div>
+        <p class="fineprint" style="margin:.4rem 0 0">⏰ <strong>A reminder lands on their pager at once</strong>, and a copy is queued to go out by email or text — their own notify choice — carrying a link that opens the program picked above. The line rides the same box as your page.</p>
+        <div class="statusline" id="mgRemindStatus"></div>
         <nav class="leaddoors">
           <a href="/walkietalkie">📻 Workplace channel</a><a href="/phone">📞 Call — Magic Phone</a>
         </nav>
@@ -1249,6 +1260,97 @@ function insertMsg(room, body, after) {
   $('mgContactPageBtn').addEventListener('click', leadContactPage);
   $('mgContactText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') leadContactPage(); });
   $('mgContactRefresh').addEventListener('click', leadsRefresh);
+  /* ---------- ⏰ SEND A REMINDER (Remind-Send patch · Dec 5, 2026) ----------
+     Trevor's order: a reminder sent from this desk lands on the member's
+     pager at once AND queues a copy in the workplace outbox (notify:
+     records in the orders room) addressed by the MEMBER's own notify
+     preference — and its link opens the exact POW program the reminder
+     is about, not just the front door.
+     THE LINK is a plain program URL (origin + path), the form that
+     provably lands: signed in, the page opens; signed out, the page's
+     own login wall carries the member to /login?next=<that path> and
+     the login page's enterApp honors next — the member lands on the
+     program either way. (The front door's roleHome honors ?next= the
+     same way.) POW sends no mail itself: the outbox copy is queued
+     for the workplace's messaging service, and the wording says so. */
+  /* POW-REMINDSEND-MGR-START */
+  var rsProgs = {
+    dashboard: { path: '/dashboard', label: 'Dashboard' },
+    schedule: { path: '/schedule', label: 'Schedule' },
+    tasks: { path: '/tasks', label: 'Tasks' },
+    timeclock: { path: '/accountant', label: 'Time Clock' }
+  };
+  function rsProgLink(key) { return location.origin + (rsProgs[key] ? rsProgs[key].path : '/dashboard'); }
+  function rsOrdersRoom() { return 'orders:' + slug(kChannel(cur)) + ':' + kCode(cur); }
+  function rsParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(body.slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), phone: String(o.phone || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null, entity: String(o.entity || ''), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  function rsEntityOk(o) {
+    if (!cur) return false;
+    if (!o.entity && !o.entitySlug) return true; /* a record from before entities — the hero name is all there is */
+    if (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur)))) return true;
+    var en = String(o.entity || '').toLowerCase();
+    return !!en && (en === String(kEst(cur) || '').toLowerCase() || en === String(kChannel(cur) || '').toLowerCase());
+  }
+  function rsLookup(rows, name) {
+    var want = String(name || '').toLowerCase();
+    var hero = want;
+    leadRoster.forEach(function (m) { if (String(m.display || '').toLowerCase() === want && m.hero) hero = String(m.hero).toLowerCase(); });
+    var found = null;
+    (rows || []).forEach(function (r) { /* rows arrive newest first — the first match is the latest record */
+      if (found) return;
+      var o = rsParseLogin(r.body);
+      if (o && rsEntityOk(o) && String(o.hero || '').toLowerCase() === hero) found = o;
+    });
+    return found;
+  }
+  function rsVia(notify, phone, email) {
+    var n = notify || { byEmail: true, byText: false }; /* no preference on record → the family default: email on, text off */
+    var textOK = !!n.byText && !!trim(phone);
+    var emailOK = !!n.byEmail && !!trim(email);
+    if (textOK && emailOK) return 'both';
+    if (textOK) return 'text';
+    if (emailOK) return 'email';
+    return '';
+  }
+  function rsViaLabel(via) { return via === 'both' ? 'text + email' : via === 'text' ? 'text' : 'email'; }
+  function leadContactRemind() {
+    var st = $('mgRemindStatus');
+    var name = $('mgContactSel').value, line = trim($('mgContactText').value);
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    if (!name) { st.textContent = 'Pick a name from the drop menu first.'; return; }
+    if (myName && name.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick someone else to remind.'; return; }
+    if (!line) { st.textContent = 'Write the reminder line first — it rides the same box as your page.'; return; }
+    var key = $('mgRemindProg').value || 'dashboard';
+    var prog = rsProgs[key] || rsProgs.dashboard;
+    var link = rsProgLink(key);
+    st.textContent = 'Sending…';
+    var memo = '⏰ REMINDER — from ' + myName + '\n' + line + '\nOpen your ' + prog.label + ': ' + link;
+    insertMsg('pager:' + encodeURIComponent(name), memo, function (row) {
+      if (!row) { st.textContent = 'The reminder could not be sent — check your connection and try again.'; return; }
+      fetchRoom('pow:logins', 800).then(function (rows) {
+        var rec = rsLookup(rows, name);
+        var via = rec ? rsVia(rec.notify, rec.phone, rec.email) : '';
+        function done() {
+          st.textContent = '⏰ Reminder sent to ' + name + ' — it is on their pager now' + (via ? ', and a copy is queued to go out by ' + rsViaLabel(via) + ' when the workplace\u2019s messaging service is connected.' : ' — no email or text route is on file for them, so the pager copy is the one that lands.');
+          $('mgContactText').value = '';
+        }
+        if (!via) { done(); return; }
+        var out = { v: 1, kind: 'reminder', to: name, email: rec.email, phone: rec.phone, via: via, body: '⏰ Reminder from ' + myName + ': ' + line + ' — open ' + prog.label + ': ' + link, link: link, at: Date.now(), by: myName, sent: 0 };
+        insertMsg(rsOrdersRoom(), 'notify:' + JSON.stringify(out), function () { done(); });
+      });
+    });
+  }
+  $('mgRemindBtn').addEventListener('click', leadContactRemind);
+  /* a small hook so the fixture harness drives the real code */
+  window.powMgrRemind = { progLink: rsProgLink, via: rsVia, lookup: rsLookup, parseLogin: rsParseLogin, send: leadContactRemind };
+  /* POW-REMINDSEND-MGR-END */
   $('mgSelect').addEventListener('change', function () { leadsRefresh(); });
   setInterval(function () {
     if (!me) return;

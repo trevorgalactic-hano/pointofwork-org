@@ -354,7 +354,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="card">
         <h2>📟 MY PAGES</h2>
         <div id="pagesBody"><p class="empty">Reading your pager…</p></div>
-        <p style="margin-top:.7rem"><a class="btn ghost small" href="/pager">Open my pager ↗</a></p>
+        <p style="margin-top:.7rem">        <p style="margin-top:.7rem"><a class="btn ghost small" href="/pager">Open my pager ↗</a></p>
+      </div>
+
+      <div class="card">
+        <h2>⏰ REMIND MY MANAGER</h2>
+        <p class="fineprint" style="margin-top:0">Send your manager a reminder that opens the program it is about. It lands on their pager at once, and a copy is queued to go out by email or text — their own notify choice — when your workplace's messaging service is connected. POW sends no mail itself.</p>
+        <div class="fld"><label for="erProg"><b>It should open</b></label>
+          <select id="erProg">
+            <option value="manager">🗂️ Manager desk</option>
+            <option value="schedule">🗓️ Schedule</option>
+            <option value="timeclock">🕐 Time Clock</option>
+          </select>
+        </div>
+        <div class="fld"><label for="erText"><b>Your reminder</b></label><input type="text" id="erText" maxlength="160" placeholder="One line — e.g. My Friday shift still needs a swap" autocomplete="off"></div>
+        <p style="margin-top:.5rem"><button class="btn" id="erSend" type="button">⏰ SEND REMINDER</button></p>
+        <div class="statusline" id="erStatus"></div>
       </div>
 
       <div class="card">
@@ -2177,7 +2192,7 @@ html.light #remindCard .rmrow input{accent-color:#000000}
     var via = viaFor(notifyNow(), phone, email);
     var when = fmtDay(new Date(start)) + ' · ' + fmtTimeMs(start);
     if (via) {
-      var rec = { v: 1, kind: 'shift-reminder', to: myName, email: email, phone: phone, via: via, body: '⏰ Shift reminder: your shift at ' + kitEst(kit) + ' starts ' + when + '.', link: 'https://pointofwork.org/dashboard', at: now, by: 'POW', sent: 0, forShift: String(nx.id) };
+      var rec = { v: 1, kind: 'shift-reminder', to: myName, email: email, phone: phone, via: via, body: '⏰ Shift reminder: your shift at ' + kitEst(kit) + ' starts ' + when + '.', link: location.origin + '/schedule', at: now, by: 'POW', sent: 0, forShift: String(nx.id) };
       insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(rec), function () {});
     }
     insertMsg('pager:' + encodeURIComponent(myName), '⏰ SHIFT REMINDER — from POW\nYour shift at ' + kitEst(kit) + ' starts ' + when + '.', function () {});
@@ -2232,6 +2247,158 @@ html.light #remindCard .rmrow input{accent-color:#000000}
       }, 5000);
     } else if (waited >= 20000) clearInterval(iv);
   }, 400);
+})();
+</script>
+<script>
+/* ===== ⏰ REMIND MY MANAGER — POW Dashboard addition (Dec 5, 2026)
+   Trevor's order: a reminder sent by an employee reaches their manager
+   the same way the manager's reminders reach the crew — the memo lands
+   in the manager's pager room at once, and ONE notify: outbox record
+   per manager queues in the workplace's orders room, addressed by the
+   MANAGER's own notify preference. Its link opens the exact program
+   the reminder is about.
+   WHO GETS IT: every hero holding a lead: role "manager" seat at this
+   workplace — the /pager ASK MANAGER fan-out, followed exactly (crew
+   rooms, latest record per hero wins, left:1 tombstones skipped; the
+   owner seat is never paged from here).
+   THE LINK is a plain program URL (origin + path): signed in, the
+   page opens; signed out, the page's own login wall carries the
+   manager to /login?next=<that path> and the login page honors next.
+   POW sends no mail itself — the outbox copy waits for the
+   workplace's messaging service, and the wording says so. */
+(function () {
+  'use strict';
+  /* POW-REMINDSEND-EMP-START */
+  var DB_ROOM = 'pow:logins';
+  var WP_KEY = 'galaWorkplacesV1';
+  var ER_PROGS = {
+    manager: { path: '/manager', label: 'Manager desk' },
+    schedule: { path: '/schedule', label: 'Schedule' },
+    timeclock: { path: '/accountant', label: 'Time Clock' }
+  };
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { return JSON.parse(String(body).slice(prefix.length)); } catch (e) { return null; }
+  }
+  function erProgLink(key) { return location.origin + (ER_PROGS[key] ? ER_PROGS[key].path : '/manager'); }
+  function parsePowLogin(body) {
+    var o = jparse(body, 'powlogin:');
+    if (!o || !o.uid) return null;
+    return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null };
+  }
+  function erVia(notify, phone, email) {
+    var n = notify || { byEmail: true, byText: false }; /* no preference on record → the family default: email on, text off */
+    var textOK = !!n.byText && !!trim(phone);
+    var emailOK = !!n.byEmail && !!trim(email);
+    if (textOK && emailOK) return 'both';
+    if (textOK) return 'text';
+    if (emailOK) return 'email';
+    return '';
+  }
+  function erEntityOk(o, kit) {
+    if (!o.entity && !o.entitySlug) return true; /* a record from before entities — the hero name is all there is */
+    if (o.entitySlug && (o.entitySlug === slug(kitEst(kit)) || o.entitySlug === slug(kitChannel(kit)))) return true;
+    var en = String(o.entity || '').toLowerCase();
+    return !!en && (en === String(kitEst(kit) || '').toLowerCase() || en === String(kitChannel(kit) || '').toLowerCase());
+  }
+  /* ---------- the workplace kit, resolved the dashboard's own way ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  var myRec = null, kit = null;
+  function pickKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var want = '';
+    if (myRec && myRec.entitySlug) want = myRec.entitySlug;
+    else if (myRec && myRec.entity) want = slug(myRec.entity);
+    if (!want) { try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {} }
+    if (want) { for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) return kits[i]; } }
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+  /* ---------- the managers: lead: seats + their login records ---------- */
+  function erManagers(done) {
+    if (!kit) { done([]); return; }
+    var rooms = crewRooms(kit);
+    var jobs = rooms.map(function (r) { return fetchRoom(r, 300); });
+    jobs.push(fetchRoom(DB_ROOM, 800));
+    Promise.all(jobs).then(function (per) {
+      var byHero = {};
+      per[per.length - 1].forEach(function (r) {
+        var o = parsePowLogin(r.body);
+        if (o && erEntityOk(o, kit) && o.hero) { var k = o.hero.toLowerCase(); if (!byHero[k]) byHero[k] = o; } /* rows newest first — first is latest */
+      });
+      var seats = {};
+      per.slice(0, per.length - 1).forEach(function (rows) {
+        rows.forEach(function (r) {
+          var j = jparse(r.body, 'lead:');
+          if (j && j.display && j.role === 'manager') { var k = String(j.display).toLowerCase(); if (!(k in seats)) seats[k] = { name: String(j.display), left: !!j.left }; }
+        });
+      });
+      var out = [];
+      Object.keys(seats).forEach(function (k) { if (!seats[k].left) out.push({ name: seats[k].name, rec: byHero[k] || null }); });
+      out.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+      done(out);
+    });
+  }
+  function erSend() {
+    var st = $('erStatus');
+    var line = trim($('erText').value);
+    if (!line) { st.textContent = 'Write the reminder line first.'; return; }
+    if (!kit) { st.textContent = 'Your workplace is still loading — give it a moment and try again.'; return; }
+    var key = $('erProg').value || 'manager';
+    var prog = ER_PROGS[key] || ER_PROGS.manager;
+    var link = erProgLink(key);
+    st.textContent = 'Sending…';
+    erManagers(function (mgrs) {
+      if (!mgrs.length) { st.textContent = 'No manager holds the seat at ' + kitEst(kit) + ' right now — the reminder has nowhere to land.'; return; }
+      var memo = '⏰ REMINDER — from ' + myName + ' · ' + kitEst(kit) + '\n' + line + '\nOpen ' + prog.label + ': ' + link;
+      var pending = mgrs.length, anyVia = false;
+      function finish() {
+        st.textContent = '⏰ Reminder sent to ' + mgrs.length + (mgrs.length === 1 ? ' manager' : ' managers') + ' — on their pager now' + (anyVia ? ', with a copy queued to go out by email or text when the workplace\u2019s messaging service is connected.' : ' — no email or text route is on file for them, so the pager copy is the one that lands.');
+        $('erText').value = '';
+      }
+      mgrs.forEach(function (m) {
+        insertMsg('pager:' + encodeURIComponent(m.name), memo, function () {});
+        var via = m.rec ? erVia(m.rec.notify, m.rec.phone, m.rec.email) : '';
+        if (via) {
+          anyVia = true;
+          var out = { v: 1, kind: 'reminder', to: m.name, email: m.rec.email, phone: m.rec.phone, via: via, body: '⏰ Reminder from ' + myName + ': ' + line + ' — open ' + prog.label + ': ' + link, link: link, at: Date.now(), by: myName, sent: 0 };
+          insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () { if (--pending === 0) finish(); });
+        } else if (--pending === 0) finish();
+      });
+    });
+  }
+  /* a small hook so the fixture harness drives the real code */
+  window.powEmpRemind = { progLink: erProgLink, via: erVia, send: erSend, managers: erManagers };
+  /* wait for this page's own sign-in to name me, exactly as the family does */
+  var waited = 0;
+  var iv = setInterval(function () {
+    waited += 400;
+    var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
+    if (ready) {
+      clearInterval(iv);
+      var btn = $('erSend');
+      if (btn) btn.addEventListener('click', erSend);
+      fetchRoom(DB_ROOM, 400).then(function (rows) {
+        var mine = null;
+        rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === me.id && !mine) mine = o; });
+        myRec = mine;
+        kit = pickKit();
+      });
+    } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
+  /* POW-REMINDSEND-EMP-END */
 })();
 </script>
 
