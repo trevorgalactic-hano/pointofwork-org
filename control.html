@@ -1,0 +1,1444 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>CONTROL 🎛️ · POW</title>
+<meta name="description" content="Control — the owner's full-control screen for POW, the Point of Work system. The whole workplace on one wall: sales, the line, the screens, the crew, the points — and the owner's hand on all of it. POW by INSPIRE, created by Totally New Technologies. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:#ffffff;border-color:#4d4d4d;background:#262626}
+.chip.st-held{color:#000000;background:#ffffff;border-color:#ffffff}
+.chip.st-void{color:#8a8a8a;border-color:#5a5a5a;border-style:dashed}
+.chip.st-station{color:var(--ink);border-color:var(--gold)}
+.delbtn{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:.3rem .7rem;cursor:pointer;font-size:.85rem;font:inherit}
+.delbtn:hover{color:var(--red);border-color:var(--red)}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.qtybtn:hover{border-color:var(--gold)}
+.qtybtn:disabled{opacity:.35;cursor:default}
+.flowrow{display:flex;flex-wrap:wrap;align-items:stretch;gap:.45rem;margin:.4rem 0 .2rem}
+.stnode{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .8rem;min-width:150px;flex:1 1 150px}
+.stnode .snm{color:#fff;font-weight:800;font-size:1rem}
+.stnode .sact{color:var(--dim);font-size:.88rem;margin-top:.1rem}
+.stnode .scnt{margin-top:.35rem}
+.flowarrow{align-self:center;color:var(--gold);font-size:1.25rem;font-weight:800}
+.stedit{display:flex;gap:.5rem;align-items:center;padding:.5rem .2rem;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.stedit:last-child{border-bottom:none}
+.stedit .f-name{flex:1 1 130px}
+.stedit .f-action{flex:2 1 200px}
+.stedit .ordbtns{display:flex;gap:.3rem}
+.warnbox{margin-top:.6rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem .8rem;color:var(--ink);font-size:.92rem;line-height:1.5}
+.scrrow{padding:.7rem .2rem;border-bottom:1px solid var(--line)}
+.scrrow:last-child{border-bottom:none}
+.scrrow .shead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.scrrow .sname{color:#fff;font-weight:800;font-size:1.02rem}
+.scrrow .smeta{color:var(--dim);font-size:.88rem;margin-top:.2rem}
+.scrrow .sset{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.55rem;align-items:flex-end}
+.scrrow .sset .fld{margin:0;flex:1 1 170px}
+.ctlrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
+.ctlrow:last-child{border-bottom:none}
+.ctlrow .ohead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.ctlrow .onum{color:#fff;font-weight:800;font-size:1.02rem}
+.ctlrow .ofor{color:var(--ink)}
+.ctlrow .owhen{color:var(--dim);font-size:.8rem;margin-left:auto}
+.ctlrow .oitems{color:var(--dim);font-size:.9rem;margin-top:.2rem}
+.ctlrow .oby{color:var(--dim);font-size:.82rem;margin-top:.15rem}
+.ctlrow .oact{margin-top:.5rem;display:flex;gap:.45rem;flex-wrap:wrap}
+.countrow{display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 .4rem}
+.msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.msgrow:last-child{border-bottom:none}
+.msgrow .who{color:var(--gold);font-size:.84rem;font-weight:600}
+.msgrow .when{color:var(--dim);font-size:.78rem;margin-left:.45rem}
+.msgrow .what{margin-top:.15rem;word-wrap:break-word}
+.wallgrid{display:flex;flex-wrap:wrap;gap:.6rem;margin-top:.4rem}
+.wallstat{flex:1 1 130px;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem;text-align:center}
+.wallstat .n{font-size:1.35rem;font-weight:800;color:#fff}
+.wallstat .l{color:var(--dim);font-size:.8rem;line-height:1.35}
+.crewrow{display:flex;align-items:center;gap:.55rem;padding:.55rem .35rem;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.crewrow:last-child{border-bottom:none}
+.crewrow .avatar{width:36px;height:36px;border-radius:50%;background:var(--panel2);border:1px solid var(--line2);color:#ffffff;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex:0 0 auto}
+.crewrow .who{flex:1;min-width:110px}
+.crewrow .nm{color:#fff;font-weight:600}
+.crewrow .st{color:var(--dim);font-size:.82rem}
+.crewrow .pts{color:var(--gold);font-weight:800;white-space:nowrap}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;flex:0 0 auto}
+.dot.on{background:#ffffff}
+.feedrow{display:flex;gap:.5rem;align-items:center;padding:.4rem .2rem;border-bottom:1px solid var(--line);flex-wrap:wrap;font-size:.92rem}
+.feedrow:last-child{border-bottom:none}
+.feedrow .fw{color:var(--dim);font-size:.82rem}
+.feedrow .ft{margin-left:auto;color:var(--gold);font-weight:800}
+.sendgrid{display:flex;flex-wrap:wrap;gap:.5rem}
+.sendgrid input,.sendgrid select{flex:1 1 200px}
+.sysrow{padding:.5rem .2rem;border-bottom:1px solid var(--line);display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline}
+.sysrow:last-child{border-bottom:none}
+.sysrow .snm{color:#fff;font-weight:700;flex:1 1 170px}
+.sysrow .sver{color:var(--dim);font-size:.9rem}
+.boundary{border:1px solid var(--line);border-radius:12px;padding:.85rem 1rem;background:var(--panel);color:var(--ink);font-size:.97rem;line-height:1.6}
+</style>
+<style id="pow-seamless-style">
+/* POW Seamless Pass · Dec 4, 2026 — one console strip on every desk: every seat one tap away */
+.powstrip{margin-top:.55rem;align-items:center}
+.powstrip .powlabel{color:var(--gold);font-weight:800;letter-spacing:.14em;font-size:.8rem;padding:.42rem .3rem}
+.powstrip a.here{border-color:var(--gold);color:var(--gold);font-weight:700;background:rgba(255,255,255,.08)}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🎛️ CONTROL — POW</h1>
+    <p class="byline">The owner's full-control screen for <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <nav class="doors powstrip" aria-label="POW Consoles">
+      <span class="powlabel">⚡ POW CONSOLES</span><a href="/control" class="here" aria-current="page">🎛️ Control</a><a href="/owner">🏢 Owner</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POS</a><a href="/screens">🖥️ Screens</a><a href="/deep">📡 Deep</a><a href="/walkietalkie">📻 Walkie Talkie</a><a href="/pager">📟 Pager</a>
+    </nav>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie.</div>
+
+  <div class="card" id="gateView">
+    <h2>🎛️ Control</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Running a workplace rides on your POW account — the same sign-in as the Walkie Talkie and the POS. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="ctlNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once — at Deep, or by the owner at POW — then this screen runs that workplace.</p>
+        <p><a class="btn small" href="/deep">🌌 Build a workplace at Deep</a> <a class="btn small ghost" href="/POW">⚡ The POW landing page</a></p>
+      </div>
+      <div id="ctlKitBox" style="display:none">
+        <div class="fld">
+          <label for="ctlSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="ctlSelect"></select>
+        </div>
+        <p class="fineprint" id="ctlKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="ctlWallCard">
+      <h2>📊 The monitor wall — the whole workplace at a glance</h2>
+      <p class="fineprint" style="margin-top:0">Everything on this wall refreshes itself — live, as the work happens. No reload, ever. Sales are today's, read from the same room the register writes; the line, the screens, the crew, and the points stand beside them.</p>
+      <div class="wallgrid" id="ctlWallStats"></div>
+      <p class="fineprint" id="ctlShiftState" style="margin:.6rem 0 0"></p>
+      <p style="margin:.35rem 0 0" id="ctlTenderLine"></p>
+      <h3>🔀 The line right now</h3>
+      <div class="countrow" id="ctlLineCounts"></div>
+      <h3>📺 Screens</h3>
+      <div id="ctlScreensWall"><p class="empty">Reading the screens…</p></div>
+      <h3>👥 Crew on the roster — leadership first</h3>
+      <div id="ctlCrewWall"><p class="empty">Reading the roster…</p></div>
+      <h3>⭐ Points leaders</h3>
+      <div id="ctlPointsWall"><p class="empty">Reading the ledger…</p></div>
+      <h3>🧾 Latest sales</h3>
+      <div id="ctlFeedWall"><p class="empty">Reading the register…</p></div>
+    </div>
+
+    <div class="card" id="ctlFlowCard">
+      <h2>🔀 Full control — the workflow of actions</h2>
+      <p class="fineprint" style="margin-top:0">The line your orders walk, station by station — the same live line every work screen reads. Edit the draft and press <b style="color:var(--ink)">Save the workflow</b> to put it on the air. Removing a station never loses an order: the orders standing there move to the station named in the warning, and the move is written to the line.</p>
+      <div class="flowrow" id="ctlFlow"></div>
+      <h3>🛠️ Build the line</h3>
+      <div id="ctlStationsEdit"></div>
+      <div class="stedit">
+        <div class="f-name"><input type="text" id="ctlAddName" maxlength="40" placeholder="New station name — e.g. Expo" autocomplete="off"></div>
+        <div class="f-action"><input type="text" id="ctlAddAction" maxlength="80" placeholder="Its action — e.g. Call the name &amp; hand off" autocomplete="off"></div>
+        <button class="btn small ghost" id="ctlAddBtn" type="button">➕ Add station</button>
+      </div>
+      <div id="ctlFlowWarn"></div>
+      <div style="margin-top:.7rem">
+        <button class="btn small" id="ctlSaveBtn" type="button">💾 Save the workflow</button>
+        <span class="statusline" id="ctlFlowStatus"></span>
+      </div>
+    </div>
+
+    <div class="card" id="ctlScreensCard">
+      <h2>📺 Full control — the screens</h2>
+      <p class="fineprint" style="margin-top:0">Every screen this workplace has registered. Set each screen to the <b style="color:var(--ink)">correct station</b> and the <b style="color:var(--ink)">correct channel</b> for its position, and the screen honors it.</p>
+      <div id="ctlScreens"><p class="empty">Reading the screens…</p></div>
+      <div class="statusline" id="ctlScreensStatus"></div>
+    </div>
+
+    <div class="card" id="ctlControlCard">
+      <h2>🎛️ Full control — live orders</h2>
+      <p class="fineprint" style="margin-top:0">Every open order, where it stands, and how long it has waited. <b style="color:var(--ink)">Advance →</b> sends it to the next station (off the last station it completes, and the crew member who took it gets their DONE page), <b style="color:var(--ink)">↩ back</b> returns it one station, and <b style="color:var(--ink)">⏸ hold</b> freezes it — a held order shows HELD on its screen and cannot move until released.</p>
+      <div class="countrow" id="ctlCounts"></div>
+      <div id="ctlControl"><p class="empty">Reading the line…</p></div>
+      <div style="margin-top:.6rem"><button class="btn small ghost" id="ctlRefresh" type="button">↻ Refresh everything</button> <span class="statusline" id="ctlCtlStatus"></span></div>
+    </div>
+
+    <div class="card" id="ctlCommandCard">
+      <h2>📣 Full control — reach the crew</h2>
+      <h3>Broadcast to the crew channel</h3>
+      <p class="fineprint" style="margin-top:0">One announcement, the whole crew. A broadcast posts under your hero name, marked 📣 BROADCAST, on the workplace's Walkie Talkie channel.</p>
+      <div class="sendgrid">
+        <input type="text" id="ctlCastText" maxlength="240" placeholder="The announcement — plain and short" autocomplete="off">
+        <button class="btn" id="ctlCastBtn" type="button">Broadcast 📣</button>
+      </div>
+      <div class="statusline" id="ctlCastStatus"></div>
+      <div id="ctlCastHistory"></div>
+      <h3>Page an employee — one-way, like a real pager</h3>
+      <div class="sendgrid">
+        <select id="ctlPageWho" aria-label="Employee to page"></select>
+        <input type="text" id="ctlPageText" maxlength="160" placeholder="Your page — short (160 max)">
+        <button class="btn blue" id="ctlPageBtn" type="button">Send Page 📟</button>
+      </div>
+      <p class="fineprint" style="margin-top:.45rem">📟 <strong>Pages are one-way. No reply</strong> — the pager law stands, for the owner too.</p>
+      <div class="statusline" id="ctlPageStatus"></div>
+      <h3>⭐ Award INSPIRE Points</h3>
+      <p class="fineprint" style="margin-top:0">Points recognize good work — awarded on the workplace's own ledger, where the whole crew can see them.</p>
+      <div class="sendgrid">
+        <input type="text" id="ctlPtsName" list="ctlCrewList" maxlength="40" placeholder="Crew member's hero name…" autocomplete="off">
+        <datalist id="ctlCrewList"></datalist>
+        <input type="number" id="ctlPtsAmt" placeholder="± pts" aria-label="Points amount" style="flex:0 1 110px">
+        <input type="text" id="ctlPtsReason" maxlength="80" placeholder="Reason — e.g. Restocked the soda fountain" autocomplete="off">
+        <button class="btn" id="ctlPtsBtn" type="button">Award ⭐</button>
+      </div>
+      <div class="statusline" id="ctlPtsStatus"></div>
+    </div>
+
+    <div class="card" id="ctlSysCard">
+      <h2>🔄 System status — POW keeps itself current</h2>
+      <p class="fineprint" style="margin-top:0">POW updates and upgrades itself — the owner watches it happen from here. Every number on this desk refreshes itself live, and the system reads its own registry — <span class="mono">gala-infinity.json</span>, the fleet's single source of truth — so what stands below is the system you are actually running, never a version somebody typed into a page.</p>
+      <div id="ctlSysStatus"><p class="empty">Reading the registry…</p></div>
+      <h3>⬆️ Upgrades — the POW family, as the registry reports it</h3>
+      <div id="ctlUpgrades"><p class="empty">Reading the registry…</p></div>
+      <div style="margin-top:.6rem"><button class="btn small ghost" id="ctlSysRefresh" type="button">↻ Re-read the registry</button> <span class="statusline" id="ctlSysNote"></span></div>
+    </div>
+
+    <div class="boundary" style="margin-top:1.1rem">🔒 <b>The boundary of this desk:</b> Control covers the work — orders, screens, sales, and messages. We track work, never people: no location, no device cameras, no watching employees. Cameras open only by their owner's tap.</div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, tasks, orders, points, and screens, that's all. A screen's last-seen time is the screen's own registration heartbeat, written by the screen itself — no person is tracked by it.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this screen rides POW's own network. Workplace kits live in your browser only (galaWorkplacesV1), read here and never written. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>CONTROL 🎛️ · POW — the Point of Work system · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== CONTROL — the owner's full-control screen for POW.
+   This desk AGGREGATES the family's own records; it invents no contracts.
+   Everything rides the rooms the family already keeps:
+     orders room  orders:<slug>:<code>  — order: / status: (v2, hold) /
+                    stations: / screen: / screen-set: / screen-chan: / shift:
+                    (the POS + Screens Control contracts, unchanged)
+     crew rooms   crew:<slug>           — roster registrations (latest per hero
+                    wins, "left" retires) + lead: seat records {role, display,
+                    at} — the owner & managers of the workplace
+     points room  points:<slug>:<code>  — pts:<hero>:<delta>:<reason>
+     crew channel the kit's room        — 📣 BROADCAST posts + wtchan: registry
+   Control means the WORK: orders, screens, stations, sales, messages,
+   points. We track work, never people. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function initials(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase(); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  function pointsRoom(k) { return 'points:' + slug(k.channel) + ':' + trim(k.code); }
+  function chanName(k) { return k.channel || k.name || k.est || ''; }
+  function mainRoom(k) { return k.room || ('wt:u:' + slug(chanName(k)) + ':' + trim(k.code)); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel), 'crew:' + slug(k.est)];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+
+  /* ---------- record parsing — the family's own parsers, mirrored ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseShift(body) {
+    if (String(body || '').indexOf('shift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && (o.act === 'open' || o.act === 'close')) return o; } catch (e) {}
+    return null;
+  }
+  function parseStations(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && Array.isArray(o.stations) && o.stations.length) {
+      var st = o.stations.filter(function (s) { return s && trim(s.name); }).map(function (s) { return { name: String(s.name), action: String(s.action || '') }; });
+      if (st.length) return st;
+    } } catch (e) {}
+    return null;
+  }
+  function parsePrefixed(body, prefix, need) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && o.id && (!need || o[need])) return o; } catch (e) {}
+    return null;
+  }
+  function parseScreen(body) { return parsePrefixed(body, 'screen:', null); }
+  function parseScreenSet(body) { return parsePrefixed(body, 'screen-set:', 'station'); }
+  function parseScreenChan(body) { return parsePrefixed(body, 'screen-chan:', 'room'); }
+  function parsePts(body) {
+    body = String(body || '');
+    if (body.indexOf('pts:') !== 0) return null;
+    var parts = body.split(':');
+    if (parts.length < 3) return null;
+    var hero = parts[1];
+    try { hero = decodeURIComponent(parts[1]); } catch (e) {}
+    var delta = parseInt(parts[2], 10);
+    if (isNaN(delta)) return null;
+    return { hero: hero, delta: delta, reason: parts.slice(3).join(':') || 'Good work' };
+  }
+  /* The roster of record (the owner's parser): JSON registrations from
+     /employee, or the legacy text line. Latest entry per hero wins. */
+  function parseCrew(body, heroName) {
+    var out = { hero: heroName || '', display: '', workplace: '', left: false };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') {
+      out.hero = j.hero || j.hero_name || out.hero;
+      out.display = j.display || j.display_name || j.name || '';
+      out.workplace = j.workplace || j.establishment || j.est || '';
+      out.left = !!j.left;
+      return out;
+    }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      out.workplace = parts.slice(3).join(':') || '';
+      try { out.workplace = decodeURIComponent(out.workplace); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+  /* The seats of the workplace: lead: records in the roster room —
+     {v, role:'owner'|'manager', display, at} — latest per hero wins,
+     a "left" note retires the seat. Written by /owner and /manager
+     when a hero claims their seat; read here for the wall. */
+  function parseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left };
+    } catch (e) {}
+    return null;
+  }
+
+  var DEFAULT_STATIONS = [
+    { name: 'Station 1', action: 'Start the order' },
+    { name: 'Station 2', action: 'Work the order' },
+    { name: 'Station 3', action: 'Finish & hand off' }
+  ];
+
+  /* ---------- state ---------- */
+  var roomRows = [];            /* orders room, newest first */
+  var wtRows = [];              /* crew channel rows, newest first */
+  var stations = null;          /* the SAVED line [{name, action}] */
+  var draft = null;             /* editor draft */
+  var draftDirty = false;
+  var removals = [];
+  var chanList = [];            /* [{room, label, main}] */
+  var members = {};             /* lowername -> {name, display, points} */
+  var leads = { owner: [], managers: [] };
+  var ptsTotalAwarded = 0;
+  var ctlCh = null;
+  var keySeq = 0;
+
+  function member(name, display) {
+    var k = String(name || '').toLowerCase();
+    if (!k) return null;
+    if (!members[k]) members[k] = { name: name, display: '', points: 0 };
+    if (display) members[k].display = display;
+    return members[k];
+  }
+  function isOnline(name) { return !!online[String(name).toLowerCase()]; }
+  function roleOf(name) {
+    var k = String(name || '').toLowerCase();
+    if (leads.owner.some(function (n) { return n.toLowerCase() === k; })) return 'owner';
+    if (leads.managers.some(function (n) { return n.toLowerCase() === k; })) return 'manager';
+    return '';
+  }
+
+  /* ---------- orders: positions on the line (the Screens Control mapping) ---------- */
+  function statusByOid() {
+    var m = {};
+    roomRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
+    return m;
+  }
+  function todaysOrders() {
+    var out = [];
+    roomRows.forEach(function (r) { var o = parseOrder(r.body); if (o && isToday(r.created_at)) out.push({ row: r, o: o }); });
+    return out;
+  }
+  function positionOf(entry, srec) {
+    var line = stations || DEFAULT_STATIONS;
+    if (srec && srec.st === 'DONE') return { done: true, idx: line.length - 1, hold: false };
+    if (srec && srec.st === 'VOID') return { voided: true, idx: 0, hold: false };
+    var idx = -1;
+    if (srec && srec.station) { for (var i = 0; i < line.length; i++) if (line[i].name === srec.station) { idx = i; break; } }
+    if (idx < 0 && srec && typeof srec.sidx === 'number') idx = Math.max(0, Math.min(line.length - 1, srec.sidx));
+    if (idx < 0) idx = 0;
+    return { idx: idx, hold: !!(srec && (srec.hold === 1 || srec.hold === true)), st: srec ? srec.st : 'NEW' };
+  }
+  function openOrders() {
+    var sbm = statusByOid();
+    return todaysOrders().map(function (e) { var srec = sbm[e.row.id] || null; return { row: e.row, o: e.o, srec: srec, pos: positionOf(e, srec) }; })
+      .filter(function (e) { return !e.pos.done && !e.pos.voided; });
+  }
+  function waitTxt(iso) {
+    var ms = Date.now() - new Date(iso).getTime();
+    if (isNaN(ms) || ms < 60000) return 'just now';
+    var m = Math.floor(ms / 60000);
+    if (m < 60) return m + 'm waiting';
+    return Math.floor(m / 60) + 'h ' + ('0' + (m % 60)).slice(-2) + 'm waiting';
+  }
+  function itemCount(o) { var k = 0; (o.items || []).forEach(function (i) { k += i.qty; }); return k; }
+
+  /* ---------- today's sales — the receipts math, the Z-report's own ---------- */
+  function computeToday() {
+    var sbm = statusByOid();
+    var orders = todaysOrders();
+    var sales = [], voids = [];
+    orders.forEach(function (e) {
+      var s = sbm[e.row.id];
+      if (s && s.st === 'VOID') voids.push(e); else sales.push(e);
+    });
+    var gross = 0, tax = 0, byT = { CASH: 0, CARD: 0, OTHER: 0 };
+    sales.forEach(function (e) {
+      gross += e.o.total;
+      tax += (typeof e.o.tax === 'number' ? e.o.tax : 0);
+      var t = (e.o.tender === 'CASH' || e.o.tender === 'CARD') ? e.o.tender : 'OTHER';
+      byT[t] += e.o.total;
+    });
+    var sh = null;
+    for (var i = 0; i < roomRows.length; i++) { var s2 = parseShift(roomRows[i].body); if (s2) { sh = { rec: s2, row: roomRows[i] }; break; } }
+    return {
+      sales: sales, voids: voids, gross: round2(gross), tax: round2(tax), count: sales.length,
+      avg: sales.length ? round2(gross / sales.length) : 0,
+      byT: { CASH: round2(byT.CASH), CARD: round2(byT.CARD), OTHER: round2(byT.OTHER) },
+      shift: sh, statusByOid: sbm
+    };
+  }
+
+  /* ---------- workplace ---------- */
+  function renderWorkplace() {
+    var sel = $('ctlSelect');
+    sel.innerHTML = '';
+    if (!kits.length) { $('ctlNoKit').style.display = 'block'; $('ctlKitBox').style.display = 'none'; cur = null; return; }
+    $('ctlNoKit').style.display = 'none';
+    $('ctlKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = (k.est || '') + ' — channel "' + chanName(k) + '"';
+      sel.appendChild(o);
+    });
+    pick(kits[0].room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('ctlSelect').value = cur.room;
+    $('ctlKitMeta').innerHTML = '🏢 <b>' + esc(cur.est || '') + '</b> · 📻 Channel: <b>' + esc(chanName(cur)) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Points room: <span class="mono">' + esc(pointsRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(mainRoom(cur)) + '</span>';
+    stations = null; draft = null; draftDirty = false; removals = []; chanList = [];
+    subscribeRoom();
+    loadAll();
+  }
+  $('ctlSelect').addEventListener('change', function () { pick(this.value); });
+
+  /* ---------- loading: every room this desk reads ---------- */
+  function loadAll() {
+    if (!cur || !me) return;
+    var k = cur, oroom = ordersRoom(k);
+    fetchRoom(oroom, 300).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== oroom) return;
+      roomRows = rows;
+      var st = null;
+      for (var i = 0; i < rows.length; i++) { st = parseStations(rows[i].body); if (st) break; }
+      stations = st || DEFAULT_STATIONS.map(function (s) { return { name: s.name, action: s.action }; });
+      if (!draftDirty) { draft = stations.map(function (s, i) { return { key: 'k' + (++keySeq), origIdx: i, origName: s.name, name: s.name, action: s.action }; }); removals = []; $('ctlFlowWarn').innerHTML = ''; }
+      renderWall(); renderFlow(); if (!draftDirty) renderEditor(); renderScreens(); renderControl();
+    });
+    var roomList = crewRooms(k);
+    Promise.all(roomList.map(function (r) { return fetchRoom(r, 100); })).then(function (perRoom) {
+      if (!cur || cur !== k) return;
+      buildRoster(perRoom);
+      return fetchRoom(mainRoom(k), 200);
+    }).then(function (wt) {
+      if (!cur || cur !== k) return;
+      wtRows = wt || [];
+      wtRows.forEach(function (r) {
+        if (r.hero_name && String(r.body || '').indexOf('sys:') !== 0) member(r.hero_name);
+      });
+      buildChanList(wtRows);
+      return fetchRoom(pointsRoom(k), 200);
+    }).then(function (ptRows) {
+      if (!cur || cur !== k) return;
+      Object.keys(members).forEach(function (key) { members[key].points = 0; });
+      ptsTotalAwarded = 0;
+      (ptRows || []).forEach(function (r) {
+        var p = parsePts(r.body);
+        if (!p) return;
+        var m = member(p.hero);
+        if (m) m.points += p.delta;
+        if (p.delta > 0) ptsTotalAwarded += p.delta;
+      });
+      renderWall(); renderScreens(); renderCrewControls(); renderCastHistory();
+    });
+  }
+  function buildRoster(perRoom) {
+    members = {}; leads = { owner: [], managers: [] };
+    if (Array.isArray(cur.crew)) cur.crew.forEach(function (n) { member(n); });
+    var seenHero = {}, seenLead = {}, leftHeroes = {};
+    perRoom.forEach(function (rows) {
+      rows.forEach(function (r) {
+        var ld = parseLead(r.body, r.hero_name);
+        if (ld) {
+          var lk = (ld.hero || '').toLowerCase();
+          if (!lk || seenLead[lk]) return;
+          seenLead[lk] = true;
+          if (ld.left) return;
+          member(ld.hero, ld.display);
+          if (ld.role === 'owner') leads.owner.push(ld.hero); else leads.managers.push(ld.hero);
+          return;
+        }
+        var e = parseCrew(r.body, r.hero_name);
+        if (!e.hero) return;
+        var key = e.hero.toLowerCase();
+        if (seenHero[key]) return;
+        if (e.workplace) {
+          var wp = e.workplace.toLowerCase();
+          if (wp !== String(cur.est || '').toLowerCase() && wp !== String(cur.channel || '').toLowerCase()) return;
+        }
+        seenHero[key] = true;
+        if (e.left) { leftHeroes[key] = true; return; }
+        member(e.hero, e.display);
+      });
+    });
+    Object.keys(leftHeroes).forEach(function (key) { delete members[key]; });
+  }
+  function buildChanList(rows) {
+    var regs = {};
+    rows.forEach(function (m) {
+      var b = String(m.body || '');
+      if (b.indexOf('wtchan:') === 0) {
+        var parts = b.slice(7).split(':');
+        if (!parts[0] || parts.length < 3) return;
+        var nm = parts[1]; try { nm = decodeURIComponent(nm); } catch (e) {}
+        regs[parts[0]] = { name: nm, room: parts.slice(2).join(':') };
+      } else if (b.indexOf('wtchan-del:') === 0) {
+        var gone = trim(b.slice(11)); if (gone) delete regs[gone];
+      }
+    });
+    chanList = [{ room: mainRoom(cur), label: chanName(cur) + ' · Main channel', main: true }];
+    Object.keys(regs).sort().forEach(function (ds) { chanList.push({ room: regs[ds].room, label: regs[ds].name }); });
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribeRoom() {
+    if (!sb) return;
+    if (ctlCh) { try { sb.removeChannel(ctlCh); } catch (e) {} ctlCh = null; }
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    try {
+      ctlCh = sb.channel('control-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { ctlCh = null; }
+  }
+  setInterval(function () { if (cur && me) loadAll(); }, 20000);
+  $('ctlRefresh').addEventListener('click', function () { loadAll(); });
+
+  /* ---------- the monitor wall ---------- */
+  function screensState() {
+    var regs = {}, sets = {}, chans = {};
+    roomRows.forEach(function (r) {
+      var sc = parseScreen(r.body); if (sc && !regs[sc.id]) regs[sc.id] = { rec: sc, row: r };
+      var ss = parseScreenSet(r.body); if (ss && !sets[ss.id]) sets[ss.id] = ss;
+      var sh = parseScreenChan(r.body); if (sh && !chans[sh.id]) chans[sh.id] = sh;
+    });
+    return { regs: regs, sets: sets, chans: chans };
+  }
+  function countsByStation(list) {
+    var c = [];
+    (stations || DEFAULT_STATIONS).forEach(function () { c.push(0); });
+    list.forEach(function (e) { c[e.pos.idx]++; });
+    return c;
+  }
+  function renderWall() {
+    if (!cur || !stations) return;
+    var d = computeToday();
+    var list = openOrders();
+    var line = stations;
+    var counts = countsByStation(list);
+    var S = screensState();
+    var scrIds = Object.keys(S.regs);
+    var crewList = Object.keys(members).map(function (k) { return members[k]; });
+    var onNow = crewList.filter(function (m) { return isOnline(m.name); }).length;
+    var stats = [
+      { n: money(d.gross), l: 'gross sales today' },
+      { n: String(d.count), l: 'orders today' },
+      { n: money(d.avg), l: 'average ticket' },
+      { n: money(d.tax), l: 'tax collected today' },
+      { n: String(scrIds.length), l: scrIds.length === 1 ? 'screen registered' : 'screens registered' },
+      { n: String(crewList.length), l: 'crew on the roster' },
+      { n: String(onNow), l: 'crew on channel now' },
+      { n: '⭐ ' + ptsTotalAwarded, l: 'INSPIRE Points awarded here' }
+    ];
+    $('ctlWallStats').innerHTML = stats.map(function (s) { return '<div class="wallstat"><div class="n">' + esc(s.n) + '</div><div class="l">' + esc(s.l) + '</div></div>'; }).join('');
+    if (!d.shift) $('ctlShiftState').innerHTML = '⚪ <b>No shift records yet</b> — the register opens at the POW POS.';
+    else if (d.shift.rec.act === 'open') $('ctlShiftState').innerHTML = '🟢 Register <b>OPEN</b> — opened ' + esc(fmtWhen(d.shift.row.created_at)) + ' by ' + esc(d.shift.rec.by || d.shift.row.hero_name || '');
+    else $('ctlShiftState').innerHTML = '🔴 Register <b>CLOSED</b> — last shift closed ' + esc(fmtWhen(d.shift.row.created_at)) + ' by ' + esc(d.shift.rec.by || d.shift.row.hero_name || '');
+    $('ctlTenderLine').innerHTML =
+      '<span class="chip st-making">💵 Cash ' + money(d.byT.CASH) + '</span> ' +
+      '<span class="chip st-new">💳 Card ' + money(d.byT.CARD) + '</span> ' +
+      '<span class="chip">🧾 Other ' + money(d.byT.OTHER) + '</span>' +
+      (d.voids.length ? ' <span class="chip st-void">🚫 ' + d.voids.length + (d.voids.length === 1 ? ' void' : ' voids') + ' — never counted as sales</span>' : '');
+    $('ctlLineCounts').innerHTML = line.map(function (s, i) { return '<span class="chip st-station">' + esc(s.name) + ' · ' + counts[i] + '</span>'; }).join('') +
+      '<span class="chip st-done">✅ ' + todaysOrders().filter(function (e) { var s = d.statusByOid[e.row.id]; return s && s.st === 'DONE'; }).length + ' done today</span>';
+    /* screens on the wall */
+    var sw = $('ctlScreensWall');
+    if (!scrIds.length) sw.innerHTML = '<p class="empty">No screens have registered at this workplace yet — open the <a href="/screen">Work Screen</a> on a screen device and name it, and it stands up here.</p>';
+    else {
+      sw.innerHTML = scrIds.sort(function (a, b) { return String(S.regs[a].rec.name || a).localeCompare(String(S.regs[b].rec.name || b)); }).map(function (id) {
+        var reg = S.regs[id];
+        var eff = (S.sets[id] && S.sets[id].station) || reg.rec.station || line[0].name;
+        return '<div class="feedrow"><span style="color:#fff;font-weight:700">📺 ' + esc(reg.rec.name || id) + '</span>' +
+          '<span class="chip st-station">Standing at: ' + esc(eff) + '</span>' +
+          '<span class="fw">last registered ' + esc(fmtWhen(reg.row.created_at)) + '</span></div>';
+      }).join('');
+    }
+    /* crew on the wall — leadership first */
+    var cw = $('ctlCrewWall');
+    if (!crewList.length) cw.innerHTML = '<p class="empty">No crew yet. Crew appear here when they register at /employee, are added at /owner or /employees, or speak on the channel.</p>';
+    else {
+      var rank = function (m) { var r = roleOf(m.name); return r === 'owner' ? 0 : r === 'manager' ? 1 : 2; };
+      crewList.sort(function (a, b) {
+        if (rank(a) !== rank(b)) return rank(a) - rank(b);
+        if (b.points !== a.points) return b.points - a.points;
+        return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+      });
+      cw.innerHTML = '';
+      crewList.forEach(function (m) {
+        var on = isOnline(m.name);
+        var shown = (m.display && m.display.toLowerCase() !== m.name.toLowerCase()) ? m.display : m.name;
+        var role = roleOf(m.name);
+        var roleChip = role === 'owner' ? ' <span class="chip st-making">👑 Owner</span>' : role === 'manager' ? ' <span class="chip st-new">🗂️ Manager</span>' : '';
+        var row = document.createElement('div'); row.className = 'crewrow';
+        row.innerHTML = '<span class="avatar">' + esc(initials(m.name)) + '</span>' +
+          '<span class="who"><span class="nm">' + esc(shown) + '</span>' + roleChip + '<br><span class="st">' + (shown !== m.name ? esc(m.name) + ' · ' : '') + (on ? 'On channel now' : 'Off channel') + '</span></span>' +
+          '<span class="dot' + (on ? ' on' : '') + '"></span>' +
+          '<span class="pts">⭐ ' + m.points + ' pts</span>';
+        cw.appendChild(row);
+      });
+    }
+    /* points leaders */
+    var pw = $('ctlPointsWall');
+    var leaders = crewList.filter(function (m) { return m.points > 0; }).sort(function (a, b) { return b.points - a.points; }).slice(0, 5);
+    if (!leaders.length) pw.innerHTML = '<p class="empty">No points yet on this workplace — award the first ones below.</p>';
+    else pw.innerHTML = leaders.map(function (m, i) { return '<div class="feedrow"><span style="color:#fff;font-weight:700">' + (i + 1) + '. ' + esc(m.name) + '</span><span class="ft">⭐ ' + m.points + '</span></div>'; }).join('');
+    /* latest sales feed */
+    var fw = $('ctlFeedWall');
+    if (!d.sales.length) fw.innerHTML = '<p class="empty">No sales yet today — the next transmission the register sends lands here.</p>';
+    else {
+      fw.innerHTML = '';
+      d.sales.slice(0, 5).forEach(function (e) {
+        var s = d.statusByOid[e.row.id];
+        var st = s ? s.st : 'NEW';
+        var chipCls = st === 'DONE' ? 'st-done' : st === 'MAKING' ? 'st-making' : 'st-new';
+        var row = document.createElement('div'); row.className = 'feedrow';
+        row.innerHTML = '<span style="color:#fff;font-weight:700">#' + e.o.n + '</span>' +
+          '<span class="chip ' + chipCls + '">' + st + '</span>' +
+          '<span>' + esc(itemCount(e.o) + ' items') + '</span>' +
+          '<span class="fw">' + esc(fmtTime(e.row.created_at)) + ' · by ' + esc(e.o.by || e.row.hero_name || '') + '</span>' +
+          '<span class="ft">' + money(e.o.total) + '</span>';
+        fw.appendChild(row);
+      });
+    }
+  }
+
+  /* ---------- the workflow: visual flow + editor (the Screens Control build) ---------- */
+  function renderFlow() {
+    var box = $('ctlFlow');
+    var line = stations || DEFAULT_STATIONS;
+    var counts = countsByStation(openOrders());
+    box.innerHTML = '';
+    line.forEach(function (s, i) {
+      if (i) { var ar = document.createElement('span'); ar.className = 'flowarrow'; ar.textContent = '→'; box.appendChild(ar); }
+      var d = document.createElement('div'); d.className = 'stnode';
+      d.innerHTML = '<div class="snm">' + esc(s.name) + '</div><div class="sact">' + esc(s.action || '—') + '</div>' +
+        '<div class="scnt"><span class="chip st-station">' + counts[i] + (counts[i] === 1 ? ' order' : ' orders') + ' standing here</span></div>';
+      box.appendChild(d);
+    });
+  }
+  function renderEditor() {
+    var box = $('ctlStationsEdit');
+    if (!draft) { box.innerHTML = '<p class="empty">Reading the line…</p>'; return; }
+    box.innerHTML = '';
+    draft.forEach(function (d, di) {
+      var row = document.createElement('div'); row.className = 'stedit';
+      var fn = document.createElement('div'); fn.className = 'f-name';
+      var ni = document.createElement('input'); ni.type = 'text'; ni.maxLength = 40; ni.value = d.name; ni.placeholder = 'Station name';
+      ni.setAttribute('aria-label', 'Station name');
+      ni.addEventListener('input', function () { d.name = ni.value; draftDirty = true; });
+      fn.appendChild(ni);
+      var fa = document.createElement('div'); fa.className = 'f-action';
+      var ai = document.createElement('input'); ai.type = 'text'; ai.maxLength = 80; ai.value = d.action; ai.placeholder = 'The action at this station';
+      ai.setAttribute('aria-label', 'Station action');
+      ai.addEventListener('input', function () { d.action = ai.value; draftDirty = true; });
+      fa.appendChild(ai);
+      var ord = document.createElement('div'); ord.className = 'ordbtns';
+      var up = document.createElement('button'); up.type = 'button'; up.className = 'qtybtn'; up.textContent = '↑'; up.title = 'Move earlier'; up.disabled = di === 0;
+      up.addEventListener('click', function () { var t = draft[di - 1]; draft[di - 1] = draft[di]; draft[di] = t; draftDirty = true; renderEditor(); });
+      var dn = document.createElement('button'); dn.type = 'button'; dn.className = 'qtybtn'; dn.textContent = '↓'; dn.title = 'Move later'; dn.disabled = di === draft.length - 1;
+      dn.addEventListener('click', function () { var t = draft[di + 1]; draft[di + 1] = draft[di]; draft[di] = t; draftDirty = true; renderEditor(); });
+      ord.appendChild(up); ord.appendChild(dn);
+      var rm = document.createElement('button'); rm.type = 'button'; rm.className = 'delbtn'; rm.textContent = '✕ Remove';
+      rm.addEventListener('click', function () { removeStation(di); });
+      row.appendChild(fn); row.appendChild(fa); row.appendChild(ord); row.appendChild(rm);
+      box.appendChild(row);
+    });
+  }
+  function ordersAtSavedIdx(idx) {
+    return openOrders().filter(function (e) { return e.pos.idx === idx; });
+  }
+  function removeStation(di) {
+    var st = $('ctlFlowStatus');
+    if (draft.length <= 1) { st.textContent = 'The line needs at least one station — a workflow cannot have zero places to stand.'; return; }
+    var d = draft[di];
+    if (d.origIdx != null) {
+      var affected = ordersAtSavedIdx(d.origIdx);
+      if (affected.length) {
+        var targetName = null;
+        var best = -1;
+        draft.forEach(function (x) { if (x !== d && x.origIdx != null && x.origIdx < d.origIdx && x.origIdx > best) { best = x.origIdx; targetName = x.name; } });
+        if (targetName == null) { var first = draft.filter(function (x) { return x !== d; })[0]; targetName = first ? first.name : ''; }
+        removals.push({ origIdx: d.origIdx, origName: d.origName, oids: affected.map(function (e) { return e.row.id; }), targetName: targetName });
+        $('ctlFlowWarn').innerHTML = '<div class="warnbox">⚠️ <b>' + affected.length + (affected.length === 1 ? ' open order stands' : ' open orders stand') + ' at “' + esc(d.origName) + '.”</b> ' +
+          'If you save this workflow, ' + (affected.length === 1 ? 'it' : 'they') + ' will stand at <b>“' + esc(targetName) + '”</b> — no order is ever lost. The move is written to the line when you press Save.</div>';
+      }
+    }
+    draft.splice(di, 1);
+    draftDirty = true;
+    st.textContent = 'Station removed from the draft — press Save the workflow to put it on the air.';
+    renderEditor();
+  }
+  $('ctlAddBtn').addEventListener('click', function () {
+    var name = trim($('ctlAddName').value), action = trim($('ctlAddAction').value);
+    var st = $('ctlFlowStatus');
+    if (!name) { st.textContent = 'Name the new station first.'; return; }
+    if (!draft) draft = [];
+    draft.push({ key: 'k' + (++keySeq), origIdx: null, origName: null, name: name, action: action });
+    draftDirty = true;
+    $('ctlAddName').value = ''; $('ctlAddAction').value = '';
+    st.textContent = '"' + name + '" added to the draft — press Save the workflow to put it on the air.';
+    renderEditor();
+  });
+  $('ctlSaveBtn').addEventListener('click', function () {
+    if (!cur || !draft) return;
+    var st = $('ctlFlowStatus');
+    var newLine = draft.map(function (d) { return { name: trim(d.name), action: trim(d.action) }; });
+    for (var i = 0; i < newLine.length; i++) if (!newLine[i].name) { st.textContent = 'Every station needs a name before the workflow can be saved.'; return; }
+    var seen = {}, dup = null;
+    newLine.forEach(function (s) { var k = s.name.toLowerCase(); if (seen[k]) dup = s.name; seen[k] = true; });
+    if (dup) { st.textContent = 'Two stations are named "' + dup + '" — station names must be unique, or orders cannot tell them apart.'; return; }
+    var btn = $('ctlSaveBtn'); btn.disabled = true;
+    st.textContent = 'Saving the workflow…';
+    var room = ordersRoom(cur);
+    var rec = { v: 1, stations: newLine, by: myName, at: new Date().toISOString() };
+    insertMsg(room, 'stations:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      if (!row) { st.textContent = 'The workflow could not be saved — check your connection and try again.'; return; }
+      var sbm = statusByOid();
+      var writes = [];
+      removals.forEach(function (rmv) {
+        var tIdx = -1;
+        newLine.forEach(function (s, si) { if (s.name === rmv.targetName) tIdx = si; });
+        if (tIdx < 0) tIdx = 0;
+        rmv.oids.forEach(function (oid) {
+          var e = findOrder(oid); if (!e) return;
+          var srec = sbm[oid] || null;
+          if (!srec && tIdx === 0) return;
+          writes.push({ oid: oid, n: e.o.n, st: (srec && srec.st) ? srec.st : 'MAKING', station: newLine[tIdx].name, sidx: tIdx, hold: (srec && (srec.hold === 1 || srec.hold === true)) ? 1 : 0 });
+        });
+      });
+      draft.forEach(function (d) {
+        if (d.origIdx == null || !d.origName || trim(d.name) === d.origName) return;
+        var nIdx = -1;
+        newLine.forEach(function (s, si) { if (s.name === trim(d.name)) nIdx = si; });
+        if (nIdx < 0) return;
+        openOrders().forEach(function (e) {
+          if (e.srec && e.srec.station === d.origName) writes.push({ oid: e.row.id, n: e.o.n, st: 'MAKING', station: trim(d.name), sidx: nIdx, hold: e.pos.hold ? 1 : 0 });
+        });
+      });
+      var done = function () {
+        draftDirty = false; removals = [];
+        st.textContent = '💾 Workflow saved — every screen on the line reads this same flow now.';
+        stations = newLine;
+        loadAll();
+      };
+      if (!writes.length) { done(); return; }
+      var left = writes.length;
+      writes.forEach(function (w) {
+        var r2 = { v: 2, n: w.n, oid: w.oid, st: w.st, station: w.station, sidx: w.sidx, hold: w.hold, by: myName, at: new Date().toISOString() };
+        insertMsg(room, 'status:' + JSON.stringify(r2), function () { if (--left <= 0) done(); });
+      });
+    });
+  });
+  function findOrder(oid) {
+    var all = todaysOrders();
+    for (var i = 0; i < all.length; i++) if (all[i].row.id === oid) return all[i];
+    return null;
+  }
+
+  /* ---------- the screens: assignment (the Screens Control build) ---------- */
+  function chanLabel(room) {
+    for (var i = 0; i < chanList.length; i++) if (chanList[i].room === room) return chanList[i].label;
+    return null;
+  }
+  function renderScreens() {
+    var box = $('ctlScreens');
+    if (!cur) return;
+    var S = screensState();
+    var ids = Object.keys(S.regs).sort(function (a, b) { return String(S.regs[a].rec.name || a).localeCompare(String(S.regs[b].rec.name || b)); });
+    box.innerHTML = '';
+    if (!ids.length) {
+      box.innerHTML = '<p class="empty">No screens have registered at this workplace yet. Open the <a href="/screen">Work Screen</a> on the screen device, name the screen, and it stands up here — ready to be set to its station and channel.</p>';
+      return;
+    }
+    var line = stations || DEFAULT_STATIONS;
+    ids.forEach(function (id) {
+      var reg = S.regs[id];
+      var effStation = (S.sets[id] && S.sets[id].station) || reg.rec.station || line[0].name;
+      var effRoom = (S.chans[id] && S.chans[id].room) || mainRoom(cur);
+      var div = document.createElement('div'); div.className = 'scrrow';
+      var head = '<span class="sname">📺 ' + esc(reg.rec.name || id) + '</span>' +
+        '<span class="chip st-station">Standing at: ' + esc(effStation) + '</span>' +
+        (S.sets[id] ? '<span class="chip st-making">set by the manager</span>' : '<span class="chip">its own registration</span>');
+      var meta = 'Screen id <span class="mono">' + esc(id) + '</span> · Registered for <b style="color:var(--ink)">' + esc(reg.rec.station || '—') + '</b> · Last seen ' + esc(fmtWhen(reg.row.created_at)) + '<br>' +
+        'Its channel: <b style="color:var(--ink)">' + esc(chanLabel(effRoom) || effRoom) + '</b> <span class="mono">' + esc(effRoom) + '</span>';
+      div.innerHTML = '<div class="shead">' + head + '</div><div class="smeta">' + meta + '</div>';
+      var set = document.createElement('div'); set.className = 'sset';
+      var f1 = document.createElement('div'); f1.className = 'fld';
+      var l1 = document.createElement('label'); l1.innerHTML = '<b>Station</b> for this position';
+      var sel1 = document.createElement('select');
+      line.forEach(function (s) { var o = document.createElement('option'); o.value = s.name; o.textContent = s.name; sel1.appendChild(o); });
+      if (!line.some(function (s) { return s.name === effStation; })) { var os1 = document.createElement('option'); os1.value = effStation; os1.textContent = effStation + ' (not on the line)'; sel1.appendChild(os1); }
+      sel1.value = effStation;
+      f1.appendChild(l1); f1.appendChild(sel1);
+      var b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'btn small'; b1.textContent = 'Set station';
+      b1.addEventListener('click', function () { setScreenStation(id, sel1.value, b1); });
+      var f2 = document.createElement('div'); f2.className = 'fld';
+      var l2 = document.createElement('label'); l2.innerHTML = '<b>Channel</b> this position works on';
+      var sel2 = document.createElement('select');
+      chanList.forEach(function (c) { var o = document.createElement('option'); o.value = c.room; o.textContent = c.label; sel2.appendChild(o); });
+      if (!chanLabel(effRoom)) { var ox = document.createElement('option'); ox.value = effRoom; ox.textContent = effRoom; sel2.appendChild(ox); }
+      sel2.value = effRoom;
+      f2.appendChild(l2); f2.appendChild(sel2);
+      var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'btn small blue'; b2.textContent = 'Set channel';
+      b2.addEventListener('click', function () { setScreenChan(id, sel2.value, b2); });
+      set.appendChild(f1); set.appendChild(b1); set.appendChild(f2); set.appendChild(b2);
+      div.appendChild(set);
+      box.appendChild(div);
+    });
+    if (chanList.length <= 1) {
+      var p = document.createElement('p'); p.className = 'fineprint';
+      p.innerHTML = 'This workplace has one channel so far — its main channel. Department channels (Kitchen, Counter, Floor…) are added on the <a href="/walkietalkie">Walkie Talkie</a> page, and they appear here the moment they exist.';
+      box.appendChild(p);
+    }
+  }
+  function setScreenStation(id, station, btn) {
+    if (!cur) return;
+    var st = $('ctlScreensStatus');
+    btn.disabled = true;
+    var rec = { v: 1, id: id, station: station, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'screen-set:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      st.textContent = row ? '📺 Screen set to "' + station + '" — it will stand there on its next heartbeat.' : 'That setting did not land — check your connection and try again.';
+      if (row) loadAll();
+    });
+  }
+  function setScreenChan(id, room, btn) {
+    if (!cur) return;
+    var st = $('ctlScreensStatus');
+    btn.disabled = true;
+    var rec = { v: 1, id: id, room: room, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'screen-chan:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      st.textContent = row ? '📻 Channel set — the screen shows its channel on its face.' : 'That setting did not land — check your connection and try again.';
+      if (row) loadAll();
+    });
+  }
+
+  /* ---------- live orders control (the Screens Control build) ---------- */
+  function renderControl() {
+    var box = $('ctlControl');
+    if (!cur || !stations) return;
+    var list = openOrders();
+    var line = stations;
+    var counts = countsByStation(list);
+    var doneCount = 0;
+    var sbm = statusByOid();
+    todaysOrders().forEach(function (e) { var s = sbm[e.row.id]; if (s && s.st === 'DONE') doneCount++; });
+    $('ctlCounts').innerHTML = line.map(function (s, i) { return '<span class="chip st-station">' + esc(s.name) + ' · ' + counts[i] + '</span>'; }).join('') +
+      '<span class="chip st-done">✅ ' + doneCount + ' done today</span>';
+    box.innerHTML = '';
+    if (!list.length) { box.innerHTML = '<p class="empty">The line is clear — no open orders standing anywhere. The next order the POS relays lands here.</p>'; return; }
+    list.forEach(function (e) {
+      var o = e.o, pos = e.pos;
+      var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
+      var div = document.createElement('div'); div.className = 'ctlrow';
+      var stateChip = pos.hold ? '<span class="chip st-held">⏸ HELD</span>' : (pos.st === 'MAKING' ? '<span class="chip st-making">MAKING</span>' : '<span class="chip st-new">NEW</span>');
+      div.innerHTML = '<div class="ohead"><span class="onum">#' + o.n + '</span>' + stateChip +
+        '<span class="chip st-station">📍 ' + esc(line[pos.idx].name) + '</span>' +
+        '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
+        '<span class="owhen">' + esc(waitTxt(e.row.created_at)) + '</span></div>' +
+        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(o.total) + '</b>' + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
+        (o.note ? '<div class="oitems">📝 ' + esc(o.note) + '</div>' : '') +
+        '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>';
+      var act = document.createElement('div'); act.className = 'oact';
+      var back = document.createElement('button'); back.type = 'button'; back.className = 'btn small ghost'; back.textContent = '↩ Back';
+      back.disabled = pos.hold || pos.idx === 0;
+      back.addEventListener('click', function () { moveOrder(e, pos.idx - 1, back); });
+      var adv = document.createElement('button'); adv.type = 'button'; adv.className = 'btn small' + (pos.idx === line.length - 1 ? ' blue' : '');
+      adv.textContent = pos.idx === line.length - 1 ? '✅ Complete the order' : 'Advance →';
+      adv.disabled = pos.hold;
+      adv.addEventListener('click', function () { advanceOrder(e, adv); });
+      var hold = document.createElement('button'); hold.type = 'button'; hold.className = 'btn small ghost';
+      hold.textContent = pos.hold ? '▶ Release' : '⏸ Hold';
+      hold.addEventListener('click', function () { toggleHold(e, hold); });
+      act.appendChild(back); act.appendChild(adv); act.appendChild(hold);
+      div.appendChild(act);
+      box.appendChild(div);
+    });
+  }
+  function writeStatus(oid, n, fields, after) {
+    var rec = { v: 2, n: n, oid: oid, st: fields.st, station: fields.station, sidx: fields.sidx, hold: fields.hold ? 1 : 0, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) { if (after) after(row); });
+  }
+  function advanceOrder(e, btn) {
+    if (!cur || e.pos.hold) return;
+    var line = stations, idx = e.pos.idx;
+    btn.disabled = true;
+    if (idx >= line.length - 1) {
+      writeStatus(e.row.id, e.o.n, { st: 'DONE', station: line[idx].name, sidx: idx, hold: 0 }, function (row) {
+        btn.disabled = false;
+        if (row) {
+          var taker = e.o.by || e.row.hero_name || '';
+          if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + e.o.n + ' is DONE — thank you!', function () {});
+          $('ctlCtlStatus').textContent = '✅ Order #' + e.o.n + ' completed off ' + line[idx].name + '.';
+          loadAll();
+        }
+      });
+    } else {
+      writeStatus(e.row.id, e.o.n, { st: 'MAKING', station: line[idx + 1].name, sidx: idx + 1, hold: 0 }, function (row) {
+        btn.disabled = false;
+        if (row) { $('ctlCtlStatus').textContent = 'Order #' + e.o.n + ' advanced to ' + line[idx + 1].name + '.'; loadAll(); }
+      });
+    }
+  }
+  function moveOrder(e, targetIdx, btn) {
+    if (!cur || e.pos.hold || targetIdx < 0) return;
+    var line = stations;
+    btn.disabled = true;
+    writeStatus(e.row.id, e.o.n, { st: 'MAKING', station: line[targetIdx].name, sidx: targetIdx, hold: 0 }, function (row) {
+      btn.disabled = false;
+      if (row) { $('ctlCtlStatus').textContent = 'Order #' + e.o.n + ' sent back to ' + line[targetIdx].name + '.'; loadAll(); }
+    });
+  }
+  function toggleHold(e, btn) {
+    if (!cur) return;
+    var line = stations;
+    btn.disabled = true;
+    var stNow = e.srec ? e.srec.st : 'NEW';
+    writeStatus(e.row.id, e.o.n, { st: stNow, station: line[e.pos.idx].name, sidx: e.pos.idx, hold: e.pos.hold ? 0 : 1 }, function (row) {
+      btn.disabled = false;
+      if (row) { $('ctlCtlStatus').textContent = e.pos.hold ? '▶ Order #' + e.o.n + ' released — it can move again.' : '⏸ Order #' + e.o.n + ' held at ' + line[e.pos.idx].name + ' — it will show HELD on its screen.'; loadAll(); }
+    });
+  }
+
+  /* ---------- reach the crew: broadcast, page, points ---------- */
+  function renderCastHistory() {
+    var box = $('ctlCastHistory'); if (!box) return;
+    box.innerHTML = '';
+    var casts = wtRows.filter(function (r) { return String(r.body || '').indexOf('📣 BROADCAST') === 0; }).slice(0, 3);
+    if (!casts.length) return;
+    var h = document.createElement('h3'); h.textContent = '🕐 Recent broadcasts'; box.appendChild(h);
+    casts.forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'msgrow';
+      row.innerHTML = '<span class="who">📣 ' + esc(r.hero_name || '') + '</span><span class="when">' + esc(fmtWhen(r.created_at)) + '</span>';
+      var what = document.createElement('div'); what.className = 'what';
+      what.textContent = String(r.body || '').replace(/^📣 BROADCAST\s*—\s*/, '');
+      row.appendChild(what); box.appendChild(row);
+    });
+  }
+  function broadcast() {
+    var st = $('ctlCastStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    var t = trim($('ctlCastText').value);
+    if (!t) { st.textContent = 'Write the announcement first.'; return; }
+    st.textContent = 'Broadcasting…';
+    insertMsg(mainRoom(cur), '📣 BROADCAST — ' + t, function (row) {
+      if (row) {
+        st.textContent = '📣 Broadcast posted to "' + chanName(cur) + '" — every crew phone on the channel hears it.';
+        $('ctlCastText').value = '';
+        loadAll();
+      } else st.textContent = 'The broadcast could not be posted — check your connection and try again.';
+    });
+  }
+  $('ctlCastBtn').addEventListener('click', broadcast);
+  $('ctlCastText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') broadcast(); });
+
+  function renderCrewControls() {
+    var sel = $('ctlPageWho');
+    var names = Object.keys(members).map(function (k) { return members[k].name; }).sort(function (a, b) { return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+    var prev = sel.value;
+    sel.innerHTML = '';
+    if (!names.length) {
+      var o = document.createElement('option'); o.value = ''; o.textContent = 'No crew on the roster yet'; sel.appendChild(o);
+    } else names.forEach(function (n) { var o = document.createElement('option'); o.value = n; o.textContent = n; sel.appendChild(o); });
+    if (prev && names.indexOf(prev) >= 0) sel.value = prev;
+    var dl = $('ctlCrewList');
+    dl.innerHTML = '';
+    names.forEach(function (n) { var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+    var fl = {};
+    friends.forEach(function (f) { fl[f.name.toLowerCase()] = f.name; });
+    names.forEach(function (n) { fl[n.toLowerCase()] = n; });
+    Object.keys(fl).forEach(function (k) { var o = document.createElement('option'); o.value = fl[k]; dl.appendChild(o); });
+  }
+  function pageEmployee() {
+    var st = $('ctlPageStatus');
+    var to = trim($('ctlPageWho').value), t = trim($('ctlPageText').value);
+    if (!to) { st.textContent = 'No crew member to page yet — the roster is empty.'; return; }
+    if (myName && to.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick a crew member.'; return; }
+    if (!t) { st.textContent = 'Write a short page first.'; return; }
+    st.textContent = 'Sending…';
+    insertMsg('pager:' + encodeURIComponent(to), t, function (row) {
+      if (row) {
+        st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen — one-way, no reply.';
+        $('ctlPageText').value = '';
+      } else st.textContent = 'The page could not be sent — check your connection and try again.';
+    });
+  }
+  $('ctlPageBtn').addEventListener('click', pageEmployee);
+  $('ctlPageText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pageEmployee(); });
+
+  function awardPoints() {
+    var st = $('ctlPtsStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    var hero = trim($('ctlPtsName').value);
+    var delta = parseInt($('ctlPtsAmt').value, 10);
+    if (!hero) { st.textContent = 'Name the crew member first.'; return; }
+    if (!delta || isNaN(delta)) { st.textContent = 'Type the points amount first — negative takes points back.'; return; }
+    var reason = trim($('ctlPtsReason').value) || (delta < 0 ? 'Correction' : 'Good work');
+    st.textContent = 'Recording…';
+    insertMsg(pointsRoom(cur), 'pts:' + encodeURIComponent(hero) + ':' + delta + ':' + reason, function (row) {
+      if (row) {
+        st.textContent = (delta > 0 ? '⭐ +' + delta : '⭐ ' + delta) + ' for ' + hero + ' — "' + reason + '". The crew can see it on the board.';
+        $('ctlPtsAmt').value = '';
+        loadAll();
+      } else st.textContent = 'The points could not be recorded — check your connection and try again.';
+    });
+  }
+  $('ctlPtsBtn').addEventListener('click', awardPoints);
+
+  /* ---------- the registry: the system keeps itself current ---------- */
+  var POW_DOORS = [
+    { door: '🎛️ Control', path: '/control', file: 'control.html' },
+    { door: '📡 Deep', path: '/deep', file: 'deep.html' },
+    { door: '👑 Owner', path: '/owner', file: 'owner.html' },
+    { door: '🗂️ Manager', path: '/manager', file: 'manager.html' },
+    { door: '👥 Employees', path: '/employees', file: 'employees.html' },
+    { door: '🧑‍💼 Employee', path: '/employee', file: 'employee.html' },
+    { door: '🧾 POS', path: '/pos', file: 'pos.html' },
+    { door: '📺 Work Screen', path: '/screen', file: 'screen.html' },
+    { door: '🖥️ Screens Control', path: '/screens', file: 'screens.html' },
+    { door: '🧾 Receipts & Sales', path: '/receipts', file: 'receipts.html' },
+    { door: '🧾 Customer Receipt', path: '/receipt', file: 'receipt.html' },
+    { door: '📻 Walkie Talkie', path: '/walkietalkie', file: 'walkietalkie.html' },
+    { door: '📟 Pager', path: '/pager', file: 'pager.html' },
+    { door: '⚡ POW Landing', path: '/POW', file: 'pow.html' },
+    { door: '📃 Point of Work', path: '/pointofwork', file: 'pointofwork.html' }
+  ];
+  function registryStateFor(door, reg) {
+    var systems = (reg && Array.isArray(reg.systems)) ? reg.systems : [];
+    for (var i = 0; i < systems.length; i++) {
+      var s = systems[i];
+      var pages = Array.isArray(s.pages) ? s.pages : [];
+      for (var j = 0; j < pages.length; j++) {
+        var p = pages[j];
+        var pp = typeof p === 'string' ? p : (p && p.path) || '';
+        pp = String(pp).replace(/^\//, '');
+        if (pp === door.file) return { sys: s };
+      }
+      if (s.id && door.file === s.id + '.html') return { sys: s };
+    }
+    var apps = (reg && Array.isArray(reg.child_apps)) ? reg.child_apps : [];
+    for (var a = 0; a < apps.length; a++) {
+      if (apps[a] && String(apps[a].path || '').replace(/^\//, '') === door.path.replace(/^\//, '')) return { app: apps[a] };
+    }
+    return null;
+  }
+  function renderRegistry(reg) {
+    var ss = $('ctlSysStatus'), up = $('ctlUpgrades');
+    if (!reg) {
+      ss.innerHTML = '<p class="empty">The registry could not be read from here — it lives at <a href="/gala-infinity.json">/gala-infinity.json</a>, and this card shows it the moment it loads.</p>';
+      up.innerHTML = '<p class="empty">No registry, no claims — the upgrades list fills in from the registry itself, never from a guess.</p>';
+      return;
+    }
+    var sr = reg.site_release || {};
+    var su = reg.self_update || {};
+    var rows = [];
+    rows.push('<div class="sysrow"><span class="snm">🌐 The site release</span><span class="sver">' + esc(sr.name || '—') + ' · version ' + esc(sr.version || '—') + (sr.opened ? ' · opened ' + esc(sr.opened) : '') + '</span></div>');
+    rows.push('<div class="sysrow"><span class="snm">📖 The registry</span><span class="sver">revision ' + esc(reg.revision == null ? '—' : reg.revision) + ' · updated ' + esc(reg.updated || '—') + ' · ' + ((reg.systems || []).length) + ' systems on record</span></div>');
+    rows.push('<div class="sysrow"><span class="snm">🔄 The self-update engine</span><span class="sver">' + esc(su.module || '—') + (su.moduleVersion ? ' · module v' + esc(su.moduleVersion) : '') + (su.rhythmSeconds ? ' · re-reads its sources every ' + esc(su.rhythmSeconds) + 's' : '') + '</span></div>');
+    rows.push('<div class="sysrow"><span class="snm">🏢 This workplace system</span><span class="sver">POW — the Point of Work system · Corporate Infinity Systems (CIS) · by INSPIRE, created by Totally New Technologies</span></div>');
+    ss.innerHTML = rows.join('') +
+      (su.directive ? '<p class="fineprint" style="margin-top:.6rem">The standing order behind it, in Trevor\'s words: <i>' + esc(String(su.directive).replace(/^Trevor's order, [^:]+:\s*/, '').replace(/^"|"$/g, '')) + '</i></p>' : '');
+    up.innerHTML = POW_DOORS.map(function (d) {
+      var hit = registryStateFor(d, reg);
+      var state;
+      if (hit && hit.sys) state = 'Registry: <b style="color:var(--ink)">' + esc(hit.sys.name || hit.sys.id || 'system') + '</b> · version ' + esc(hit.sys.version || '—') + (hit.sys.build != null ? ' · build ' + esc(hit.sys.build) : '');
+      else if (hit && hit.app) state = 'Registry: <b style="color:var(--ink)">' + esc(hit.app.name || 'app') + '</b> · release ' + esc(hit.app.release || '—');
+      else state = '<span style="color:var(--dim)">not in the registry yet</span> — the door is live; the registry has not taken its name';
+      return '<div class="sysrow"><span class="snm"><a href="' + d.path + '">' + esc(d.door) + '</a></span><span class="sver">' + state + '</span></div>';
+    }).join('') +
+      '<p class="fineprint" style="margin-top:.6rem">Honest by law: this card displays only what the registry actually carries. A version is claimed here only when the registry claims it — and the registry claims only what is deployed.</p>';
+    $('ctlSysNote').textContent = 'Registry read ' + fmtTime(new Date().toISOString()) + ' — and it re-reads itself on the registry\'s own rhythm.';
+  }
+  function loadRegistry() {
+    fetch('/gala-infinity.json', { cache: 'no-store' }).then(function (r) {
+      if (!r.ok) throw new Error('registry');
+      return r.json();
+    }).then(function (j) { renderRegistry(j); }, function () { renderRegistry(null); });
+  }
+  $('ctlSysRefresh').addEventListener('click', loadRegistry);
+  setInterval(function () { if (me) loadRegistry(); }, 300000);
+
+  onFriendsChanged = function () { renderCrewControls(); };
+  onPresenceChanged = function () { if (cur && stations) renderWall(); };
+
+  bootCore(function () {
+    kits = loadKits();
+    renderWorkplace();
+    renderCrewControls();
+    loadRegistry();
+  });
+})();
+
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>

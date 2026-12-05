@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>SCREENS CONTROL 🖥️ · POW</title>
+<meta name="description" content="Screens Control — the control room for POW's work screens. Design the workflow of actions, set every screen to the correct station and channel for its position, and run the line live. POW — the Point of Work system by INSPIRE, created by Totally New Technologies. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:#ffffff;border-color:#4d4d4d;background:#262626}
+.chip.st-held{color:#000000;background:#ffffff;border-color:#ffffff}
+.chip.st-station{color:var(--ink);border-color:var(--gold)}
+.delbtn{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:999px;padding:.3rem .7rem;cursor:pointer;font-size:.85rem;font:inherit}
+.delbtn:hover{color:var(--red);border-color:var(--red)}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.qtybtn:hover{border-color:var(--gold)}
+.qtybtn:disabled{opacity:.35;cursor:default}
+.flowrow{display:flex;flex-wrap:wrap;align-items:stretch;gap:.45rem;margin:.4rem 0 .2rem}
+.stnode{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .8rem;min-width:150px;flex:1 1 150px}
+.stnode .snm{color:#fff;font-weight:800;font-size:1rem}
+.stnode .sact{color:var(--dim);font-size:.88rem;margin-top:.1rem}
+.stnode .scnt{margin-top:.35rem}
+.flowarrow{align-self:center;color:var(--gold);font-size:1.25rem;font-weight:800}
+.stedit{display:flex;gap:.5rem;align-items:center;padding:.5rem .2rem;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.stedit:last-child{border-bottom:none}
+.stedit .f-name{flex:1 1 130px}
+.stedit .f-action{flex:2 1 200px}
+.stedit .ordbtns{display:flex;gap:.3rem}
+.warnbox{margin-top:.6rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem .8rem;color:var(--ink);font-size:.92rem;line-height:1.5}
+.scrrow{padding:.7rem .2rem;border-bottom:1px solid var(--line)}
+.scrrow:last-child{border-bottom:none}
+.scrrow .shead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.scrrow .sname{color:#fff;font-weight:800;font-size:1.02rem}
+.scrrow .smeta{color:var(--dim);font-size:.88rem;margin-top:.2rem}
+.scrrow .sset{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.55rem;align-items:flex-end}
+.scrrow .sset .fld{margin:0;flex:1 1 170px}
+.ctlrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
+.ctlrow:last-child{border-bottom:none}
+.ctlrow .ohead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.ctlrow .onum{color:#fff;font-weight:800;font-size:1.02rem}
+.ctlrow .ofor{color:var(--ink)}
+.ctlrow .owhen{color:var(--dim);font-size:.8rem;margin-left:auto}
+.ctlrow .oitems{color:var(--dim);font-size:.9rem;margin-top:.2rem}
+.ctlrow .oby{color:var(--dim);font-size:.82rem;margin-top:.15rem}
+.ctlrow .oact{margin-top:.5rem;display:flex;gap:.45rem;flex-wrap:wrap}
+.wallhead{font-size:1.02rem;color:var(--ink);margin:.1rem 0 .7rem}
+.wallhead b{color:var(--gold)}
+.wallgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:.7rem}
+.wallcard{background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:.8rem .9rem}
+.wallcard .wname{color:#fff;font-weight:800;font-size:1.05rem}
+.wallcard .wchips{margin-top:.35rem;display:flex;flex-wrap:wrap;gap:.35rem}
+.wallcard .wmeta{color:var(--dim);font-size:.88rem;margin-top:.3rem;line-height:1.5}
+.wallcard .wmeta b{color:var(--ink)}
+.wallnote{margin:.85rem 0 0}
+.countrow{display:flex;flex-wrap:wrap;gap:.4rem;margin:.2rem 0 .4rem}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🖥️ SCREENS CONTROL — POW</h1>
+    <p class="byline">The control room for the work screens of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie.</div>
+
+  <div class="card" id="gateView">
+    <h2>🖥️ Screens Control</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Running the line rides on your POW account — the same sign-in as the Walkie Talkie and the POS. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="scnNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once — at Deep, or by the owner at POW — then this console runs that workplace's screens.</p>
+        <p><a class="btn small" href="/deep">🌌 Build a workplace at Deep</a> <a class="btn small ghost" href="/POW">⚡ The POW landing page</a></p>
+      </div>
+      <div id="scnKitBox" style="display:none">
+        <div class="fld">
+          <label for="scnSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="scnSelect"></select>
+        </div>
+        <p class="fineprint" id="scnKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="scnWallCard">
+      <h2>🖥️ All screens today — the monitoring wall</h2>
+      <p class="fineprint" style="margin-top:0">Every screen at work today, who signed into the work on it, and the orders standing at its station — read live from this workplace's own records, the moment they change.</p>
+      <div class="wallhead" id="scnWallHead"></div>
+      <div class="wallgrid" id="scnWall"><p class="empty">Reading the screens…</p></div>
+      <p class="fineprint wallnote">Monitoring means the work: which screens are on, who signed into the work, and the orders standing at each station. We track work, never people — no cameras into anyone's screen or device, no location. This wall reads each screen's work state from the system's own records; it does not and cannot view anyone's device display.</p>
+    </div>
+
+    <div class="card" id="scnFlowCard">
+      <h2>🔀 The workflow of actions</h2>
+      <p class="fineprint" style="margin-top:0">The line your orders walk, station by station. Each station has a name and the <b style="color:var(--ink)">action</b> that happens there. This is the live line every work screen reads — edit the draft below and press <b style="color:var(--ink)">Save the workflow</b> to put it on the air.</p>
+      <div class="flowrow" id="scnFlow"></div>
+      <h3>🛠️ Build the line</h3>
+      <div id="scnStationsEdit"></div>
+      <div class="stedit">
+        <div class="f-name"><input type="text" id="scnAddName" maxlength="40" placeholder="New station name — e.g. Expo" autocomplete="off"></div>
+        <div class="f-action"><input type="text" id="scnAddAction" maxlength="80" placeholder="Its action — e.g. Call the name &amp; hand off" autocomplete="off"></div>
+        <button class="btn small ghost" id="scnAddBtn" type="button">➕ Add station</button>
+      </div>
+      <div id="scnFlowWarn"></div>
+      <div style="margin-top:.7rem">
+        <button class="btn small" id="scnSaveBtn" type="button">💾 Save the workflow</button>
+        <span class="statusline" id="scnFlowStatus"></span>
+      </div>
+    </div>
+
+    <div class="card" id="scnScreensCard">
+      <h2>📺 The screens</h2>
+      <p class="fineprint" style="margin-top:0">Every screen this workplace has registered — a screen registers itself when a crew member opens the <a href="/screen">Work Screen</a> and names it. Set each screen to the <b style="color:var(--ink)">correct station</b> and the <b style="color:var(--ink)">correct channel</b> for its position, and the screen honors it: its board follows the station, and its channel door opens the channel that position works on.</p>
+      <div id="scnScreens"><p class="empty">Reading the screens…</p></div>
+      <div class="statusline" id="scnScreensStatus"></div>
+    </div>
+
+    <div class="card" id="scnControlCard">
+      <h2>🎛️ Live control — the manager's hand on the line</h2>
+      <p class="fineprint" style="margin-top:0">Every open order, where it stands, and how long it has waited. Move work by hand when the line needs it: <b style="color:var(--ink)">advance →</b> sends it to the next station (off the last station it completes, and the crew member who took it gets their DONE page), <b style="color:var(--ink)">↩ back</b> returns it one station, and <b style="color:var(--ink)">⏸ hold</b> freezes it — a held order shows HELD on its screen and cannot be X'd forward until it is released.</p>
+      <div class="countrow" id="scnCounts"></div>
+      <div id="scnControl"><p class="empty">Reading the line…</p></div>
+      <div style="margin-top:.6rem"><button class="btn small ghost" id="scnRefresh" type="button">↻ Refresh the line</button> <span class="statusline" id="scnCtlStatus"></span></div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, tasks, orders, points, and screens, that's all. A screen's last-seen time is the screen's own registration heartbeat, written by the screen itself — no person is tracked by it.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this console rides POW's own network. Screens register themselves, by name, when the crew opens them; the manager sets their station and channel here, and the settings ride the workplace's own orders room. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>SCREENS CONTROL 🖥️ · POW — the Point of Work system · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== SCREENS CONTROL — the control room for POW's work screens.
+   Everything rides the workplace's orders room, orders:<slug>:<code> (the kit's
+   channel slug + code — the same room the POS writes), plus the workplace's main
+   Walkie Talkie room for the channel registry. THE SHARED LINE CONTRACT:
+     stations:    {v, stations:[{name, action}], by, at}        — latest wins; the line
+     screen:      {v, id, name, station, at}                    — a screen's own registration, latest per id wins
+     screen-set:  {v, id, station, by, at}                      — the manager's station assignment, latest per id wins
+     screen-chan: {v, id, room, by, at}                         — the manager's channel assignment, latest per id wins
+     signin:      {v, hero, screenId, screenName, station, day, at} — /screen's daily sign-in, latest per screenId wins (the wall reads today's)
+     order:       the POS's record, unchanged                   — the order row's id is the oid
+     status:      {v, n, oid, st, station, sidx, hold, by, at}  — latest per order wins (POS semantics kept)
+   ORDER POSITION (how a screen, the POS, and this console all read one order):
+     - no status record            → NEW, standing at the FIRST station
+     - status.st = MAKING          → standing at the station NAMED in status.station
+                                     (matched against the current line); if that name is
+                                     gone, the index status.sidx clamped to the line;
+                                     a bare MAKING with neither stands at the first station
+     - status.st = DONE / VOID     → off the line (POS terminal states, unchanged)
+     - status.hold = 1             → HELD at its position; it cannot move until released
+   Station movement written by this console (and by /screen's X):
+     advance from station i < last → status {st:'MAKING', station:line[i+1].name, sidx:i+1, hold:0}
+     advance off the last station  → status {st:'DONE',  station:line[last].name, sidx:last, hold:0}
+                                     (+ the POS's DONE page to the crew member who took the order)
+     back from station i > 0       → status {st:'MAKING', station:line[i-1].name, sidx:i-1, hold:0}
+     hold / release                → a status record copying the order's current st/station/sidx
+                                     with hold:1 / hold:0 — the flag rides the status record
+   Channels for a position come from the workplace's own Walkie Talkie channels:
+   the main room (the kit's room) plus the `wtchan:` registrations inside it
+   (wt:u:<slug>:<code> and wt:u:<slug>-<dept>:<code>) — the walkietalkie pattern. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  function chanName(k) { return k.channel || k.name || k.est || ''; }
+  function mainRoom(k) { return k.room || ('wt:u:' + slug(chanName(k)) + ':' + trim(k.code)); }
+
+  /* ---------- record parsing (the POS's parsers, mirrored) ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseStations(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && Array.isArray(o.stations) && o.stations.length) {
+      var st = o.stations.filter(function (s) { return s && trim(s.name); }).map(function (s) { return { name: String(s.name), action: String(s.action || '') }; });
+      if (st.length) return st;
+    } } catch (e) {}
+    return null;
+  }
+  function parsePrefixed(body, prefix, need) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && o.id && (!need || o[need])) return o; } catch (e) {}
+    return null;
+  }
+  function parseScreen(body) { return parsePrefixed(body, 'screen:', null); }
+  function parseScreenSet(body) { return parsePrefixed(body, 'screen-set:', 'station'); }
+  function parseScreenChan(body) { return parsePrefixed(body, 'screen-chan:', 'room'); }
+  /* signin records key on screenId, not id — parsePrefixed (which requires .id) cannot read them */
+  function parseSignin(body) {
+    if (String(body || '').indexOf('signin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.screenId) return o; } catch (e) {}
+    return null;
+  }
+  function todayStr() { var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+  /* today's sign-ins, latest per screenId — the record's own day decides;
+     a record with no day falls back to its row's date */
+  function signinsToday() {
+    var t = todayStr(), m = {};
+    roomRows.forEach(function (r) {
+      var s = parseSignin(r.body); if (!s || m[s.screenId]) return;
+      if (s.day ? String(s.day) === t : isToday(r.created_at)) m[s.screenId] = { rec: s, row: r };
+    });
+    return m;
+  }
+
+  var DEFAULT_STATIONS = [
+    { name: 'Station 1', action: 'Start the order' },
+    { name: 'Station 2', action: 'Work the order' },
+    { name: 'Station 3', action: 'Finish & hand off' }
+  ];
+
+  /* ---------- state ---------- */
+  var roomRows = [];            /* orders room, newest first */
+  var stations = null;          /* the SAVED line [{name, action}] */
+  var draft = null;             /* editor draft [{key, origIdx, origName, name, action}] */
+  var draftDirty = false;
+  var removals = [];            /* [{origIdx, origName, oids:[...] }] recorded while editing */
+  var chanList = [];            /* [{room, label, main}] */
+  var scrCh = null;
+  var keySeq = 0;
+
+  function statusByOid() {
+    var m = {};
+    roomRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
+    return m;
+  }
+  function todaysOrders() {
+    var out = [];
+    roomRows.forEach(function (r) { var o = parseOrder(r.body); if (o && isToday(r.created_at)) out.push({ row: r, o: o }); });
+    return out;
+  }
+  /* position of one order against the SAVED line — the documented mapping */
+  function positionOf(entry, srec) {
+    var line = stations || DEFAULT_STATIONS;
+    if (srec && srec.st === 'DONE') return { done: true, idx: line.length - 1, hold: false };
+    if (srec && srec.st === 'VOID') return { voided: true, idx: 0, hold: false };
+    var idx = -1;
+    if (srec && srec.station) { for (var i = 0; i < line.length; i++) if (line[i].name === srec.station) { idx = i; break; } }
+    if (idx < 0 && srec && typeof srec.sidx === 'number') idx = Math.max(0, Math.min(line.length - 1, srec.sidx));
+    if (idx < 0) idx = 0;
+    return { idx: idx, hold: !!(srec && (srec.hold === 1 || srec.hold === true)), st: srec ? srec.st : 'NEW' };
+  }
+  function openOrders() {
+    var sb = statusByOid();
+    return todaysOrders().map(function (e) { var srec = sb[e.row.id] || null; return { row: e.row, o: e.o, srec: srec, pos: positionOf(e, srec) }; })
+      .filter(function (e) { return !e.pos.done && !e.pos.voided; });
+  }
+  function waitTxt(iso) {
+    var ms = Date.now() - new Date(iso).getTime();
+    if (isNaN(ms) || ms < 60000) return 'just now';
+    var m = Math.floor(ms / 60000);
+    if (m < 60) return m + 'm waiting';
+    return Math.floor(m / 60) + 'h ' + ('0' + (m % 60)).slice(-2) + 'm waiting';
+  }
+
+  /* ---------- workplace ---------- */
+  function renderWorkplace() {
+    var sel = $('scnSelect');
+    sel.innerHTML = '';
+    if (!kits.length) { $('scnNoKit').style.display = 'block'; $('scnKitBox').style.display = 'none'; cur = null; return; }
+    $('scnNoKit').style.display = 'none';
+    $('scnKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = (k.est || '') + ' — channel "' + chanName(k) + '"';
+      sel.appendChild(o);
+    });
+    pick(kits[0].room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('scnSelect').value = cur.room;
+    $('scnKitMeta').innerHTML = '🏢 <b>' + esc(cur.est || '') + '</b> · 📻 Channel: <b>' + esc(chanName(cur)) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(mainRoom(cur)) + '</span>';
+    stations = null; draft = null; draftDirty = false; removals = []; chanList = [];
+    $('scnFlow').innerHTML = '<p class="empty">Reading the line…</p>';
+    $('scnScreens').innerHTML = '<p class="empty">Reading the screens…</p>';
+    $('scnControl').innerHTML = '<p class="empty">Reading the line…</p>';
+    subscribeRoom();
+    loadRoom();
+    loadChans();
+  }
+  $('scnSelect').addEventListener('change', function () { pick(this.value); });
+
+  /* ---------- the rooms: load, realtime, poll ---------- */
+  function loadRoom() {
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    fetchRoom(room, 300).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = rows;
+      var st = null;
+      for (var i = 0; i < rows.length; i++) { st = parseStations(rows[i].body); if (st) break; }
+      stations = st || DEFAULT_STATIONS.map(function (s) { return { name: s.name, action: s.action }; });
+      if (!draftDirty) { draft = stations.map(function (s, i) { return { key: 'k' + (++keySeq), origIdx: i, origName: s.name, name: s.name, action: s.action }; }); removals = []; $('scnFlowWarn').innerHTML = ''; }
+      renderFlow(); if (!draftDirty) renderEditor(); renderScreens(); renderControl();
+    });
+  }
+  function loadChans() {
+    if (!cur || !sb || !me) return;
+    var k = cur, room = mainRoom(k);
+    sb.from('chat_messages').select('id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: true }).limit(200).then(function (r) {
+      if (!cur || mainRoom(cur) !== room) return;
+      var regs = {};
+      ((r && r.data) || []).forEach(function (m) {
+        var b = String(m.body || '');
+        if (b.indexOf('wtchan:') === 0) {
+          var parts = b.slice(7).split(':');
+          if (!parts[0] || parts.length < 3) return;
+          var nm = parts[1]; try { nm = decodeURIComponent(nm); } catch (e) {}
+          regs[parts[0]] = { name: nm, room: parts.slice(2).join(':') };
+        } else if (b.indexOf('wtchan-del:') === 0) {
+          var gone = trim(b.slice(11)); if (gone) delete regs[gone];
+        }
+      });
+      chanList = [{ room: room, label: chanName(k) + ' · Main channel', main: true }];
+      Object.keys(regs).sort().forEach(function (ds) { chanList.push({ room: regs[ds].room, label: regs[ds].name }); });
+      renderScreens();
+    }, function () {});
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadRoom(); loadChans(); }, 400); }
+  function subscribeRoom() {
+    if (!sb) return;
+    if (scrCh) { try { sb.removeChannel(scrCh); } catch (e) {} scrCh = null; }
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    try {
+      scrCh = sb.channel('screens-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { scrCh = null; }
+  }
+  setInterval(function () { if (cur && me) loadRoom(); }, 20000);
+  setInterval(function () { if (cur && me) renderControl(); }, 30000);
+  $('scnRefresh').addEventListener('click', function () { loadRoom(); loadChans(); });
+
+  /* ---------- the workflow: visual flow ---------- */
+  function countsByStation(list) {
+    var c = [];
+    (stations || DEFAULT_STATIONS).forEach(function () { c.push(0); });
+    list.forEach(function (e) { c[e.pos.idx]++; });
+    return c;
+  }
+  function renderFlow() {
+    var box = $('scnFlow');
+    var line = stations || DEFAULT_STATIONS;
+    var counts = countsByStation(openOrders());
+    box.innerHTML = '';
+    line.forEach(function (s, i) {
+      if (i) { var ar = document.createElement('span'); ar.className = 'flowarrow'; ar.textContent = '→'; box.appendChild(ar); }
+      var d = document.createElement('div'); d.className = 'stnode';
+      d.innerHTML = '<div class="snm">' + esc(s.name) + '</div><div class="sact">' + esc(s.action || '—') + '</div>' +
+        '<div class="scnt"><span class="chip st-station">' + counts[i] + (counts[i] === 1 ? ' order' : ' orders') + ' standing here</span></div>';
+      box.appendChild(d);
+    });
+  }
+
+  /* ---------- the workflow: the editor ---------- */
+  function renderEditor() {
+    var box = $('scnStationsEdit');
+    if (!draft) { box.innerHTML = '<p class="empty">Reading the line…</p>'; return; }
+    box.innerHTML = '';
+    draft.forEach(function (d, di) {
+      var row = document.createElement('div'); row.className = 'stedit';
+      var fn = document.createElement('div'); fn.className = 'f-name';
+      var ni = document.createElement('input'); ni.type = 'text'; ni.maxLength = 40; ni.value = d.name; ni.placeholder = 'Station name';
+      ni.setAttribute('aria-label', 'Station name');
+      ni.addEventListener('input', function () { d.name = ni.value; draftDirty = true; });
+      fn.appendChild(ni);
+      var fa = document.createElement('div'); fa.className = 'f-action';
+      var ai = document.createElement('input'); ai.type = 'text'; ai.maxLength = 80; ai.value = d.action; ai.placeholder = 'The action at this station';
+      ai.setAttribute('aria-label', 'Station action');
+      ai.addEventListener('input', function () { d.action = ai.value; draftDirty = true; });
+      fa.appendChild(ai);
+      var ord = document.createElement('div'); ord.className = 'ordbtns';
+      var up = document.createElement('button'); up.type = 'button'; up.className = 'qtybtn'; up.textContent = '↑'; up.title = 'Move earlier'; up.disabled = di === 0;
+      up.addEventListener('click', function () { var t = draft[di - 1]; draft[di - 1] = draft[di]; draft[di] = t; draftDirty = true; renderEditor(); });
+      var dn = document.createElement('button'); dn.type = 'button'; dn.className = 'qtybtn'; dn.textContent = '↓'; dn.title = 'Move later'; dn.disabled = di === draft.length - 1;
+      dn.addEventListener('click', function () { var t = draft[di + 1]; draft[di + 1] = draft[di]; draft[di] = t; draftDirty = true; renderEditor(); });
+      ord.appendChild(up); ord.appendChild(dn);
+      var rm = document.createElement('button'); rm.type = 'button'; rm.className = 'delbtn'; rm.textContent = '✕ Remove';
+      rm.addEventListener('click', function () { removeStation(di); });
+      row.appendChild(fn); row.appendChild(fa); row.appendChild(ord); row.appendChild(rm);
+      box.appendChild(row);
+    });
+  }
+  function ordersAtSavedIdx(idx) {
+    return openOrders().filter(function (e) { return e.pos.idx === idx; });
+  }
+  function removeStation(di) {
+    var st = $('scnFlowStatus');
+    if (draft.length <= 1) { st.textContent = 'The line needs at least one station — a workflow cannot have zero places to stand.'; return; }
+    var d = draft[di];
+    if (d.origIdx != null) {
+      var affected = ordersAtSavedIdx(d.origIdx);
+      if (affected.length) {
+        /* where will they stand? the nearest surviving station BEFORE the removed one, else the new first station */
+        var targetName = null;
+        var best = -1;
+        draft.forEach(function (x) { if (x !== d && x.origIdx != null && x.origIdx < d.origIdx && x.origIdx > best) { best = x.origIdx; targetName = x.name; } });
+        if (targetName == null) { var first = draft.filter(function (x) { return x !== d; })[0]; targetName = first ? first.name : ''; }
+        removals.push({ origIdx: d.origIdx, origName: d.origName, oids: affected.map(function (e) { return e.row.id; }), targetName: targetName });
+        $('scnFlowWarn').innerHTML = '<div class="warnbox">⚠️ <b>' + affected.length + (affected.length === 1 ? ' open order stands' : ' open orders stand') + ' at “' + esc(d.origName) + '.”</b> ' +
+          'If you save this workflow, ' + (affected.length === 1 ? 'it' : 'they') + ' will stand at <b>“' + esc(targetName) + '”</b> — no order is ever lost. The move is written to the line when you press Save.</div>';
+      }
+    }
+    draft.splice(di, 1);
+    draftDirty = true;
+    st.textContent = 'Station removed from the draft — press Save the workflow to put it on the air.';
+    renderEditor();
+  }
+  $('scnAddBtn').addEventListener('click', function () {
+    var name = trim($('scnAddName').value), action = trim($('scnAddAction').value);
+    var st = $('scnFlowStatus');
+    if (!name) { st.textContent = 'Name the new station first.'; return; }
+    draft.push({ key: 'k' + (++keySeq), origIdx: null, origName: null, name: name, action: action });
+    draftDirty = true;
+    $('scnAddName').value = ''; $('scnAddAction').value = '';
+    st.textContent = '"' + name + '" added to the draft — press Save the workflow to put it on the air.';
+    renderEditor();
+  });
+  $('scnSaveBtn').addEventListener('click', function () {
+    if (!cur || !draft) return;
+    var st = $('scnFlowStatus');
+    var newLine = draft.map(function (d) { return { name: trim(d.name), action: trim(d.action) }; });
+    for (var i = 0; i < newLine.length; i++) if (!newLine[i].name) { st.textContent = 'Every station needs a name before the workflow can be saved.'; return; }
+    var seen = {}, dup = null;
+    newLine.forEach(function (s) { var k = s.name.toLowerCase(); if (seen[k]) dup = s.name; seen[k] = true; });
+    if (dup) { st.textContent = 'Two stations are named "' + dup + '" — station names must be unique, or orders cannot tell them apart.'; return; }
+    var btn = $('scnSaveBtn'); btn.disabled = true;
+    st.textContent = 'Saving the workflow…';
+    var room = ordersRoom(cur);
+    var rec = { v: 1, stations: newLine, by: myName, at: new Date().toISOString() };
+    insertMsg(room, 'stations:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      if (!row) { st.textContent = 'The workflow could not be saved — check your connection and try again.'; return; }
+      /* re-point orders the edit stranded: removals first (to their named target),
+         then renames (same station, new name). Pure reorders need nothing — an
+         order's station NAME is its address, and the name still stands. */
+      var sbm = statusByOid();
+      var writes = [];
+      removals.forEach(function (rmv) {
+        var tIdx = -1;
+        newLine.forEach(function (s, si) { if (s.name === rmv.targetName) tIdx = si; });
+        if (tIdx < 0) tIdx = 0;
+        rmv.oids.forEach(function (oid) {
+          var e = findOrder(oid); if (!e) return;
+          var srec = sbm[oid] || null;
+          if (!srec && tIdx === 0) return; /* no record + first station = already home */
+          writes.push({ oid: oid, n: e.o.n, st: (srec && srec.st) ? srec.st : 'MAKING', station: newLine[tIdx].name, sidx: tIdx, hold: (srec && (srec.hold === 1 || srec.hold === true)) ? 1 : 0 });
+        });
+      });
+      draft.forEach(function (d) {
+        if (d.origIdx == null || !d.origName || trim(d.name) === d.origName) return;
+        var nIdx = -1;
+        newLine.forEach(function (s, si) { if (s.name === trim(d.name)) nIdx = si; });
+        if (nIdx < 0) return;
+        openOrders().forEach(function (e) {
+          if (e.srec && e.srec.station === d.origName) writes.push({ oid: e.row.id, n: e.o.n, st: 'MAKING', station: trim(d.name), sidx: nIdx, hold: e.pos.hold ? 1 : 0 });
+        });
+      });
+      var done = function () {
+        draftDirty = false; removals = [];
+        st.textContent = '💾 Workflow saved — every screen on the line reads this same flow now.';
+        stations = newLine;
+        loadRoom();
+      };
+      if (!writes.length) { done(); return; }
+      var left = writes.length;
+      writes.forEach(function (w) {
+        var r2 = { v: 2, n: w.n, oid: w.oid, st: w.st, station: w.station, sidx: w.sidx, hold: w.hold, by: myName, at: new Date().toISOString() };
+        insertMsg(room, 'status:' + JSON.stringify(r2), function () { if (--left <= 0) done(); });
+      });
+    });
+  });
+  function findOrder(oid) {
+    var all = todaysOrders();
+    for (var i = 0; i < all.length; i++) if (all[i].row.id === oid) return all[i];
+    return null;
+  }
+
+  /* ---------- the screens ---------- */
+  function screensState() {
+    var regs = {}, sets = {}, chans = {};
+    roomRows.forEach(function (r) {
+      var sc = parseScreen(r.body); if (sc && !regs[sc.id]) regs[sc.id] = { rec: sc, row: r };
+      var ss = parseScreenSet(r.body); if (ss && !sets[ss.id]) sets[ss.id] = ss;
+      var sh = parseScreenChan(r.body); if (sh && !chans[sh.id]) chans[sh.id] = sh;
+    });
+    return { regs: regs, sets: sets, chans: chans };
+  }
+  function chanLabel(room) {
+    for (var i = 0; i < chanList.length; i++) if (chanList[i].room === room) return chanList[i].label;
+    return null;
+  }
+  function renderScreens() {
+    var box = $('scnScreens');
+    if (!cur) return;
+    var S = screensState();
+    var ids = Object.keys(S.regs).sort(function (a, b) { return String(S.regs[a].rec.name || a).localeCompare(String(S.regs[b].rec.name || b)); });
+    box.innerHTML = '';
+    if (!ids.length) {
+      box.innerHTML = '<p class="empty">No screens have registered at this workplace yet. Open the <a href="/screen">Work Screen</a> on the screen device, name the screen, and it stands up here — ready to be set to its station and channel.</p>';
+      return;
+    }
+    var line = stations || DEFAULT_STATIONS;
+    ids.forEach(function (id) {
+      var reg = S.regs[id];
+      var effStation = (S.sets[id] && S.sets[id].station) || reg.rec.station || line[0].name;
+      var effRoom = (S.chans[id] && S.chans[id].room) || mainRoom(cur);
+      var div = document.createElement('div'); div.className = 'scrrow';
+      var head = '<span class="sname">📺 ' + esc(reg.rec.name || id) + '</span>' +
+        '<span class="chip st-station">Standing at: ' + esc(effStation) + '</span>' +
+        (S.sets[id] ? '<span class="chip st-making">set by the manager</span>' : '<span class="chip">its own registration</span>');
+      var meta = 'Screen id <span class="mono">' + esc(id) + '</span> · Registered for <b style="color:var(--ink)">' + esc(reg.rec.station || '—') + '</b> · Last seen ' + esc(fmtWhen(reg.row.created_at)) + '<br>' +
+        'Its channel: <b style="color:var(--ink)">' + esc(chanLabel(effRoom) || effRoom) + '</b> <span class="mono">' + esc(effRoom) + '</span>';
+      div.innerHTML = '<div class="shead">' + head + '</div><div class="smeta">' + meta + '</div>';
+      var set = document.createElement('div'); set.className = 'sset';
+      var f1 = document.createElement('div'); f1.className = 'fld';
+      var l1 = document.createElement('label'); l1.innerHTML = '<b>Station</b> for this position';
+      var sel1 = document.createElement('select');
+      line.forEach(function (s) { var o = document.createElement('option'); o.value = s.name; o.textContent = s.name; sel1.appendChild(o); });
+      if (!line.some(function (s) { return s.name === effStation; })) { var os1 = document.createElement('option'); os1.value = effStation; os1.textContent = effStation + ' (not on the line)'; sel1.appendChild(os1); }
+      sel1.value = effStation;
+      f1.appendChild(l1); f1.appendChild(sel1);
+      var b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'btn small'; b1.textContent = 'Set station';
+      b1.addEventListener('click', function () { setScreenStation(id, sel1.value, b1); });
+      var f2 = document.createElement('div'); f2.className = 'fld';
+      var l2 = document.createElement('label'); l2.innerHTML = '<b>Channel</b> this position works on';
+      var sel2 = document.createElement('select');
+      chanList.forEach(function (c) { var o = document.createElement('option'); o.value = c.room; o.textContent = c.label; sel2.appendChild(o); });
+      if (!chanLabel(effRoom)) { var ox = document.createElement('option'); ox.value = effRoom; ox.textContent = effRoom; sel2.appendChild(ox); }
+      sel2.value = effRoom;
+      f2.appendChild(l2); f2.appendChild(sel2);
+      var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'btn small blue'; b2.textContent = 'Set channel';
+      b2.addEventListener('click', function () { setScreenChan(id, sel2.value, b2); });
+      set.appendChild(f1); set.appendChild(b1); set.appendChild(f2); set.appendChild(b2);
+      div.appendChild(set);
+      box.appendChild(div);
+    });
+    if (chanList.length <= 1) {
+      var p = document.createElement('p'); p.className = 'fineprint';
+      p.innerHTML = 'This workplace has one channel so far — its main channel. Department channels (Kitchen, Counter, Floor…) are added on the <a href="/walkietalkie">Walkie Talkie</a> page, and they appear here the moment they exist.';
+      box.appendChild(p);
+    }
+  }
+  function setScreenStation(id, station, btn) {
+    if (!cur) return;
+    var st = $('scnScreensStatus');
+    btn.disabled = true;
+    var rec = { v: 1, id: id, station: station, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'screen-set:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      st.textContent = row ? '📺 Screen set to "' + station + '" — it will stand there on its next heartbeat.' : 'That setting did not land — check your connection and try again.';
+      if (row) loadRoom();
+    });
+  }
+  function setScreenChan(id, room, btn) {
+    if (!cur) return;
+    var st = $('scnScreensStatus');
+    btn.disabled = true;
+    var rec = { v: 1, id: id, room: room, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'screen-chan:' + JSON.stringify(rec), function (row) {
+      btn.disabled = false;
+      st.textContent = row ? '📻 Channel set — the screen shows "Your channel: ' + (chanLabel(room) || room) + ' — open" on its face.' : 'That setting did not land — check your connection and try again.';
+      if (row) loadRoom();
+    });
+  }
+
+
+  /* ---------- the monitoring wall: all screens today ----------
+     One card per screen at work today, joining four records the system
+     already keeps: the screen: registration (latest per id), today's
+     signin: (latest per screenId), the manager's screen-set: (the
+     effective station wins), and the orders standing at that station.
+     The wall reads WORK STATE from the system's own records only —
+     it never views a device display. */
+  function renderWall() {
+    var head = $('scnWallHead'), box = $('scnWall');
+    if (!head || !box || !cur || !stations) return;
+    var S = screensState();
+    var SI = signinsToday();
+    var line = stations;
+    var open = openOrders();
+    var counts = countsByStation(open);
+    var ids = {};
+    Object.keys(S.regs).forEach(function (id) { ids[id] = true; });
+    Object.keys(SI).forEach(function (id) { ids[id] = true; });
+    var list = Object.keys(ids).sort(function (a, b) {
+      var na = (SI[a] && SI[a].rec.screenName) || (S.regs[a] && S.regs[a].rec.name) || a;
+      var nb = (SI[b] && SI[b].rec.screenName) || (S.regs[b] && S.regs[b].rec.name) || b;
+      return String(na).localeCompare(String(nb));
+    });
+    var signed = 0;
+    list.forEach(function (id) { if (SI[id]) signed++; });
+    head.innerHTML = '<b>' + list.length + (list.length === 1 ? ' screen' : ' screens') + ' at work</b> · <b>' + signed + ' signed in today</b> · <b>' + open.length + (open.length === 1 ? ' order' : ' orders') + ' on the line</b>';
+    box.innerHTML = '';
+    if (!list.length) {
+      box.innerHTML = '<p class="empty">No screens are at work yet. When a crew member opens the <a href="/screen">Work Screen</a>, names the screen, and signs in for the day, the screen stands up here.</p>';
+      return;
+    }
+    list.forEach(function (id) {
+      var reg = S.regs[id] || null, si = SI[id] || null;
+      var name = (si && si.rec.screenName) || (reg && reg.rec.name) || id;
+      var setRec = S.sets[id] || null;
+      var effStation = (setRec && setRec.station) || (si && si.rec.station) || (reg && reg.rec.station) || line[0].name;
+      var stIdx = -1;
+      line.forEach(function (s, i) { if (s.name === effStation) stIdx = i; });
+      var standing = stIdx >= 0 ? counts[stIdx] : 0;
+      var action = stIdx >= 0 ? (line[stIdx].action || '') : '';
+      var card = document.createElement('div'); card.className = 'wallcard';
+      var html = '<div class="wname">📺 ' + esc(name) + '</div>' +
+        '<div class="wchips"><span class="chip st-station">' + esc(effStation) + '</span>' +
+        (setRec ? '<span class="chip st-making">set by Control</span>' : '') +
+        '<span class="chip' + (standing ? ' st-new' : '') + '">' + standing + (standing === 1 ? ' order' : ' orders') + ' standing</span></div>';
+      if (action) html += '<div class="wmeta">The action here: <b>' + esc(action) + '</b></div>';
+      if (si) html += '<div class="wmeta">👤 Signed in today: <b>' + esc(si.rec.hero || si.row.hero_name || '') + '</b> · ' + esc(fmtWhen(si.row.created_at)) + '</div>';
+      else html += '<div class="wmeta">👤 Registered, not signed in today</div>';
+      if (reg) html += '<div class="wmeta">Last seen ' + esc(fmtWhen(reg.row.created_at)) + '</div>';
+      else html += '<div class="wmeta">Signed in today — no registration on file</div>';
+      card.innerHTML = html;
+      box.appendChild(card);
+    });
+  }
+  /* the wall refreshes wherever the registry does — same loads, same rhythm */
+  var renderScreensForWall = renderScreens;
+  renderScreens = function () { renderScreensForWall(); renderWall(); };
+
+  /* ---------- live control ---------- */
+  function renderControl() {
+    var box = $('scnControl');
+    if (!cur || !stations) return;
+    var list = openOrders();
+    var line = stations;
+    var counts = countsByStation(list);
+    var doneCount = 0;
+    var sbm = statusByOid();
+    todaysOrders().forEach(function (e) { var s = sbm[e.row.id]; if (s && s.st === 'DONE') doneCount++; });
+    var cc = $('scnCounts');
+    cc.innerHTML = line.map(function (s, i) { return '<span class="chip st-station">' + esc(s.name) + ' · ' + counts[i] + '</span>'; }).join('') +
+      '<span class="chip st-done">✅ ' + doneCount + ' done today</span>';
+    box.innerHTML = '';
+    if (!list.length) { box.innerHTML = '<p class="empty">The line is clear — no open orders standing anywhere. The next order the POS relays lands here.</p>'; return; }
+    list.forEach(function (e) {
+      var o = e.o, pos = e.pos;
+      var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
+      var div = document.createElement('div'); div.className = 'ctlrow';
+      var stateChip = pos.hold ? '<span class="chip st-held">⏸ HELD</span>' : (pos.st === 'MAKING' ? '<span class="chip st-making">MAKING</span>' : '<span class="chip st-new">NEW</span>');
+      div.innerHTML = '<div class="ohead"><span class="onum">#' + o.n + '</span>' + stateChip +
+        '<span class="chip st-station">📍 ' + esc(line[pos.idx].name) + '</span>' +
+        '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
+        '<span class="owhen">' + esc(waitTxt(e.row.created_at)) + '</span></div>' +
+        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">$' + (Math.round(Number(o.total || 0) * 100) / 100).toFixed(2) + '</b>' + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
+        (o.note ? '<div class="oitems">📝 ' + esc(o.note) + '</div>' : '') +
+        '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>';
+      var act = document.createElement('div'); act.className = 'oact';
+      var back = document.createElement('button'); back.type = 'button'; back.className = 'btn small ghost'; back.textContent = '↩ Back';
+      back.disabled = pos.hold || pos.idx === 0;
+      back.addEventListener('click', function () { moveOrder(e, pos.idx - 1, back); });
+      var adv = document.createElement('button'); adv.type = 'button'; adv.className = 'btn small' + (pos.idx === line.length - 1 ? ' blue' : '');
+      adv.textContent = pos.idx === line.length - 1 ? '✅ Complete the order' : 'Advance →';
+      adv.disabled = pos.hold;
+      adv.addEventListener('click', function () { advanceOrder(e, adv); });
+      var hold = document.createElement('button'); hold.type = 'button'; hold.className = 'btn small ghost';
+      hold.textContent = pos.hold ? '▶ Release' : '⏸ Hold';
+      hold.addEventListener('click', function () { toggleHold(e, hold); });
+      act.appendChild(back); act.appendChild(adv); act.appendChild(hold);
+      div.appendChild(act);
+      box.appendChild(div);
+    });
+  }
+  function writeStatus(oid, n, fields, after) {
+    var rec = { v: 2, n: n, oid: oid, st: fields.st, station: fields.station, sidx: fields.sidx, hold: fields.hold ? 1 : 0, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) { if (after) after(row); });
+  }
+  function advanceOrder(e, btn) {
+    if (!cur || e.pos.hold) return;
+    var line = stations, idx = e.pos.idx;
+    btn.disabled = true;
+    if (idx >= line.length - 1) {
+      writeStatus(e.row.id, e.o.n, { st: 'DONE', station: line[idx].name, sidx: idx, hold: 0 }, function (row) {
+        btn.disabled = false;
+        if (row) {
+          var taker = e.o.by || e.row.hero_name || '';
+          if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + e.o.n + ' is DONE — thank you!', function () {});
+          $('scnCtlStatus').textContent = '✅ Order #' + e.o.n + ' completed off ' + line[idx].name + '.';
+          loadRoom();
+        }
+      });
+    } else {
+      writeStatus(e.row.id, e.o.n, { st: 'MAKING', station: line[idx + 1].name, sidx: idx + 1, hold: 0 }, function (row) {
+        btn.disabled = false;
+        if (row) { $('scnCtlStatus').textContent = 'Order #' + e.o.n + ' advanced to ' + line[idx + 1].name + '.'; loadRoom(); }
+      });
+    }
+  }
+  function moveOrder(e, targetIdx, btn) {
+    if (!cur || e.pos.hold || targetIdx < 0) return;
+    var line = stations;
+    btn.disabled = true;
+    writeStatus(e.row.id, e.o.n, { st: 'MAKING', station: line[targetIdx].name, sidx: targetIdx, hold: 0 }, function (row) {
+      btn.disabled = false;
+      if (row) { $('scnCtlStatus').textContent = 'Order #' + e.o.n + ' sent back to ' + line[targetIdx].name + '.'; loadRoom(); }
+    });
+  }
+  function toggleHold(e, btn) {
+    if (!cur) return;
+    var line = stations;
+    btn.disabled = true;
+    var stNow = e.srec ? e.srec.st : 'NEW';
+    writeStatus(e.row.id, e.o.n, { st: stNow, station: line[e.pos.idx].name, sidx: e.pos.idx, hold: e.pos.hold ? 0 : 1 }, function (row) {
+      btn.disabled = false;
+      if (row) { $('scnCtlStatus').textContent = e.pos.hold ? '▶ Order #' + e.o.n + ' released — it can move again.' : '⏸ Order #' + e.o.n + ' held at ' + line[e.pos.idx].name + ' — it will show HELD on its screen.'; loadRoom(); }
+    });
+  }
+
+  bootCore(function () { renderWorkplace(); });
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>
