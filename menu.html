@@ -192,6 +192,22 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         <label for="gmNote"><b>A note for the kitchen</b> (optional)</label>
         <input type="text" id="gmNote" maxlength="200" placeholder="e.g. no onions, extra napkins…" autocomplete="off">
       </div>
+      <div class="fld">
+        <label style="display:flex;gap:.55rem;align-items:flex-start;cursor:pointer;color:var(--ink);font-size:.95rem">
+          <input type="checkbox" id="gmMkt" style="width:1.2rem;height:1.2rem;margin-top:.1rem;flex:0 0 auto">
+          <span><b>📣 Yes — email/text me this business's specials</b> (optional). Only this business, only when you say yes — and only if you leave an email or phone below.</span>
+        </label>
+      </div>
+      <div id="gmMktFld" style="display:none">
+        <div class="fld">
+          <label for="gmEmail"><b>Email for specials</b> (optional)</label>
+          <input type="text" id="gmEmail" maxlength="80" placeholder="you@example.com" autocomplete="off" inputmode="email">
+        </div>
+        <div class="fld">
+          <label for="gmPhone"><b>Phone for specials</b> (optional)</label>
+          <input type="text" id="gmPhone" maxlength="24" placeholder="(555) 555-5555" autocomplete="off" inputmode="tel">
+        </div>
+      </div>
       <div class="houserule" id="gmPayLine">Pay at the counter or with your server — this page sends your order to the kitchen.</div>
       <button class="btn big" id="gmPlace" type="button" disabled>📋 PLACE ORDER</button>
       <div class="statusline" id="gmPlaceStatus"></div>
@@ -359,6 +375,57 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function padCount() { var t = 0; pad.forEach(function (l) { t += l.qty; }); return t; }
   function forName() { if (table) return table; var nm = trim($('gmName').value); return nm || 'QR Guest'; }
   function takenBy() { return table ? ('QR · ' + table) : 'QR Guest'; }
+
+  /* 📣 Guest Book consent (Dec 5, 2026): the specials opt-in on this form.
+     The guest's own yes, for THIS business only. When the box is checked
+     AND a usable email or phone stands below it, the order carries
+     cust {email?, phone?, name?, mkt:1, mktAt} — and once the order is
+     verified on the board, a cust: record lands in this room for the
+     business's Guest Book (the family's own shape, visits counted).
+     Unchecked, or no contact: nothing is captured, anywhere. */
+  function gmCustDigits(p) { return String(p || '').replace(/[^0-9]/g, ''); }
+  function menuCust(emailRaw, phoneRaw, nameRaw, checked, nowIso) {
+    if (!checked) return null;
+    var email = trim(emailRaw).toLowerCase(), phone = trim(phoneRaw), c = {};
+    if (email && email.indexOf('@') > 0) c.email = email;
+    if (phone && gmCustDigits(phone).length >= 7) c.phone = phone;
+    if (!c.email && !c.phone) return null;
+    var nm = trim(nameRaw); if (nm) c.name = nm;
+    c.mkt = 1; c.mktAt = nowIso;
+    return c;
+  }
+  function formCust() {
+    var box = $('gmMkt');
+    return menuCust(($('gmEmail') || {}).value, ($('gmPhone') || {}).value, ($('gmName') || {}).value, !!(box && box.checked), new Date().toISOString());
+  }
+  function parseCustRec(body) {
+    if (String(body || '').indexOf('cust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && (o.email || o.phone)) return o; } catch (e) {}
+    return null;
+  }
+  /* the register's rememberCustomer, mirrored: one record per guest in
+     this room, keyed by email-or-phone, visits counted, the newest
+     standing. A menu opt-in is always a fresh yes (mkt:1, stamped now). */
+  function rememberGuest(cust) {
+    if (!cust || !sb) return;
+    fetchRoom(300).then(function (rows) {
+      if (!rows) return;
+      var found = null;
+      for (var i = 0; i < rows.length; i++) {
+        var c = parseCustRec(rows[i].body);
+        if (!c) continue;
+        if ((cust.email && c.email && String(c.email).toLowerCase() === cust.email) || (cust.phone && c.phone && gmCustDigits(c.phone) === gmCustDigits(cust.phone))) { found = c; break; }
+      }
+      var rec = { v: 1, at: new Date().toISOString(), visits: (found && typeof found.visits === 'number' ? found.visits : 0) + 1 };
+      var email = cust.email || (found && found.email) || '', phone = cust.phone || (found && found.phone) || '';
+      if (email) rec.email = email;
+      if (phone) rec.phone = phone;
+      var nm = cust.name || (found && found.name) || '';
+      if (nm) rec.name = nm;
+      rec.mkt = 1; rec.mktAt = cust.mktAt || rec.at;
+      try { sb.from('chat_messages').insert({ hero_name: takenBy(), body: 'cust:' + JSON.stringify(rec), room: room }).then(function () {}, function () {}); } catch (e) {}
+    });
+  }
 
   /* item photos (Dec 5, 2026): an item may carry ONE photo on the menu record
      itself (`img`, a small JPEG dataURL the crew shrunk on their own phone in
@@ -785,6 +852,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       at: new Date().toISOString(), via: 'qr'
     };
     if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
+    var gc = formCust();
+    if (gc) rec.cust = gc;
     var tipAmt = padTip();
     if (tipAmt > 0) rec.tip = tipAmt;
     return rec;
@@ -798,6 +867,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var rec = buildRecord();
     var done = function (row) {
       placing = false;
+      if (row && rec.cust) rememberGuest(rec.cust);
       if (row) trackOrder(rec, row);
       showConfirmation(rec, row);
     };
@@ -825,6 +895,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   });
 
   $('gmName').addEventListener('input', function () { /* forName reads live at build time */ });
+  $('gmMkt').addEventListener('change', function () { $('gmMktFld').style.display = $('gmMkt').checked ? 'block' : 'none'; });
   $('gmRetry').addEventListener('click', function () { $('gmLoadStatus').textContent = 'Reading the menu…'; loadRoom(); });
 
   if (!window.supabase || !window.supabase.createClient) {

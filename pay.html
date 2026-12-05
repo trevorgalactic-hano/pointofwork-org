@@ -224,6 +224,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <label class="flabel" for="payLinkPhone">Customer's phone — text them the pay link</label>
           <input type="tel" id="payLinkPhone" autocomplete="off" placeholder="(555) 555-5555">
           <div class="btnrow"><button class="tbtn" id="payLinkTextBtn" type="button">📱 Text the pay link</button></div>
+          <label style="display:flex;gap:.55rem;align-items:flex-start;cursor:pointer;margin-top:.7rem">
+            <input type="checkbox" id="payLinkMkt" style="width:1.2rem;height:1.2rem;margin-top:.1rem;flex:0 0 auto">
+            <span>📣 <b style="color:var(--ink)">Yes — email/text me this business's specials.</b> The customer's own yes, asked out loud at the counter; it rides their guest-book record for this business only.</span>
+          </label>
           <div class="statusline" id="payLinkStatus"></div>
         </div>
         <div id="payAltZone">
@@ -771,7 +775,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- 📇 customers — the register's contacts flow, mirrored ----------
      One cust: record per person in THIS workplace's orders room, keyed by
      email-or-phone, visits counted, the latest visit standing:
-       cust: {v:1, email?, phone?, name?, at, visits, lastOrder?}
+       cust: {v:1, email?, phone?, name?, at, visits, lastOrder?, mkt?, mktAt?}
+     mkt is the Guest Book consent stamp (Dec 5, 2026): 1 = this guest
+     said yes to specials from THIS business, stamped at mktAt. A capture
+     with no fresh decision carries the standing decision forward — a
+     plain pay-link grab never silently joins or leaves the list.
      Written ONLY when a customer gives a contact; the same contact rides
      the order as order.cust in the register's flow — here the order
      already stands, so the capture attaches by lastOrder (the register's
@@ -796,7 +804,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (cust.phone && rec.phone && custDigits(rec.phone) === custDigits(cust.phone)) return true;
     return false;
   }
-  function rememberCustomer(room, cust, name, oid) {
+  function rememberCustomer(room, cust, name, oid, mktYes) {
     if (!cust) return;
     fetchRoom(room, 300).then(function (rows) {
       var found = null;
@@ -809,6 +817,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var nm = (name && name !== 'the counter') ? name : ((found && found.name) || '');
       if (nm) rec.name = nm;
       if (oid) rec.lastOrder = oid;
+      if (mktYes) { rec.mkt = 1; rec.mktAt = rec.at; }
+      else if (found && typeof found.mkt === 'number') { rec.mkt = found.mkt; if (found.mktAt) rec.mktAt = found.mktAt; }
       insertMsg(room, 'cust:' + JSON.stringify(rec), function () {});
     });
   }
@@ -1345,7 +1355,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     if (cust.email) grabbed.email = cust.email;
     if (cust.phone) grabbed.phone = cust.phone;
-    rememberCustomer(room(), cust, billForName(curBill), curBill.entries[0].row.id);
+    rememberCustomer(room(), cust, billForName(curBill), curBill.entries[0].row.id, !!($('payLinkMkt') && $('payLinkMkt').checked));
     var to = via === 'email' ? cust.email : cust.phone;
     var out = { v: 1, kind: 'pay-link', to: to, email: cust.email || '', phone: cust.phone || '', via: via, body: payLinkBody(), link: wpSettings.sqLink, at: new Date().toISOString(), by: myName, sent: 0 };
     insertMsg(room(), 'notify:' + JSON.stringify(out), function () {});
