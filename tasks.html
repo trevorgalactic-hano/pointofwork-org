@@ -297,7 +297,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
    instead: COPY YESTERDAY re-writes yesterday's texts as today's records.
    The roster is the workplace's own: crew: entries + lead: seats in
    crew:<slug>, empno: heroes in the orders room — names are picked,
-   never free-typed. ===== */
+   never free-typed.
+   Identity (QUIRK FIX, Dec 5, 2026): a task's hero is the assignee's
+   canonical hero — the hero on their powlogin: record (room
+   pow:logins). The assigner resolves the picked roster name to it at
+   write time; a member's own list also matches their account email
+   (the legacy alias), and collect() re-keys email-keyed tasks under
+   the canonical hero, so pre-fix records still land. ===== */
 (function () {
   'use strict';
 
@@ -362,6 +368,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
   function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
   function parseEmpno(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
+  function parsePowLogin(body) { var o = jparse(body, 'powlogin:'); return (o && o.hero) ? o : null; }
   function parseLead(body) {
     var o = jparse(body, 'lead:');
     return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
@@ -426,7 +433,52 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return out;
   }
   function isDone(t) { return doneById[t.id] === true; }
-  function canCheck(t) { return !!myLeadRole || sameName(t.hero, myName); }
+  function canCheck(t) { return !!myLeadRole || sameName(t.hero, myName) || (myEmail && sameName(t.hero, myEmail)); }
+
+  /* ---------- canonical identity (QUIRK FIX, Dec 5, 2026) ----------
+     One person, one name on a task. A member's canonical hero is the
+     hero on their own powlogin: record (room pow:logins) — the name
+     their own desks resolve. Tasks written before this fix could be
+     keyed by the member's account email instead (the Test Bistro
+     split: the roster offered display names while MY TASKS keyed by
+     email, and the two never met). So: the assigner writes the
+     canonical hero (canonOf at write time), collect() re-keys any
+     email-keyed task under its owner's canonical hero, and my own
+     list also matches the email alias outright. */
+  var myEmail = '';           /* my account email — the legacy task alias */
+  var loginRows = [];         /* this workplace's powlogin: records */
+  function canonOf(key) {
+    var k = String(key || '').toLowerCase();
+    if (!k) return '';
+    for (var i = 0; i < loginRows.length; i++) {
+      var r = loginRows[i];
+      if (String(r.hero).toLowerCase() === k || String(r.email || '').toLowerCase() === k) return String(r.hero);
+    }
+    return '';
+  }
+  function collectLogins(rows) {
+    var es = cur ? slug(kitChannel(cur)) : '', ee = cur ? slug(kitEst(cur)) : '';
+    var out = [];
+    (rows || []).forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o) return;
+      if (!o.entitySlug || o.entitySlug === es || o.entitySlug === ee || (me && o.uid === me.id)) out.push(o);
+    });
+    loginRows = out;
+  }
+  function tasksForMine(day) {
+    var out = tasksFor(myName, day), seen = {};
+    out.forEach(function (t) { seen[t.id] = 1; });
+    if (myEmail && !sameName(myEmail, myName)) {
+      tasksFor(myEmail, day).forEach(function (t) { if (!seen[t.id]) { seen[t.id] = 1; out.push(t); } });
+      out.sort(function (a, b) {
+        var d = (a.at || 0) - (b.at || 0);
+        if (d) return d;
+        return String(a.id) < String(b.id) ? -1 : 1;
+      });
+    }
+    return out;
+  }
 
   /* ---------- the wire ---------- */
   function fetchRoom(room, limit) {
@@ -467,6 +519,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     tasksById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
     doneById = dones;
+    /* canonical identity: a task keyed by a member's account email (the
+       legacy alias) stands under their canonical hero, so the board,
+       the editor's counts and the member's own list agree on one name */
+    Object.keys(tasksById).forEach(function (id) {
+      var t = tasksById[id];
+      var c = canonOf(t.hero);
+      if (c && !sameName(c, t.hero)) t.hero = c;
+    });
 
     /* crew rooms: the roster + the leadership seats (schedule's own read) */
     var leadByName = {}, leadSeen = {}, crewByName = {};
@@ -518,11 +578,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var room = ordersRoom(cur);
     var jobs = [fetchRoom(room, 800)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    jobs.push(fetchRoom('pow:logins', 400)); /* the identity map rides last */
     Promise.all(jobs).then(function (lists) {
       if (!cur || ordersRoom(cur) !== room) return;
       var crewRows = [];
-      for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+      for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      collectLogins(lists[lists.length - 1]);
       collect(lists[0], crewRows);
       loaded = true;
       render();
@@ -635,7 +697,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     head.textContent = myName ? ('🙋 MY TASKS — ' + myName) : '🙋 MY TASKS';
     if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace and your list stands here.</p>'; return; }
     if (!loaded) { box.innerHTML = '<p class="empty">Reading your list…</p>'; return; }
-    var mine = tasksFor(myName, viewDay);
+    var mine = tasksForMine(viewDay);
     if (!mine.length) {
       box.innerHTML = '<p class="empty">' + (viewDay === todayKey()
         ? 'No tasks on your list for today yet. When your manager writes your shift list, it lands here — and on /login the moment you clock in.'
@@ -685,6 +747,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
     var hero = $('tkEmp').value;
+    hero = canonOf(hero) || hero; /* write the person's canonical hero, never a label that isn't theirs */
     var day = trim($('tkDate').value);
     var text = trim($('tkText').value);
     var station = trim($('tkStation').value);
@@ -710,6 +773,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
     var hero = $('tkEmp').value;
+    hero = canonOf(hero) || hero; /* the copied list lands under the same canonical hero */
     var day = trim($('tkDate').value);
     if (!hero) { st.textContent = 'Pick the employee first — their yesterday becomes their today.'; return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { st.textContent = 'Pick the shift\'s day first.'; return; }
@@ -754,10 +818,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var sess = r && r.data ? r.data.session : null;
       if (!sess || !sess.user) return; /* signed out: the gate stands */
       me = sess.user;
-      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
-        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
-        stand();
-      }, function () { myName = me.email || 'Super Human'; stand(); });
+      myEmail = me.email || '';
+      /* canonical identity first: my hero is the hero on my own
+         powlogin: record — the name my other POW desks resolve. The
+         profiles name and the account email stay as fallbacks, and the
+         email doubles as the legacy alias my list also matches. */
+      fetchRoom('pow:logins', 400).then(function (rows) {
+        var hero = '';
+        (rows || []).forEach(function (r) {
+          var o = parsePowLogin(r.body);
+          if (!hero && o && o.uid === me.id && o.hero) hero = String(o.hero);
+        });
+        if (hero) { myName = hero; stand(); return; }
+        sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+          myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+          stand();
+        }, function () { myName = me.email || 'Super Human'; stand(); });
+      });
     }, function () {});
   } catch (e) {}
   function stand() {
