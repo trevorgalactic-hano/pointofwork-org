@@ -841,6 +841,38 @@ function fetchRoom(room, limit) {
   }
   function earlier(p, iso) { if (iso && (!p.firstSeen || Date.parse(iso) < Date.parse(p.firstSeen))) p.firstSeen = iso; }
 
+  /* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+     A leadership seat counts on this desk only when its role matches
+     the account role of the hero who holds it (room pow:logins,
+     matched by hero inside this workplace). A legacy record that
+     disagrees with the account — an owner parked in a manager seat —
+     grants no standing here; a hero with no account record in this
+     workplace keeps their seat as before. */
+  function ctRlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function ctRlByHero(rows, k) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      var o = ctRlParseLogin(r.body);
+      if (!o) return;
+      var ok = (!o.entity && !o.entitySlug)
+        || (o.entitySlug && (o.entitySlug === slug(k.est || '') || o.entitySlug === slug(k.channel || '')))
+        || (o.entity && (o.entity.toLowerCase() === String(k.est || '').toLowerCase() || o.entity.toLowerCase() === String(k.channel || '').toLowerCase()));
+      if (!ok) return;
+      var key = o.hero.toLowerCase();
+      if (key && !map[key]) map[key] = o.role;
+    });
+    return map;
+  }
+  var acctRoleByHero = {};
+
   function computePeople() {
     peopleByKey = {};
     /* 1) The roster of record. Rows arrive newest-first, so the first entry
@@ -877,7 +909,7 @@ function fetchRoom(room, limit) {
       leadSeen[key] = true;
       var p = person(key, L.display);
       earlier(p, r.created_at);
-      if (!L.left) { p.role = (L.role === 'owner') ? 'Owner' : 'Manager'; if (!p.joined) p.joined = 'Leadership seat'; }
+      if (!L.left) { var ar = acctRoleByHero[key]; if (!ar || ar === L.role) { p.role = (L.role === 'owner') ? 'Owner' : 'Manager'; if (!p.joined) p.joined = 'Leadership seat'; } }
     });
     /* 3) Anyone the work records themselves name joins the database too,
        honestly labeled — an order's taker, a status record's hand, a shift
@@ -1392,6 +1424,7 @@ function fetchRoom(room, limit) {
     fetches.push(fetchRoom(pointsRoom(k), 500));
     fetches.push(fetchRoom(ordersRoom(k), 500));
     fetches.push(fetchRoom(mainRoom(k), 300));
+    fetches.push(fetchRoom('pow:logins', 800)); /* 🔒 Role lock */
     Promise.all(fetches).then(function (res) {
       if (!cur || cur !== k) return;
       var nCrew = crewRooms(k).length;
@@ -1401,6 +1434,7 @@ function fetchRoom(room, limit) {
       ptsRows = res[nCrew];
       ordRows = res[nCrew + 1];
       wtRows = res[nCrew + 2];
+      acctRoleByHero = ctRlByHero(res[nCrew + 3], k);
       renderAll();
     });
   }

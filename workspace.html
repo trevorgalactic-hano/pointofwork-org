@@ -680,12 +680,48 @@ function fetchRoom(room, limit) {
   var loadTimer = null;
   function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
 
+  /* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+     A lead: seat stands in this workspace only when its role matches
+     the account role of the hero who holds it (room pow:logins,
+     matched by hero inside this workplace). A legacy record that
+     disagrees with the account simply stops standing; a hero with
+     no account record here keeps their seat as before. */
+  function wsRlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function wsRlByHero(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) {
+      var o = wsRlParseLogin(r.body);
+      if (!o || !cur) return;
+      var ok = (!o.entity && !o.entitySlug)
+        || (o.entitySlug && (o.entitySlug === slug(kitEst(cur)) || o.entitySlug === slug(kitChannel(cur))))
+        || (o.entity && (o.entity.toLowerCase() === kitEst(cur).toLowerCase() || o.entity.toLowerCase() === kitChannel(cur).toLowerCase()));
+      if (!ok) return;
+      var k = o.hero.toLowerCase();
+      if (k && !map[k]) map[k] = o.role;
+    });
+    return map;
+  }
+  function wsRlSeatOk(acctRoles, display, role) {
+    var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
+    return !ar || ar === role;
+  }
+
   function loadAll() {
     if (!cur || !me) return;
     var oroom = ordersRoom(cur);
     var jobs = [fetchRoom(oroom, 400)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+    jobs.push(fetchRoom('pow:logins', 800)); /* 🔒 Role lock: the account roles ride along */
     Promise.all(jobs).then(function (res) {
+      var acctRoles = wsRlByHero(res[res.length - 1]);
       var ordRows = res[0] || [];
       presByHero = {}; clockByHeroDay = {};
       ordRows.forEach(function (r) {
@@ -703,14 +739,14 @@ function fetchRoom(room, limit) {
       });
       leadByName = {}; mySeat = null;
       var seen = {}, roster = [];
-      for (var i = 1; i < res.length; i++) {
+      for (var i = 1; i < res.length - 1; i++) { /* 🔒 the last res entry is pow:logins — never roster food */
         (res[i] || []).forEach(function (r) {
           var L = parseLead(r.body);
           if (L) {
             var lk = 'L:' + String(L.display).toLowerCase();
             if (seen[lk]) return;
             seen[lk] = true;
-            if (!L.left) leadByName[String(L.display).toLowerCase()] = { name: String(L.display), role: L.role };
+            if (!L.left && wsRlSeatOk(acctRoles, L.display, L.role)) leadByName[String(L.display).toLowerCase()] = { name: String(L.display), role: L.role };
             return;
           }
           var e = parseCrew(r.body, r.hero_name);
