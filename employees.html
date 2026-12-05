@@ -635,17 +635,21 @@ function insertMsg(room, body, after) {
      number inside their ORGANIZATION — and stores it on their own record
      in the POW LOGIN DATABASE (room pow:logins, body "powlogin:" + JSON
      {…, tag:"EMP #007"}). The roster matches a crew line to a login
-     record by HERO NAME within THIS workplace's entity (the record's
-     entity slug must equal this kit's establishment or channel slug).
-     Two different tags under one hero name in this entity = ambiguous —
-     the line shows NO number rather than a wrong one. A member with no
-     tag on their record shows none either. Read-only: this console
-     never writes the login database. */
+     record by HERO NAME or by EMAIL within THIS workplace's entity
+     (the record's entity slug must equal this kit's establishment or
+     channel slug) — the email map carries the same discipline as
+     buildLoginMap's (Tag fix, Dec 5, 2026): crew lines written at
+     /employee key the member by email, so a name-only map missed them
+     exactly as the position lookup did. Two different tags under one
+     hero name in this entity, or one email on two accounts in this
+     entity, = ambiguous — the line shows NO number rather than a wrong
+     one. A member with no tag on their record shows none either.
+     Read-only: this console never writes the login database. */
   function parsePowLogin(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), email: String(o.email || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
     } catch (e) {}
     return null;
   }
@@ -660,15 +664,22 @@ function insertMsg(room, body, after) {
       if (!slugs[s]) return;
       byUid[o.uid] = o;
     });
-    var byHero = {}, clash = {};
+    var byHero = {}, clash = {}, byEmail = {}, eclash = {};
     Object.keys(byUid).forEach(function (uid) {
       var o = byUid[uid], key = o.hero.toLowerCase();
-      if (!key) return;
-      if (byHero[key] && byHero[key] !== o.tag) clash[key] = true;   /* same name, two numbers — trust neither */
-      else byHero[key] = o.tag;
+      if (key) {
+        if (byHero[key] && byHero[key] !== o.tag) clash[key] = true;   /* same name, two numbers — trust neither */
+        else byHero[key] = o.tag;
+      }
+      var ek = o.email.toLowerCase();
+      if (ek) {
+        if (byEmail[ek]) eclash[ek] = true;   /* same email, two accounts — trust neither (buildLoginMap's discipline) */
+        else byEmail[ek] = o.tag;
+      }
     });
     Object.keys(clash).forEach(function (key) { delete byHero[key]; });
-    return byHero;
+    Object.keys(eclash).forEach(function (key) { delete byEmail[key]; });
+    return { byHero: byHero, byEmail: byEmail };
   }
   function fetchRoom(room, limit) {
     return new Promise(function (res) {
@@ -852,10 +863,19 @@ function insertMsg(room, body, after) {
         });
       });
       roster = order.map(function (k) { return byHero[k]; }).filter(function (m) { return !leftSet[m.hero.toLowerCase()]; });
-      var tagByHero = buildTagMap(loginRows, cur);
+      var tagMap = buildTagMap(loginRows, cur);
       var loginMap = buildLoginMap(loginRows, cur);
-      loginByHero = loginMap.byHero; loginOwnerCount = loginMap.owners;
-      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagByHero[m.hero.toLowerCase()] || ''; var lr = loginByHero[m.hero.toLowerCase()]; m.login = lr || null; m.role = lr ? String(lr.role || '') : ''; });
+      loginByHero = loginMap.byHero; loginByEmail = loginMap.byEmail; loginOwnerCount = loginMap.owners;
+      /* A member's account resolves by hero name OR by email (Position fix,
+         Dec 5, 2026): crew lines written at /employee carry the member's
+         EMAIL as their hero key and their name as the display, while their
+         login record is keyed by name — a name-only lookup missed every
+         one of them, so their rows showed no position and no 🔁 control.
+         Their EMP # tag rides the SAME chain over the tag map (Tag fix,
+         Dec 5, 2026): both maps are built from the same entity-filtered,
+         ambiguity-dropped records, so a tag can only ever land on its
+         own member's row. */
+      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagMap.byHero[m.hero.toLowerCase()] || (m.display ? tagMap.byHero[m.display.toLowerCase()] : '') || tagMap.byEmail[m.hero.toLowerCase()] || (m.display ? tagMap.byEmail[m.display.toLowerCase()] : '') || ''; var lr = loginByHero[m.hero.toLowerCase()] || (m.display ? loginByHero[m.display.toLowerCase()] : null) || loginByEmail[m.hero.toLowerCase()] || (m.display ? loginByEmail[m.display.toLowerCase()] : null) || null; m.login = lr; m.role = lr ? String(lr.role || '') : ''; });
       renderRoster();
     });
   }
@@ -943,6 +963,7 @@ function insertMsg(room, body, after) {
      lead record: under role-locked sign-in they claim the seat themselves
      at their next sign-in. */
   var loginByHero = {};    /* hero lowercase -> the member's full latest powlogin record (this entity only) */
+  var loginByEmail = {};   /* email lowercase -> the same, for crew lines keyed by email (Position fix, Dec 5 2026) */
   var loginOwnerCount = 0; /* owner-role login records inside this workplace's entity */
   var posTarget = null;    /* the roster member whose position is being changed */
   var posArmed = '';       /* role a first tap has armed — the in-page confirm (see changePosition) */
@@ -967,17 +988,24 @@ function insertMsg(room, body, after) {
       if (!slugs[s]) return;
       byUid[o.uid] = o;
     });
-    var byHero = {}, clash = {}, owners = 0;
+    var byHero = {}, clash = {}, byEmail = {}, eclash = {}, owners = 0;
     Object.keys(byUid).forEach(function (uid) {
       var o = byUid[uid];
       if (String(o.role || '') === 'owner') owners++;
       var key = String(o.hero || '').toLowerCase();
-      if (!key) return;
-      if (byHero[key]) clash[key] = true;
-      else byHero[key] = o;
+      if (key) {
+        if (byHero[key]) clash[key] = true;
+        else byHero[key] = o;
+      }
+      var ek = String(o.email || '').toLowerCase();
+      if (ek) {
+        if (byEmail[ek]) eclash[ek] = true;
+        else byEmail[ek] = o;
+      }
     });
     Object.keys(clash).forEach(function (key) { delete byHero[key]; });
-    return { byHero: byHero, owners: owners };
+    Object.keys(eclash).forEach(function (key) { delete byEmail[key]; });
+    return { byHero: byHero, byEmail: byEmail, owners: owners };
   }
   var POS_ROLES = [
     { role: 'employee', label: 'Employee', art: 'an employee', icon: '👷' },
@@ -999,7 +1027,12 @@ function insertMsg(room, body, after) {
   }
   function canChangePosition(m) {
     if (!isOwnerSeat()) return false;
-    if (!m || !m.login) return false; /* no login record — no position on file to change */
+    if (!m || !m.hero) return false;
+    /* The control renders on EVERY roster row for the owner seat
+       (Position fix, Dec 5, 2026): a row whose account resolves gets the
+       change flow; a name-only row gets the panel's plain no-account
+       line instead of a silent dead end. The write path still refuses
+       without a login record — see changePosition. */
     return true;
   }
   function openPosition(m) {
@@ -1013,9 +1046,20 @@ function insertMsg(room, body, after) {
       if (st) st.textContent = 'Only an owner can change a position — sign the owner seat in under Leadership above.';
       return;
     }
+    if (!m.login) {
+      /* A name-only crew line — nobody has signed up behind this name
+         yet, so there is no account record to carry a position. The
+         panel says so plainly and no role tap can write (posTarget
+         stays unset, and changePosition refuses without a record). */
+      posTarget = null;
+      $('emPosWho').textContent = '🔁 ' + (m.display || m.hero) + ' — no account on file at ' + kitEst(cur) + '.';
+      if (st) st.textContent = 'No account yet — position is set when they sign up.';
+      box.style.display = '';
+      return;
+    }
     posTarget = m;
-    var info = posRoleInfo(m.role);
-    $('emPosWho').innerHTML = '🔁 Change <b>' + esc(m.display || m.hero) + '</b>\'s position — now: <b>' + (info ? info.icon + ' ' + info.label : esc(m.role || 'not set')) + '</b>. Pick the new position:';
+    var info = posRoleInfo(m.role) || posRoleInfo('employee'); /* no position on the record reads as the default: 👷 Employee */
+    $('emPosWho').innerHTML = '🔁 Change <b>' + esc(m.display || m.hero) + '</b>\'s position — now: <b>' + info.icon + ' ' + info.label + '</b>. Pick the new position:';
     if (st) st.textContent = '';
     box.style.display = '';
   }
@@ -1024,7 +1068,8 @@ function insertMsg(room, body, after) {
     var st = $('emPosStatus');
     var m = posTarget;
     if (!m || !cur) { if (st && !st.textContent) st.textContent = 'Pick a crew member first — tap their 🔁 Position button, then choose the new position.'; return; }
-    if (!isOwnerSeat() || !m.login) { if (st) st.textContent = 'Only the owner can change a position — nothing was written.'; return; }
+    if (!isOwnerSeat()) { if (st) st.textContent = 'Only the owner can change a position — nothing was written.'; return; }
+    if (!m.login) { if (st) st.textContent = 'No account yet — position is set when they sign up.'; return; }
     var rec = m.login, info = posRoleInfo(newRole);
     if (!info || newRole === 'owner') return; /* owner is never a choice here */
     var oldRole = String(rec.role || ''), name = m.display || m.hero;
@@ -1054,6 +1099,11 @@ function insertMsg(room, body, after) {
       if (!row) { if (st) st.textContent = 'The change could not be written — check your connection and try again.'; return; }
       function done() {
         if (st) st.textContent = '🔁 ' + name + ' is now ' + info.art + ' at ' + kitEst(cur) + ' — the new position takes hold at their next sign-in.';
+        /* The panel header refreshes from the NEW state at once
+           (Position fix, Dec 5, 2026) — it used to lag one step behind,
+           still showing the old position after the roster badge flipped. */
+        m.role = newRole; if (m.login) m.login.role = newRole;
+        $('emPosWho').innerHTML = '🔁 Change <b>' + esc(name) + '</b>\'s position — now: <b>' + info.icon + ' ' + info.label + '</b>. Pick the new position:';
         posTarget = null;
         refreshRoster();   /* read back — the roster re-renders from the fresh record */
         leadsRefresh();
