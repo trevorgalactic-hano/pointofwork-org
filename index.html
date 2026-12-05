@@ -99,6 +99,7 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
   <div class="card" id="inCard">
     <h2>🔑 You're in</h2>
     <p style="font-size:1.05rem;color:#fff">You're signed in as <b id="inHero"></b> (<span id="inRole"></span>)</p>
+    <p id="inTag" style="display:none;font-size:1rem;color:#fff"></p>
     <p>
       <button class="btn" id="inGo" type="button">OPEN POW OS</button>
       <button class="btn ghost" id="inOut" type="button">Sign out</button>
@@ -147,6 +148,7 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
           <div id="fdSignupPane">
             <div class="fld"><label for="fdSuName"><b>Your name at work</b> — the hero name your crew knows</label><input type="text" id="fdSuName" autocomplete="name" maxlength="60" placeholder="e.g. Emma"></div>
             <div class="fld"><label for="fdSuEmail"><b>Email</b></label><input type="email" id="fdSuEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
+            <div class="fld"><label for="fdSuPhone"><b>Phone</b> — for text notifications, optional</label><input type="text" id="fdSuPhone" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
             <div class="fld"><label for="fdSuPw"><b>Password</b></label><input type="password" id="fdSuPw" autocomplete="new-password" maxlength="200"></div>
             <div class="fld"><label for="fdSuPw2"><b>Password again</b></label><input type="password" id="fdSuPw2" autocomplete="new-password" maxlength="200"></div>
             <div class="fld"><label><b>Your role</b> — how you work here</label>
@@ -180,9 +182,11 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
       <div class="card" id="entryCard" style="display:none">
         <h2>🚪 Entering POW</h2>
         <p style="font-size:1.08rem;color:#fff">Entering as <b id="enHero"></b> · <b id="enOrg"></b></p>
+        <p id="enTag" style="display:none;font-size:1rem;color:#fff"></p>
         <div class="powpanes">
           <div class="fld" id="enPickWrap" style="display:none"><label for="enEntSelect"><b>Your organization</b> — nobody enters without their organization attached</label><select id="enEntSelect"><option value="">Choose your workplace…</option></select></div>
           <div class="fld" id="enTypeWrap" style="display:none"><label for="enEntTyped"><b>Your organization's name</b></label><input type="text" id="enEntTyped" maxlength="60" autocomplete="off"></div>
+          <div class="fld" id="enPhoneWrap" style="display:none"><label for="enPhone"><b>Add your phone for text notifications</b> — optional, skip is fine</label><input type="text" id="enPhone" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
           <button class="btn" id="enEnterBtn" type="button" style="width:100%">ENTER POW OS</button>
           <div class="statusline" id="enStatus"></div>
         </div>
@@ -267,7 +271,9 @@ function fetchRoom(room, limit) {
        written once by the owner at sign-up; latest record per slug wins.
      · the POW LOGIN DATABASE is the room  pow:logins
          body  powlogin: + JSON {v:1, uid, email, hero, role, at}
-       — this door's records additively gain entity / entitySlug / band.
+       — this door's records additively gain entity / entitySlug / band,
+       and `tag`: the member's POW TAG, their per-organization employee
+       number ("EMP #007"), issued at this door (see POW TAGS below).
        Passwords NEVER live here; they live only in Supabase Auth.
      · the wall flag is localStorage  powSessionV1 = {uid, role, at},
        set beside the live Supabase session; the other POW pages read both.
@@ -278,6 +284,25 @@ function fetchRoom(room, limit) {
   function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
   function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
   function val(id) { var el = $(id); return el ? el.value : ''; }
+  /* ---------- NOTIFY REACH (Dec 5, 2026) ----------
+     Trevor's order: when a member gets a page or a notification, a copy
+     should also reach them off-screen — by email and/or by text — with a
+     link back to their dashboard showing that page. The pages themselves
+     send nothing; this door's part is the foundation the sender reads:
+       · phone — captured at sign-up (optional), or once in the entry
+         panel when the login record has none. Sanitized: digits, +, -
+         and spaces only, at most 24 characters. Never required.
+       · notify — the member's reach preference, additively on the same
+         powlogin: record: {byEmail:true, byText:false}. Email copies
+         are ON by default; text is ON only when a phone is on the
+         record and the member leaves it on (the Dashboard card is where
+         the toggles live). A record with no notify field reads as the
+         defaults — every reader tolerates its absence. */
+  function cleanPhone(s) { return String(s == null ? '' : s).replace(/[^0-9+\- ]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 24); }
+  function parseNotify(o) {
+    if (!o || typeof o !== 'object') return null;
+    return { byEmail: o.byEmail !== false, byText: o.byText === true };
+  }
   var DB_ROOM = 'pow:logins';
   var ENT_ROOM = 'pow:entities';
   /* Trevor, Dec 5, 2026: after entry, each member lands on the dashboard
@@ -372,15 +397,67 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), at: Number(o.at) || 0 };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), tag: String(o.tag || ''), at: Number(o.at) || 0 };
     } catch (e) {}
     return null;
   }
   function writePowLogin(rec, after) {
-    var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
-    if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || slug(rec.entity); }
-    if (rec.band) out.band = rec.band;
-    insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) { if (after) after(row); });
+    function go() {
+      var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
+      if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || slug(rec.entity); }
+      if (rec.band) out.band = rec.band;
+      if (rec.phone) out.phone = rec.phone;
+      if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
+      if (rec.tag) out.tag = rec.tag;
+      insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) { if (after) after(row); });
+    }
+    var sNow = rec.entitySlug || (rec.entity ? slug(rec.entity) : '');
+    if (rec.tag && (rec.tagSlug == null || rec.tagSlug === sNow)) { go(); return; }
+    if (rec.tag) rec.tag = '';   /* that tag was computed for another organization — recompute for this one below */
+    ensureTag(rec, go);   /* a record with no tag yet is issued one on this write */
+  }
+
+  /* ---------- POW TAGS — the employee tag, issued at this door ----------
+     Trevor's order, Dec 5, 2026: every employee gets their own employee
+     tag at the login — a user number that hooks them into the database
+     so the owners and managers know them by number. The tag is PER
+     ORGANIZATION: "EMP #007" is the 7th member of that entity in the
+     POW LOGIN DATABASE (room pow:logins). The number is the member's
+     rank by the creation time of their FIRST powlogin: record among
+     the entity's members — ties break by uid, so the count comes out
+     the same whoever runs it — computed from the records themselves,
+     then STORED on the member's own record as `tag`, so it never
+     shifts. A record that already carries a tag keeps it word for
+     word; it is never reassigned. Members with no entity yet share
+     the unassigned pool (entitySlug "") under the same rule. The tag
+     rides the existing write paths only — sign-up completion, the
+     entry write, the log-in refresh: no new rooms, no new writes. */
+  function fmtTag(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  function computeTag(rows, uid, entitySlug) {
+    var first = {};   /* uid -> the creation time of their first record in this entity */
+    rows.forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (s !== entitySlug) return;
+      if (first[o.uid] == null || o.at < first[o.uid]) first[o.uid] = o.at;
+    });
+    if (first[uid] == null) first[uid] = Date.now();   /* brand new — newest in the pool */
+    var uids = Object.keys(first).sort(function (a, b) {
+      if (first[a] !== first[b]) return first[a] - first[b];
+      return a < b ? -1 : (a > b ? 1 : 0);
+    });
+    var idx = uids.indexOf(uid);
+    return idx < 0 ? '' : fmtTag(idx + 1);
+  }
+  function ensureTag(rec, after) {
+    if (rec.tag) { if (after) after(rec.tag); return; }
+    var s = rec.entitySlug || (rec.entity ? slug(rec.entity) : '');
+    fetchRoom(DB_ROOM, 500).then(function (rows) {
+      var t = computeTag(rows, rec.uid, s);
+      if (t) { rec.tag = t; rec.tagSlug = s; }
+      if (after) after(rec.tag || '');
+    });
   }
   function findMyRecord(uid) {
     return fetchRoom(DB_ROOM, 400).then(function (rows) {
@@ -617,8 +694,25 @@ function fetchRoom(room, limit) {
     $('enEnterBtn').textContent = explicitNext() ? 'CONTINUE' : (rec.role === 'employee' ? 'ENTER EMPLOYEE DASHBOARD' : rec.role === 'manager' ? 'ENTER MANAGER DASHBOARD' : rec.role === 'it' ? 'ENTER IT DESK' : 'ENTER POW OS');
     $('enHero').textContent = rec.hero || myName || user.email || '';
     $('enOrg').textContent = org ? org.name : 'pick your organization below';
+    /* the POW tag rides along: a stored tag shows as-is; a member whose
+       organization is already known gets theirs computed for display —
+       the entry write below stores that very number (writePowLogin
+       re-checks the organization the tag was computed for). */
+    var etg = $('enTag');
+    if (etg) {
+      etg.style.display = 'none'; etg.textContent = '';
+      var showTag = function (t) { if (t) { etg.textContent = '🏷️ Your POW tag: ' + t; etg.style.display = 'block'; } };
+      if (rec.tag) showTag(rec.tag);
+      else if (org) {
+        var view = { uid: rec.uid, entity: org.name, entitySlug: org.slug };
+        ensureTag(view, function (t) { if (t) { rec.tag = t; rec.tagSlug = view.tagSlug; showTag(t); } });
+      }
+    }
     $('enPickWrap').style.display = org ? 'none' : 'block';
     $('enTypeWrap').style.display = 'none';
+    /* the one phone ask in the entry flow: only while the record has none */
+    var epw = $('enPhoneWrap'); if (epw) epw.style.display = rec.phone ? 'none' : 'block';
+    var epf = $('enPhone'); if (epf) epf.value = '';
     if (!org) fillOrgSelect($('enEntSelect'));
     $('enStatus').textContent = '';
     $('doorCard').style.display = 'none';
@@ -632,6 +726,7 @@ function fetchRoom(room, limit) {
     pendingEntry.org = org;
     var rec = pendingEntry.rec;
     rec.entity = org.name; rec.entitySlug = org.slug;
+    if (!rec.phone) { var pv = cleanPhone(val('enPhone')); if (pv) rec.phone = pv; }
     var btn = $('enEnterBtn'); btn.disabled = true;
     st.textContent = 'Saving your organization to your POW login…';
     writePowLogin(rec, function () {
@@ -709,6 +804,7 @@ function fetchRoom(room, limit) {
     var st = $('fdSignupStatus');
     if (!bandOk(st)) return;
     var name = trim(val('fdSuName')), email = trim(val('fdSuEmail'));
+    var phone = cleanPhone(val('fdSuPhone'));
     var pw = val('fdSuPw'), pw2 = val('fdSuPw2');
     var role = roleNow();
     if (!name) { st.textContent = 'Your name at work goes in the first box — it is the name your crew sees.'; return; }
@@ -742,7 +838,7 @@ function fetchRoom(room, limit) {
         if (up && typeof up.then === 'function') up.then(function () {}, function () {});
       } catch (e) {}
       function writeLogin() {
-        writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band }, function () {
+        writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band, phone: phone }, function () {
           var dest = roleHome(role);
           writeInviteKit();
           setSessionFlag(user.id, role, ent);
@@ -781,6 +877,11 @@ function fetchRoom(room, limit) {
         setSessionFlag(user.id, role, (mine && mine.entity) ? { name: mine.entity, slug: mine.entitySlug || slug(mine.entity) } : null);
         $('inHero').textContent = hero;
         $('inRole').textContent = role;
+        var tgEl = $('inTag');
+        if (tgEl) {
+          tgEl.style.display = 'none'; tgEl.textContent = '';
+          if (mine) ensureTag(mine, function (t) { if (t) { tgEl.textContent = '🏷️ Your POW tag: ' + t; tgEl.style.display = 'block'; } });
+        }
         $('inGo').textContent = explicitNext() ? 'CONTINUE' : (routeRole === 'employee' ? 'OPEN EMPLOYEE DASHBOARD' : routeRole === 'manager' ? 'OPEN MANAGER DASHBOARD' : routeRole === 'it' ? 'OPEN IT DESK' : 'OPEN POW OS');
         $('inGo').onclick = function () { location.href = dest; };
         $('doorFlow').style.display = 'none';

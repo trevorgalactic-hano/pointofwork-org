@@ -184,6 +184,7 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .badge-rule{height:2px;background:var(--gold);opacity:.55;margin:.65rem auto;width:72%}
 .badge-name{color:#fff;font-size:1.7rem;font-weight:800;line-height:1.15;margin-top:.1rem;word-break:break-word}
 .badge-no{color:var(--gold);font-size:2.5rem;font-weight:800;letter-spacing:.08em;line-height:1.1;font-variant-numeric:tabular-nums}
+.badge-tag{color:#fff;font-size:1.05rem;font-weight:700;letter-spacing:.14em;margin-top:.15rem}
 .badge-email{color:var(--ink);font-size:1rem;word-break:break-all}
 .badge-email.none{color:var(--dim);font-style:italic}
 .badge-wp{color:#fff;font-weight:700;margin-top:.45rem}
@@ -205,6 +206,7 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
   #badgeCard .badge-rule{margin:.05in auto}
   #badgeCard .badge-name{font-size:14.5pt}
   #badgeCard .badge-no{font-size:20pt}
+  #badgeCard .badge-tag{font-size:10.5pt}
   #badgeCard .badge-email{font-size:8.5pt}
   #badgeCard .badge-wp{font-size:9.5pt;margin-top:.03in}
   #badgeCard .badge-since{font-size:7.5pt}
@@ -427,6 +429,12 @@ function fetchRoom(room, limit) {
      · EMAIL — from the employee's OWN signed-in account record (the auth
        user's email). Never another person's: this page holds no lookup of
        anyone else's badge or email, and it writes nothing at all.
+     · POW TAG — the member's login tag from the POW LOGIN DATABASE
+       (room pow:logins): the `tag` field ("EMP #007") the front door
+       stored on their own powlogin: record at sign-up / log-in — their
+       number inside their ORGANIZATION, the number their owner and
+       managers know them by. Read by uid, for the signed-in member
+       alone; shown under the name when it is on the record.
    "Employee since" is the empno record's own date. ===== */
 (function () {
   'use strict';
@@ -511,6 +519,33 @@ function fetchRoom(room, limit) {
       '<p class="badge-photo-note">Add your headshot on your Employee desk or Dashboard.</p>';
   }
 
+  /* ---------- my POW tag: the login number on my powlogin: record ----------
+     The front door issues the tag at sign-up / log-in and stores it on the
+     member's own record in the POW LOGIN DATABASE (room pow:logins, body
+     "powlogin:" + JSON {…, tag:"EMP #007"}). The badge only READS it back —
+     by the signed-in member's own uid, latest record first — and shows it
+     under the name. No record or no tag → no line, never a guessed number. */
+  var myTag = '';           /* my POW login tag ('' = none on my record) */
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || '') };
+    } catch (e) {}
+    return null;
+  }
+  function loadMyTag() {
+    if (!me) return;
+    fetchRoom('pow:logins', 400).then(function (rows) {
+      /* rows arrive newest first — the first record for my uid is my latest word */
+      for (var i = 0; i < rows.length; i++) {
+        var o = parsePowLogin(rows[i].body);
+        if (o && o.uid === String(me.id)) { myTag = o.tag || ''; break; }
+      }
+      if (badgeLoaded) renderBadge();
+    });
+  }
+
   var badgeLoaded = false;
   var myBadge = null;       /* {rank, since} for the signed-in hero at the picked workplace */
   var liveCh = null;
@@ -583,6 +618,7 @@ function fetchRoom(room, limit) {
       '<div class="badge-rule"></div>' +
       badgePhotoHtml() +
       '<div class="badge-name">' + esc(myName) + '</div>' +
+      (myTag ? '<div class="badge-tag">POW TAG · ' + esc(myTag) + '</div>' : '') +
       '<div class="badge-no">' + esc(fmtEmpNo(myBadge.rank)) + '</div>' +
       (email
         ? '<div class="badge-email">' + esc(email) + '</div>'
@@ -745,6 +781,7 @@ function fetchRoom(room, limit) {
   /* ---------- boot ---------- */
   bootCore(function () {
     $('loginAsLine').innerHTML = 'Logged in as <b>' + esc(myName) + '</b> — here is your badge.';
+    loadMyTag();
     renderPicker();
     renderSysMenu();
   });

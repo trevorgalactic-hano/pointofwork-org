@@ -279,6 +279,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="bigclock" id="dashClock">--:--:--</div>
       <div class="dateline" id="dashDate"></div>
       <div class="idline" id="idLine"></div>
+      <div class="idline" id="tagLine" style="display:none"></div>
       <div id="kitPickWrap" style="display:none"><select id="kitPick" aria-label="Pick a workplace"></select></div>
       <p class="purpose">🖥️ <b>THE DASHBOARD — your shift, on one screen.</b> Leave this page open while you work. Everything on it is read from your workplace's own work records. We track work, never people.</p>
     </div>
@@ -287,6 +288,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>🏢 YOUR WORKPLACE</h2>
       <p class="empty">Open your workplace on this device first — join it from the Login page or from the invite link your owner sent you, and this dashboard becomes yours.</p>
       <p style="margin-top:.6rem"><a class="btn ghost small" href="/login">Open the Login page →</a></p>
+    </div>
+
+    <div class="card" id="notifyCard">
+      <h2>🔔 NOTIFY ME</h2>
+      <p class="fineprint" style="margin-top:0">When a page lands for you, POW can also send a copy off-screen — to your email, or as a text to your phone — with a link that brings you back to this dashboard, looking at that page. These switches are yours, and they ride on your POW login record.</p>
+      <div class="nfrow"><input type="checkbox" id="nfEmail"><label for="nfEmail"><b>Email me my pages</b></label></div>
+      <div class="nfrow"><input type="checkbox" id="nfText"><label for="nfText"><b>Text me my pages</b></label></div>
+      <p class="fineprint" id="nfPhoneLine" style="margin:.45rem 0 0">Reading your notification switches…</p>
+      <div class="fld"><label for="nfPhone"><b>My phone</b> — for text notifications</label><input type="text" id="nfPhone" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
+      <p style="margin-top:.5rem"><button class="btn ghost small" id="nfPhoneSave" type="button">💾 SAVE PHONE</button></p>
+      <div class="statusline" id="nfStatus"></div>
     </div>
 
     <div id="wpView">
@@ -1486,6 +1498,237 @@ function bootDashboard(ready) {
           if (k2) { clearInterval(iv2); kit = k2; build(); loadMyPhoto(); }
         }, 5000);
       }
+    } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
+})();
+</script>
+<style id="pow-notify-style">
+#notifyCard .nfrow{display:flex;gap:.6rem;align-items:flex-start;margin:.55rem 0}
+#notifyCard .nfrow input[type=checkbox]{width:1.35rem;height:1.35rem;margin-top:.1rem;accent-color:#ffffff;flex:0 0 auto;cursor:pointer}
+#notifyCard .nfrow input[type=checkbox]:disabled{cursor:default;opacity:.45}
+#notifyCard .nfrow label{cursor:pointer;padding-top:.15rem}
+#notifyCard .fld{margin:.65rem 0}
+#notifyCard .fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+#notifyCard .fld label b{color:var(--ink)}
+#notifyCard input[type=text]{width:100%}
+html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
+#powPagerPop{position:fixed;left:50%;transform:translateX(-50%);bottom:1rem;z-index:9999;width:min(430px,92vw);background:#050505;border:2px solid #fff;border-radius:16px;padding:.9rem 1rem;box-shadow:0 14px 44px rgba(0,0,0,.8);color:#fff;display:none;text-align:left}
+#powPagerPop .pp-head{display:flex;justify-content:space-between;align-items:baseline;gap:.6rem}
+#powPagerPop .pp-from{font-weight:800;font-size:1rem}
+#powPagerPop .pp-when{font-size:.78rem;opacity:.75;white-space:nowrap}
+#powPagerPop .pp-body{margin:.5rem 0 .7rem;font-size:.98rem;line-height:1.45;white-space:pre-wrap;word-break:break-word}
+#powPagerPop .pp-row{display:flex;gap:.55rem;align-items:center}
+#powPagerPop .pp-got{flex:1;background:#fff;color:#000;border:2px solid #fff;border-radius:10px;padding:.55rem .4rem;font-weight:800;font-size:.95rem;cursor:pointer}
+#powPagerPop .pp-reply{flex:1;background:transparent;color:#fff;border:2px solid #fff;border-radius:10px;padding:.55rem .4rem;font-weight:700;font-size:.95rem;cursor:pointer;text-align:center;text-decoration:none;display:block}
+#powPagerPop .pp-count{font-size:.75rem;opacity:.75;white-space:nowrap}
+</style>
+<script>
+/* ===== POW NOTIFY + PAGE LINK · Dec 5, 2026 =====
+   Trevor's order: when a member gets a page or a notification, a copy
+   should also reach them off-screen — by email and/or by text — and the
+   message links them back to their POW dashboard with that notification
+   showing. This page SENDS NOTHING — the sending service is wired
+   separately. What lives here is the member's side of the contract:
+     · the reach preference rides additively on the member's own
+       powlogin: record in pow:logins — phone (optional, sanitized:
+       digits, +, -, spaces, ≤24 chars) and notify {byEmail, byText}.
+       Defaults, when a record carries no notify field: byEmail ON,
+       byText OFF. Text counts only while a phone is on the record.
+       The 🔔 NOTIFY ME card above writes the preference; the front
+       door and /login preserve both fields on every rewrite.
+     · the deep link the future sender puts in the email/text is
+         https://pointofwork.org/dashboard?page=latest
+       — or ?page=<the pager row's id> for one specific page. With
+       ?page= present, the moment this dashboard is up it surfaces that
+       page (a missing id falls back to the latest; no pages at all
+       means no popup and no error) in the fleet's pager memo card —
+       the POWPAGERPOP card /employee carries. ✓ GOT IT marks the page
+       read in galaPagerV1 exactly as the pager page does. */
+(function () {
+  'use strict';
+  var DB_ROOM = 'pow:logins';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function cleanPhone(s) { return String(s == null ? '' : s).replace(/[^0-9+\- ]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 24); }
+  function maskPhone(p) {
+    var d = String(p || '').replace(/\D/g, '');
+    if (!d) return '';
+    return '••• ••• ' + d.slice(-4);
+  }
+  function parseNotify(o) {
+    if (!o || typeof o !== 'object') return null;
+    return { byEmail: o.byEmail !== false, byText: o.byText === true };
+  }
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), tag: String(o.tag || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function myPagerRoom() { return 'pager:' + encodeURIComponent(myName); }
+
+  var myRec = null;
+  var els = null;
+  function notifyNow() {
+    var n = myRec && myRec.notify ? myRec.notify : null;
+    return { byEmail: n ? n.byEmail !== false : true, byText: n ? n.byText === true : false };
+  }
+  function setStatus(t) { if (els && els.st) els.st.textContent = t; }
+
+  /* one write path: a fresh powlogin: row carrying everything the
+     record already held, with the patch laid over it (null deletes) */
+  function writeRec(patch, after) {
+    var rec = { uid: me.id, email: (myRec && myRec.email) || me.email || '', hero: (myRec && myRec.hero) || myName, role: (myRec && myRec.role) || 'employee' };
+    if (myRec) {
+      if (myRec.entity) { rec.entity = myRec.entity; rec.entitySlug = myRec.entitySlug || ''; }
+      if (myRec.band) rec.band = myRec.band;
+      if (myRec.phone) rec.phone = myRec.phone;
+      if (myRec.notify) rec.notify = myRec.notify;
+      if (myRec.tag) rec.tag = myRec.tag;   /* the POW tag rides every write — it is never dropped or reassigned */
+    }
+    Object.keys(patch).forEach(function (k) { if (patch[k] === null) delete rec[k]; else rec[k] = patch[k]; });
+    var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
+    if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || ''; }
+    if (rec.band) out.band = rec.band;
+    if (rec.phone) out.phone = rec.phone;
+    if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
+    if (rec.tag) out.tag = rec.tag;
+    insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) {
+      if (row) myRec = rec;
+      if (after) after(row);
+    });
+  }
+
+  /* the POW tag in the header: the member's own login number, read off
+     their powlogin: record with the notify prefs (loadNotify) — the
+     number their owner and managers know them by. No tag on the record
+     → no line, never a guessed number. */
+  function paintTag() {
+    var el = document.getElementById('tagLine');
+    if (!el) return;
+    if (myRec && myRec.tag) { el.textContent = '🏷️ Your POW tag: ' + myRec.tag; el.style.display = ''; }
+    else { el.style.display = 'none'; el.textContent = ''; }
+  }
+  function paint() {
+    paintTag();
+    if (!els) return;
+    var n = notifyNow();
+    var phone = (myRec && myRec.phone) || '';
+    els.email.checked = n.byEmail;
+    els.text.checked = n.byText && !!phone;
+    els.text.disabled = !phone;
+    els.phoneLine.textContent = phone
+      ? '📱 Your phone on file: ' + maskPhone(phone) + ' — texts go there.'
+      : '📱 No phone on file — add one below and texts can reach you. Email copies need no phone.';
+    if (document.activeElement !== els.phone) els.phone.value = phone;
+  }
+  function saveToggles() {
+    var phone = (myRec && myRec.phone) || '';
+    var want = { byEmail: !!els.email.checked, byText: !!els.text.checked && !!phone };
+    setStatus('Saving your switches…');
+    writeRec({ notify: want }, function (row) {
+      setStatus(row ? 'Saved ✓ — your pages will ' + (want.byEmail || want.byText ? 'also reach you off-screen.' : 'stay on your pager only.') : 'That did not save — check your connection and try again.');
+      paint();
+    });
+  }
+  function loadNotify() {
+    fetchRoom(DB_ROOM, 400).then(function (rows) {
+      var mine = null;
+      rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === me.id && !mine) mine = o; });
+      myRec = mine;
+      paint();
+    });
+  }
+
+  /* ---------- the ?page= deep link: the memo card ---------- */
+  function displayBody(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), out = [], hasImg = false;
+    lines.forEach(function (ln) {
+      var t = ln.replace(/^\s+|\s+$/g, '');
+      if (t.indexOf('img:') === 0 || t.indexOf('data:image/') === 0) { hasImg = true; return; }
+      if (t) out.push(t);
+    });
+    if (!out.length) return hasImg ? '📷 Image page' : '';
+    return out.join('\n');
+  }
+  function markRead(row) {
+    var id = 'srv' + row.id, arr = [], found = false;
+    try { var raw = JSON.parse(localStorage.getItem('galaPagerV1') || '[]'); if (Array.isArray(raw)) arr = raw; } catch (e) {}
+    arr.forEach(function (e) { if (e && String(e.id) === id) { e.read = true; found = true; } });
+    if (!found) arr.push({ id: id, from: row.hero_name || 'HQ', body: String(row.body || ''), ts: Date.parse(row.created_at) || Date.now(), read: true, hidden: false, src: 'net' });
+    try { localStorage.setItem('galaPagerV1', JSON.stringify(arr)); } catch (e) {}
+  }
+  var popCard = null, popFrom, popWhen, popBody;
+  function ensurePop() {
+    if (popCard) return popCard;
+    popCard = document.createElement('div');
+    popCard.id = 'powPagerPop';
+    popCard.setAttribute('role', 'alert');
+    var head = document.createElement('div'); head.className = 'pp-head';
+    popFrom = document.createElement('span'); popFrom.className = 'pp-from';
+    popWhen = document.createElement('span'); popWhen.className = 'pp-when';
+    head.appendChild(popFrom); head.appendChild(popWhen);
+    popBody = document.createElement('div'); popBody.className = 'pp-body';
+    var row = document.createElement('div'); row.className = 'pp-row';
+    var got = document.createElement('button'); got.type = 'button'; got.className = 'pp-got'; got.textContent = '✓ GOT IT';
+    got.addEventListener('click', function () {
+      if (popCard._row) markRead(popCard._row);
+      popCard._row = null;
+      popCard.style.display = 'none';
+    });
+    var reply = document.createElement('a'); reply.className = 'pp-reply'; reply.textContent = '↩️ REPLY'; reply.href = '/pager';
+    row.appendChild(got); row.appendChild(reply);
+    popCard.appendChild(head); popCard.appendChild(popBody); popCard.appendChild(row);
+    document.body.appendChild(popCard);
+    return popCard;
+  }
+  function showPop(row) {
+    var c = ensurePop();
+    c._row = row;
+    popFrom.textContent = '📟 PAGE — from ' + (row.hero_name || 'HQ');
+    var ts = Date.parse(row.created_at) || Date.now();
+    popWhen.textContent = new Date(ts).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+    popBody.textContent = displayBody(row.body);
+    c.style.display = 'block';
+  }
+  function runDeepLink() {
+    var want = '';
+    try { want = trim(new URLSearchParams(location.search).get('page') || ''); } catch (e) {}
+    if (!want) return;
+    fetchRoom(myPagerRoom(), 60).then(function (rows) {
+      if (!rows || !rows.length) return;
+      var pickRow = null;
+      if (want !== 'latest') rows.forEach(function (r) { if (String(r.id) === want && !pickRow) pickRow = r; });
+      if (!pickRow) pickRow = rows[0];
+      if (pickRow) showPop(pickRow);
+    });
+  }
+
+  /* wait for this page's own sign-in to name me, exactly as the family does */
+  var waited = 0;
+  var iv = setInterval(function () {
+    waited += 400;
+    var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
+    if (ready) {
+      clearInterval(iv);
+      els = { email: $('nfEmail'), text: $('nfText'), phone: $('nfPhone'), phoneLine: $('nfPhoneLine'), save: $('nfPhoneSave'), st: $('nfStatus') };
+      if (els.email && els.text) {
+        els.email.addEventListener('change', saveToggles);
+        els.text.addEventListener('change', saveToggles);
+      }
+      if (els.save) els.save.addEventListener('click', function () {
+        var pv = cleanPhone(els.phone.value);
+        var patch = { phone: pv ? pv : null };
+        if (!pv && notifyNow().byText) patch.notify = { byEmail: notifyNow().byEmail, byText: false };
+        setStatus('Saving your phone…');
+        writeRec(patch, function (row) {
+          setStatus(row ? (pv ? 'Saved ✓ — texts can reach ' + maskPhone(pv) + '.' : 'Saved ✓ — phone cleared, texts are off.') : 'That did not save — check your connection and try again.');
+          paint();
+        });
+      });
+      loadNotify();
+      runDeepLink();
     } else if (waited >= 20000) clearInterval(iv);
   }, 400);
 })();
