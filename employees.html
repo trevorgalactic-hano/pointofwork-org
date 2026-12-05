@@ -421,8 +421,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
 
     <div class="card">
-      <h2>📟 Send a task with the pager</h2>
-      <p class="fineprint" style="margin-top:0">A task page is one-way, like every page: it lands on the employee's pager screen and waits there. Pick one employee, or the whole crew — the whole-crew send also posts the task on the crew channel.</p>
+      <h2>📟 Page a quick task (pager only)</h2>
+      <p class="fineprint" style="margin-top:0">A quick task page is one-way, like every page: it lands on the employee's pager screen and waits there. It is <b>not</b> a tracked task — it never appears in Tasks or on the POW OS task bar, and nobody checks it off. Pick one employee, or the whole crew — the whole-crew send also posts the page on the crew channel.</p>
+      <p class="fineprint" style="margin:.35rem 0 0">✅ For tasks with check-off and sign-off, assign them in <a href="/tasks">Tasks →</a></p>
       <div class="taskgrid">
         <select id="emTaskTo" aria-label="Send the task to"></select>
         <div class="row2">
@@ -432,15 +433,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <textarea id="emTaskDetails" maxlength="320" placeholder="What to do, in plain words — e.g. Two cases from storage, check the lids too."></textarea>
       </div>
       <div class="fineprint" style="margin-top:.45rem"><span id="emTaskCount">0 / 600</span></div>
-      <p style="margin:.5rem 0 0"><button class="btn" id="emTaskSend" type="button">Send Task 📟</button></p>
+      <p style="margin:.5rem 0 0"><button class="btn" id="emTaskSend" type="button">Page it 📟</button></p>
       <div class="statusline" id="emTaskStatus"></div>
-      <p class="houserule" style="margin-top:.8rem">📋 A task is done when the employee reports it done — pages are one-way, the report is theirs to make.</p>
+      <p class="houserule" style="margin-top:.8rem">📟 A paged quick task is done when the employee reports it done — pages are one-way, the report is theirs to make. Tracked tasks, with check-off and sign-off, live in Tasks.</p>
     </div>
 
     <div class="card">
-      <h2>🗂️ Tasks you've sent</h2>
-      <div id="emSent"><p class="empty">No tasks sent yet from this console.</p></div>
-      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emSentRefresh" type="button">↻ Refresh sent tasks</button></p>
+      <h2>🗂️ Task pages you've sent</h2>
+      <div id="emSent"><p class="empty">No task pages sent yet from this console.</p></div>
+      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emSentRefresh" type="button">↻ Refresh sent pages</button></p>
     </div>
 
     <p class="houserule" style="margin-top:1.1rem">🔒 <strong>We track work, never people:</strong> no location, no spying — presence, tasks, and points, that's all.</p>
@@ -774,11 +775,11 @@ function insertMsg(room, body, after) {
           (m.display && m.display.toLowerCase() !== m.hero.toLowerCase() ? ' <span class="st">(' + esc(m.hero) + ')</span>' : '') +
           '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + '</span></span>' +
           '<span class="dot' + (isOnline(m.hero) ? ' on' : '') + '"></span>';
-        var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📋 Task';
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📟 Page';
         b.addEventListener('click', function () {
           var sel = $('emTaskTo'); sel.value = m.hero;
           $('emTaskTitle').focus();
-          $('emTaskStatus').textContent = 'Task target: ' + m.hero + '.';
+          $('emTaskStatus').textContent = 'Page target: ' + m.hero + ' — the quick-task pager below (pager only, not a tracked task).';
         });
         row.appendChild(b);
         if (canRemoveMember(m)) {
@@ -929,7 +930,11 @@ function insertMsg(room, body, after) {
      seat (myLeadRole — the same check the Remove control's owner branch
      uses), the account's own session role (powSessionV1) must not
      contradict it, and the write path re-checks before it writes — a
-     forced call from any other seat writes nothing. When a member moves
+     forced call from any other seat writes nothing. The confirm is a
+     two-tap arm inside the panel itself — never a native dialog, whose
+     dismissal some browsers and in-app webviews answer "Cancel" on
+     their own, which made the tap look dead in the Dec 5 walkthrough.
+     When a member moves
      OUT of a seat they hold here (manager → employee/IT, owner →
      anything), the seat's own leaving note is written beside the change —
      'lead:' + {v:1, role, display, left:1, at}, the exact leadStepDown
@@ -940,6 +945,7 @@ function insertMsg(room, body, after) {
   var loginByHero = {};    /* hero lowercase -> the member's full latest powlogin record (this entity only) */
   var loginOwnerCount = 0; /* owner-role login records inside this workplace's entity */
   var posTarget = null;    /* the roster member whose position is being changed */
+  var posArmed = '';       /* role a first tap has armed — the in-page confirm (see changePosition) */
 
   function parsePowLoginFull(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
@@ -998,6 +1004,7 @@ function insertMsg(room, body, after) {
   }
   function openPosition(m) {
     var box = $('emPosBox'), st = $('emPosStatus');
+    posArmed = '';
     if (!box) return;
     if (!canChangePosition(m)) {
       posTarget = null;
@@ -1012,11 +1019,11 @@ function insertMsg(room, body, after) {
     if (st) st.textContent = '';
     box.style.display = '';
   }
-  function closePosition() { posTarget = null; var b = $('emPosBox'); if (b) b.style.display = 'none'; }
+  function closePosition() { posTarget = null; posArmed = ''; var b = $('emPosBox'); if (b) b.style.display = 'none'; }
   function changePosition(newRole) {
     var st = $('emPosStatus');
     var m = posTarget;
-    if (!m || !cur) return;
+    if (!m || !cur) { if (st && !st.textContent) st.textContent = 'Pick a crew member first — tap their 🔁 Position button, then choose the new position.'; return; }
     if (!isOwnerSeat() || !m.login) { if (st) st.textContent = 'Only the owner can change a position — nothing was written.'; return; }
     var rec = m.login, info = posRoleInfo(newRole);
     if (!info || newRole === 'owner') return; /* owner is never a choice here */
@@ -1027,7 +1034,18 @@ function insertMsg(room, body, after) {
       if (st) st.textContent = mine ? 'You\'re the only owner — a business has to keep one.' : name + ' is the only owner — a business has to keep one.';
       return;
     }
-    if (!window.confirm('Make ' + name + ' ' + info.art + '?')) return;
+    /* The confirm lives IN the panel, never in a native dialog: a
+       window.confirm() that a browser or in-app webview auto-dismisses
+       reads as "Cancel" and this handler used to return without a word
+       — the tap looked dead (GSC walkthrough, Dec 5, 2026). First tap
+       arms the change and says so; a second tap on the same role
+       writes it. Every tap answers on the status line. */
+    if (posArmed !== newRole) {
+      posArmed = newRole;
+      if (st) st.textContent = 'Tap ' + info.icon + ' ' + info.label + ' again to confirm — ' + name + ' becomes ' + info.art + ' at ' + kitEst(cur) + '.';
+      return;
+    }
+    posArmed = '';
     if (st) st.textContent = 'Changing…';
     var out = {};
     Object.keys(rec).forEach(function (k) { out[k] = rec[k]; });
@@ -1078,7 +1096,7 @@ function insertMsg(room, body, after) {
   $('emDisplay').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addEmployee(); });
   $('emHero').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addEmployee(); });
 
-  /* ---------- send a task with the pager ---------- */
+  /* ---------- page a quick task with the pager (pager only — tracked tasks live in /tasks) ---------- */
   function taskBody() {
     var title = trim($('emTaskTitle').value);
     var details = trim($('emTaskDetails').value);
@@ -1108,7 +1126,7 @@ function insertMsg(room, body, after) {
     if (target !== '__ALL__') {
       st.textContent = 'Paging ' + target + '…';
       insertMsg('pager:' + encodeURIComponent(target), body, function (row) {
-        if (row) { $('emTaskTitle').value = ''; $('emTaskDetails').value = ''; $('emTaskDue').value = ''; updateCount(); done('📟 Task sent to ' + target + ' — it waits on their pager screen.'); }
+        if (row) { $('emTaskTitle').value = ''; $('emTaskDetails').value = ''; $('emTaskDue').value = ''; updateCount(); done('📟 Task page sent to ' + target + ' — it waits on their pager screen.'); }
         else done('The task page could not be sent — check your connection and try again.');
       });
       return;
@@ -1121,7 +1139,7 @@ function insertMsg(room, body, after) {
       if (i >= targets.length) {
         insertMsg(kitRoom(cur), body, function (row) {
           var chan = row ? ' and posted on the "' + kitChannel(cur) + '" channel' : ' (the channel post did not land — the pages did)';
-          done('📟 Task paged to ' + sent + ' of ' + targets.length + ' crew' + chan + '.' + (failed ? ' ' + failed + ' page(s) could not be sent.' : ''));
+          done('📟 Task page paged to ' + sent + ' of ' + targets.length + ' crew' + chan + '.' + (failed ? ' ' + failed + ' page(s) could not be sent.' : ''));
           if (sent) { $('emTaskTitle').value = ''; $('emTaskDetails').value = ''; $('emTaskDue').value = ''; updateCount(); }
         });
         return;
@@ -1151,7 +1169,7 @@ function insertMsg(room, body, after) {
       }); });
       mine.sort(function (a, b) { return (Date.parse(b.r.created_at) || 0) - (Date.parse(a.r.created_at) || 0); });
       box.innerHTML = '';
-      if (!mine.length) { box.innerHTML = '<p class="empty">No tasks sent yet from this console.</p>'; return; }
+      if (!mine.length) { box.innerHTML = '<p class="empty">No task pages sent yet from this console.</p>'; return; }
       mine.slice(0, 12).forEach(function (x) {
         var row = document.createElement('div'); row.className = 'msgrow';
         row.innerHTML = '<span class="who">' + esc(x.where) + '</span><span class="when">' + esc(fmtWhen(Date.parse(x.r.created_at) || Date.now())) + '</span><div class="what">' + esc(x.r.body) + '</div>';

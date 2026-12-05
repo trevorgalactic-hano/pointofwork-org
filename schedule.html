@@ -505,6 +505,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var o = jparse(body, 'lead:');
     return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
   }
+  function parsePowLogin(body) {
+    var o = jparse(body, 'powlogin:');
+    return (o && o.uid && o.hero) ? o : null;
+  }
   function parseCrew(body, heroName) {
     if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
     var out = { hero: heroName || '', display: '', left: false };
@@ -550,6 +554,47 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var prefSeededFor = '';     /* workplace+hero the pref form was filled for */
   var mailSeededFor = '';     /* workplace the mail list was filled for */
   var liveCh = null;
+
+  /* ---------- canonical identity (WALK FIX, Dec 5, 2026) ----------
+     The same cure the quirk fix gave /tasks. A member IS the hero on
+     their own powlogin: record (room pow:logins) — never the legacy
+     profiles name and never their account email. But records in the
+     wild are keyed both ways: a manager's roster offered display
+     names while this page resolved the reader by email, so a shift
+     written for "Walkthrough Employee" never met the employee's
+     MY SHIFTS (GSC walkthrough, Dec 5, 2026). So: myName resolves
+     powlogin-first at boot; myEmail stays as the legacy alias; and
+     loginCanon maps this workplace's members — hero and email keys
+     alike — to the canonical hero, so the writers store it and the
+     readers re-key to it. */
+  var myEmail = '';           /* my account email — the legacy alias */
+  var loginCanon = {};        /* lower hero-or-email -> canonical hero (this workplace) */
+  function buildCanon(rows, k) {
+    var slugs = {};
+    if (k) { [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; }); }
+    var byUid = {};
+    (rows || []).forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o || byUid[o.uid]) return;   /* rows arrive newest first — latest per uid wins */
+      var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+      if (s && k && !slugs[s] && !(me && String(o.uid) === String(me.id))) return;
+      byUid[o.uid] = o;
+    });
+    var map = {};
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid], hero = String(o.hero);
+      map[hero.toLowerCase()] = hero;
+      if (o.email) map[String(o.email).toLowerCase()] = hero;
+    });
+    return map;
+  }
+  function canonOf(name) {
+    var c = loginCanon[String(name || '').toLowerCase()];
+    return c || name;
+  }
+  function isMine(hero) {
+    return sameName(hero, myName) || (!!myEmail && sameName(hero, myEmail));
+  }
 
   function shownMonday() { var m = mondayOf(new Date()); m.setDate(m.getDate() + weekOffset * 7); return m; }
   function weekKey() { return dayKey(shownMonday()); }
@@ -615,7 +660,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function pageManagers(text) { managersList().forEach(function (n) { pageTo(n, text); }); }
 
-  function collect(ordersRows, crewRows) {
+  function collect(ordersRows, crewRows, loginRows) {
+    /* canonical identity first: the map this workplace's records are
+       re-keyed against, and my own name healed if boot fell back to
+       the email before the login records landed */
+    loginCanon = buildCanon(loginRows, cur);
+    if (myEmail && sameName(myName, myEmail)) { var healed = canonOf(myEmail); if (healed && healed !== myName) myName = healed; }
     /* orders room: newest first — the first word per id is the truth */
     var decided = {}, trades = {}, changes = {}, prefs = {}, empHeroes = {}, mail = null, sent = [];
     ordersRows.forEach(function (r) {
@@ -637,9 +687,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     });
     shiftsById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) shiftsById[id] = decided[id]; });
+    /* re-key every person named in the records to their canonical
+       hero, so a shift, trade, ask or preference keyed by the legacy
+       email alias stands under the one name its owner reads by */
+    Object.keys(shiftsById).forEach(function (id) { shiftsById[id].hero = canonOf(shiftsById[id].hero); });
+    Object.keys(trades).forEach(function (id) { var t = trades[id]; t.from = canonOf(t.from); if (t.to) t.to = canonOf(t.to); });
+    Object.keys(changes).forEach(function (id) { changes[id].hero = canonOf(changes[id].hero); });
+    var prefsCanon = {};
+    Object.keys(prefs).forEach(function (key) {
+      var p = prefs[key]; p.hero = canonOf(p.hero);
+      var ck = String(p.hero).toLowerCase();
+      if (!prefsCanon[ck]) prefsCanon[ck] = p;
+    });
     tradesById = trades;
     changesById = changes;
-    prefsByHero = prefs;
+    prefsByHero = prefsCanon;
     mailEmails = mail ? mail.emails.slice() : [];
     sentRows = sent;
 
@@ -675,14 +737,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (ra !== rb) return ra - rb;
       return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
     });
-    roster = list;
+    /* roster names resolve to canonical heroes too — an email-keyed
+       crew or empno entry and the same person's display-name entry
+       become ONE roster line under their canonical hero */
+    var dedup = {}, rosterOut = [];
+    list.forEach(function (r) {
+      r.name = canonOf(r.name);
+      var k = r.name.toLowerCase();
+      if (dedup[k]) { if (!dedup[k].role && r.role) dedup[k].role = r.role; return; }
+      dedup[k] = r; rosterOut.push(r);
+    });
+    roster = rosterOut;
 
-    /* my own seat: the newest lead word on my name decides */
+    /* my own seat: the newest lead word on my name decides — the
+       legacy email spelling of my name counts too */
     myLeadRole = '';
     for (var i = 0; i < crewRows.length; i++) {
       var mine = parseLead(crewRows[i].body);
       if (!mine) continue;
-      if (!sameName(mine.display, myName)) continue;
+      if (!isMine(mine.display)) continue;
       myLeadRole = mine.left ? '' : mine.role;
       break;
     }
@@ -693,12 +766,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var room = ordersRoom(cur);
     var jobs = [fetchRoom(room, 800)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    jobs.push(fetchRoom('pow:logins', 400));   /* the login database rides last — canonical identity */
     Promise.all(jobs).then(function (lists) {
       if (!cur || ordersRoom(cur) !== room) return;
       var crewRows = [];
-      for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+      for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
-      collect(lists[0], crewRows);
+      collect(lists[0], crewRows, lists[lists.length - 1]);
       loaded = true;
       render();
     });
@@ -878,7 +952,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     head.textContent = myName ? ('🙋 MY SHIFTS — ' + myName) : '🙋 MY SHIFTS';
     if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace and your shifts stand here.</p>'; return; }
     if (!loaded) { box.innerHTML = '<p class="empty">Reading the schedule…</p>'; return; }
-    var mine = weekShifts().filter(function (s) { return sameName(s.hero, myName); });
+    var mine = weekShifts().filter(function (s) { return isMine(s.hero); });
     if (!mine.length) { box.innerHTML = '<p class="empty">No shifts for you this week.</p>'; return; }
     var byKey = {};
     mine.forEach(function (s) { (byKey[s.date] = byKey[s.date] || []).push(s); });
@@ -951,6 +1025,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!s) return;
     editingId = id;
     $('scEmp').value = s.hero;
+    if ($('scEmp').value !== s.hero) {
+      /* the canonical hero stands on the board but not among the
+         roster's spellings — give the editor their line so the save
+         keeps the shift under the same name */
+      var o = document.createElement('option');
+      o.value = s.hero; o.textContent = s.hero;
+      $('scEmp').appendChild(o);
+      $('scEmp').value = s.hero;
+    }
     $('scDate').value = s.date;
     $('scStart').value = s.start;
     $('scEnd').value = s.end;
@@ -971,7 +1054,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var st = $('scEditStatus');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myLeadRole) { st.textContent = 'The schedule is built by the owner and managers of this workplace.'; return; }
-    var hero = $('scEmp').value;
+    var hero = canonOf($('scEmp').value);   /* the record stores the member's canonical hero, whatever spelling the roster offered */
     var date = trim($('scDate').value), start = trim($('scStart').value), end = trim($('scEnd').value), note = trim($('scNote').value);
     if (!hero) { st.textContent = 'The roster is empty — crew land here as they join this workplace.'; return; }
     if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) { st.textContent = 'Pick the day first.'; return; }
@@ -999,7 +1082,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function doOffer(shiftId) {
     var st = $('scOfferStatus');
     var s = shiftsById[shiftId];
-    if (!s || !sameName(s.hero, myName)) { if (st) st.textContent = 'That shift isn\'t yours to offer.'; return; }
+    if (!s || !isMine(s.hero)) { if (st) st.textContent = 'That shift isn\'t yours to offer.'; return; }
     if (standingTradeFor(shiftId)) { if (st) st.textContent = 'This shift already stands in a trade.'; return; }
     var target = offerTarget || '';
     if (target && sameName(target, myName)) { if (st) st.textContent = 'Pick a coworker — not yourself.'; return; }
@@ -1112,7 +1195,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function doRequest(shiftId) {
     var st = $('scReqStatus');
     var s = shiftsById[shiftId];
-    if (!s || !sameName(s.hero, myName)) { if (st) st.textContent = 'That shift isn\'t yours to ask about.'; return; }
+    if (!s || !isMine(s.hero)) { if (st) st.textContent = 'That shift isn\'t yours to ask about.'; return; }
     if (myLeadRole) { if (st) st.textContent = 'You hold a lead seat — edit the shift directly in Build the week.'; return; }
     if (pendingChangeFor(shiftId)) { if (st) st.textContent = 'An ask for this shift is already waiting on a decision.'; return; }
     var rec = { v: 1, id: newId('sg'), shiftId: shiftId, hero: s.hero, kind: reqKind === 'retime' ? 'retime' : 'drop', status: 'pending', by: myName, at: Date.now() };
@@ -1225,7 +1308,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!box) return;
     if (!cur || !loaded || !myName) { box.innerHTML = ''; return; }
     var mine = Object.keys(changesById).map(function (id) { return changesById[id]; })
-      .filter(function (c) { return sameName(c.hero, myName); })
+      .filter(function (c) { return isMine(c.hero); })
       .sort(function (a, b) { return (b.at || 0) - (a.at || 0); })
       .slice(0, 10);
     if (!mine.length) { box.innerHTML = ''; return; }
@@ -1409,10 +1492,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var sess = r && r.data ? r.data.session : null;
       if (!sess || !sess.user) return; /* signed out: the gate stands */
       me = sess.user;
-      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
-        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
-        stand();
-      }, function () { myName = me.email || 'Super Human'; stand(); });
+      myEmail = me.email || '';
+      /* my name is the hero on my own powlogin: record — newest first,
+         the first record carrying my uid is my latest word. The legacy
+         profiles name and the account email remain only as fallbacks. */
+      fetchRoom('pow:logins', 400).then(function (rows) {
+        var mine = null;
+        (rows || []).forEach(function (row) {
+          if (mine) return;
+          var o = parsePowLogin(row.body);
+          if (o && String(o.uid) === String(me.id)) mine = o;
+        });
+        if (mine && mine.hero) { myName = String(mine.hero); stand(); return; }
+        sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+          myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+          stand();
+        }, function () { myName = me.email || 'Super Human'; stand(); });
+      });
     }, function () {});
   } catch (e) {}
   function stand() {
