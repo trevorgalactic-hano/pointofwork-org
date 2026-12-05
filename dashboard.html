@@ -536,6 +536,38 @@ function bootDashboard(ready) {
     return null;
   }
   function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  /* ---------- my POW tag: the login number on my OWN powlogin: record ----------
+     The front door issues the tag at sign-up / log-in and stores it on the
+     member's own record in the POW LOGIN DATABASE (room pow:logins, body
+     "powlogin:" + JSON {…, tag:"EMP #007"}) — their number inside their
+     ORGANIZATION, the number their owner and managers know them by. The
+     header beside my name reads it back by my own uid (rows arrive newest
+     first, so the first record for my uid is my latest word) — the same
+     source the tag line below (paintTag) uses. It is NEVER the rank of
+     this room's empno: records: that rank counts only the people who
+     happen to have clocked in at this one workplace, so it showed
+     EMP #001 beside the name of the member whose real tag is EMP #003
+     (the Dec 5 demo bug). No tag on my record → the header shows no
+     number at all, never a guess. Read-only: this read never writes. */
+  var myTag = '';
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || '') };
+    } catch (e) {}
+    return null;
+  }
+  function loadMyTag() {
+    if (!me) return;
+    fetchRoom('pow:logins', 400).then(function (rows) {
+      for (var i = 0; i < rows.length; i++) {
+        var o = parsePowLogin(rows[i].body);
+        if (o && o.uid === String(me.id)) { myTag = o.tag || ''; break; }
+      }
+      renderIdentity();
+    });
+  }
   /* lead: seats {v:1, role:'owner'|'manager', display, at} — parsed exactly
      as /deep's crew board parses them: latest per hero wins (rows arrive
      newest-first, so the first record seen stands), and a "left" note
@@ -739,9 +771,9 @@ function bootDashboard(ready) {
     var wp = document.createElement('span'); wp.className = 'wpname'; wp.textContent = '🏢 ' + kitEst(cur);
     el.appendChild(wp);
     el.appendChild(document.createTextNode(' · ' + myName));
-    if (myEmpNo) {
+    if (myTag) {
       var em = document.createElement('span'); em.className = 'empno';
-      em.textContent = ' · 🪪 ' + fmtEmpNo(myEmpNo);
+      em.textContent = ' · 🏷️ ' + myTag;
       el.appendChild(em);
     }
   }
@@ -1251,6 +1283,7 @@ function bootDashboard(ready) {
   /* ---------- boot ---------- */
   bootDashboard(function () {
     tickDash();
+    loadMyTag();
     var fromLink = kitFromParams();
     pick(fromLink || pickDefaultKit());
   });

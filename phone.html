@@ -1153,13 +1153,52 @@ function insertMsg(room, body, after) {
     return null;
   }
   function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
-  function analyzeCrew(roster, leads, rows) {
+  /* ---------- POW tags: the login numbers owners & managers know them by ----------
+     The front door issues each member a tag at sign-up / log-in — their
+     number inside their ORGANIZATION — and stores it on their own record
+     in the POW LOGIN DATABASE (room pow:logins, body "powlogin:" + JSON
+     {…, tag:"EMP #007"}). Crew rows show THAT number, matched by hero name
+     within this workplace's entity (the record's entity slug must equal
+     this kit's establishment or channel slug) — never the rank of this
+     room's empno: records, which counts only the people who happen to
+     have a record in this one room and so disagreed with the member's
+     real tag (the Dec 5 demo bug: EMP #001 shown for the EMP #003
+     member). Two different tags under one hero name in this entity =
+     ambiguous — the row shows NO number rather than a wrong one. A member
+     with no tag on their record shows none either. Read-only: this page
+     never writes the login database. (Same reader as /employees and
+     /database.) */
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
+    } catch (e) {}
+    return null;
+  }
+  function buildTagMap(rows, k) {
+    var slugs = {};
+    [kEst(k), kChannel(k)].forEach(function (n) { var s = cSlug(n); if (s) slugs[s] = true; });
+    var byUid = {};   /* rows arrive newest first — the first record per uid is their latest word */
+    rows.forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o || !o.tag || byUid[o.uid]) return;
+      var s = o.entitySlug || (o.entity ? cSlug(o.entity) : '');
+      if (!slugs[s]) return;
+      byUid[o.uid] = o;
+    });
+    var byHero = {}, clash = {};
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid], key = o.hero.toLowerCase();
+      if (!key) return;
+      if (byHero[key] && byHero[key] !== o.tag) clash[key] = true;   /* same name, two numbers — trust neither */
+      else byHero[key] = o.tag;
+    });
+    Object.keys(clash).forEach(function (key) { delete byHero[key]; });
+    return byHero;
+  }
+  function analyzeCrew(roster, leads, rows, tagByKey) {
     var today = cDayStr(Date.now());
-    var recs = [];
-    rows.forEach(function (r) { var e = parseEmpNo(r.body); if (e) recs.push({ hero: e.hero, at: e.at, ca: r.created_at || '' }); });
-    recs.sort(function (a, b) { if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1; return a.at - b.at; });
-    var empByKey = {}, next = 0;
-    recs.forEach(function (e) { var k = e.hero.toLowerCase(); if (empByKey[k]) return; empByKey[k] = ++next; });
     var latest = {};
     rows.forEach(function (r) {
       var c = parseClock(r.body);
@@ -1210,7 +1249,7 @@ function insertMsg(room, body, after) {
       else st = { on: false, label: 'Off work' };
       out.push({
         key: k, name: m.name, display: m.display, role: m.role,
-        emp: empByKey[k] || null, on: st.on, label: st.label,
+        tag: (tagByKey && tagByKey[k]) || '', on: st.on, label: st.label,
         me: !!(myName && k === String(myName).toLowerCase())
       });
     });
@@ -1226,7 +1265,7 @@ function insertMsg(room, body, after) {
     var sub = [];
     if (m.role === 'owner') sub.push('👑 Owner');
     else if (m.role === 'manager') sub.push('🎛️ Manager');
-    if (m.emp) sub.push(fmtEmpNo(m.emp));
+    if (m.tag) sub.push(m.tag);
     sub.push(m.label);
     row.innerHTML = '<span class="avatar" style="width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">' + (m.photo ? '<img src="' + esc(m.photo) + '" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">' : esc(initials(m.display || m.name))) + '</span><span class="who"><span class="nm">' + esc(m.display || m.name) + '</span><br><span class="al">' + esc(sub.join(' · ')) + '</span></span><span class="crewlight">' + (m.on ? '🟢' : '🔴') + '</span><span class="num">' + esc(numOf(m.name)) + '</span>';
     var b1 = document.createElement('button'); b1.type = 'button'; b1.className = 'btn small'; b1.textContent = '📞 Call';
@@ -1283,12 +1322,14 @@ function insertMsg(room, body, after) {
         });
       });
     });
+    var tagRows = [];
+    seq.then(function () { return fetchRoomP('pow:logins', 500); }).then(function (rows) { tagRows = rows || []; });
     seq.then(function () { return fetchRoomP(ordersRoomFor(crewKit), 400); }).then(function (rows) {
       rows.forEach(function (r) {
         var ld = parseLead(r.body, r.hero_name);
         if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
       });
-      var all = analyzeCrew(roster, leads, rows);
+      var all = analyzeCrew(roster, leads, rows, buildTagMap(tagRows, crewKit));
       all.forEach(function (m) { m.photo = photos[m.key] || ''; });
       crewMembers = all.filter(function (m) { return !m.me; });
       crewNames = crewMembers.map(function (m) { return m.name; });
