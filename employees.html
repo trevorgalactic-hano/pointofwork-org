@@ -389,6 +389,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p class="fineprint" id="emInvGate" style="margin:.2rem 0 0">✉️ Pick your workplace first — build one at /deep if the list is empty — and invites stand up here.</p>
     </div>
 
+    <div class="card" id="emClockCard" style="display:none">
+      <h2>🕐 On the clock now <span class="badge" id="emClockCount" style="display:none"></span></h2>
+      <p class="fineprint" style="margin:.1rem 0 .4rem">Who is working at <b id="emClockWp">your workplace</b> right now — read from the clock records themselves, longest-working first. Page them, call them, or radio the channel. We track work, never people.</p>
+      <div id="emClockBoard"><p class="empty">Reading the clock…</p></div>
+      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emClockRefresh" type="button">↻ Refresh the board</button></p>
+    </div>
+
     <div class="card">
       <h2>🧑‍🤝‍🧑 The crew roster <span class="badge" id="emRosterCount" style="display:none"></span></h2>
       <div id="emRoster"><p class="empty">No crew yet — add the first employee above.</p></div>
@@ -1526,6 +1533,213 @@ function insertMsg(room, body, after) {
     if (cur && (myLeadRole() === 'owner' || myLeadRole() === 'manager')) invLoadRecent();
   }, 1200);
   invGate();
+  /* ---------- 🕐 On the clock now — the contact board (Clock Board patch · Dec 5, 2026) ----------
+     Trevor's order: on the Employees page, a dashboard of who is on the
+     clock and working right now, with a way to click a person to page
+     them, call them, or radio them. Presence here is WORK STATE ONLY:
+     it is read from the workplace's own clock: / break: records in the
+     orders room — the records /dashboard writes and /accountant reads,
+     grouped the same way (hero + sid; rows arrive newest-first, so the
+     first record per shift is its latest state, and an earlier record
+     can only move the shift's start earlier). A member is ON THE CLOCK
+     when their latest session has an in and no out; ON BREAK when a
+     break start has no matching break end. No location is read, no
+     device is watched — we track work, never people. Standing is the
+     page's own (myLeadRole, from the lead: seats): owner and manager
+     seats only — an employee seat never sees the board. */
+  /* ==== CB-PURE-START ==== */
+  function cbDayKey(d) { function p(n) { return (n < 10 ? '0' : '') + n; } return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+  function cbParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o === 'object') {
+      var inMs = Number(o.in);
+      if (isNaN(inMs) || !inMs) return null;
+      var outMs = (o.out === null || o.out === undefined || o.out === '') ? null : Number(o.out);
+      if (outMs !== null && (isNaN(outMs) || !outMs)) outMs = null;
+      var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : cbDayKey(new Date(inMs));
+      var sid = Number(o.sid);
+      if (isNaN(sid) || !sid) sid = inMs;
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+    } } catch (e) {}
+    return null;
+  }
+  function cbParseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  /* rows: chat_messages rows of the workplace orders room, newest first.
+     Returns the open sessions only, longest-working first, each carrying
+     onBreak / breakSince from its break: events. */
+  function cbSessions(rows) {
+    var byKey = {}, sessions = [];
+    (rows || []).forEach(function (r) {
+      var c = cbParseClock(r.body);
+      if (!c) return;
+      if (!c.hero) c.hero = r.hero_name || '';
+      if (!c.hero) return;
+      var key = c.hero.toLowerCase() + '|' + c.sid;
+      var prev = byKey[key];
+      if (!prev) { byKey[key] = c; sessions.push(c); }
+      else if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
+    });
+    var brk = {};
+    (rows || []).forEach(function (r) {
+      var b = cbParseBreak(r.body);
+      if (!b) return;
+      var key = String(b.hero).toLowerCase() + '|' + b.sid;
+      (brk[key] = brk[key] || []).push(b);
+    });
+    sessions.forEach(function (s) {
+      var evs = (brk[s.hero.toLowerCase() + '|' + s.sid] || []).slice().sort(function (a, b) { return a.at - b.at; });
+      var pending = null;
+      evs.forEach(function (b) {
+        if (b.kind === 'start') { if (pending == null) pending = b.at; }
+        else if (pending != null) pending = null;
+      });
+      s.onBreak = pending != null;
+      s.breakSince = pending;
+    });
+    return sessions.filter(function (s) { return s.out == null; }).sort(function (a, b) { return a.in - b.in; });
+  }
+  function cbPagerRoom(hero) { return 'pager:' + encodeURIComponent(hero); }
+  function cbCallHref(est, channel, code, hero) {
+    return '/phone?wp=' + encodeURIComponent(est) + '&ch=' + encodeURIComponent(channel) + '&code=' + encodeURIComponent(code) + '&call=' + encodeURIComponent(hero);
+  }
+  function cbCanSee(role) { return role === 'owner' || role === 'manager'; }
+  function cbElapsed(ms) {
+    if (!(ms > 0)) ms = 0;
+    var mins = Math.round(ms / 60000), h = Math.floor(mins / 60), m = mins % 60;
+    return h > 0 ? (h + 'h ' + m + 'm') : (m + 'm');
+  }
+  /* ==== CB-PURE-END ==== */
+
+  var cbOpenHero = '';    /* whose page composer stands open (hero name) */
+  var cbNote = {};        /* hero lowercase -> the board's last word for them ("Paged Emma ✓") */
+  var cbSessionsNow = []; /* the open sessions on the board right now */
+
+  function cbOrdersRoom() { return 'orders:' + slug(kitChannel(cur)) + ':' + trim(cur.code); }
+  function cbGate() {
+    var card = $('emClockCard'); if (!card) return false;
+    var show = !!cur && cbCanSee(myLeadRole());
+    card.style.display = show ? '' : 'none';
+    return show;
+  }
+  function cbMember(hero) {
+    var key = String(hero || '').toLowerCase();
+    for (var i = 0; i < roster.length; i++) if (roster[i].hero.toLowerCase() === key) return roster[i];
+    return null;
+  }
+  function cbRefresh() {
+    if (!cbGate()) return;
+    $('emClockWp').textContent = kitEst(cur);
+    fetchRoom(cbOrdersRoom(), 800).then(function (rows) {
+      if (!cur || !cbCanSee(myLeadRole())) return;
+      cbSessionsNow = cbSessions(rows);
+      cbRender();
+    });
+  }
+  function cbSinceTxt(ts) {
+    try { return new Date(ts).toDateString() === new Date().toDateString() ? fmtTime(ts) : fmtWhen(ts); } catch (e) { return ''; }
+  }
+  function cbRender() {
+    var box = $('emClockBoard'); if (!box) return;
+    var cnt = $('emClockCount');
+    box.innerHTML = '';
+    if (!cbSessionsNow.length) {
+      cnt.style.display = 'none';
+      box.innerHTML = '<p class="empty">Nobody is on the clock right now.</p>';
+      return;
+    }
+    cnt.style.display = ''; cnt.textContent = cbSessionsNow.length + ' working';
+    cbSessionsNow.forEach(function (s) {
+      var m = cbMember(s.hero);
+      var name = (m && (m.display || m.hero)) || s.hero;
+      var seat = m ? seatOfMember(m) : null;
+      var role = seat ? seat.role : (m ? m.role : '');
+      var wrap = document.createElement('div');
+      var row = document.createElement('div'); row.className = 'friend';
+      row.innerHTML = '<span class="avatar">' + (m && m.photo ? '<img src="' + esc(m.photo) + '" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">' : esc(initials(name))) + '</span>' +
+        '<span class="who"><span class="nm">' + esc(name) + '</span>' +
+        (m && m.tag ? ' <span class="st">' + esc(m.tag) + '</span>' : '') +
+        (m && m.display && m.display.toLowerCase() !== s.hero.toLowerCase() ? ' <span class="st">(' + esc(s.hero) + ')</span>' : '') +
+        '<br><span class="st">' + (role ? esc(posLabel(role)) + ' · ' : '') + 'On since ' + esc(cbSinceTxt(s.in)) + ' · <span data-cb-in="' + s.in + '">' + esc(cbElapsed(Date.now() - s.in)) + '</span>' + (s.onBreak ? ' · ⏸ ON BREAK' : '') + '</span></span>' +
+        '<span class="dot on"></span>';
+      var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'btn small blue'; pb.textContent = '📟 Page';
+      pb.addEventListener('click', function () {
+        cbOpenHero = (cbOpenHero === s.hero) ? '' : s.hero;
+        cbRender();
+        if (cbOpenHero) { var inp = $('cbText-' + s.sid); if (inp) inp.focus(); }
+      });
+      row.appendChild(pb);
+      var ca = document.createElement('a'); ca.className = 'btn small'; ca.textContent = '📞 Call';
+      ca.href = cbCallHref(kitEst(cur), kitChannel(cur), cur.code, s.hero);
+      ca.title = 'Open the POW phone with ' + name + ' ready to call — the call rings first, and their camera opens only if they answer.';
+      row.appendChild(ca);
+      var ra = document.createElement('a'); ra.className = 'btn small ghost'; ra.textContent = '🎙️ Radio the "' + kitChannel(cur) + '" channel';
+      ra.href = '/walkietalkie';
+      ra.title = 'Radio is channel-based — the whole "' + kitChannel(cur) + '" channel hears it.';
+      row.appendChild(ra);
+      wrap.appendChild(row);
+      if (cbOpenHero === s.hero) {
+        var comp = document.createElement('div');
+        comp.style.cssText = 'padding:.45rem .35rem .6rem;border-bottom:1px solid var(--line)';
+        comp.innerHTML = '<div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">' +
+          '<input type="text" id="cbText-' + s.sid + '" maxlength="160" placeholder="Your page to ' + esc(name) + ' — short (160 max)" autocomplete="off" style="flex:1;min-width:200px">' +
+          '<button class="btn blue" id="cbSend-' + s.sid + '" type="button">📟 Send page</button></div>' +
+          '<div class="statusline" id="cbStatus-' + s.sid + '"></div>';
+        wrap.appendChild(comp);
+        setTimeout(function () {
+          var inp = $('cbText-' + s.sid), btn = $('cbSend-' + s.sid);
+          if (btn) btn.addEventListener('click', function () { cbSendPage(s, inp, $('cbStatus-' + s.sid)); });
+          if (inp) inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') cbSendPage(s, inp, $('cbStatus-' + s.sid)); });
+        }, 0);
+      }
+      var note = cbNote[s.hero.toLowerCase()];
+      if (note) {
+        var nl = document.createElement('div'); nl.className = 'statusline'; nl.style.cssText = 'padding:.3rem .35rem 0'; nl.textContent = note;
+        wrap.appendChild(nl);
+      }
+      box.appendChild(wrap);
+    });
+  }
+  function cbSendPage(s, inp, st) {
+    if (!inp) return;
+    var t = trim(inp.value);
+    if (myName && s.hero.toLowerCase() === myName.toLowerCase()) { if (st) st.textContent = 'That is your own pager — pick someone else to page.'; return; }
+    if (!t) { if (st) st.textContent = 'Write a short page first.'; return; }
+    if (st) st.textContent = 'Sending…';
+    insertMsg(cbPagerRoom(s.hero), t, function (row) {
+      if (row) {
+        cbNote[s.hero.toLowerCase()] = '📟 Paged ' + s.hero + ' ✓ — it pops up as a memo wherever they are in POW.';
+        cbOpenHero = '';
+        cbRender();
+      } else if (st) st.textContent = 'The page could not be sent — check your connection and try again.';
+    });
+  }
+  $('emClockRefresh').addEventListener('click', cbRefresh);
+  /* The board follows the page's own watcher rhythm: it stands up when
+     the workplace, your seat, or the roster settles, and re-reads the
+     clock on a slow tick — the elapsed times update in place between
+     reads, so an open page composer is never torn down by a refresh. */
+  var cbTickKey = '__init__';
+  setInterval(function () {
+    if (!cur) { cbGate(); return; }
+    var key = cbOrdersRoom() + '|' + myLeadRole() + '|' + roster.length + '|' + Object.keys(leadSeats).length;
+    if (key !== cbTickKey) { cbTickKey = key; cbRefresh(); }
+  }, 1200);
+  setInterval(function () {
+    if (!cbGate()) return;
+    var spans = document.querySelectorAll('#emClockBoard [data-cb-in]');
+    for (var i = 0; i < spans.length; i++) spans[i].textContent = cbElapsed(Date.now() - Number(spans[i].getAttribute('data-cb-in')));
+  }, 30000);
+  setInterval(function () { if (!cbOpenHero) cbRefresh(); }, 120000);
+  cbRefresh();
+  /* ---------- /🕐 clock board ---------- */
+
 })();
 
 </script>
