@@ -348,6 +348,23 @@ html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-colo
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
+<style id="pow-timeclockview-style">
+/* POW Time Clock View · Dec 5, 2026 — who's on the clock, who's not, on the
+   Accountant, with the fix-a-punch editor riding the manager's one mechanism. */
+.tcvgroup{margin:.7rem 0 .2rem;font-size:1rem}
+.tcvperson{border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;margin:.55rem 0;background:var(--panel2)}
+.tcvhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45rem}
+.tcvname{font-weight:700;font-size:1.02rem}
+.tcvtag{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem;color:var(--dim)}
+.tcvpos{font-size:.88rem;color:var(--dim)}
+.tcvstate{margin-left:auto;font-size:.92rem;text-align:right}
+.tcvshifts{margin-top:.45rem}
+.tcvshift{display:flex;flex-wrap:wrap;align-items:baseline;gap:.5rem;padding:.32rem 0;border-top:1px dashed var(--line)}
+.tcvshift:first-child{border-top:none}
+.tcvedit{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin:.4rem 0 .2rem;padding:.55rem;border:1px dashed var(--line2);border-radius:10px}
+.tcvedit label{font-size:.85rem;color:var(--dim);display:flex;flex-direction:column;gap:.2rem}
+.tcvedit input[type="time"]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:.35rem .5rem}
+</style>
 </head>
 <body>
 <script>
@@ -452,6 +469,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <p class="fineprint" style="margin-top:0">From the clock: and break: records: a shift's hours are its in → out span with its closed breaks taken out. An unclosed break at clock-out ends with the out punch. A shift with no recorded out is flagged, never guessed — its hours stay uncounted.</p>
         <div id="accLabor"><p class="empty">Reading the clock…</p></div>
       </div>
+      <div class="card">
+        <h2>🕐 TIME CLOCK — who's on the clock, who's not</h2>
+        <p class="fineprint" style="margin-top:0">The whole crew of the picked workplace in two groups, read from the same clock: and break: records as the books below — under each person stand their shifts for the period picked above. Owners and managers can ✏️ fix a punch right here: a fix is a NEW record carrying the corrected times and an edit: note with the original punch underneath, signed by the fixer's name — the same fix the Manager desk writes, so every reader in the family picks it up. The original is never erased, hours count closed shifts only, and no time is ever invented.</p>
+        <div id="tcvBox"><p class="empty">Reading the clock…</p></div>
+        <p class="sentnote" id="tcvMsg"></p>
+      </div>
+
       <div class="card">
         <h2>🕐 Time Clock — everyone's hours, day by day</h2>
         <p class="fineprint" style="margin-top:0">Every session in the period, read from the same clock: and break: records as Labor above: in → out, with break minutes taken out of the hours. Hours count closed shifts only — an open shift is listed as on the clock (or clock-out not recorded), and its hours are never invented. A session a manager fixed carries its ✎ mark.</p>
@@ -1646,6 +1670,382 @@ function fetchRoom(room, limit) {
   var wkRenderBase = render;
   render = function () { wkRenderBase(); wkRender(); };
 
+
+  /* ---------- 🕐 TIME CLOCK VIEW — who's on, who's not + FIX A PUNCH (Trevor, Dec 5, 2026) ----------
+     POWTCV-START · removing this block (and the TIME CLOCK card + the
+     pow-timeclockview-style block above) restores the base.
+     Trevor's order: "When they click Time Clock, you can see who's on
+     the clock and who's not on the clock, and you can edit the times
+     if you're a manager or an owner of the organization."
+     THE VIEW: the picked workplace's WHOLE crew in two groups — 🟢 ON
+     THE CLOCK (a member whose latest word on a session is an in with
+     no out: on since <when> · <elapsed>, with a ⏸ ON BREAK marker
+     when that session's break: start has no matching end) and ⚪ NOT
+     ON THE CLOCK (their last completed shift, or "No shift yet
+     today") — every crew member exactly once across the two groups.
+     The crew is assembled the family's way: the roster of record in
+     the crew rooms (latest entry per hero wins, a leaving note
+     retires the line, an entry naming another workplace is not this
+     crew's), the lead: seats laid over it, the kit's own crew names,
+     this entity's pow:logins records, and anyone the clock itself
+     names (a member with an open session can never be missed). Tags
+     are the member's OWN powlogin tag — the /employees resolution:
+     entity-matched, two different tags under one name shows NO
+     number, never a room rank. Positions come from the lead: seats,
+     then the login record's role.
+     Under each person: their shifts for the page's picked period
+     (the same periodRange() every number on this page follows), with
+     the standing honesty rules — an open shift reads "on the clock"
+     today or "clock-out not recorded" before it, its hours never
+     counted; a fixed shift carries the family's ✎ mark.
+     EDITING rides the ONE mechanism /manager's Fix-a-Punch writes —
+     the store is append-only: a fix is a NEWER clock: record for the
+     same hero + day + sid in the same orders room, carrying the
+     corrected in/out and
+         edit: { by:<the fixer's hero name>, at:<ms>,
+                 wasIn:<the in that stood>, wasOut:<the out that stood> }
+     so the original stays underneath and every reader in the family
+     (the /login analyze(), the /dashboard clock, the DEEP crew board,
+     this page's own tables) picks the fix up with no reader changes.
+     The edit controls render only for owner + manager seats — this
+     page's own mySeat, read from the lead: records in loadAll() —
+     and the save handler checks the seat again before it writes a
+     single byte: a forced call from any other seat writes nothing. */
+  var tcvCrewRows = null, tcvLogins = null, tcvFor = '', tcvFetchedAt = 0;
+  var tcvEditIdx = -1, tcvBusy = false, tcvMsg = '', tcvShown = [];
+
+  /* The roster of record — /manager's parseRosterRow, word for word:
+     JSON, or "crew:<hero>:<display>:<workplace>", or plain text;
+     lead: and photo: records are not roster lines. */
+  function tcvParseRoster(row) {
+    if (String(row.body || '').indexOf('lead:') === 0) return { hero: '', display: '', workplace: '', left: false };
+    if (String(row.body || '').indexOf('photo:') === 0) return { hero: '', display: '', workplace: '', left: false };
+    var hero = row.hero_name || '', display = '', wp = '', left = false;
+    var b = String(row.body || '');
+    if (b.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(b);
+        if (j) {
+          hero = j.hero || j.hero_name || j.name || hero;
+          display = j.display || j.display_name || '';
+          wp = j.workplace || j.est || j.workplace_name || '';
+          left = !!j.left;
+          if (!display && j.name && j.name !== hero) display = j.name;
+        }
+      } catch (e) {}
+    } else if (b.indexOf('crew:') === 0) {
+      var p = b.split(':');
+      if (p[1]) { try { hero = decodeURIComponent(p[1]); } catch (e) { hero = p[1]; } }
+      if (p[2]) { try { display = decodeURIComponent(p[2]); } catch (e) { display = p[2]; } }
+      if (p.length > 3) { var w = p.slice(3).join(':'); try { wp = decodeURIComponent(w); } catch (e) { wp = w; } }
+    } else if (b) {
+      display = b;
+    }
+    return { hero: hero, display: display, workplace: wp, left: left };
+  }
+  /* powlogin: — the front door's login record, carrying the member's
+     own tag (the /employees parsePowLogin, plus the role). */
+  function tcvParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* This entity's login records: latest per uid (rows arrive
+     newest-first), the record's entity slug matched against this
+     kit's establishment / channel slugs — the /employees rule. */
+  function tcvLoginMap() {
+    var slugs = {};
+    if (cur) [cur.est, cur.channel].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    (tcvLogins || []).forEach(function (r) {
+      var o = tcvParseLogin(r.body);
+      if (!o || byUid[o.uid]) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!slugs[s]) return;
+      byUid[o.uid] = o;
+    });
+    return byUid;
+  }
+  /* Hero → their own tag. Two different tags under one hero name in
+     this entity = ambiguous — the line shows NO number rather than
+     a wrong one (the tag-fix law, Dec 5, 2026). */
+  function tcvTagMap() {
+    var byUid = tcvLoginMap(), byHero = {}, clash = {};
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid];
+      if (!o.tag || !o.hero) return;
+      var k = o.hero.toLowerCase();
+      if (byHero[k] && byHero[k] !== o.tag) clash[k] = true;
+      else byHero[k] = o.tag;
+    });
+    Object.keys(clash).forEach(function (k) { delete byHero[k]; });
+    return byHero;
+  }
+  function tcvPosLabel(role) {
+    if (role === 'owner') return '👑 Owner';
+    if (role === 'manager') return '🗂️ Manager';
+    if (role === 'it') return '🛠️ IT';
+    return '👷 Employee';
+  }
+  function tcvDayLabel(day) {
+    if (day === todayKey()) return 'Today';
+    if (day === dayKey(new Date(Date.now() - 86400000))) return 'Yesterday';
+    var p = String(day).split('-');
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+    return isNaN(d.getTime()) ? String(day) : d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  }
+  function tcvTimeVal(ts) { var d = new Date(ts); return pad2(d.getHours()) + ':' + pad2(d.getMinutes()); }
+  function tcvDayMs(day, hm) {
+    var p = String(day).split('-'), t = String(hm).split(':');
+    if (p.length !== 3 || t.length !== 2) return null;
+    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), Number(t[0]), Number(t[1]), 0, 0);
+    return isNaN(d.getTime()) ? null : d.getTime();
+  }
+  /* Break state for one session, from the orders room's break:
+     events: start/end pairs in order; an unpaired start is an open
+     break (the /manager editor's reading). */
+  function tcvBreakState(hero, sid) {
+    var evs = [];
+    roomRows.forEach(function (r) {
+      var b = parseBreak(r.body);
+      if (b && b.hero === hero && b.sid === sid) evs.push(b);
+    });
+    evs.sort(function (a, b) { return a.at - b.at; });
+    var ms = 0, pending = null;
+    evs.forEach(function (b) {
+      if (b.kind === 'start') { if (pending == null) pending = b.at; }
+      else if (pending != null) { ms += b.at - pending; pending = null; }
+    });
+    return { mins: Math.round(ms / 60000), open: pending != null };
+  }
+
+  /* The whole crew, assembled once per render: roster + seats + kit
+     names + this entity's logins + anyone the clock names, each
+     person exactly once, with their sessions attached. */
+  function tcvPeople() {
+    var tags = tcvTagMap();
+    var byUid = tcvLoginMap();
+    var loginRole = {}, loginName = {};
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid], k = o.hero.toLowerCase();
+      if (k && !loginRole[k]) { loginRole[k] = o.role; loginName[k] = o.hero; }
+    });
+    /* seats — the Leads contract: latest lead: record per hero
+       stands, "left" retires it (rows arrive newest-first). */
+    var seatSeen = {}, seats = {}, seatName = {};
+    (tcvCrewRows || []).forEach(function (r) {
+      var L = parseLead(r.body);
+      if (!L) return;
+      var k = String(L.display).toLowerCase();
+      if (seatSeen[k]) return;
+      seatSeen[k] = true;
+      if (L.left) return;
+      seats[k] = L.role; seatName[k] = L.display;
+    });
+    var people = {}, order = [];
+    function add(name, display) {
+      var n = trim(name);
+      if (!n) return null;
+      var k = n.toLowerCase();
+      if (!people[k]) { people[k] = { key: k, name: n, display: '', role: '', tag: '', sessions: [], open: null, lastDone: null }; order.push(k); }
+      if (display && !people[k].display) people[k].display = String(display);
+      return people[k];
+    }
+    var rseen = {};
+    (tcvCrewRows || []).forEach(function (r) {
+      var e = tcvParseRoster(r);
+      if (!e.hero) return;
+      var k = e.hero.toLowerCase();
+      if (rseen[k]) return;
+      rseen[k] = true;
+      if (e.workplace) {
+        var wp = String(e.workplace).toLowerCase();
+        if (wp !== String(cur.est || '').toLowerCase() && wp !== String(cur.channel || '').toLowerCase()) return;
+      }
+      if (e.left) return;
+      add(e.hero, e.display);
+    });
+    if (cur && Array.isArray(cur.crew)) cur.crew.forEach(function (n) { add(String(n), ''); });
+    Object.keys(seats).forEach(function (k) { add(seatName[k], ''); });
+    Object.keys(loginName).forEach(function (k) { add(loginName[k], ''); });
+    tcSessionsAll().forEach(function (c) {
+      var p = add(c.hero, '');
+      if (!p) return;
+      p.sessions.push(c);
+      if (c.out == null) { if (!p.open || c.in > p.open.in) p.open = c; }
+      else if (c.out > c.in) { if (!p.lastDone || c.out > p.lastDone.out) p.lastDone = c; }
+    });
+    order.forEach(function (k) {
+      var p = people[k];
+      p.role = seats[k] || loginRole[k] || '';
+      p.tag = tags[k] || '';
+    });
+    var on = [], off = [];
+    order.forEach(function (k) { (people[k].open ? on : off).push(people[k]); });
+    on.sort(function (a, b) { return a.open.in - b.open.in; });
+    off.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    return { on: on, off: off };
+  }
+
+  function tcvShiftHtml(c, range) {
+    var closed = (c.out !== null && c.out > c.in);
+    var line = esc(tcvDayLabel(c.day)) + ' · ' + esc(tcFmtT(c.in)) + ' → ' +
+      (closed ? esc(tcFmtT(c.out)) : (c.day === todayKey() ? 'on the clock' : 'clock-out not recorded'));
+    if (closed) {
+      var bms = breakMsFor(c.hero, c.sid, c.in, c.out);
+      line += ' · Break ' + esc(fmtHours(bms)) + ' · Hours ' + esc(fmtHours((c.out - c.in) - bms));
+    } else if (c.out == null) {
+      var bs = tcvBreakState(c.hero, c.sid);
+      if (bs.mins > 0) line += ' · Breaks so far ' + esc(fmtHours(bs.mins * 60000));
+      if (bs.open) line += ' · a break is still open on the record';
+    }
+    if (c.edit && c.edit.by) line += ' · ✎ fixed by ' + esc(c.edit.by);
+    var idx = tcvShown.length;
+    tcvShown.push(c);
+    var canEdit = (mySeat === 'owner' || mySeat === 'manager');
+    var html = '<div class="tcvshift"><span>' + line + '</span>';
+    if (canEdit) html += '<button class="btn small ghost" type="button" data-tcv-edit="' + idx + '">✏️ EDIT TIMES</button>';
+    html += '</div>';
+    if (canEdit && tcvEditIdx === idx) {
+      html += '<div class="tcvedit">' +
+        '<label>In<input type="time" id="tcvIn' + idx + '" value="' + esc(tcvTimeVal(c.in)) + '"></label>' +
+        '<label>Out (empty = still open)<input type="time" id="tcvOut' + idx + '" value="' + (c.out != null ? esc(tcvTimeVal(c.out)) : '') + '"></label>' +
+        '<button class="btn small" type="button" data-tcv-save="' + idx + '">💾 SAVE FIX</button>' +
+        '<span class="fineprint" id="tcvSt' + idx + '"></span></div>';
+    }
+    return html;
+  }
+
+  function tcvPersonHtml(p, range) {
+    var state;
+    if (p.open) {
+      var bs = tcvBreakState(p.open.hero, p.open.sid);
+      state = 'On since ' + esc(fmtWhen(p.open.in)) + ' · ' + esc(fmtHours(Math.max(0, Date.now() - p.open.in))) + ' on the clock' + (bs.open ? ' · ⏸ ON BREAK' : '');
+    } else if (p.lastDone) {
+      state = 'Last shift: ' + esc(tcvDayLabel(p.lastDone.day)) + ' · ' + esc(tcFmtT(p.lastDone.in)) + ' → ' + esc(tcFmtT(p.lastDone.out));
+    } else state = 'No shift yet today';
+    var html = '<div class="tcvperson"><div class="tcvhead">' +
+      '<span class="tcvname">' + esc(p.name) + '</span>' +
+      (p.display && p.display.toLowerCase() !== p.name.toLowerCase() ? '<span class="tcvpos">' + esc(p.display) + '</span>' : '') +
+      (p.tag ? '<span class="tcvtag">' + esc(p.tag) + '</span>' : '') +
+      '<span class="tcvpos">' + esc(tcvPosLabel(p.role)) + '</span>' +
+      '<span class="tcvstate">' + state + '</span></div>';
+    var ss = p.sessions.filter(function (c) { return inPeriod(c.day, range); });
+    ss.sort(function (a, b) { if (a.day !== b.day) return a.day < b.day ? -1 : 1; return a.in - b.in; });
+    if (!ss.length) html += '<p class="fineprint" style="margin:.35rem 0 0">No shifts in the picked period.</p>';
+    else {
+      html += '<div class="tcvshifts">';
+      ss.forEach(function (c) { html += tcvShiftHtml(c, range); });
+      html += '</div>';
+    }
+    return html + '</div>';
+  }
+
+  function tcvFetch(room) {
+    var jobs = crewRooms(cur).map(function (r) { return fetchRoom(r, 200); });
+    jobs.push(fetchRoom('pow:logins', 800));
+    Promise.all(jobs).then(function (per) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      var crows = [];
+      for (var i = 0; i < per.length - 1; i++) crows = crows.concat(per[i]);
+      tcvCrewRows = crows;
+      tcvLogins = per[per.length - 1];
+      tcvFetchedAt = Date.now();
+      tcvRender();
+    });
+  }
+  function tcvEnsure() {
+    if (!cur) return false;
+    var room = ordersRoom(cur);
+    if (tcvFor !== room) {
+      tcvFor = room; tcvCrewRows = null; tcvLogins = null; tcvEditIdx = -1; tcvMsg = '';
+      tcvFetch(room);
+      return false;
+    }
+    return !!tcvCrewRows;
+  }
+  function tcvRender() {
+    var box = $('tcvBox');
+    if (!box) return;
+    var msg = $('tcvMsg');
+    if (msg) msg.textContent = tcvMsg;
+    if (!cur || !mySeat) { box.innerHTML = '<p class="empty">Pick a workplace above.</p>'; return; }
+    if (!tcvEnsure()) { box.innerHTML = '<p class="empty">Reading the crew…</p>'; return; }
+    tcvShown = [];
+    var range = periodRange();
+    var g = tcvPeople();
+    if (!g.on.length && !g.off.length) { box.innerHTML = '<p class="empty">No crew on the record for this workplace yet.</p>'; return; }
+    var html = '<h3 class="tcvgroup">🟢 ON THE CLOCK — ' + g.on.length + '</h3>';
+    if (g.on.length) g.on.forEach(function (p) { html += tcvPersonHtml(p, range); });
+    else html += '<p class="empty">Nobody is on the clock right now.</p>';
+    html += '<h3 class="tcvgroup">⚪ NOT ON THE CLOCK — ' + g.off.length + '</h3>';
+    if (g.off.length) g.off.forEach(function (p) { html += tcvPersonHtml(p, range); });
+    else html += '<p class="empty">Everyone on the crew is on the clock.</p>';
+    box.innerHTML = html;
+  }
+
+  /* The save — the manager editor's write, byte for byte in shape:
+     a NEWER clock: record, same hero + day + sid, the corrected
+     in/out, and the edit: note carrying the original underneath. */
+  function tcvSaveFix(idx) {
+    var st = $('tcvSt' + idx);
+    function say(t) { if (st) st.textContent = t; }
+    if (mySeat !== 'owner' && mySeat !== 'manager') { say('Only an owner or a manager can fix a punch.'); return; }
+    if (tcvBusy) return;
+    var c = tcvShown[idx];
+    if (!c) return;
+    var inT = $('tcvIn' + idx), outT = $('tcvOut' + idx);
+    if (!inT || !inT.value) { say('Set the in time first.'); return; }
+    var inMs = tcvDayMs(c.day, inT.value);
+    if (inMs == null) { say('That in time does not read — try again.'); return; }
+    var outMs = null;
+    if (outT && outT.value) {
+      outMs = tcvDayMs(c.day, outT.value);
+      if (outMs == null) { say('That out time does not read — try again.'); return; }
+      if (outMs <= inMs) { say('The out time must be after the in time.'); return; }
+    }
+    tcvBusy = true;
+    say('Saving the fix…');
+    var rec = { v: 1, hero: c.hero, day: c.day, in: inMs, out: outMs, auto: !!c.auto, sid: c.sid,
+      edit: { by: myName, at: Date.now(), wasIn: c.in, wasOut: (c.out == null ? null : c.out) } };
+    insertMsg(ordersRoom(cur), 'clock:' + JSON.stringify(rec), function (row) {
+      tcvBusy = false;
+      if (!row) { say('The fix could not be saved — check your connection and try again.'); return; }
+      tcvEditIdx = -1;
+      tcvMsg = '✏️ Fix saved for ' + c.hero + ' — ' + tcvDayLabel(c.day) + ' now reads ' + tcFmtT(inMs) + ' → ' + (outMs == null ? 'still open' : tcFmtT(outMs)) + '. The original punch stays in the record chain.';
+      loadAll();
+    });
+  }
+
+  var tcvBoxEl = $('tcvBox');
+  if (tcvBoxEl) tcvBoxEl.addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== tcvBoxEl) {
+      if (t.getAttribute) {
+        var e = t.getAttribute('data-tcv-edit');
+        if (e !== null && e !== undefined) { var i = Number(e); tcvEditIdx = (tcvEditIdx === i ? -1 : i); tcvRender(); return; }
+        var s = t.getAttribute('data-tcv-save');
+        if (s !== null && s !== undefined) { tcvSaveFix(Number(s)); return; }
+      }
+      t = t.parentNode;
+    }
+  });
+  /* ride the page's own refresh point, behind the week close-out —
+     every kit pick, reload, and period change flows through it */
+  var tcvRenderBase = render;
+  render = function () { tcvRenderBase(); tcvRender(); };
+  /* keep the elapsed times honest and the crew fresh while the desk
+     stands open — never under an open editor */
+  setInterval(function () {
+    if (!cur || (mySeat !== 'owner' && mySeat !== 'manager')) return;
+    if (tcvEditIdx >= 0 || tcvBusy) return;
+    if (tcvFor === ordersRoom(cur) && Date.now() - tcvFetchedAt > 60000) tcvFetch(ordersRoom(cur));
+    tcvRender();
+  }, 30000);
+  /* POWTCV-END */
 
   /* ---------- boot ---------- */
   $('accDay').value = todayKey();
