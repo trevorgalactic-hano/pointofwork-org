@@ -490,6 +490,53 @@ function bootDashboard(ready) {
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
   var kits = loadKits();
   var cur = null;
+  /* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+     Trevor: "Make it so each POW makes OS that's separate for each
+     business from the login." The member's login business rides the
+     session flag powSessionV1 (entity / entitySlug — stamped by the
+     front door from their powlogin record), the same resolution the
+     fix pass used to choose the opening kit. When it resolves, this
+     desk's workplace picker offers only that business — plus, for
+     an owner of several, their other businesses once the entity
+     directory (pow:entities) names them (the widening step below).
+     No login business on record → no narrowing: the picker behaves
+     exactly as it always has. */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kitEst(k))] || !!plsSlugs[slug(kitChannel(k))]; }
+  function plsKits() { return kits.filter(plsIsMine); }
+  function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
+  /* Widening — an owner of several businesses: when the entity
+     directory (pow:entities) lands, the businesses it names as
+     THEIRS (ownerUid / ownerHero) join the picker too. Nobody
+     else's business ever joins. If the directory never loads,
+     the login business's scope simply stands. */
+  if (plsSlugs) {
+    var plsWT = 0;
+    var plsWTimer = setInterval(function () {
+      plsWT++;
+      if (plsWT > 24) { clearInterval(plsWTimer); return; }
+      if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+      clearInterval(plsWTimer);
+      sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+        var plsKeep = cur; /* captured before the set grows */
+        var grew = false;
+        ((r && r.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('entity:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+          } catch (e) {}
+        });
+        if (grew) { renderPicker(); }
+      }, function () {});
+    }, 250);
+  }
 
   function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
   function kitChannel(k) { return k.channel || k.name || k.est || ''; }
@@ -634,6 +681,7 @@ function bootDashboard(ready) {
   var empByKey = {}, myEmpNo = null, empnoTried = '';
   var clockBusy = false;
   var myRole = '';          /* my lead: seat at the picked workplace: 'owner', 'manager', or '' — an employee */
+  var myAcctRole = '';      /* 🔒 Role lock: my powlogin: role — my seat stands only when it matches this */
   var leadRowsCache = [];   /* the picked workplace's crew-room rows, scanned for lead: seats */
 
   function analyze() {
@@ -709,6 +757,21 @@ function bootDashboard(ready) {
      the Owner and Deep doors exist on this dashboard only for the owner
      (Trevor's order, Dec 5, 2026) — for managers and employees they are
      never rendered at all. Recomputed whenever the workplace changes. */
+  /* 🔒 Role lock (Dec 5, 2026): the seat below stands only when it
+     is the seat my own account holds — loadLeads reads my powlogin:
+     role by uid beside the crew rooms, and computeRole honors
+     nothing else. A legacy seat that disagrees with my account
+     (an owner parked in a manager seat) opens no doors here. */
+  function dbRlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+
   function computeRole() {
     var leads = {};
     leadRowsCache.concat(roomRows).forEach(function (r) {
@@ -716,7 +779,7 @@ function bootDashboard(ready) {
       if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
     });
     var mine = myName ? leads[String(myName).toLowerCase()] : null;
-    myRole = (mine && !mine.left) ? mine.role : '';
+    myRole = (mine && !mine.left && mine.role === myAcctRole) ? mine.role : ''; /* 🔒 Role lock */
   }
   function loadLeads() {
     if (!cur) { leadRowsCache = []; computeRole(); renderDoors(); return; }
@@ -724,7 +787,10 @@ function bootDashboard(ready) {
     crewRooms(k).forEach(function (room) {
       seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) { all = all.concat(rows); });
     });
-    seq.then(function () {
+    seq.then(function () { return fetchRoom('pow:logins', 800); }).then(function (lrows) {
+      myAcctRole = '';
+      (lrows || []).forEach(function (r) { var o = dbRlParseLogin(r.body); if (o && me && o.uid === String(me.id) && !myAcctRole) myAcctRole = o.role; });
+    }).then(function () {
       if (cur !== k) return;
       leadRowsCache = all;
       computeRole();
@@ -780,10 +846,11 @@ function bootDashboard(ready) {
   function renderPicker() {
     var wrap = $('kitPickWrap'), sel = $('kitPick');
     if (!wrap || !sel) return;
-    if (kits.length < 2) { wrap.style.display = 'none'; return; }
+    var pool = plsKits();
+    if (pool.length < 2) { wrap.style.display = 'none'; return; }
     wrap.style.display = 'block';
     sel.innerHTML = '';
-    kits.forEach(function (k) {
+    pool.forEach(function (k) {
       var o = document.createElement('option');
       o.value = kitKey(k);
       o.textContent = '🏢 ' + kitEst(k) + ' — 📻 ' + kitChannel(k);
@@ -1245,8 +1312,11 @@ function bootDashboard(ready) {
   }
   function pickDefaultKit() {
     if (!kits.length) return null;
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    var pool = plsKits();
+    if (plsSlugs && !pool.length) return null;
+    if (plsSlug) { for (var i = 0; i < pool.length; i++) { if (slug(kitEst(pool[i])) === plsSlug || slug(kitChannel(pool[i])) === plsSlug) return pool[i]; } }
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
   }
   function pick(k) {

@@ -905,6 +905,26 @@ function insertMsg(room, body, after) {
   function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
 
   function crewStatusLine(t) { var el = $('crewStatus'); if (el) el.textContent = t || ''; }
+  /* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+     Trevor: "Make it so each POW makes OS that's separate for each
+     business from the login." The member's login business rides the
+     session flag powSessionV1 (entity / entitySlug — stamped by the
+     front door from their powlogin record), the same resolution the
+     fix pass used to choose the opening kit. When it resolves, this
+     desk's workplace picker offers only that business — plus, for
+     an owner of several, their other businesses once the entity
+     directory (pow:entities) names them (the widening step below).
+     No login business on record → no narrowing: the picker behaves
+     exactly as it always has. */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kEst(k))] || !!plsSlugs[slug(kChannel(k))]; }
+  function plsKits() { return kits.filter(plsIsMine); }
+  function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
   /* Your own organization is the default workplace (fix pass, Dec 5, 2026):
      the kit whose establishment/channel slugged equals the entity on the
      member's own POW session flag — the organization they picked at the
@@ -927,18 +947,21 @@ function insertMsg(room, body, after) {
     if (!kits.length) return null;
     var mine = kitForMyEntity();
     if (mine) return mine;
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    var pool = plsKits();
+    if (plsSlugs && !pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
   }
 
   function renderPicker() {
     var wrap = $('crewPickWrap'), sel = $('crewPick');
     if (!wrap || !sel) return;
-    if (kits.length < 2) { wrap.style.display = 'none'; return; }
+    var pool = plsKits();
+    if (pool.length < 2) { wrap.style.display = 'none'; return; }
     wrap.style.display = 'block';
     sel.innerHTML = '';
-    kits.forEach(function (k) {
+    pool.forEach(function (k) {
       var o = document.createElement('option');
       o.value = kitKey(k);
       o.textContent = '🏢 ' + kEst(k) + ' — 📻 ' + kChannel(k);
@@ -947,6 +970,33 @@ function insertMsg(room, body, after) {
     });
   }
 
+  /* Widening — an owner of several businesses: when the entity
+     directory (pow:entities) lands, the businesses it names as
+     THEIRS (ownerUid / ownerHero) join the picker too. Nobody
+     else's business ever joins. If the directory never loads,
+     the login business's scope simply stands. */
+  if (plsSlugs) {
+    var plsWT = 0;
+    var plsWTimer = setInterval(function () {
+      plsWT++;
+      if (plsWT > 24) { clearInterval(plsWTimer); return; }
+      if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+      clearInterval(plsWTimer);
+      sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+        var plsKeep = cur; /* captured before the set grows */
+        var grew = false;
+        ((r && r.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('entity:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+          } catch (e) {}
+        });
+        if (grew) { renderPicker(); }
+      }, function () {});
+    }, 250);
+  }
   function analyze(roster, leads, rows) {
     var today = dayStr(Date.now());
     /* employee numbers: creation order (created_at), the record's own at
@@ -1115,7 +1165,46 @@ function insertMsg(room, body, after) {
     members.forEach(function (m) { box.appendChild(crewRow(m)); });
   }
 
+  /* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+     A lead: seat stands on this board only when its role matches the
+     account role of the hero who holds it (room pow:logins, matched
+     by hero inside this workplace). A legacy record that disagrees
+     with the account simply stops standing; a hero with no account
+     record here keeps their seat as before. */
+  function dpRlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function dpRlLogins(cb) {
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var map = {};
+      (rows || []).forEach(function (r) {
+        var o = dpRlParseLogin(r.body);
+        if (!o || !cur) return;
+        var ok = (!o.entity && !o.entitySlug)
+          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+          || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
+        if (!ok) return;
+        var k = o.hero.toLowerCase();
+        if (k && !map[k]) map[k] = o.role;
+      });
+      cb(map);
+    });
+  }
+  function dpRlSeatOk(acctRoles, display, role) {
+    var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
+    return !ar || ar === role;
+  }
+
   function loadBoard() {
+    dpRlLogins(function (acctRoles) { loadBoardGo(acctRoles); });
+  }
+  function loadBoardGo(acctRoles) {
     if (!cur) return;
     var roster = {}, leads = {}, photos = {};
     var seq = Promise.resolve();
@@ -1127,7 +1216,7 @@ function insertMsg(room, body, after) {
           var ph = parsePhoto(r.body);
           if (ph) { var pk = String(ph.hero).toLowerCase(); if (!(pk in photos)) photos[pk] = ph.img; return; }
           var ld = parseLead(r.body, r.hero_name);
-          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; return; }
+          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && dpRlSeatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; return; }
           var e = parseRosterRow(r);
           if (!e.hero) return;
           var k = String(e.hero).toLowerCase();
@@ -1143,7 +1232,7 @@ function insertMsg(room, body, after) {
     seq.then(function () { return fetchRoom(ordersRoom(cur), 400); }).then(function (rows) {
       rows.forEach(function (r) {
         var ld = parseLead(r.body, r.hero_name);
-        if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
+        if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && dpRlSeatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; }
       });
       var members = analyze(roster, leads, rows);
       members.forEach(function (m) { m.photo = photos[m.key] || ''; });
@@ -1161,6 +1250,7 @@ function insertMsg(room, body, after) {
   function crewInit() {
     if (!kits.length) { plainLine(); return; }
     cur = pickDefaultKit();
+    if (!cur) { plainLine(); return; }
     renderPicker();
     loadBoard();
   }
@@ -1329,6 +1419,26 @@ function insertMsg(room, body, after) {
   }
 
   function itStatusLine(t) { var el = $('itStatus'); if (el) el.textContent = t || ''; }
+  /* ===== LOGIN SCOPING — the picker offers only YOUR business (Dec 5, 2026) =====
+     Trevor: "Make it so each POW makes OS that's separate for each
+     business from the login." The member's login business rides the
+     session flag powSessionV1 (entity / entitySlug — stamped by the
+     front door from their powlogin record), the same resolution the
+     fix pass used to choose the opening kit. When it resolves, this
+     desk's workplace picker offers only that business — plus, for
+     an owner of several, their other businesses once the entity
+     directory (pow:entities) names them (the widening step below).
+     No login business on record → no narrowing: the picker behaves
+     exactly as it always has. */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kEst(k))] || !!plsSlugs[slug(kChannel(k))]; }
+  function plsKits() { return kits.filter(plsIsMine); }
+  function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
   /* Your own organization is the default workplace (fix pass, Dec 5, 2026):
      the kit whose establishment/channel slugged equals the entity on the
      member's own POW session flag — the organization they picked at the
@@ -1351,8 +1461,10 @@ function insertMsg(room, body, after) {
     if (!kits.length) return null;
     var mine = kitForMyEntity();
     if (mine) return mine;
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    var pool = plsKits();
+    if (plsSlugs && !pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
   }
 
@@ -1570,7 +1682,46 @@ function insertMsg(room, body, after) {
     });
   }
 
+  /* ---------- 🔒 Role lock (Role Lock patch · Dec 5, 2026) ----------
+     A lead: seat stands on this board only when its role matches the
+     account role of the hero who holds it (room pow:logins, matched
+     by hero inside this workplace). A legacy record that disagrees
+     with the account simply stops standing; a hero with no account
+     record here keeps their seat as before. */
+  function itRlParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function itRlLogins(cb) {
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var map = {};
+      (rows || []).forEach(function (r) {
+        var o = itRlParseLogin(r.body);
+        if (!o || !cur) return;
+        var ok = (!o.entity && !o.entitySlug)
+          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+          || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
+        if (!ok) return;
+        var k = o.hero.toLowerCase();
+        if (k && !map[k]) map[k] = o.role;
+      });
+      cb(map);
+    });
+  }
+  function itRlSeatOk(acctRoles, display, role) {
+    var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
+    return !ar || ar === role;
+  }
+
   function loadIt() {
+    itRlLogins(function (acctRoles) { loadItGo(acctRoles); });
+  }
+  function loadItGo(acctRoles) {
     if (!cur) return;
     var roster = {}, leads = {};
     var seq = Promise.resolve();
@@ -1578,7 +1729,7 @@ function insertMsg(room, body, after) {
       seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) {
         rows.forEach(function (r) {
           var ld = parseLead(r.body, r.hero_name);
-          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; return; }
+          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && itRlSeatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; return; }
           var e = parseRosterRow(r);
           if (!e.hero) return;
           var k = String(e.hero).toLowerCase();
@@ -1594,7 +1745,7 @@ function insertMsg(room, body, after) {
     seq.then(function () { return fetchRoom(ordersRoom(cur), 400); }).then(function (rows) {
       rows.forEach(function (r) {
         var ld = parseLead(r.body, r.hero_name);
-        if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
+        if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && itRlSeatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; }
       });
       team = analyzeIt(roster, leads, rows);
       renderIt();
@@ -1611,6 +1762,7 @@ function insertMsg(room, body, after) {
   function itInit() {
     if (!kits.length) { itPlainLine(); return; }
     if (!cur) cur = pickDefaultKit();
+    if (!cur) { itPlainLine(); return; }
     loadIt();
   }
 
