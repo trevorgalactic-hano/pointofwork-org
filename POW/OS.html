@@ -74,6 +74,7 @@ label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25
 .lvlbadge{display:inline-block;background:#fff;color:#000;font-weight:800;font-size:.78rem;letter-spacing:.06em;border-radius:999px;padding:.18rem .65rem}
 .lvlbadge.mgr{background:transparent;color:var(--ink);border:1px solid #fff}
 .lvlbadge.emp{background:transparent;color:var(--ink);border:1px solid var(--line2)}
+.lvlbadge.it{background:transparent;color:var(--ink);border:1px dashed var(--line2)}
 .lvldesc{color:var(--dim);font-size:.9rem;line-height:1.5;margin:.35rem 0 .55rem}
 input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;color:var(--ink)}
 .switchrow{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.7rem}
@@ -90,16 +91,26 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
    /deep, /database, /reports, /manual. owner sees all seven · manager sees /manager +
    /employees + /database + /reports · it sees /deep · employee — and anyone
    with no role on record — sees none of the seven (fail closed). This runs in the head and lands a style
-   before the desktop paints, so a leadership tile never flashes. */
+   before the desktop paints, so a leadership tile never flashes.
+   The role resolved here is also published as window.__powRole: the
+   invite-links panel in the established-workplace card is OWNERS ONLY
+   (Trevor, Dec 5, 2026) — a small script under the panel removes it from
+   the page for every other seat before the desktop script runs, and the
+   desktop script builds the links only for the owner, so for everyone
+   else the panel and its links are never built at all (fail closed). */
+/* /activity joined the gated set Dec 5, 2026 (the Activity ledger —
+   owner + manager seats, the /database rule): the allow map below
+   carries it, so the tile hides for every other seat the same way. */
 (function () {
   var role = '';
   try {
     var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
     if (s && s.role) role = String(s.role).toLowerCase();
   } catch (e) {}
-  var allow = { '/owner': false, '/manager': false, '/employees': false, '/deep': false, '/database': false, '/reports': false, '/manual': false };
-  if (role === 'owner') { allow['/owner'] = allow['/manager'] = allow['/employees'] = allow['/deep'] = allow['/database'] = allow['/reports'] = allow['/manual'] = true; }
-  else if (role === 'manager') { allow['/manager'] = allow['/employees'] = allow['/database'] = allow['/reports'] = true; }
+  window.__powRole = role;
+  var allow = { '/owner': false, '/manager': false, '/employees': false, '/deep': false, '/database': false, '/reports': false, '/manual': false, '/activity': false };
+  if (role === 'owner') { allow['/owner'] = allow['/manager'] = allow['/employees'] = allow['/deep'] = allow['/database'] = allow['/reports'] = allow['/manual'] = allow['/activity'] = true; }
+  else if (role === 'manager') { allow['/manager'] = allow['/employees'] = allow['/database'] = allow['/reports'] = allow['/activity'] = true; }
   else if (role === 'it') { allow['/deep'] = true; }
   var hide = [];
   for (var p in allow) { if (!allow[p]) hide.push('a.tile[href^="' + p + '"]'); }
@@ -169,10 +180,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="estline" id="powEstLine"></div>
     <div class="kitmeta" id="powEstMeta" style="margin-top:.35rem"></div>
     <div id="powSwitchRow" class="switchrow" style="display:none"></div>
+    <div id="powInvitePanel">
     <h3>🔗 Invite links — one for each seat</h3>
     <p class="fineprint" style="margin:.2rem 0 0">Send each seat its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their seat of your POW, already pointed at your business.</p>
     <div id="powInvites"></div>
     <p class="fineprint" style="margin:.8rem 0 0">Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the seat it belongs to.</p>
+    </div>
+    <script>
+    /* ===== INVITE LINKS — OWNERS ONLY (Trevor, Dec 5, 2026) =====
+       The role gate in the head resolved the viewer's role from
+       powSessionV1 into window.__powRole. Anyone but the owner loses the
+       whole invite panel here — removed from the page as it parses, not
+       hidden — and the desktop script below builds the links only when
+       the owner is looking, so the links are never built for other seats. */
+    (function () {
+      if (window.__powRole === 'owner') return;
+      var p = document.getElementById('powInvitePanel');
+      if (p && p.parentNode) p.parentNode.removeChild(p);
+    })();
+    </script>
   </div>
 
   <!-- The desktop -->
@@ -199,6 +225,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <a class="tile" href="/deep"><div class="ticon">📡</div><div class="tname">Deep</div><div class="tjob">Monitor and workplace builder</div></a>
     <a class="tile" href="/magic"><div class="ticon">🪄</div><div class="tname">Magic</div><div class="tjob">Instant Intelligence — ask your workplace</div></a>
     <a class="tile" href="/database"><div class="ticon">🗄️</div><div class="tname">Employee Database</div><div class="tjob">Every employee, their sales and their work</div></a>
+    <a class="tile" href="/activity"><div class="ticon">🧾</div><div class="tname">Activity</div><div class="tjob">Who did what — from the work itself</div></a>
     <a class="tile" href="/reports"><div class="ticon">📊</div><div class="tname">Reports</div><div class="tjob">Sales, report cards and stock</div></a>
     <a class="tile" href="/walkietalkie"><div class="ticon">📻</div><div class="tname">Walkie Talkie</div><div class="tjob">The crew channel</div></a>
     <a class="tile" href="/pager"><div class="ticon">📟</div><div class="tname">Pager</div><div class="tjob">Tasks and pages</div></a>
@@ -218,6 +245,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
     <div class="statusline" id="powStatus"></div>
     <p class="fineprint" style="margin-bottom:0">Your workplace is built on this device — the invite links are how it travels to every other phone.</p>
+  </div>
+
+  <div class="btnrow" style="justify-content:center;margin-top:1.6rem">
+    <button class="btn ghost small" id="powSignOut" type="button">Sign out</button>
   </div>
 
   <footer class="foot">
@@ -280,6 +311,43 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var ownerByKit = {}; /* owner names ride the session only — the kit shape stays the family's */
   var activeIdx = kits.length ? kits.length - 1 : -1;
 
+  /* ================= LOGIN SCOPING — this OS is YOUR business's OS =================
+     Trevor, Dec 5, 2026: "Make it so each POW makes OS that's separate
+     for each business from the login." The member's own login record
+     (powlogin:, room pow:logins) carries their business as entity /
+     entitySlug, and the front door stamps the same pair onto the
+     session flag powSessionV1. From here on, the desktop resolves
+     against THAT business: the established card, the invite panel, and
+     every seat tile's pre-fill all read the view list below — the kits
+     on this device that belong to the signed-in member's own business.
+     Other businesses' kits on the same device are never presented as
+     the member's workplace. An owner of several businesses (the entity
+     directory pow:entities names them, ownerUid / ownerHero) gets a
+     switcher among THEIR OWN businesses only — see the widening step
+     at the foot of this script. No login business on record → no
+     scoping at all: the desktop behaves exactly as it always has. */
+  var SES = null;
+  try { SES = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+  var mySlug = SES ? (SES.entitySlug || (SES.entity ? slug(SES.entity) : '')) : '';
+  var myBizName = SES ? String(SES.entity || '') : '';
+  var mySlugs = null; /* null = no login business resolved → unscoped */
+  if (SES && mySlug) { mySlugs = {}; mySlugs[mySlug] = true; }
+  var builtHere = {}; /* kits established in this page session — the builder sees their own build */
+  function kitIsMine(k) { return !!builtHere[k.id] || !mySlugs || !!mySlugs[slug(k.est)] || !!mySlugs[slug(k.channel)]; }
+  function viewKits() { return kits.filter(kitIsMine); }
+  /* The standing kit opens on the login business itself, else the
+     newest kit in view — never on another business's kit. */
+  (function seatActive() {
+    var v = viewKits();
+    activeIdx = -1;
+    if (mySlug) {
+      for (var i = 0; i < v.length; i++) {
+        if (slug(v[i].est) === mySlug || slug(v[i].channel) === mySlug) activeIdx = i;
+      }
+    }
+    if (activeIdx < 0) activeIdx = v.length - 1;
+  })();
+
   /* The join code, generated the way /pow and /deep make one:
      the first word of the slugged name + a three-digit number. */
   function genCode(est) {
@@ -293,11 +361,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     { key: 'manager', badge: '🗂️ MANAGER', cls: ' mgr', base: location.origin + '/manager',
       desc: 'For your managers — broadcast to every employee at once, manage the media systems, and recognize good work with points.' },
     { key: 'employee', badge: '🧑‍💼 EMPLOYEE', cls: ' emp', base: location.origin + '/employee',
-      desc: 'For your crew — register your name + workplace, join the crew channel, and carry the pager.' }
+      desc: 'For your crew — register your name + workplace, join the crew channel, and carry the pager.' },
+    { key: 'it', badge: '🛠️ IT TECHNICIAN', cls: ' it', base: location.origin + '/', asRole: 'it', who: 'IT technician',
+      desc: 'For your IT technician — the Deep dashboard. They sign up through this link and land on the Deep desk, standing on this workplace\u2019s IT team.' }
   ];
 
   function inviteLink(k, lv) {
-    return lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
+    var u = lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
+    if (lv.asRole) u += '&as=' + encodeURIComponent(lv.asRole); /* the IT seat has no seat page of its own — the front door presets its role from as= (the door's documented invite form) */
+    return u;
   }
   function prefill(k) {
     return '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
@@ -313,10 +385,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (lv.key === 'manager') {
       return head + 'Your level: MANAGER. Open the Manager desk: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can broadcast to every employee, manage the media systems, and recognize good work with INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
     }
+    if (lv.key === 'it') {
+      return head + 'Your level: IT TECHNICIAN — the Deep dashboard. Open the POW front door: ' + link + ' — sign up there (your role is already set to IT) and POW lands you on the Deep dashboard, standing on the IT team for ' + k.est + '. The workplace, channel, and code ride along in the link. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
     return head + 'Your level: EMPLOYEE. 1) Register here: ' + link + ' (channel: ' + k.channel + ', code: ' + k.code + ') 2) Join the crew channel: ' + location.origin + '/walkietalkie 3) Your pager: ' + location.origin + '/pager — See you on the crew! 🇺🇸';
   }
   function inviteSubject(k, lv) {
-    var names = { owner: 'Owner', manager: 'Manager', employee: 'Employee' };
+    var names = { owner: 'Owner', manager: 'Manager', employee: 'Employee', it: 'IT Technician' };
     return "You're invited to join " + k.est + ' on POW — ' + names[lv.key] + ' level';
   }
   function smsSep() { return /iphone|ipad|ipod/i.test(navigator.userAgent || '') ? '&' : '?'; }
@@ -345,7 +420,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     { id: 'tile-manager', path: '/manager' },
     { id: 'tile-employee', path: '/employee' }
   ];
-  function activeKit() { return (activeIdx >= 0 && kits[activeIdx]) ? kits[activeIdx] : null; }
+  function activeKit() { var v = viewKits(); return (activeIdx >= 0 && v[activeIdx]) ? v[activeIdx] : null; }
 
   function applyTiles() {
     var k = activeKit();
@@ -358,6 +433,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderEstablished() {
     var k = activeKit();
     var card = $('powEstCard');
+    if (!k && mySlugs && myBizName) {
+      /* Signed in, a business of their own — but no kit for it on this
+         device. Say so plainly; never borrow another business's kit,
+         channel, or code to fill the card. */
+      card.style.display = '';
+      $('powEstLine').textContent = '🏢 ' + myBizName;
+      $('powEstMeta').innerHTML = 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 open your invite link here, or ask your owner to send it again.';
+      $('powSwitchRow').style.display = 'none';
+      var ib = $('powInvites'); if (ib) ib.innerHTML = '';
+      applyTiles();
+      return;
+    }
     if (!k) { card.style.display = 'none'; applyTiles(); return; }
     card.style.display = '';
     $('powEstLine').textContent = '🏢 ' + k.est + ' — established on POW';
@@ -365,13 +452,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('powEstMeta').innerHTML = '📻 Crew channel: <b>' + esc(k.channel) + '</b> · Join code: <b>' + esc(k.code) + '</b><br>' +
       'Channel room: <span class="mono">' + esc(k.room) + '</span>' + (when ? ' · Established ' + esc(when) : '');
     var sw = $('powSwitchRow');
-    if (kits.length > 1) {
+    var v = viewKits();
+    if (v.length > 1) {
       sw.style.display = '';
       sw.innerHTML = '';
       var lab = document.createElement('span');
-      lab.className = 'fineprint'; lab.textContent = 'On this device:';
+      lab.className = 'fineprint'; lab.textContent = mySlugs ? 'Your businesses:' : 'On this device:';
       sw.appendChild(lab);
-      kits.forEach(function (kk, i) {
+      v.forEach(function (kk, i) {
         var b = document.createElement('button');
         b.type = 'button'; b.textContent = kk.est;
         if (i === activeIdx) { b.style.color = '#fff'; b.style.borderColor = '#fff'; }
@@ -379,7 +467,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         sw.appendChild(b);
       });
     } else { sw.style.display = 'none'; }
-    var box = $('powInvites'); box.innerHTML = '';
+    var box = $('powInvites');
+    if (box && window.__powRole === 'owner') { box.innerHTML = '';
     LEVELS.forEach(function (lv) {
       var link = inviteLink(k, lv);
       var lc = document.createElement('div'); lc.className = 'lvlcard';
@@ -391,7 +480,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       lc.appendChild(inp);
       var row = document.createElement('div'); row.className = 'btnrow';
       var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
-      cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + lv.key + '.'); });
+      cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
       row.appendChild(cp);
       var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
       em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
@@ -402,6 +491,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       lc.appendChild(row);
       box.appendChild(lc);
     });
+    }
     $('powEstablishHead').textContent = '🏢 Establish another business';
     applyTiles();
   }
@@ -417,15 +507,65 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var k = { id: 'wp' + Date.now().toString(36), est: est, channel: ch, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 };
     if (owner) ownerByKit[k.id] = owner;
     kits.push(k); saveKits();
-    activeIdx = kits.length - 1;
+    builtHere[k.id] = true;
+    activeIdx = viewKits().length - 1;
     renderEstablished();
-    status('🏢 ' + est + ' is established on POW! Channel "' + ch + '" · code ' + code + ' — the invite links are above, and the desktop seats now carry your business.');
+    status('🏢 ' + est + ' is established on POW! Channel "' + ch + '" · code ' + code + ' — ' + (window.__powRole === 'owner' ? 'the invite links are above, and the desktop seats now carry your business.' : 'the desktop seats now carry your business.'));
     $('powCompany').value = ''; $('powOwner').value = '';
     var card = $('powEstCard');
     if (card && card.scrollIntoView) { try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
   }
   $('powBuild').addEventListener('click', buildPow);
   $('powCompany').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); buildPow(); } });
+
+  /* ============ WIDENING — an owner of several businesses ============
+     The login names one business; the entity directory (pow:entities)
+     names every business whose ownerUid / ownerHero is this member.
+     When it lands, any of THOSE businesses with a kit on this device
+     joins the view — and the switcher above becomes "Your businesses".
+     Nobody else's business ever joins. The sign-in library loads at
+     the foot of this page for the sign-out button; wait for it, read
+     the directory with the family's own constants, and if it never
+     loads the login business's scope simply stands. */
+  if (mySlugs && SES && SES.uid) {
+    var wTries = 0;
+    var wTimer = setInterval(function () {
+      wTries++;
+      if (wTries > 24) { clearInterval(wTimer); return; }
+      if (!(window.supabase && window.supabase.createClient)) return;
+      clearInterval(wTimer);
+      try {
+        var sbw = window.supabase.createClient('https://wzdgggmtloawomuddnfg.supabase.co', 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0');
+        var myHero = '';
+        sbw.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (lr) {
+          ((lr && lr.data) || []).forEach(function (row) {
+            var b = String(row.body || '');
+            if (b.indexOf('powlogin:') !== 0) return;
+            try { var o = JSON.parse(b.slice(9)); if (o && o.uid === SES.uid && o.hero) myHero = String(o.hero); } catch (e) {}
+          });
+          return sbw.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200);
+        }).then(function (er) {
+          if (!er) return;
+          var keep = activeKit(); /* capture BEFORE the set grows — after growth the standing index resolves against the new view */
+          var grew = false;
+          ((er && er.data) || []).forEach(function (row) {
+            var b = String(row.body || '');
+            if (b.indexOf('entity:') !== 0) return;
+            try {
+              var o = JSON.parse(b.slice(7));
+              if (o && o.slug && !mySlugs[o.slug] && (o.ownerUid === SES.uid || (myHero && o.ownerHero === myHero))) { mySlugs[o.slug] = true; grew = true; }
+            } catch (e) {}
+          });
+          if (grew) {
+            var vv = viewKits();
+            activeIdx = vv.length - 1;
+            for (var i = 0; i < vv.length; i++) { if (keep && vv[i].id === keep.id) activeIdx = i; }
+            renderEstablished();
+          }
+        }, function () {});
+      } catch (e) {}
+    }, 250);
+  }
 
   renderEstablished();
 })();
@@ -454,6 +594,39 @@ btn.classList.add('pow-theme-corner');
 document.body.appendChild(btn);
 }
 label();
+})();
+</script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ===== SIGN OUT (fix pass · Dec 5, 2026) =====
+   The desktop gets the front door's own sign-out: clear the POW session
+   flag, sign the Supabase session out, and return to the front door.
+   The desktop loads the sign-in library for this one job; if it cannot
+   load, the stored Supabase session is cleared by hand — the same end
+   state — so signing out never dead-ends. */
+(function () {
+  var btn = document.getElementById('powSignOut');
+  if (!btn) return;
+  function clearStoredSession() {
+    try {
+      var keys = [];
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i) || ''; if (k.indexOf('sb-') === 0 && k.slice(-11) === '-auth-token') keys.push(k); }
+      keys.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
+  }
+  btn.addEventListener('click', function () {
+    try { localStorage.removeItem('powSessionV1'); } catch (e) {}
+    function go() { location.replace('/'); }
+    try {
+      if (window.supabase && window.supabase.createClient) {
+        var sb = window.supabase.createClient('https://wzdgggmtloawomuddnfg.supabase.co', 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0');
+        sb.auth.signOut().then(go, function () { clearStoredSession(); go(); });
+        return;
+      }
+    } catch (e) {}
+    clearStoredSession();
+    go();
+  });
 })();
 </script>
 </body>
