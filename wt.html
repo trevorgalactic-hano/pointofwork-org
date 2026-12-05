@@ -545,45 +545,86 @@ function memoParts(body) {
    Trevor's final model, Dec 5, 2026. 🎙️ is CLICK-TO-TOGGLE, never hold
    (the hold interaction was a proven failure — press-and-hold fights the
    page on a phone, and the memo died with it). First click starts the
-   memo: the MediaRecorder road this page's bursts have always used takes
-   the sound, and — where the browser offers one — its own speech
-   recognition listens alongside, streaming the words into the text box
-   where the member can read and fix them. Second click stops into a
-   PREVIEW: ▶ play the memo back, check the words, then SEND — or ✕ to
-   throw it away. SEND while recording ends the recording and posts the
-   memo in the same tap, with the transcript exactly as the box stands at
-   that moment. SEND, and only SEND, ever posts anything.
+   memo; second click stops into a PREVIEW: ▶ play the memo back, check
+   the words, then SEND — or ✕ to throw it away. SEND while recording
+   ends the recording and posts the memo in the same tap, with the
+   transcript exactly as the box stands at that moment. SEND, and only
+   SEND, ever posts anything.
 
-   The memo rides the wire format this page has always sent: 'audio:' +
-   dataURL, with '#txt:' + the URI-encoded transcript appended only when
-   words were actually heard — a memo without words is byte-for-byte the
-   burst this page has always sent, and no transcript is ever invented.
-   The read side (memoParts + the player with its 📝 line underneath) is
-   untouched.
+   THE SOUND IS A WAV, CAPTURED BY THE PAGE ITSELF. The memo's audio is
+   recorded through the Web Audio graph — the microphone stream feeds a
+   processor node that hands the page the raw samples — and on stop the
+   page encodes a true WAV (RIFF, 16-bit PCM, mono, 16000 Hz: voice
+   grade) and sends it as an audio/wav dataURL. This road replaced the
+   recorder-object road on Dec 5, 2026, after two live failures that
+   road could not survive: (1) Trevor's own memo arrived with NO
+   playable audio — the old path's only quality check was the blob's
+   size and the clock, so a capture with no real sound in it (or a
+   container the phone's player cannot open — that road preferred a
+   webm container Apple will not play) still went out as a memo; and
+   (2) the second 🎙️ click of a test ran into the speech service still
+   letting go of the first session, and the memo lost its scribe, or
+   worse, the device was permanently rerouted. Raw samples fix the
+   first at the root: the page can now HEAR what it captured before
+   anything sends. The session discipline below fixes the second.
 
-   NO DEAD ENDS — the keyboard road. A web page's own dictation is not
-   something iOS allows: inside an in-app webview the page's recognition
-   is absent or refused (not-allowed / service-not-allowed), which is
-   why the earlier dictation builds could never be the ear on Trevor's
-   phone — the one dictation that always works there is the KEYBOARD's
-   own 🎙️ in a focused text field. So the microphone routes by what the
-   device can actually do, not by what it claims to be:
-     · No recording API at all (no getUserMedia / MediaRecorder) → the
-       keyboard road, directly, every tap.
-     · Recording asked and refused (permission denied, a webview with no
-       mic to give, a recorder that won't start) → the SAME tap lands on
-       the keyboard road with the reason in plain words, and the device
-       remembers (localStorage powWtKeyboardV1): every later tap goes
-       straight to the keyboard. No error-loop, ever.
+   THE SILENCE GUARD. Before a memo can send, the page measures the
+   loudest sample it captured. A stream of pure zeros is a device that
+   cannot capture at all: nothing sends, the member hears "I didn't
+   hear anything," and the device takes the keyboard road from then
+   on. Quieter than a voice but not zero — a member who simply didn't
+   speak — gets the same plain line and nothing sends, but no road
+   changes: the next tap may catch them fine.
+
+   SIZE, HONESTLY. 16000 Hz mono 16-bit WAV runs about 32 KB a second,
+   so the 30-second cap makes a memo of about 960 KB — about 1.28
+   million characters as a dataURL in the room record. If an encode
+   ever passes 1,500,000 characters it is re-encoded at 8000 Hz (half
+   the size, still clear speech) before posting; if it still passes,
+   the memo is refused in plain words rather than sent broken.
+
+   THE SESSION DISCIPLINE (the standard the dictation fix set, applied
+   to the whole memo): every start is generation-stamped and builds a
+   FRESH microphone stream, a FRESH audio graph, and a FRESH
+   recognition object; every exit — stop, SEND, failure, the 30-second
+   cap, the page hiding — routes through ONE teardown that stops the
+   tracks, closes the graph, detaches the handlers, and clears every
+   flag, so tap number two, three, or ten behaves exactly like tap
+   number one. A recognition start that throws because the last
+   session is still letting go is recovered silently — teardown, one
+   fresh start — and is never shown to the member. No member-facing
+   text on this page ever names a failure in the machine's words:
+   refusals arrive in plain words, or as the keyboard road.
+
+   THE KEYBOARD ROAD stands exactly as designed. A web page's own
+   dictation is not something iOS allows inside an in-app webview,
+   which is why the one dictation that always works there is the
+   KEYBOARD's own 🎙️ in a focused text field:
+     · No capture API at all (no getUserMedia / no audio context) →
+       the keyboard road, directly, every tap.
+     · Capture asked and refused (permission denied, a webview with
+       no mic to give, a graph that won't start, a stream of pure
+       zeros) → the SAME tap lands on the keyboard road with the
+       reason in plain words, and the device remembers (localStorage
+       powWtKeyboardV1): every later tap goes straight to the
+       keyboard. No retry-loop, ever.
      · Recognition refusing with not-allowed / service-not-allowed /
        network → the same memory: a memo already recording keeps its
-       sound and simply goes out without words, and later taps take the
-       keyboard road.
+       sound and simply goes out without words, and later taps take
+       the keyboard road.
    On the keyboard road, 🎙️ focuses the box and raises the big
-   instruction bar above the composer, and the status line never claims
-   POW is listening — on that road POW never hears a voice at all. The
-   device's keyboard turns the talk into typed words, and SEND posts
-   them like any typed burst. */
+   instruction bar above the composer, and the status line never
+   claims POW is listening — on that road POW never hears a voice at
+   all. The device's keyboard turns the talk into typed words, and
+   SEND posts them like any typed burst.
+
+   The memo rides the wire format this page has always sent: 'audio:' +
+   dataURL, with '#txt:' + the URI-encoded transcript appended only
+   when words were actually heard — a memo without words is the burst
+   this page has always sent, and no transcript is ever invented. The
+   read side (memoParts + the player with its 📝 line underneath) is
+   untouched: a WAV dataURL plays in a plain audio element on iOS and
+   Chrome alike. */
 var WT_KBD_FLAG = 'powWtKeyboardV1';
 var WT_HINT_DEFAULT = '🎙️ Tap 🎙️ to record a voice memo — or just type. SEND posts it.';
 var WT_HINT_KBD = '🎙️ = your keyboard\'s dictation. POW never hears or keeps your voice.';
@@ -593,16 +634,22 @@ var WT_HINT_REC_VOICE_ONLY = '🎙️ Recording — voice only here (the words a
 var WT_HINT_PREVIEW = 'Memo ready — ▶ play it back, check the words in the box, then SEND. ✕ throws it away.';
 var WT_HINT_TOOSHORT = 'Too quick — that memo came out empty. Tap 🎙️, talk, then tap 🎙️ again when you\'re done.';
 var WT_HINT_EMPTY = 'That memo couldn\'t be saved — tap 🎙️ and try again, or just type.';
+var WT_HINT_NOSIGNAL = 'I didn\'t hear anything — tap 🎙️ and try again, or use your keyboard\'s 🎙️.';
+var WT_HINT_TOOLONG = 'That memo ran too long to send — keep it under 30 seconds.';
 var WT_KBD_TEACH = 'Tap here, then tap your keyboard\'s 🎙️ to talk…';
-var wtSR = null, wtListening = false, wtBase = '', wtSession = 0;
-var wtRec = null, wtMemo = null, wtStarting = false;
+var WT_RATE = 16000;          /* voice-grade WAV rate (Hz) */
+var WT_RATE_LOW = 8000;       /* the half-size re-encode */
+var WT_MAX_BODY = 1500000;    /* characters of 'audio:' + dataURL a memo may take */
+var WT_PEAK_MIN = 0.004;      /* quieter than this is not a voice */
+var wtSR = null, wtBase = '', wtSRSession = 0;
+var wtCap = null, wtMemo = null, wtStarting = false, wtCapGen = 0;
 function wtEl(id) { return document.getElementById(id); }
 function wtHint(msg) { var h = wtEl('wtMicHint'); if (h && msg != null) h.textContent = msg; }
 function wtBoxText() { var i = wtEl('wtText'); return i ? i.value.replace(/^\s+|\s+$/g, '') : ''; }
 function wtKbdFlag() { try { return localStorage.getItem(WT_KBD_FLAG) === '1'; } catch (e) { return false; } }
 function wtSetKbdFlag() { try { localStorage.setItem(WT_KBD_FLAG, '1'); } catch (e) {} }
-function wtRecSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.MediaRecorder); }
-function wtKeyboardRoad() { return wtKbdFlag() || !wtRecSupported(); }
+function wtCaptureSupported() { return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && (window.AudioContext || window.webkitAudioContext)); }
+function wtKeyboardRoad() { return wtKbdFlag() || !wtCaptureSupported(); }
 /* ----- the keyboard road ----- */
 function wtShowKbdBar() {
   var bar = wtEl('wtKbdBar'); if (bar) bar.style.display = '';
@@ -618,7 +665,7 @@ function wtKeyboardTap(input, hint) {
   if (input) { try { input.focus(); } catch (e) {} }
 }
 function wtFallToKeyboard(hint) {
-  /* Recording was asked and this device refused: remember it, land on
+  /* Capture was asked and this device refused: remember it, land on
      the keyboard road in the same tap, and say why in plain words. */
   wtSetKbdFlag();
   wtShowKbdBar();
@@ -626,110 +673,209 @@ function wtFallToKeyboard(hint) {
   var input = wtEl('wtText'); if (input) { try { input.focus(); } catch (e) {} }
 }
 /* ----- recognition: the scribe that rides with the memo -----
-   The fresh-session discipline of the dictation fix stands: every start
-   builds a brand-new recognition object stamped with a fresh session
-   number; a handler may touch the state only while its session is
-   current; every exit resets everything in one breath. Recognition is
-   the memo's scribe, never its gatekeeper — when it refuses or hears
-   nothing, the memo still goes out, as voice alone. */
+   Every start builds a brand-new recognition object stamped with a
+   fresh session number; a handler may touch the state only while its
+   session is current; every exit resets everything in one breath. A
+   start that throws because the previous session is still letting go
+   of the speech service is recovered silently — one fresh start after
+   a short breath — and never shown. Recognition is the memo's scribe,
+   never its gatekeeper: when it refuses or hears nothing, the memo
+   still goes out, as voice alone. */
 function wtSRFactory() { return window.SpeechRecognition || window.webkitSpeechRecognition || null; }
 function wtEndSR() {
-  wtSession++;
-  var sr = wtSR; wtSR = null; wtListening = false;
+  wtSRSession++;
+  var sr = wtSR; wtSR = null;
   if (sr) {
     try { sr.onend = null; sr.onresult = null; sr.onerror = null; } catch (e) {}
     try { sr.stop(); } catch (e) {}
   }
 }
-function wtStartSR(input) {
+function wtStartSR(input, capGen) {
   var SR = wtSRFactory(); if (!SR) return;
   wtBase = input ? input.value.replace(/\s+$/g, '') : '';
-  var sr;
-  try { sr = new SR(); } catch (e) { return; }
-  var session = ++wtSession;
-  wtSR = sr;
-  sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
-  sr.onresult = function (ev) {
-    if (session !== wtSession || wtSR !== sr) return;
-    var words = '';
-    for (var i = 0; i < ev.results.length; i++) words += ev.results[i][0].transcript;
-    words = words.replace(/^\s+|\s+$/g, '');
-    var box = wtEl('wtText');
-    if (box) box.value = ((wtBase ? wtBase + ' ' : '') + words).slice(0, 200);
-  };
-  sr.onerror = function (ev) {
-    if (session !== wtSession || wtSR !== sr) return;
-    var code = ev && ev.error ? String(ev.error) : '';
-    /* a hard refusal teaches this device the keyboard road for good;
-       either way the recording keeps its sound, and this memo simply
-       goes out without words — a transcript is never invented */
-    if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') wtSetKbdFlag();
-    wtEndSR();
-    if (wtRec) wtHint(WT_HINT_REC_VOICE_ONLY);
-  };
-  sr.onend = function () {
-    if (session !== wtSession || wtSR !== sr) return;
-    wtEndSR();
-  };
-  try { sr.start(); } catch (e) { if (wtSR === sr) wtSR = null; wtSession++; return; }
-  wtListening = true;
-}
-/* ----- the recorder: the MediaRecorder road the bursts have always used ----- */
-function wtRecMime() {
-  var cands = ['audio/webm', 'audio/mp4', 'audio/ogg'];
-  try {
-    if (window.MediaRecorder && MediaRecorder.isTypeSupported) {
-      for (var i = 0; i < cands.length; i++) if (MediaRecorder.isTypeSupported(cands[i])) return cands[i];
+  var session = ++wtSRSession;
+  function tryStart(attempt) {
+    if (session !== wtSRSession) return;
+    if (!wtCap || wtCap.gen !== capGen || wtCap.done) return;
+    var sr;
+    try { sr = new SR(); } catch (e) { return; }
+    wtSR = sr;
+    sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
+    sr.onresult = function (ev) {
+      if (session !== wtSRSession || wtSR !== sr) return;
+      var words = '';
+      for (var i = 0; i < ev.results.length; i++) words += ev.results[i][0].transcript;
+      words = words.replace(/^\s+|\s+$/g, '');
+      var box = wtEl('wtText');
+      if (box) box.value = ((wtBase ? wtBase + ' ' : '') + words).slice(0, 200);
+    };
+    sr.onerror = function (ev) {
+      if (session !== wtSRSession || wtSR !== sr) return;
+      var code = ev && ev.error ? String(ev.error) : '';
+      /* a hard refusal teaches this device the keyboard road for good;
+         either way the recording keeps its sound, and this memo simply
+         goes out without words — a transcript is never invented */
+      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') wtSetKbdFlag();
+      wtEndSR();
+      if (wtCap) wtHint(WT_HINT_REC_VOICE_ONLY);
+    };
+    sr.onend = function () {
+      if (session !== wtSRSession || wtSR !== sr) return;
+      wtEndSR();
+    };
+    try { sr.start(); }
+    catch (e) {
+      /* the last session is still letting go — step back, breathe,
+         and start once more with a fresh object; the member never
+         sees this, and the memo keeps its sound either way */
+      if (wtSR === sr) wtSR = null;
+      if (attempt === 0) {
+        setTimeout(function () { tryStart(1); }, 350);
+      }
+      return;
     }
-  } catch (e) {}
-  return '';
+  }
+  tryStart(0);
 }
-function wtStartRecording(input, btn, hint) {
+/* ----- the WAV bench: samples in, a true WAV dataURL out ----- */
+function wtDownsample(samples, srcRate, dstRate) {
+  if (dstRate >= srcRate) return samples;
+  var ratio = srcRate / dstRate;
+  var outLen = Math.floor(samples.length / ratio);
+  var out = new Float32Array(outLen);
+  for (var i = 0; i < outLen; i++) {
+    var start = Math.floor(i * ratio);
+    var end = Math.floor((i + 1) * ratio);
+    if (end <= start) end = start + 1;
+    var sum = 0, n = 0;
+    for (var j = start; j < end && j < samples.length; j++) { sum += samples[j]; n++; }
+    out[i] = n ? sum / n : 0;
+  }
+  return out;
+}
+function wtWavBytes(samples, rate) {
+  var n = samples.length, dataSize = n * 2;
+  var buf = new ArrayBuffer(44 + dataSize);
+  var v = new DataView(buf);
+  function ws(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+  ws(0, 'RIFF'); v.setUint32(4, 36 + dataSize, true); ws(8, 'WAVE');
+  ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  ws(36, 'data'); v.setUint32(40, dataSize, true);
+  for (var i = 0; i < n; i++) {
+    var s = Math.max(-1, Math.min(1, samples[i]));
+    v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+  }
+  return new Uint8Array(buf);
+}
+function wtBytesToB64(bytes) {
+  var bin = '', CH = 32768;
+  for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+  return btoa(bin);
+}
+function wtWavDataUrl(samples, srcRate, dstRate) {
+  var ds = wtDownsample(samples, srcRate, dstRate);
+  return 'data:audio/wav;base64,' + wtBytesToB64(wtWavBytes(ds, dstRate));
+}
+/* ----- delivery: the silence guard stands here -----
+   Nothing reaches the channel until the captured samples have proven
+   they carry a voice. Pure zeros mean this device cannot capture at
+   all — the keyboard road takes the member from here. */
+function wtDeliverMemo(samples, srcRate, sendAfter) {
+  var peak = 0;
+  for (var i = 0; i < samples.length; i++) { var a = Math.abs(samples[i]); if (a > peak) peak = a; }
+  if (!samples.length || peak === 0) {
+    wtSetKbdFlag();
+    wtShowKbdBar();
+    wtHint(WT_HINT_NOSIGNAL);
+    var inp = wtEl('wtText'); if (inp) { try { inp.focus(); } catch (e) {} }
+    return;
+  }
+  if (peak <= WT_PEAK_MIN) { wtHint(WT_HINT_NOSIGNAL); return; }
+  if (samples.length / srcRate < 0.4) { wtHint(WT_HINT_TOOSHORT); return; }
+  var audio = null;
+  try {
+    audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE);
+    if (audio.length > WT_MAX_BODY) audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE_LOW);
+  } catch (e) { wtHint(WT_HINT_EMPTY); return; }
+  if (audio.length > WT_MAX_BODY) { wtHint(WT_HINT_TOOLONG); return; }
+  if (sendAfter) wtPostMemo(audio, wtBoxText());
+  else { wtMemo = { audio: audio }; wtShowPreview(); wtHint(WT_HINT_PREVIEW); }
+}
+/* ----- the capture: one generation-stamped session, one teardown -----
+   A start asks for the microphone under a fresh generation stamp; if
+   anything supersedes that stamp while the ask is out (the page hid,
+   a newer tap), the late stream is closed on arrival and never
+   records. Every exit runs wtTeardownCap exactly once. */
+function wtStopStream(stream) {
+  if (!stream) return;
+  try { stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+}
+function wtTeardownCap(ctx) {
+  if (ctx.timer) { clearTimeout(ctx.timer); ctx.timer = null; }
+  try { if (ctx.proc) { ctx.proc.onaudioprocess = null; ctx.proc.disconnect(); } } catch (e) {}
+  try { if (ctx.src) ctx.src.disconnect(); } catch (e) {}
+  try { if (ctx.gain) ctx.gain.disconnect(); } catch (e) {}
+  try { if (ctx.ac) ctx.ac.close(); } catch (e) {}
+  wtStopStream(ctx.stream);
+}
+function wtStartCapture(input, btn, hint) {
+  var gen = ++wtCapGen;
   wtStarting = true;
   navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+    if (gen !== wtCapGen) { wtStopStream(stream); return; }   /* superseded while asking — close it and walk away */
     wtStarting = false;
-    var mime = wtRecMime();
-    var mr;
-    try { mr = mime ? new MediaRecorder(stream, { mimeType: mime }) : new MediaRecorder(stream); }
-    catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); wtFallToKeyboard(hint); return; }
-    var ctx = { mr: mr, stream: stream, chunks: [], t0: Date.now(), sendAfter: false, timer: null, done: false };
-    wtRec = ctx;
-    mr.ondataavailable = function (ev) { if (ev.data && ev.data.size) ctx.chunks.push(ev.data); };
-    mr.onstop = function () { wtRecStopped(ctx); };
-    try { mr.start(); }
-    catch (e) { if (wtRec === ctx) wtRec = null; stream.getTracks().forEach(function (t) { t.stop(); }); wtFallToKeyboard(hint); return; }
+    var AC = window.AudioContext || window.webkitAudioContext;
+    var ac = null, src = null, proc = null, gain = null;
+    try {
+      ac = new AC();
+      src = ac.createMediaStreamSource(stream);
+      proc = ac.createScriptProcessor(4096, 1, 1);
+      gain = ac.createGain(); gain.gain.value = 0;
+    } catch (e) {
+      wtStopStream(stream);
+      try { if (ac) ac.close(); } catch (e2) {}
+      wtFallToKeyboard(hint);
+      return;
+    }
+    var ctx = { gen: gen, stream: stream, ac: ac, src: src, proc: proc, gain: gain, chunks: [], count: 0, rate: ac.sampleRate || 44100, t0: Date.now(), sendAfter: false, timer: null, done: false };
+    wtCap = ctx;
+    proc.onaudioprocess = function (ev) {
+      if (ctx.done) return;
+      var d = ev.inputBuffer.getChannelData(0);
+      var copy = new Float32Array(d.length);
+      copy.set(d);
+      ctx.chunks.push(copy);
+      ctx.count += d.length;
+    };
+    try { src.connect(proc); proc.connect(gain); gain.connect(ac.destination); } catch (e) {}
+    if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
     if (btn) btn.classList.add('listening');
     wtHint(WT_HINT_REC);
-    wtStartSR(input);
-    ctx.timer = setTimeout(function () { if (wtRec === ctx) wtStopRecording(false); }, 30000);
-  }, function () { wtStarting = false; wtFallToKeyboard(hint); });
+    wtStartSR(input, gen);
+    ctx.timer = setTimeout(function () { if (wtCap === ctx) wtStopCapture(false); }, 30000);
+  }, function () {
+    if (gen !== wtCapGen) return;
+    wtStarting = false;
+    wtFallToKeyboard(hint);
+  });
 }
-function wtStopRecording(sendAfter) {
-  var ctx = wtRec; if (!ctx) return;
+function wtStopCapture(sendAfter) {
+  var ctx = wtCap; if (!ctx || ctx.done) return;
   ctx.sendAfter = !!sendAfter;
-  if (ctx.timer) { clearTimeout(ctx.timer); ctx.timer = null; }
   wtEndSR();   /* the words freeze exactly as the box stands at this tap */
-  try {
-    if (ctx.mr.state !== 'inactive') ctx.mr.stop();
-    else wtRecStopped(ctx);
-  } catch (e) { wtRecStopped(ctx); }
+  wtFinalizeCap(ctx);
 }
-function wtRecStopped(ctx) {
+function wtFinalizeCap(ctx) {
   if (ctx.done) return; ctx.done = true;
-  if (wtRec === ctx) wtRec = null;
-  try { ctx.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+  if (wtCap === ctx) wtCap = null;
+  var chunks = ctx.chunks, count = ctx.count, rate = ctx.rate, sendAfter = ctx.sendAfter;
+  wtTeardownCap(ctx);
   var btn = wtEl('wtMic'); if (btn) btn.classList.remove('listening');
-  var dur = Date.now() - ctx.t0;
-  var blob = new Blob(ctx.chunks, { type: (ctx.mr && ctx.mr.mimeType) || 'audio/webm' });
-  if (!blob.size || dur < 400) { wtHint(dur < 400 ? WT_HINT_TOOSHORT : WT_HINT_EMPTY); return; }
-  var rd = new FileReader();
-  rd.onload = function () {
-    var audio = 'audio:' + rd.result;
-    if (ctx.sendAfter) wtPostMemo(audio, wtBoxText());
-    else { wtMemo = { audio: audio }; wtShowPreview(); wtHint(WT_HINT_PREVIEW); }
-  };
-  rd.onerror = function () { wtHint(WT_HINT_EMPTY); };
-  rd.readAsDataURL(blob);
+  var samples = new Float32Array(count);
+  var off = 0;
+  for (var i = 0; i < chunks.length; i++) { samples.set(chunks[i], off); off += chunks[i].length; }
+  wtDeliverMemo(samples, rate, sendAfter);
 }
 /* ----- the waiting memo: preview, post, discard ----- */
 function wtMemoBody(audioBody, transcript) {
@@ -758,11 +904,11 @@ function wtPostMemo(audio, transcript) {
 }
 /* ----- the two buttons ----- */
 function wtToggleDictate(input, btn, hint) {
-  if (wtRec) { wtStopRecording(false); return; }   /* second click: stop → preview */
-  if (wtStarting) return;                          /* a mic request is already out — let it land */
+  if (wtCap) { wtStopCapture(false); return; }   /* second click: stop → preview */
+  if (wtStarting) return;                        /* a mic request is already out — let it land */
   if (wtMemo) { wtClearMemo(); if (input) input.value = ''; }   /* 🎙️ over a waiting memo starts a fresh one */
   if (wtKeyboardRoad()) { wtKeyboardTap(input, hint); return; }
-  wtStartRecording(input, btn, hint);
+  wtStartCapture(input, btn, hint);
 }
 function wtOnSend() {
   /* SEND is the only send action, and it is also a stop: tapped
@@ -771,7 +917,7 @@ function wtOnSend() {
      posts that memo. Tapped over plain typed words it steps aside and
      lets the typed burst go. Returns true when SEND was consumed. */
   wtHideKbdBar();   /* the keyboard bar's job ends at SEND, whatever SEND carries */
-  if (wtRec) { wtStopRecording(true); return true; }
+  if (wtCap) { wtStopCapture(true); return true; }
   if (wtMemo) { wtPostMemo(wtMemo.audio, wtBoxText()); return true; }
   wtEndSR();
   return false;
@@ -779,8 +925,10 @@ function wtOnSend() {
 function wtStopDictate() {
   /* housekeeping (the page hiding, a channel change): a live recording
      settles into its preview rather than vanishing — nothing a member
-     said is ever lost to a screen lock */
-  if (wtRec) { wtStopRecording(false); return; }
+     said is ever lost to a screen lock. A mic request still out is
+     stamped stale, so its late stream closes on arrival. */
+  if (wtStarting) { wtCapGen++; wtStarting = false; }
+  if (wtCap) { wtStopCapture(false); return; }
   wtEndSR();
 }
 document.addEventListener('visibilitychange', function () { if (document.hidden) wtStopDictate(); });
