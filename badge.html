@@ -2,8 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
-<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+<!-- TG-AGE-GATE 1.1.0 --><!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
      runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
 <script id="gala-signup-guard-script">
 /* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
@@ -238,6 +237,21 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
 .badge-sub{letter-spacing:.05em;font-size:.72rem}
 @media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
 </style>
+<style id="pow-badge-photo-style">
+/* POW BADGE PHOTO · Dec 5, 2026 — the member's own headshot on the badge:
+   read from the photo: record in this workplace's crew room (the record the
+   Employee desk and the Dashboard write), shown in the ID-photo position.
+   Display only — this page still writes nothing. */
+.badge-photo{width:96px;height:96px;margin:.35rem auto .1rem;border:1px solid var(--line2);border-radius:12px;overflow:hidden;background:var(--panel2);display:flex;align-items:center;justify-content:center}
+.badge-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.badge-photo .badge-initials{color:var(--ink);font-size:2rem;font-weight:800;letter-spacing:.04em;line-height:1}
+.badge-photo-note{color:var(--dim);font-size:.8rem;margin:.3rem auto 0;max-width:340px;line-height:1.45}
+@media print{
+  #badgeCard .badge-photo{width:.44in;height:.44in;margin:.03in auto;border-radius:.06in}
+  #badgeCard .badge-photo .badge-initials{font-size:16pt}
+  #badgeCard .badge-photo-note{display:none}
+}
+</style>
 </head>
 <body>
 <script>
@@ -440,6 +454,63 @@ function fetchRoom(room, limit) {
     return null;
   }
 
+  /* ---------- my headshot: the photo: record in this workplace's crew room ----------
+     The fleet's profile-photo contract (Profile Photo patch, Dec 5 2026):
+     the Employee desk and the Dashboard write body "photo:" + JSON
+     {v:1, hero, img, at} into the workplace's roster room crew:<slug>;
+     readers take the newest record per hero (rows arrive newest first —
+     the first sighting stands) and img:"" retires the photo. The badge
+     only READS it back, for the signed-in member alone — the photo half
+     of "badges are read from the workplace's database, never written
+     from this page." */
+  var myPhoto = '';         /* my headshot of record at the picked workplace ('' = none) */
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel), 'crew:' + slug(k.est)];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function parsePhoto(body) {
+    if (String(body || '').indexOf('photo:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) {
+        var img = String(o.img || '');
+        if (img && img.indexOf('data:image/') !== 0) img = '';
+        return { hero: String(o.hero), img: img };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function loadMyPhoto() {
+    if (!cur) return;
+    var mine = cur, photos = {}, seq = Promise.resolve();
+    crewRooms(mine).forEach(function (room) {
+      seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) {
+        /* rows arrive newest first — the first sighting of a hero is their latest word */
+        rows.forEach(function (r) {
+          var p = parsePhoto(r.body);
+          if (!p) return;
+          var k = p.hero.toLowerCase();
+          if (!(k in photos)) photos[k] = p.img;
+        });
+      });
+    });
+    seq.then(function () {
+      if (cur !== mine) return;
+      myPhoto = photos[String(myName).toLowerCase()] || '';
+      if (badgeLoaded) renderBadge();
+    });
+  }
+  function badgePhotoHtml() {
+    if (myPhoto) return '<div class="badge-photo"><img alt="Your headshot" src="' + myPhoto + '"></div>';
+    var words = String(myName || '').replace(/^\s+|\s+$/g, '').split(/\s+/);
+    var ini = '';
+    if (words[0]) ini += words[0].charAt(0);
+    if (words.length > 1 && words[words.length - 1]) ini += words[words.length - 1].charAt(0);
+    ini = ini.toUpperCase() || 'P';
+    return '<div class="badge-photo"><span class="badge-initials">' + esc(ini) + '</span></div>' +
+      '<p class="badge-photo-note">Add your headshot on your Employee desk or Dashboard.</p>';
+  }
+
   var badgeLoaded = false;
   var myBadge = null;       /* {rank, since} for the signed-in hero at the picked workplace */
   var liveCh = null;
@@ -510,6 +581,7 @@ function fetchRoom(room, limit) {
       '<div class="badge-banner">POW — POINT OF WORK</div>' +
       '<div class="badge-sub">POWS — Point of Work Systems · Totally New Technologies · HANO</div>' +
       '<div class="badge-rule"></div>' +
+      badgePhotoHtml() +
       '<div class="badge-name">' + esc(myName) + '</div>' +
       '<div class="badge-no">' + esc(fmtEmpNo(myBadge.rank)) + '</div>' +
       (email
@@ -600,9 +672,11 @@ function fetchRoom(room, limit) {
     $('lgKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
       'Badge database: <span class="mono">' + esc(ordersRoom(cur)) + '</span> — this workplace\'s own room, and no one else\'s.';
     badgeLoaded = false; myBadge = null;
+    myPhoto = '';
     renderBadge(); renderSysMenu();
     subscribeRoom();
     loadRoom();
+    loadMyPhoto();
   }
   $('lgSelect').addEventListener('change', function () { pick(this.value); });
 
