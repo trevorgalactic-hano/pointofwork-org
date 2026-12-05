@@ -365,6 +365,28 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h3>🎫 The crew invite — hand this out</h3>
       <p class="fineprint" style="margin:0">Everything a new hire needs: where to register, the channel name, and the code. Copy it, print it, text it — the name + code together are the key, so hand it only to your crew.</p>
       <textarea class="instr" id="emInvite" readonly></textarea>
+      <h3>✉️ Invite to this workplace — by email or text</h3>
+      <div id="emInvBox" style="display:none">
+        <p class="fineprint" style="margin:0">Send a person their own invite to this workplace — pick their seat, pick email or text, and your own Mail or Messages app opens with the invite already written. POW never sends mail or texts itself — your apps do the sending, from your own address and number.</p>
+        <div class="addgrid" style="margin-top:.6rem">
+          <select id="emInvRole" aria-label="Invite them as">
+            <option value="employee">👷 As an employee</option>
+            <option value="manager">🗂️ As a manager</option>
+          </select>
+          <select id="emInvVia" aria-label="Send the invite by">
+            <option value="email">📧 By email</option>
+            <option value="text">📱 By text</option>
+          </select>
+          <input type="text" id="emInvTo" maxlength="80" placeholder="Their email address" autocomplete="off">
+        </div>
+        <p style="margin:.6rem 0 0">
+          <a class="btn" id="emInvSend" href="#" role="button">📧 Open Mail to send</a>
+          <button class="btn ghost small" id="emInvCopy" type="button">📋 Copy the invite link</button>
+        </p>
+        <div class="statusline" id="emInvStatus"></div>
+        <div id="emInvRecent"></div>
+      </div>
+      <p class="fineprint" id="emInvGate" style="margin:.2rem 0 0">✉️ Pick your workplace first — build one at /deep if the list is empty — and invites stand up here.</p>
     </div>
 
     <div class="card">
@@ -1112,6 +1134,120 @@ function insertMsg(room, body, after) {
     var k = cur ? crewRooms(cur).join('|') : 'none';
     if (k !== leadRoomKey) leadsRefresh();
   }, 900);
+
+  /* ---------- ✉️ Invite to this workplace — by email or text (Invite patch · Dec 5, 2026) ----------
+     Trevor's order: from the Employees tab, where Add Employee lives, an
+     owner or a manager can invite a person as an employee OR as a manager,
+     by email or by text. The honest POW way — the same pattern as the
+     Accountant's email button and the coupon send: POW has no mail or
+     text server of its own, so the invite opens in the inviter's own
+     Mail or Messages app, composed and addressed; the button says so
+     ("Open Mail to send" / "Open Messages to send") and POW never
+     claims it sent anything. The link inside is the front door's own
+     invite form — the very one this page's crew invite above hands out:
+     /?wp=<est>&ch=<channel>&code=<code>&as=<role> — the door presets
+     the seat from `as` and a finished sign-up writes the login record
+     with that role and this workplace, so a manager invite lands a
+     manager and an employee invite lands an employee. Every composed
+     invite also leaves a paper trail: an "invite:" record
+     {v:1, role, via, to, by, at} in the workplace orders room, and the
+     card reads this workplace's recent invites back from those records.
+     Standing is the page's own (myLeadRole, from the lead: seats):
+     owner and manager seats only — an employee seat never sees the card. */
+  function invOrdersRoom() { return 'orders:' + slug(kitChannel(cur)) + ':' + trim(cur.code); }
+  function invLink(role) {
+    return location.origin + '/?wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code) + '&as=' + role;
+  }
+  function invMessage(role) {
+    return 'You\'re invited to join ' + kitEst(cur) + ' on Point of Work as ' + (role === 'manager' ? 'a manager' : 'an employee') + '. Tap to sign up free: ' + invLink(role) + ' — POWS — Point of Work Systems';
+  }
+  function invSubject() { return '✉️ Your invite to ' + kitEst(cur) + ' on Point of Work'; }
+  function invToOk() {
+    var to = trim($('emInvTo').value);
+    if ($('emInvVia').value === 'email') return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to);
+    return to.replace(/[^0-9]/g, '').length >= 7;
+  }
+  function invRefreshSend() {
+    var btn = $('emInvSend'); if (!btn) return;
+    var via = $('emInvVia').value, role = $('emInvRole').value, to = trim($('emInvTo').value);
+    btn.textContent = via === 'email' ? '📧 Open Mail to send' : '📱 Open Messages to send';
+    if (!cur || !invToOk()) { btn.setAttribute('href', '#'); return; }
+    if (via === 'email') btn.setAttribute('href', 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(invSubject()) + '&body=' + encodeURIComponent(invMessage(role)));
+    else btn.setAttribute('href', 'sms:' + to.replace(/[^0-9+]/g, '') + '?&body=' + encodeURIComponent(invMessage(role)));
+  }
+  function invSetVia() {
+    var c = $('emInvTo');
+    if ($('emInvVia').value === 'email') { c.type = 'email'; c.maxLength = 80; c.placeholder = 'Their email address'; c.setAttribute('inputmode', 'email'); }
+    else { c.type = 'tel'; c.maxLength = 24; c.placeholder = 'Their phone number'; c.setAttribute('inputmode', 'tel'); }
+    invRefreshSend();
+  }
+  function invGate() {
+    var box = $('emInvBox'), note = $('emInvGate');
+    if (!box || !note) return;
+    if (!cur) {
+      box.style.display = 'none'; note.style.display = '';
+      note.textContent = '✉️ Pick your workplace first — build one at /deep if the list is empty — and invites stand up here.';
+      return;
+    }
+    var role = myLeadRole();
+    if (role !== 'owner' && role !== 'manager') {
+      box.style.display = 'none'; note.style.display = '';
+      note.textContent = '✉️ Sending invites stands up for the owner and managers of ' + kitEst(cur) + ' — sign your seat in under Leadership above.';
+      return;
+    }
+    box.style.display = ''; note.style.display = 'none';
+    invRefreshSend();
+  }
+  function invRenderRecent(rows) {
+    var box = $('emInvRecent'); if (!box) return;
+    var list = [];
+    (rows || []).forEach(function (r) {
+      var b = String((r && r.body) || '');
+      if (b.indexOf('invite:') !== 0) return;
+      try { var j = JSON.parse(b.slice(7)); if (j && j.to) list.push(j); } catch (e) {}
+    });
+    if (!list.length) { box.innerHTML = '<p class="fineprint" style="margin:.5rem 0 0">No invites composed from this console yet.</p>'; return; }
+    box.innerHTML = '<h4 style="margin:.7rem 0 .3rem">📨 Recent invites at ' + esc(kitEst(cur)) + '</h4>' + list.slice(0, 8).map(function (j) {
+      return '<p class="fineprint" style="margin:.15rem 0">✉️ <b>' + esc(j.to) + '</b> · as ' + (j.role === 'manager' ? '🗂️ manager' : '👷 employee') + ' · by ' + (j.via === 'text' ? '📱 text' : '📧 email') + (j.by ? ' · invited by ' + esc(j.by) : '') + (j.at ? ' · ' + esc(fmtWhen(j.at)) : '') + '</p>';
+    }).join('');
+  }
+  function invLoadRecent() {
+    if (!cur) { invRenderRecent([]); return; }
+    fetchRoom(invOrdersRoom(), 120).then(invRenderRecent);
+  }
+  $('emInvRole').addEventListener('change', invRefreshSend);
+  $('emInvVia').addEventListener('change', invSetVia);
+  $('emInvTo').addEventListener('input', invRefreshSend);
+  $('emInvSend').addEventListener('click', function (ev) {
+    var st = $('emInvStatus');
+    var role0 = cur ? myLeadRole() : '';
+    if (!cur || (role0 !== 'owner' && role0 !== 'manager')) { ev.preventDefault(); return; }
+    if (!invToOk()) {
+      ev.preventDefault();
+      st.textContent = $('emInvVia').value === 'email' ? 'Type their email address first — the invite opens in your Mail app, addressed to them.' : 'Type their phone number first — the invite opens in your Messages app, addressed to them.';
+      return;
+    }
+    var role = $('emInvRole').value, via = $('emInvVia').value, to = trim($('emInvTo').value);
+    insertMsg(invOrdersRoom(), 'invite:' + JSON.stringify({ v: 1, role: role, via: via, to: to, by: myName, at: Date.now() }), function () { invLoadRecent(); });
+    st.textContent = '✉️ Your ' + (via === 'email' ? 'Mail' : 'Messages') + ' app is opening with the ' + (role === 'manager' ? 'manager' : 'employee') + ' invite for ' + to + ' — send it there, and they land at ' + kitEst(cur) + '. Need the link again? The Copy button has it.';
+  });
+  $('emInvCopy').addEventListener('click', function () {
+    var st = $('emInvStatus');
+    if (!cur) { st.textContent = 'Pick your workplace first.'; return; }
+    var link = invLink($('emInvRole').value);
+    function done() { st.textContent = '📋 Invite link copied: ' + link; }
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { st.textContent = 'Copy this invite link: ' + link; });
+    else st.textContent = 'Copy this invite link: ' + link;
+  });
+  var invTickKey = '__init__';
+  setInterval(function () {
+    var key = (cur ? invOrdersRoom() : 'none') + '|' + (cur ? myLeadRole() : '');
+    if (key === invTickKey) return;
+    invTickKey = key;
+    invGate();
+    if (cur && (myLeadRole() === 'owner' || myLeadRole() === 'manager')) invLoadRecent();
+  }, 1200);
+  invGate();
 })();
 
 </script>
