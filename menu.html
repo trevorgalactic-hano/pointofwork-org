@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>MENU 🍽️ · POW — the Point of Work System</title>
-<meta name="description" content="The guest menu of a POW workplace — scan, order from the menu, and the crew brings it to you. POW moves the order, never the money: you pay at the counter or with your server.">
+<meta name="description" content="The guest menu of a POW workplace — scan, order from the menu, watch it move, and pay from this page on the business's own payment page when they've connected one. POW moves the order, never the money.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
 /* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
@@ -123,6 +123,11 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
 .tipbtn.on{background:#ffffff;color:#000000;border-color:#ffffff}
 html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 </style>
+<style id="pow-guestpay-style">
+.ordentry{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.85rem .95rem;margin-top:.75rem}
+.ordhead{display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap;margin-bottom:.3rem}
+.ordhead .ordn{font-weight:800;font-size:1.05rem}
+</style>
 </head>
 <body>
 <div class="wrap">
@@ -196,6 +201,12 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       <h2 id="gmConfHead">🧾 Your order</h2>
       <div id="gmConfBody"></div>
     </div>
+
+    <div class="card" id="gmOrdersCard" style="display:none">
+      <h2>🧾 Your order — watched live</h2>
+      <p class="fineprint" style="margin-top:0">Your orders from this visit, watched for you on this device. When the kitchen moves your order, this panel moves with it.</p>
+      <div id="gmOrdersBox"></div>
+    </div>
   </div>
 
   <div class="foot">MENU 🍽️ · a guest door of POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
@@ -255,7 +266,27 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
        the counter releases the order.
    In the fallback flow the flags ride the ORDER CODE card in words, and
    the server keying the order in writes the same flags (the rule is
-   specced with this build's report). ===== */
+   specced with this build's report).
+
+   GUEST PAY-FROM-THE-LINK + THE WATCHED PANEL (Dec 5, 2026, Trevor's
+   order, 17:26 CST): after a guest's order LANDS, this page keeps a
+   🧾 YOUR ORDER panel for the visit (sessionStorage — this device,
+   this visit only): the order's items and total, and its live state
+   read off the room's own records (status: walks it NEW → MAKING →
+   DONE; a pay: record — written by the CREW at /pay when they finish
+   the bill — reads 💳 PAID). For a pay-after order the panel carries
+   the paying: a tip choice (on the subtotal, before tax — the
+   register's own tip rule) and a 💳 PAY button opening the business's
+   OWN payment route (settings: sqLink, or the Square app handoff /pay
+   builds from sqApp + sqLoc). POW still never touches the money and
+   never marks anything paid: the guest's ✅ I PAID writes NOTHING —
+   it only shows the line telling them to show their payment screen
+   to their server, who closes the ticket. A workplace with no
+   payment route connected gets words, not a dead button: pay at the
+   counter. The after-path tip lives in the panel's shown total only —
+   the register writes a tip onto an order at creation (rec.tip) and
+   no record shape adds one later, so no tip record is invented here
+   (see this build's report). ===== */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -277,7 +308,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 
   var sb = null;
   var menuItems = [], taxRate = 0, menuSeen = false;
-  var guestPay = 'after', sqLink = '';
+  var guestPay = 'after', sqLink = '', sqApp = '', sqLoc = '';
   var pad = [];           /* [{name, price, qty}] */
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
   var tipCustom = null;   /* …or a custom dollar amount, when Custom $ is picked */
@@ -372,7 +403,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         plus.addEventListener('click', function () { l.qty++; renderTicket(); });
         qty.appendChild(minus); qty.appendChild(qv); qty.appendChild(plus);
         var amt = document.createElement('span'); amt.className = 'tamt'; amt.textContent = money(l.price * l.qty);
-        row.appendChild(nm); row.appendChild(qty); row.appendChild(amt);
+        var rm = document.createElement('button'); rm.type = 'button'; rm.className = 'qtybtn'; rm.textContent = '✕'; rm.setAttribute('aria-label', 'Remove ' + l.name + ' from your order');
+        rm.addEventListener('click', function () { pad.splice(idx, 1); renderTicket(); });
+        row.appendChild(nm); row.appendChild(qty); row.appendChild(amt); row.appendChild(rm);
         box.appendChild(row);
       });
       $('gmTotals').style.display = 'block';
@@ -425,6 +458,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var el = $('gmPayLine');
     if (guestPay === 'first') {
       el.innerHTML = '⏳ <b>' + esc(bizName) + ' takes payment first.</b> Send your order, then pay at the counter' + (sqLink ? ' or with the Pay now button after you send it' : '') + ' — the kitchen starts your order once the counter confirms your payment. POW never takes your payment itself.';
+    } else if (sqLink || (sqApp && sqLoc)) {
+      el.innerHTML = 'Send your order to the kitchen — then <b>pay right from this page</b> on ' + esc(bizName) + '\'s own payment page when you\'re ready. POW never takes your payment itself.';
     } else {
       el.textContent = 'Pay at the counter or with your server — this page sends your order to the kitchen.';
     }
@@ -448,6 +483,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         if (st) {
           guestPay = (st.guestPay === 'first') ? 'first' : 'after';
           sqLink = (typeof st.sqLink === 'string' && /^https?:\/\//i.test(st.sqLink)) ? st.sqLink : '';
+          sqApp = (typeof st.sqApp === 'string') ? st.sqApp : '';
+          sqLoc = (typeof st.sqLoc === 'string') ? st.sqLoc : '';
           break;
         }
       }
@@ -455,6 +492,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) todayOrders++; });
       menuSeen = true;
       renderMenu(); renderPayLine(); renderTicket();
+      renderOrders(); refreshStatuses();
     });
   }
 
@@ -515,6 +553,229 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
   }
 
+  /* ---------- 🧾 YOUR ORDER — the watched panel + guest pay (Dec 5, 2026) ----------
+     Session-only: the entries live in sessionStorage on THIS device for
+     THIS visit. The panel reads the room's own records on a light poll —
+     status: walks the order, a crew-written pay: closes it. The guest's
+     own taps write nothing here: the panel tip lives in the shown total,
+     and ✅ I PAID writes nothing at all. */
+  var SES_KEY = 'powGuestOrdersV1';
+  function sesLoad() { try { var r = sessionStorage.getItem(SES_KEY + ':' + room); var a = r ? JSON.parse(r) : []; return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function sesSave() { try { sessionStorage.setItem(SES_KEY + ':' + room, JSON.stringify(myOrders)); } catch (e) {} }
+  var myOrders = sesLoad();
+  var statusByOid = {};   /* oid -> latest st, rebuilt from every room read */
+  var paidOids = {};      /* oid -> true once a crew pay: record stands */
+  var pollTimer = null;
+
+  function parseStatusRec(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parsePayRec(body) {
+    if (String(body || '').indexOf('pay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function entryStatus(e) {
+    if (paidOids[e.oid]) return 'PAID';
+    var st = statusByOid[e.oid];
+    if (st) return st;
+    return e.payFirst ? 'PAYFIRST' : 'NEW';
+  }
+  function statusChip(st) {
+    if (st === 'MAKING') return '👨‍🍳 MAKING — on the fire now';
+    if (st === 'DONE') return '✅ DONE — ready for you';
+    if (st === 'VOID') return '🚫 VOID — see the counter';
+    if (st === 'PAID') return '💳 PAID — closed out by the crew';
+    if (st === 'PAYFIRST') return '⏳ PAY FIRST — NOT STARTED';
+    return '🆕 NEW — the kitchen has it';
+  }
+  function panelTip(e) {
+    if (e.payFirst) return 0;
+    if (e.tipCustom != null) return round2(Math.max(0, e.tipCustom));
+    return round2((e.subtotal || 0) * (e.tipPct || 0) / 100);
+  }
+  function payTotalFor(e) { return round2(e.total + panelTip(e)); }
+
+  /* the business's own payment route, /pay's precedence in guest form:
+     the hosted link first (it opens anywhere), then the Square app
+     handoff /pay builds from sqApp + sqLoc — a phone/tablet route; on
+     a desktop it falls through to the counter line, exactly like /pay. */
+  function sqPlatform() {
+    var ua = '';
+    try { ua = navigator.userAgent || ''; } catch (e) {}
+    if (/android/i.test(ua)) return 'android';
+    if (/iPad|iPhone|iPod/i.test(ua)) return 'ios';
+    return 'desktop';
+  }
+  function sqGuestCb() {
+    var cb = location.origin + location.pathname + '?wp=' + encodeURIComponent(wp) + '&ch=' + encodeURIComponent(ch) + '&code=' + encodeURIComponent(code);
+    if (table) cb += '&table=' + encodeURIComponent(table);
+    return cb;
+  }
+  function sqGuestUrl(cents, n) {
+    var cb = sqGuestCb(), plat = sqPlatform();
+    if (plat === 'ios') {
+      var data = {
+        amount_money: { amount: cents, currency_code: 'USD' },
+        callback_url: cb,
+        client_id: sqApp,
+        version: '1.3',
+        location_id: sqLoc,
+        notes: 'Order #' + n,
+        state: String(n),
+        options: { supported_tender_types: ['CREDIT_CARD', 'CASH', 'OTHER', 'SQUARE_GIFT_CARD', 'CARD_ON_FILE'], auto_return: true }
+      };
+      return 'square-commerce-v1://payment/create?data=' + encodeURIComponent(JSON.stringify(data));
+    }
+    if (plat === 'android') {
+      return 'intent:#Intent;action=com.squareup.pos.action.CHARGE;package=com.squareup;' +
+        'S.browser_fallback_url=' + cb + ';' +
+        'S.com.squareup.pos.WEB_CALLBACK_URI=' + cb + ';' +
+        'S.com.squareup.pos.CLIENT_ID=' + sqApp + ';' +
+        'S.com.squareup.pos.LOCATION_ID=' + sqLoc + ';' +
+        'S.com.squareup.pos.API_VERSION=v2.1;' +
+        'i.com.squareup.pos.TOTAL_AMOUNT=' + cents + ';' +
+        'S.com.squareup.pos.CURRENCY_CODE=USD;' +
+        'S.com.squareup.pos.TENDER_TYPES=com.squareup.pos.TENDER_CARD,com.squareup.pos.TENDER_CASH,com.squareup.pos.TENDER_OTHER,com.squareup.pos.TENDER_CARD_ON_FILE;' +
+        'S.com.squareup.pos.NOTE=' + encodeURIComponent('Order #' + n) + ';' +
+        'S.com.squareup.pos.REQUEST_METADATA=' + n + ';end';
+    }
+    return '';
+  }
+  function payRouteFor(e) {
+    if (sqLink) return { kind: 'link', href: sqLink };
+    if (sqApp && sqLoc) {
+      var u = sqGuestUrl(Math.round(payTotalFor(e) * 100), e.n);
+      if (u) return { kind: 'app', href: u };
+    }
+    return null;
+  }
+
+  function payBlockFor(e) {
+    var div = document.createElement('div');
+    if (e.iPaid) {
+      div.innerHTML = '<div class="houserule" style="margin-top:.7rem">Show your payment screen to your server — they\'ll close your ticket.</div>';
+      return div;
+    }
+    var route = payRouteFor(e);
+    if (!route) {
+      div.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">Pay at the counter — this business hasn\'t connected online payment yet.</p>';
+      return div;
+    }
+    var tip = panelTip(e);
+    var h = '<div class="fld" style="margin-top:.7rem"><label><b>Add a tip</b> — figured on the subtotal, before tax; it rides into what you pay</label>' +
+      '<div class="tiprow">' +
+      '<button type="button" class="tipbtn' + (e.tipCustom == null && !e.tipPct ? ' on' : '') + '" data-ptip="0" data-oid="' + e.oid + '">No tip</button>' +
+      [10, 15, 20].map(function (p) { return '<button type="button" class="tipbtn' + (e.tipCustom == null && e.tipPct === p ? ' on' : '') + '" data-ptip="' + p + '" data-oid="' + e.oid + '">' + p + '%</button>'; }).join('') +
+      '<button type="button" class="tipbtn' + (e.tipCustom != null ? ' on' : '') + '" data-ptip="custom" data-oid="' + e.oid + '">Custom $</button>' +
+      '</div>' +
+      '<div style="display:' + (e.tipCustom != null ? 'block' : 'none') + ';margin-top:.45rem"><input type="number" data-ptipcustom="' + e.oid + '" min="0" step="0.01" placeholder="Tip amount, e.g. 3.50" inputmode="decimal" value="' + (e.tipCustom != null ? esc(String(e.tipCustom)) : '') + '"></div></div>';
+    h += '<div class="totrow" style="margin-top:.4rem"><span>Order total</span><span>' + money(e.total) + '</span></div>';
+    h += '<div class="totrow" data-ptiprow="' + e.oid + '" style="display:' + (tip > 0 ? 'flex' : 'none') + '"><span>Tip</span><span data-ptipamt="' + e.oid + '">' + money(tip) + '</span></div>';
+    h += '<a class="btn big" data-paybtn="' + e.oid + '" href="' + esc(route.href) + '"' + (route.kind === 'link' ? ' target="_blank" rel="noopener"' : '') + ' style="display:block;text-align:center;text-decoration:none">💳 PAY <span data-payamt="' + e.oid + '">' + money(payTotalFor(e)) + '</span></a>';
+    h += '<p class="fineprint">That button opens ' + esc(bizName) + '\'s own payment page — their payment system, their money; POW never touches it. Your total is <b style="color:var(--ink)" data-payamt2="' + e.oid + '">' + money(payTotalFor(e)) + '</b> — enter it on the payment page if it asks.</p>';
+    h += '<button type="button" class="btn ghost" data-ipaid="' + e.oid + '" data-oid="' + e.oid + '" style="width:100%">✅ I PAID</button>';
+    div.innerHTML = h;
+    return div;
+  }
+
+  function renderOrders() {
+    var card = $('gmOrdersCard'), box = $('gmOrdersBox');
+    if (!card || !box) return;
+    if (!myOrders.length) { card.style.display = 'none'; box.innerHTML = ''; return; }
+    card.style.display = 'block';
+    box.innerHTML = '';
+    myOrders.forEach(function (e) {
+      var st = entryStatus(e);
+      var wrap = document.createElement('div'); wrap.className = 'ordentry';
+      var head = document.createElement('div'); head.className = 'ordhead';
+      var nEl = document.createElement('span'); nEl.className = 'ordn'; nEl.textContent = 'Order #' + e.n;
+      var chip = document.createElement('span'); chip.className = 'chip'; chip.textContent = statusChip(st);
+      head.appendChild(nEl); head.appendChild(chip);
+      wrap.appendChild(head);
+      var items = document.createElement('div'); items.innerHTML = confItemsHtml(e);
+      wrap.appendChild(items);
+      if (!e.payFirst && st !== 'VOID' && st !== 'PAID') wrap.appendChild(payBlockFor(e));
+      if (e.payFirst && st === 'PAYFIRST') { var pf = document.createElement('div'); pf.innerHTML = payNowHtml(); wrap.appendChild(pf); }
+      box.appendChild(wrap);
+    });
+  }
+
+  function refreshStatuses() {
+    if (!myOrders.length || !sb) { managePoll(); return; }
+    fetchRoom(300).then(function (rows) {
+      if (rows) {
+        var ns = {}, np = {};
+        rows.forEach(function (r) {
+          var s = parseStatusRec(r.body);
+          if (s && s.oid != null && !(String(s.oid) in ns)) ns[String(s.oid)] = String(s.st || '');
+          var p = parsePayRec(r.body);
+          if (p && p.oid != null) np[String(p.oid)] = true;
+        });
+        var before = JSON.stringify([statusByOid, paidOids]);
+        statusByOid = ns; paidOids = np;
+        if (JSON.stringify([statusByOid, paidOids]) !== before) renderOrders();
+      }
+      managePoll();
+    });
+  }
+  function managePoll() {
+    var open = false;
+    for (var i = 0; i < myOrders.length; i++) { var st = entryStatus(myOrders[i]); if (st !== 'DONE' && st !== 'VOID' && st !== 'PAID') { open = true; break; } }
+    if (open && !pollTimer) pollTimer = setInterval(refreshStatuses, 15000);
+    if (!open && pollTimer) { clearInterval(pollTimer); pollTimer = null; }
+  }
+  function patchPayBits(e) {
+    var tip = panelTip(e), tot = payTotalFor(e);
+    var amt = document.querySelector('[data-ptipamt="' + e.oid + '"]'); if (amt) amt.textContent = money(tip);
+    var rowEl = document.querySelector('[data-ptiprow="' + e.oid + '"]'); if (rowEl) rowEl.style.display = tip > 0 ? 'flex' : 'none';
+    var a1 = document.querySelector('[data-payamt="' + e.oid + '"]'); if (a1) a1.textContent = money(tot);
+    var a2 = document.querySelector('[data-payamt2="' + e.oid + '"]'); if (a2) a2.textContent = money(tot);
+    var btn = document.querySelector('[data-paybtn="' + e.oid + '"]'); if (btn) { var r = payRouteFor(e); if (r) btn.setAttribute('href', r.href); }
+  }
+  function findEntry(oid) {
+    for (var i = 0; i < myOrders.length; i++) if (String(myOrders[i].oid) === String(oid)) return myOrders[i];
+    return null;
+  }
+  $('gmOrdersBox').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && (t.getAttribute('data-ipaid') || t.getAttribute('data-ptip')))) t = t.parentNode;
+    if (!t || !t.getAttribute) return;
+    var e = findEntry(t.getAttribute('data-oid'));
+    if (!e) return;
+    if (t.getAttribute('data-ipaid') != null) { e.iPaid = 1; sesSave(); renderOrders(); return; }
+    var tp = t.getAttribute('data-ptip');
+    if (tp != null) {
+      if (tp === 'custom') { if (e.tipCustom == null) e.tipCustom = 0; }
+      else { e.tipPct = parseFloat(tp) || 0; e.tipCustom = null; }
+      sesSave(); renderOrders();
+      if (tp === 'custom') { var ci = document.querySelector('input[data-ptipcustom="' + e.oid + '"]'); if (ci) ci.focus(); }
+    }
+  });
+  $('gmOrdersBox').addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    var oid = t.getAttribute('data-ptipcustom');
+    if (oid == null) return;
+    var e = findEntry(oid);
+    if (!e) return;
+    var v = parseFloat(t.value);
+    e.tipCustom = isNaN(v) ? 0 : Math.max(0, v);
+    sesSave(); patchPayBits(e);
+  });
+
+  function trackOrder(rec, row) {
+    myOrders.push({
+      oid: row.id, n: rec.n, items: rec.items, subtotal: rec.subtotal, taxRate: rec.taxRate, tax: rec.tax,
+      tip: (typeof rec.tip === 'number' ? rec.tip : 0), total: rec.total,
+      forName: rec.forName, note: rec.note, by: rec.by, payFirst: (guestPay === 'first') ? 1 : 0,
+      at: rec.at, iPaid: 0, tipPct: 0, tipCustom: null
+    });
+    sesSave(); renderOrders(); refreshStatuses();
+  }
+
   function buildRecord() {
     var rec = {
       v: 2, n: todayOrders + 1,
@@ -537,6 +798,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var rec = buildRecord();
     var done = function (row) {
       placing = false;
+      if (row) trackOrder(rec, row);
       showConfirmation(rec, row);
     };
     if (!sb) { done(null); return; }
