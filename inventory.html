@@ -1,0 +1,1159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>INVENTORY 📦 · POW — the Point of Work System</title>
+<meta name="description" content="Inventory — the stock room of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Every item your business keeps, how much there is right now, and every grab, restock, and distribution in the ledger.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+textarea{resize:vertical}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.kitmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.45rem}
+.kitmeta b{color:var(--ink)}
+.chip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .6rem;font-size:.74rem;font-weight:800;letter-spacing:.08em;color:var(--ink);white-space:nowrap}
+.chip.low{border-color:#fff;color:#fff}
+.chip.out{border-style:dashed;color:var(--dim)}
+/* ===== INVENTORY — the shelf, the ledger, the guide ===== */
+.invsum{font-size:1.02rem;line-height:1.65}
+.invsum b{color:#fff}
+.invgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:.8rem;margin-top:.4rem}
+.invitem{border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:.85rem .95rem}
+.invitem .invtop{display:flex;align-items:baseline;justify-content:space-between;gap:.6rem}
+.invitem .invname{font-weight:800;font-size:1.08rem;color:#fff}
+.invitem .invqty{font-size:2.1rem;font-weight:800;color:#fff;line-height:1.15;margin-top:.15rem}
+.invitem .invqty .invunit{font-size:1rem;font-weight:600;color:var(--dim)}
+.invitem .invmeta{color:var(--dim);font-size:.88rem;line-height:1.55;margin-top:.2rem}
+.invitem .invmeta b{color:var(--ink)}
+.invform{border-top:1px solid var(--line);margin-top:.7rem;padding-top:.7rem}
+.moverow{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.6rem .85rem;margin-top:.55rem;font-size:.95rem}
+.moverow .mvtop{display:flex;flex-wrap:wrap;gap:.4rem .7rem;align-items:baseline}
+.moverow .mvkind{font-weight:800;color:#fff}
+.moverow .mvdelta{font-family:ui-monospace,Menlo,Consolas,monospace;font-weight:700;color:#fff}
+.moverow .mvmeta{color:var(--dim);font-size:.87rem;margin-top:.15rem}
+.moverow .mvmeta b{color:var(--ink)}
+.gtable{width:100%;border-collapse:collapse;margin-top:.5rem;font-size:.95rem}
+.gtable th{text-align:left;color:var(--dim);font-size:.8rem;letter-spacing:.06em;padding:.35rem .5rem;border-bottom:1px solid var(--line2)}
+.gtable td{padding:.5rem;border-bottom:1px solid var(--line);vertical-align:top}
+.gtable .gsug{font-size:1.3rem;font-weight:800;color:#fff;white-space:nowrap}
+.gtable .gsub{color:var(--dim);font-size:.86rem}
+#invPrintArea{display:none}
+#invOrderOut{white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.8rem .95rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem;line-height:1.6;margin-top:.7rem}
+.walkbook{font-size:1.9rem;font-weight:800;color:#fff;line-height:1.2}
+@media print{
+  body>*{display:none !important}
+  #invPrintArea{display:block !important;color:#000;background:#fff;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;font-size:14px;line-height:1.6;padding:1rem}
+}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>📦 Inventory</h1>
+    <p class="purpose" id="invPurpose">📦 INVENTORY — the stock room of your workplace.</p>
+    <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Inventory rides on your POW account — the same sign-in as the Workspace and the Employee Door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="invNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
+        <div class="fld">
+          <label for="invWp"><b>Workplace</b> — its name</label>
+          <input type="text" id="invWp" maxlength="60" placeholder="e.g. Happy Joe's — Green Bay" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="invChan"><b>Crew channel</b> — the channel name your owner gave you</label>
+          <input type="text" id="invChan" maxlength="60" placeholder="The workplace's channel" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="invCode">Channel join code</label>
+          <input type="text" id="invCode" maxlength="40" placeholder="The code that goes with the channel" autocomplete="off">
+        </div>
+        <button class="btn small" id="invJoin" type="button">Open this workplace 🚪</button>
+        <div class="statusline" id="invJoinStatus"></div>
+      </div>
+      <div id="invKitBox" style="display:none">
+        <div class="fld">
+          <label for="invSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="invSelect"></select>
+        </div>
+        <p class="fineprint kitmeta" id="invKitMeta" style="margin:.2rem 0 0"></p>
+        <p style="margin:.6rem 0 0"><button class="btn small ghost" id="invOther" type="button">Use a different workplace</button></p>
+      </div>
+    </div>
+
+    <div class="card" id="invStoryCard">
+      <h2>🔢 The weekly check</h2>
+      <p class="invsum" id="invStoryText">Reading the checks…</p>
+      <p class="fineprint">The weekly check stands here on the Inventory page, ready when the crew is — it never pops up, never pages anyone. The week's usage counts the stock that went out (grabs + distributions) since the last check closed — or since Monday, when no check stands yet.</p>
+      <div class="btnrow">
+        <button class="btn small" id="invStartCheck" type="button">🔢 START THE WEEKLY CHECK</button>
+      </div>
+      <div class="statusline" id="invStoryStatus"></div>
+    </div>
+
+    <div class="card" id="invWalkCard" style="display:none">
+      <h2>🔢 Weekly check — count the shelf</h2>
+      <p class="invsum" id="invWalkProg"></p>
+      <p style="margin:.4rem 0 0"><span id="invWalkName" style="font-weight:800;font-size:1.2rem;color:#fff"></span></p>
+      <p class="walkbook" id="invWalkBook"></p>
+      <div class="fld">
+        <label for="invWalkCount"><b>Counted</b> — what's actually on the shelf</label>
+        <input type="number" id="invWalkCount" min="0" step="any" inputmode="decimal">
+      </div>
+      <div class="btnrow">
+        <button class="btn small" id="invWalkConfirm" type="button">✓ CONFIRM COUNT</button>
+        <button class="btn small ghost" id="invWalkSkip" type="button">Skip this item →</button>
+        <button class="btn small ghost" id="invWalkFinish" type="button">Finish — the rest count as skipped</button>
+      </div>
+      <div class="statusline" id="invWalkMsg"></div>
+    </div>
+
+    <div class="card">
+      <h2>📦 The shelf</h2>
+      <p class="invsum" id="invSummary">Reading the shelf…</p>
+      <div class="fld">
+        <label for="invSearch"><b>Find an item</b></label>
+        <input type="text" id="invSearch" maxlength="60" placeholder="Search the shelf…" autocomplete="off">
+      </div>
+      <div id="invShelf"><p class="empty">Reading the shelf…</p></div>
+    </div>
+
+    <div class="card" id="invLeadCard" style="display:none">
+      <h2>🏷️ Shelf setup — owners &amp; managers</h2>
+      <p class="fineprint">New stock starts here. The starting number is written into the ledger as the opening count, so the shelf and the log agree from day one.</p>
+      <div class="fld">
+        <label for="invNewName"><b>Item name</b></label>
+        <input type="text" id="invNewName" maxlength="60" placeholder="e.g. Coca Cola" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="invNewUnit"><b>Unit</b> — how it comes (cans, lbs, boxes, each…)</label>
+        <input type="text" id="invNewUnit" maxlength="20" placeholder="cans" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="invNewQty"><b>On hand to start</b></label>
+        <input type="number" id="invNewQty" min="0" step="any" inputmode="decimal" placeholder="0">
+      </div>
+      <div class="fld">
+        <label for="invNewCost">Cost per unit ($) — optional, your own numbers</label>
+        <input type="number" id="invNewCost" min="0" step="any" inputmode="decimal" placeholder="0.50">
+      </div>
+      <div class="fld">
+        <label for="invNewLow">Low-stock line — optional (the shelf calls ⚠ LOW at or under it)</label>
+        <input type="number" id="invNewLow" min="0" step="any" inputmode="decimal" placeholder="12">
+      </div>
+      <div class="fld">
+        <label for="invNewMenu">Feeds this menu item — optional (its name on the menu, for the Order Guide's sales pace)</label>
+        <input type="text" id="invNewMenu" maxlength="60" placeholder="e.g. Space Cadet Pizza" autocomplete="off">
+      </div>
+      <div class="btnrow">
+        <button class="btn small" id="invAddBtn" type="button">➕ ADD TO THE SHELF</button>
+      </div>
+      <div class="statusline" id="invAddStatus"></div>
+    </div>
+
+    <div class="card" id="invGuideCard" style="display:none">
+      <h2 id="invGuideTitle">🛒 Order Guide</h2>
+      <p class="fineprint" id="invGuideMath"></p>
+      <div class="fld">
+        <label for="invBuffer"><b>Buffer %</b> — order a little extra, if you like (0 = just what the pace says)</label>
+        <input type="number" id="invBuffer" min="0" step="any" inputmode="decimal" style="max-width:160px">
+      </div>
+      <div class="btnrow">
+        <button class="btn small ghost" id="invBufferSave" type="button">Save the buffer</button>
+      </div>
+      <div id="invGuideBody"><p class="empty">Reading the month…</p></div>
+      <div class="btnrow">
+        <button class="btn small" id="invOrderBtn" type="button">📋 MAKE THE ORDER LIST</button>
+        <button class="btn small ghost" id="invCopyBtn" type="button" style="display:none">Copy the list</button>
+        <button class="btn small ghost" id="invPrintBtn" type="button" style="display:none">Print the list</button>
+      </div>
+      <div id="invOrderOut" style="display:none"></div>
+      <p class="fineprint">A guide from your own numbers — you place the order. Nothing is ordered by POW.</p>
+    </div>
+
+    <div class="card">
+      <h2>📜 The ledger — every move</h2>
+      <div class="fld">
+        <label for="invLedgerFilter"><b>Show moves for</b></label>
+        <select id="invLedgerFilter"></select>
+      </div>
+      <div id="invLedger"><p class="empty">Reading the ledger…</p></div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: Inventory rides POW's own network. Workplace kits live in your browser only; the stock records live in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>INVENTORY 📦 · the stock room, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+<div id="invPrintArea"></div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= THE CLOCK + FULL SCREEN (the OS bar) ================= */
+  var clockEl = document.getElementById('powClock');
+  function tick() { try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+  var rootEl = document.documentElement;
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  document.getElementById('powMark').addEventListener('click', function () {
+    if (fsOn()) { var ex = document.exitFullscreen || document.webkitExitFullscreen; if (ex) { try { ex.call(document); } catch (e) {} } rootEl.classList.remove('pow-fs'); return; }
+    if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { var p = null; try { p = req.call(rootEl); } catch (e) { p = null; } if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); }); } }
+    else rootEl.classList.add('pow-fs');
+  });
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); });
+})();
+</script>
+<script>
+/* ===== 📦 INVENTORY — the stock room (Trevor's order, Dec 5, 2026, 00:43 CST):
+   "Make an inventory with different items they can grab and distribute
+   from — knowing exactly how much of what you have in your business
+   warehouse or company." Plus the Order Guide (end-of-month reorder
+   projection from sales pace) and the Weekly Check (item-by-item count
+   walk) additions of the same night.
+
+   Records live in the workplace's ORDERS room (no new rooms):
+     inv:       {v:1, id, name, unit, qty, cost?, lowAt?, menuName?, by, at}
+                — the item's standing state; latest per id wins.
+     inv-del:   {v:1, id, by, at} — retires an item; the newest word among
+                inv:/inv-del: for an id decides if it stands. Its moves
+                stay in the ledger's history.
+     inv-move:  {v:1, id, itemId, kind:"grab"|"restock"|"distribute"|"count",
+                 delta, to, qtyAfter, by, at} — the ledger. EVERY quantity
+                change writes one, and qtyAfter is figured at write time,
+                so the log and the shelf can be checked against each other.
+     inv-set:   {v:1, buffer:<pct>, by, at} — the Order Guide's buffer,
+                one setting for the business. Latest wins.
+     inv-check: {v:1, week:"YYYY-MM-DD"(Monday), done:<n>, skipped:[ids],
+                 by, at} — one closed weekly check; latest per week wins.
+   Any signed-in crew member can move stock (that is the work); the shelf
+   setup (add / edit / retire, costs) and the Order Guide are lead seats
+   (owner/manager via the lead: records in the crew room).
+   The Weekly Check never nags beyond this page: no popups, no pages —
+   it stands here, ready when the crew opens Inventory. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+  function money(n) {
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function num(n) { var v = Number(n); return isNaN(v) ? 0 : v; }
+  function round3(n) { return Math.round(num(n) * 1000) / 1000; }
+  function fmtQty(n) {
+    var v = round3(n);
+    return String(v);
+  }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function mondayOf(d) {
+    var x = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    x.setDate(x.getDate() - ((x.getDay() + 6) % 7));
+    return x;
+  }
+  function fmtWhen(ts) {
+    try {
+      var d = new Date(ts);
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ', ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+  function newId(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+  function monthOf(ts) {
+    var d = new Date(ts);
+    if (isNaN(d.getTime())) return '';
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1);
+  }
+  function thisMonthKey() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1); }
+  function thisMonthName() {
+    try { return new Date().toLocaleDateString([], { month: 'long', year: 'numeric' }); } catch (e) { return thisMonthKey(); }
+  }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function wpRoom(name, code) { return 'wt:u:' + slug(name) + ':' + trim(code); }
+
+  /* An invite link's pre-fill (?wp/&ch/&code=) stands the workplace up. */
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search || '');
+      var wp = trim(q.get('wp')), ch = trim(q.get('ch')), code = trim(q.get('code'));
+      if (wp && code) {
+        var chan = ch || wp;
+        var found = null;
+        kits.forEach(function (k) { if (ordersRoom(k) === ('orders:' + slug(chan) + ':' + code)) found = k; });
+        if (!found) {
+          found = { id: 'wp' + Date.now().toString(36), est: wp, channel: chan, code: code, room: wpRoom(chan, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+          kits.push(found); saveKits();
+        }
+        cur = found;
+      }
+    } catch (e) {}
+  })();
+  if (!cur && kits.length) cur = kits[kits.length - 1];
+
+  /* ---------- record parsing (tolerant, the family's way) ---------- */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseInv(body) { var o = jparse(body, 'inv:'); return (o && o.id && o.name != null && o.qty != null) ? o : null; }
+  function parseInvDel(body) { var o = jparse(body, 'inv-del:'); return (o && o.id) ? o : null; }
+  function parseMove(body) { var o = jparse(body, 'inv-move:'); return (o && o.id && o.itemId && o.kind && o.delta != null) ? o : null; }
+  function parseSet(body) { var o = jparse(body, 'inv-set:'); return (o && o.buffer != null) ? o : null; }
+  function parseCheck(body) { var o = jparse(body, 'inv-check:'); return (o && o.week) ? o : null; }
+  function parseLead(body) { var o = jparse(body, 'lead:'); return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null; }
+  function parseOrder(body) {
+    var o = jparse(body, 'order:');
+    return (o && typeof o.n === 'number' && Array.isArray(o.items)) ? o : null;
+  }
+  function parseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null, myName = '';
+  var loaded = false;
+  var itemsById = {};          /* id -> live inv record (retired ones absent) */
+  var moves = [];              /* inv-move records, newest first */
+  var checksByWeek = {};       /* week -> latest inv-check record */
+  var bufferPct = 0;           /* the Order Guide buffer (inv-set) */
+  var salesByMenu = {};        /* lower menu name -> sold count this month (DONE only) */
+  var myLeadRole = '';
+  var searchText = '';
+  var ledgerItem = '';         /* '' = all items */
+  var openAction = null;       /* {itemId, kind} — the shelf action form standing open */
+  var editingId = null;        /* item id whose lead edit form stands open */
+  var walk = null;             /* {queue:[ids], idx, counted:[], skipped:[]} — the weekly check in progress */
+  var liveCh = null;
+  /* Local writes overlay the next room read until the read catches up —
+     a move this device just wrote never vanishes under its own feet. */
+  var overlayItems = {};       /* room -> {itemId: inv record} */
+  var overlayMoves = {};       /* room -> [inv-move records] */
+  var overlayChecks = {};      /* room -> {week: inv-check record} */
+  var overlaySet = {};         /* room -> inv-set record */
+
+  function roomKey() { return cur ? ordersRoom(cur) : ''; }
+  function overlayItem(room, rec) {
+    if (!overlayItems[room]) overlayItems[room] = {};
+    overlayItems[room][rec.id] = rec;
+  }
+  function overlayMove(room, rec) {
+    if (!overlayMoves[room]) overlayMoves[room] = [];
+    overlayMoves[room].unshift(rec);
+  }
+  function overlayCheck(room, rec) {
+    if (!overlayChecks[room]) overlayChecks[room] = {};
+    overlayChecks[room][rec.week] = rec;
+  }
+
+  /* ---------- the wire ---------- */
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertMsg(room, body, after) {
+    if (!sb || !me) { if (after) after(null); return; }
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  }
+  function writeRec(prefix, rec, after) { insertMsg(ordersRoom(cur), prefix + JSON.stringify(rec), after); }
+
+  function collect(ordersRows, crewRows) {
+    var decided = {}, mv = [], checks = {}, set = null;
+    var statusByOid = {}, orderRows = [];
+    ordersRows.forEach(function (r) {
+      var d = parseInvDel(r.body);
+      if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var it = parseInv(r.body);
+      if (it) { if (!(it.id in decided)) decided[it.id] = it; return; }
+      var m = parseMove(r.body);
+      if (m) { mv.push(m); return; }
+      var ck = parseCheck(r.body);
+      if (ck) { if (!checks[ck.week]) checks[ck.week] = ck; return; }
+      if (!set) { var st = parseSet(r.body); if (st) set = st; }
+      var so = parseStatus(r.body);
+      if (so) { if (!statusByOid[so.oid]) statusByOid[so.oid] = so; return; }
+      var o = parseOrder(r.body);
+      if (o) orderRows.push({ row: r, o: o });
+    });
+    /* this device's own writes overlay until the room read carries them */
+    var room = roomKey();
+    var oi = overlayItems[room] || {};
+    Object.keys(oi).forEach(function (id) {
+      var local = oi[id];
+      if (local === null) { decided[id] = null; return; }   /* retired here */
+      var fetched = decided[id];
+      if (!fetched || String(local.at || '') >= String(fetched.at || '')) decided[id] = local;
+    });
+    var seenMove = {};
+    mv.forEach(function (m) { seenMove[m.id] = 1; });
+    var om = overlayMoves[room] || [];
+    om.forEach(function (m) { if (!seenMove[m.id]) { mv.unshift(m); seenMove[m.id] = 1; } });
+    var oc = overlayChecks[room] || {};
+    Object.keys(oc).forEach(function (w) {
+      var local = oc[w], fetched = checks[w];
+      if (!fetched || String(local.at || '') >= String(fetched.at || '')) checks[w] = local;
+    });
+    var os = overlaySet[room];
+    if (os && (!set || String(os.at || '') >= String(set.at || ''))) set = os;
+
+    itemsById = {};
+    Object.keys(decided).forEach(function (id) { if (decided[id]) itemsById[id] = decided[id]; });
+    moves = mv;
+    moves.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+    checksByWeek = checks;
+    bufferPct = set ? num(set.buffer) : 0;
+
+    /* sales pace: this month's DONE orders only (the X-off rule) */
+    salesByMenu = {};
+    var mk = thisMonthKey();
+    orderRows.forEach(function (e) {
+      var s = statusByOid[e.row.id];
+      if (!s || s.st !== 'DONE') return;
+      var when = e.o.at || e.row.created_at;
+      if (monthOf(when) !== mk) return;
+      e.o.items.forEach(function (it) {
+        var k = String(it.name || '').toLowerCase();
+        if (!k) return;
+        salesByMenu[k] = (salesByMenu[k] || 0) + num(it.qty);
+      });
+    });
+
+    /* leadership: the lead: seats in the crew room */
+    myLeadRole = '';
+    var leadSeen = {};
+    crewRows.forEach(function (r) {
+      var ld = parseLead(r.body);
+      if (!ld) return;
+      var k = String(ld.display).toLowerCase();
+      if (leadSeen[k]) return;
+      leadSeen[k] = 1;
+      if (sameName(ld.display, myName)) myLeadRole = ld.role;
+    });
+  }
+
+  function loadAll() {
+    if (!cur) { render(); return; }
+    var room = ordersRoom(cur);
+    var rooms = crewRooms(cur);
+    var jobs = [fetchRoom(room, 1000)];
+    rooms.forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    Promise.all(jobs).then(function (res) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      var crewRows = [];
+      for (var i = 1; i < res.length; i++) crewRows = crewRows.concat(res[i]);
+      collect(res[0], crewRows);
+      loaded = true;
+      render();
+    });
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribe() {
+    if (!sb || !cur) return;
+    if (liveCh) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; }
+    try {
+      var room = ordersRoom(cur);
+      liveCh = sb.channel('inventory-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { liveCh = null; }
+  }
+  setInterval(function () { if (me && cur) loadAll(); }, 30000);
+
+  /* ---------- derivation ---------- */
+  function itemList() {
+    var out = [];
+    Object.keys(itemsById).forEach(function (id) { out.push(itemsById[id]); });
+    out.sort(function (a, b) { return String(a.name).toLowerCase() < String(b.name).toLowerCase() ? -1 : 1; });
+    return out;
+  }
+  function itemState(it) {
+    var q = num(it.qty);
+    if (q <= 0) return 'out';
+    if (it.lowAt != null && it.lowAt !== '' && q <= num(it.lowAt)) return 'low';
+    return 'ok';
+  }
+  function latestCheck() {
+    var best = null;
+    Object.keys(checksByWeek).forEach(function (w) {
+      var c = checksByWeek[w];
+      if (!best || String(c.at || '') > String(best.at || '')) best = c;
+    });
+    return best;
+  }
+  function usageStart() {
+    var lc = latestCheck();
+    if (lc && lc.at) return new Date(lc.at).getTime() || 0;
+    return mondayOf(new Date()).getTime();
+  }
+  /* the week's usage for one item: out-moves (grabs + distributions,
+     as positive quantities) since the usage window opened */
+  function weekUsage(itemId) {
+    var start = usageStart(), total = 0;
+    moves.forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      if (m.kind !== 'grab' && m.kind !== 'distribute') return;
+      var t = new Date(m.at || 0).getTime() || 0;
+      if (t >= start) total += Math.abs(num(m.delta));
+    });
+    return round3(total);
+  }
+  /* the month's usage for the Order Guide: grabs + distributes out this
+     calendar month; a count that RAISED the shelf (found more than the
+     book said) nets back out of usage; a count that found less
+     (shrinkage) does not change the guide */
+  function monthUsage(itemId) {
+    var mk = thisMonthKey(), total = 0;
+    moves.forEach(function (m) {
+      if (m.itemId !== itemId) return;
+      if (monthOf(m.at) !== mk) return;
+      if (m.kind === 'grab' || m.kind === 'distribute') total += Math.abs(num(m.delta));
+      else if (m.kind === 'count' && num(m.delta) > 0) total -= num(m.delta);
+    });
+    return Math.max(0, round3(total));
+  }
+  function guideRow(it) {
+    var used = monthUsage(it.id);
+    var onHand = num(it.qty);
+    var suggested = Math.max(0, Math.ceil(used * (1 + bufferPct / 100)) - onHand);
+    var sold = null;
+    if (it.menuName) {
+      var k = String(it.menuName).toLowerCase();
+      sold = (k in salesByMenu) ? salesByMenu[k] : 0;
+    }
+    return { item: it, used: used, onHand: onHand, suggested: suggested, sold: sold };
+  }
+
+  /* ---------- writes ---------- */
+  function applyItem(rec) {
+    itemsById[rec.id] = rec;
+    overlayItem(roomKey(), rec);
+  }
+  function applyMove(rec) {
+    moves.unshift(rec);
+    overlayMove(roomKey(), rec);
+  }
+  /* one quantity change: the move AND the standing item, together */
+  function writeMove(item, kind, delta, to, after) {
+    var now = new Date().toISOString();
+    var mv = { v: 1, id: newId('mv'), itemId: item.id, kind: kind, delta: round3(delta), to: to || '', qtyAfter: round3(after), by: myName, at: now };
+    var upd = { v: 1, id: item.id, name: item.name, unit: item.unit, qty: round3(after), by: myName, at: now };
+    if (item.cost != null) upd.cost = item.cost;
+    if (item.lowAt != null) upd.lowAt = item.lowAt;
+    if (item.menuName) upd.menuName = item.menuName;
+    writeRec('inv-move:', mv, function () {});
+    writeRec('inv:', upd, function () {});
+    applyMove(mv);
+    applyItem(upd);
+    return mv;
+  }
+  function doCount(item, counted) {
+    var delta = round3(num(counted) - num(item.qty));
+    return writeMove(item, 'count', delta, '', num(counted));
+  }
+
+  /* ---------- the workplace picker ---------- */
+  function renderPicker() {
+    var has = kits.length > 0;
+    $('invNoKit').style.display = has ? 'none' : '';
+    $('invKitBox').style.display = has ? '' : 'none';
+    if (has) {
+      var sel = $('invSelect');
+      sel.innerHTML = '';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = ordersRoom(k);
+        o.textContent = kitEst(k) + ' — ' + kitChannel(k);
+        if (cur && ordersRoom(k) === ordersRoom(cur)) o.selected = true;
+        sel.appendChild(o);
+      });
+      if (cur) $('invKitMeta').innerHTML = '📦 The stock room of <b>' + esc(kitEst(cur)) + '</b> · channel <b>' + esc(kitChannel(cur)) + '</b> · code <b>' + esc(cur.code) + '</b> — read from this workplace\'s own records.';
+    }
+  }
+  $('invSelect').addEventListener('change', function () {
+    var v = $('invSelect').value;
+    for (var i = 0; i < kits.length; i++) { if (ordersRoom(kits[i]) === v) { cur = kits[i]; break; } }
+    loaded = false; openAction = null; editingId = null; walk = null; ledgerItem = '';
+    render(); subscribe(); loadAll();
+  });
+  $('invOther').addEventListener('click', function () { $('invNoKit').style.display = ''; $('invKitBox').style.display = 'none'; });
+  $('invJoin').addEventListener('click', function () {
+    var wp = trim($('invWp').value), ch = trim($('invChan').value) || trim($('invWp').value), code = trim($('invCode').value);
+    if (!wp || !code) { $('invJoinStatus').textContent = 'The workplace name and its join code are the key — both are needed.'; return; }
+    var k = null;
+    kits.forEach(function (kk) { if (ordersRoom(kk) === ('orders:' + slug(ch) + ':' + code)) k = kk; });
+    if (!k) {
+      k = { id: 'wp' + Date.now().toString(36), est: wp, channel: ch, code: code, room: wpRoom(ch, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(k); saveKits();
+    }
+    cur = k;
+    loaded = false; openAction = null; editingId = null; walk = null; ledgerItem = '';
+    $('invJoinStatus').textContent = '';
+    render(); subscribe(); loadAll();
+  });
+
+  /* ---------- render: the week's story ---------- */
+  function renderStory() {
+    var el = $('invStoryText');
+    if (!cur || !loaded) { el.textContent = 'Reading the checks…'; return; }
+    var wk = dayKey(mondayOf(new Date()));
+    var thisWeek = checksByWeek[wk];
+    var last = null;
+    Object.keys(checksByWeek).forEach(function (w) {
+      if (w === wk) return;
+      var c = checksByWeek[w];
+      if (!last || String(c.at || '') > String(last.at || '')) last = c;
+    });
+    var h = '';
+    if (thisWeek) {
+      h += 'This week\'s check: <b>✓ done — ' + esc(thisWeek.done) + ' counted' +
+        (thisWeek.skipped && thisWeek.skipped.length ? ', ' + esc(thisWeek.skipped.length) + ' skipped' : '') +
+        '</b> · by <b>' + esc(thisWeek.by || '—') + '</b>, ' + esc(fmtWhen(thisWeek.at));
+    } else {
+      h += 'This week\'s check: <b>not done yet</b> — it stands ready below.';
+    }
+    if (last) {
+      h += '<br>Last check: <b>' + esc(fmtWhen(last.at)) + '</b> by <b>' + esc(last.by || '—') + '</b> (' + esc(last.done) + ' counted' +
+        (last.skipped && last.skipped.length ? ', ' + esc(last.skipped.length) + ' skipped' : '') + ').';
+    } else if (!thisWeek) {
+      h += '<br>No check stands yet — the first one sets the line.';
+    }
+    el.innerHTML = h;
+    $('invStartCheck').textContent = walk ? '🔢 THE WEEKLY CHECK IS ON — the walk stands below' : '🔢 START THE WEEKLY CHECK';
+    $('invStartCheck').disabled = !!walk;
+  }
+
+  /* ---------- render: the shelf ---------- */
+  function actionFormHTML(it) {
+    if (!openAction || openAction.itemId !== it.id) return '';
+    var kind = openAction.kind;
+    var h = '<div class="invform" data-form="' + esc(it.id) + '">';
+    if (kind === 'count') {
+      h += '<div class="fld"><label for="invActQty"><b>Counted</b> — what is actually on the shelf, in ' + esc(it.unit || 'units') + '</label>' +
+        '<input type="number" id="invActQty" min="0" step="any" inputmode="decimal"></div>';
+    } else {
+      h += '<div class="fld"><label for="invActQty"><b>How many</b> (' + esc(it.unit || 'units') + ')</label>' +
+        '<input type="number" id="invActQty" min="0" step="any" inputmode="decimal"></div>';
+    }
+    if (kind === 'grab') {
+      h += '<div class="fld"><label for="invActTo">For — optional (the line, a station, a job)</label>' +
+        '<input type="text" id="invActTo" maxlength="60" autocomplete="off"></div>';
+    }
+    if (kind === 'distribute') {
+      h += '<div class="fld"><label for="invActTo"><b>To</b> — where it goes (a station, a place, a person) — required</label>' +
+        '<input type="text" id="invActTo" maxlength="60" autocomplete="off"></div>';
+    }
+    h += '<div class="btnrow"><button class="btn small" type="button" data-confirm="' + esc(it.id) + '">✓ ' +
+      (kind === 'grab' ? 'GRAB' : kind === 'restock' ? 'RESTOCK' : kind === 'distribute' ? 'DISTRIBUTE' : 'COUNT IT') +
+      '</button><button class="btn small ghost" type="button" data-cancel="1">Cancel</button></div>' +
+      '<div class="statusline" data-formmsg="' + esc(it.id) + '"></div></div>';
+    return h;
+  }
+  function editFormHTML(it) {
+    if (editingId !== it.id) return '';
+    var h = '<div class="invform" data-editform="' + esc(it.id) + '">' +
+      '<div class="fld"><label for="invEdName"><b>Item name</b></label><input type="text" id="invEdName" maxlength="60" value="' + esc(it.name) + '"></div>' +
+      '<div class="fld"><label for="invEdUnit"><b>Unit</b></label><input type="text" id="invEdUnit" maxlength="20" value="' + esc(it.unit || '') + '"></div>' +
+      '<div class="fld"><label for="invEdCost">Cost per unit ($) — blank takes the cost off</label><input type="number" id="invEdCost" min="0" step="any" inputmode="decimal" value="' + (it.cost != null ? esc(it.cost) : '') + '"></div>' +
+      '<div class="fld"><label for="invEdLow">Low-stock line — blank takes the line off</label><input type="number" id="invEdLow" min="0" step="any" inputmode="decimal" value="' + (it.lowAt != null ? esc(it.lowAt) : '') + '"></div>' +
+      '<div class="fld"><label for="invEdMenu">Feeds this menu item — optional</label><input type="text" id="invEdMenu" maxlength="60" value="' + esc(it.menuName || '') + '"></div>' +
+      '<div class="btnrow"><button class="btn small" type="button" data-editsave="' + esc(it.id) + '">✓ SAVE</button>' +
+      '<button class="btn small ghost" type="button" data-cancel="1">Cancel</button>' +
+      '<button class="btn small ghost" type="button" data-retire="' + esc(it.id) + '">Retire this item</button></div>' +
+      '<div class="statusline" data-editmsg="' + esc(it.id) + '"></div></div>';
+    return h;
+  }
+  function renderShelf() {
+    var box = $('invShelf'), sum = $('invSummary');
+    if (!cur) {
+      sum.textContent = 'Pick a workplace and its shelf stands here.';
+      box.innerHTML = '<p class="empty">Pick a workplace and its shelf stands here.</p>';
+      return;
+    }
+    if (!loaded) {
+      sum.textContent = 'Reading the shelf…';
+      box.innerHTML = '<p class="empty">Reading the shelf…</p>';
+      return;
+    }
+    var items = itemList();
+    var totalUnits = 0, value = 0, anyCost = false, lowN = 0, outN = 0;
+    items.forEach(function (it) {
+      totalUnits += num(it.qty);
+      if (it.cost != null && it.cost !== '') { value += num(it.qty) * num(it.cost); anyCost = true; }
+      var st = itemState(it);
+      if (st === 'low') lowN++;
+      if (st === 'out') outN++;
+    });
+    var sh = '<b>' + items.length + (items.length === 1 ? ' item' : ' items') + '</b> on the shelf · <b>' + esc(fmtQty(totalUnits)) + ' units</b> in all';
+    if (anyCost) sh += '<br>Stock on hand is worth <b>' + esc(money(value)) + '</b> at cost, from your numbers.';
+    if (lowN) sh += '<br><b>' + lowN + (lowN === 1 ? ' item is' : ' items are') + ' ⚠ LOW</b>';
+    if (outN) sh += '<br><b>' + outN + (outN === 1 ? ' item is' : ' items are') + ' OUT</b>';
+    if (!lowN && !outN && items.length) sh += '<br>Nothing low, nothing out.';
+    sum.innerHTML = sh;
+
+    var shown = items.filter(function (it) { return !searchText || String(it.name).toLowerCase().indexOf(searchText) >= 0; });
+    if (!items.length) { box.innerHTML = '<p class="empty">The shelf is empty — owners and managers stock it from Shelf setup below.</p>'; return; }
+    if (!shown.length) { box.innerHTML = '<p class="empty">Nothing on the shelf matches that search.</p>'; return; }
+    var h = '<div class="invgrid">';
+    shown.forEach(function (it) {
+      var st = itemState(it);
+      var chip = st === 'out' ? '<span class="chip out">OUT</span>' : (st === 'low' ? '<span class="chip low">⚠ LOW</span>' : '');
+      var meta = '';
+      if (it.lowAt != null && it.lowAt !== '') meta += 'Low line: <b>' + esc(fmtQty(it.lowAt)) + '</b> · ';
+      meta += 'This week: <b>' + esc(fmtQty(weekUsage(it.id))) + ' out</b>';
+      if (myLeadRole && it.cost != null && it.cost !== '') meta += ' · <b>' + esc(money(it.cost)) + '</b> each';
+      if (it.menuName) meta += ' · feeds <b>' + esc(it.menuName) + '</b>';
+      h += '<div class="invitem" data-item="' + esc(it.id) + '">' +
+        '<div class="invtop"><span class="invname">' + esc(it.name) + '</span>' + chip + '</div>' +
+        '<div class="invqty">' + esc(fmtQty(it.qty)) + ' <span class="invunit">' + esc(it.unit || 'units') + '</span></div>' +
+        '<div class="invmeta">' + meta + '</div>' +
+        '<div class="btnrow">' +
+        '<button class="btn small ghost" type="button" data-act="grab" data-id="' + esc(it.id) + '">➖ Grab</button>' +
+        '<button class="btn small ghost" type="button" data-act="restock" data-id="' + esc(it.id) + '">➕ Restock</button>' +
+        '<button class="btn small ghost" type="button" data-act="distribute" data-id="' + esc(it.id) + '">🚚 Distribute</button>' +
+        '<button class="btn small ghost" type="button" data-act="count" data-id="' + esc(it.id) + '">🔢 Count</button>' +
+        (myLeadRole ? '<button class="btn small ghost" type="button" data-edit="' + esc(it.id) + '">✏️ Edit</button>' : '') +
+        '</div>' +
+        actionFormHTML(it) + editFormHTML(it) +
+        '</div>';
+    });
+    h += '</div>';
+    box.innerHTML = h;
+  }
+
+  /* ---------- render: the Order Guide (lead seats) ---------- */
+  function renderGuide() {
+    var card = $('invGuideCard');
+    if (!myLeadRole) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    $('invGuideTitle').textContent = '🛒 Order Guide — End-of-month guide — ' + thisMonthName();
+    $('invGuideMath').textContent = 'The math, in plain words: Order ≈ what you used this month − what\'s on the shelf now. With your buffer it is exact: Order = round up(used × (1 + buffer%)) − on hand, never below 0. ' +
+      'Used this month counts grabs + distributions out; a count that found MORE than the shelf said nets back out of usage, and a count that found less (shrinkage) does not change the guide. ' +
+      'Where a stock item feeds a menu item, the month\'s finished sales of that menu item stand beside the usage as the cross-check.';
+    var buf = $('invBuffer');
+    if (document.activeElement !== buf) buf.value = bufferPct ? String(bufferPct) : '0';
+    var body = $('invGuideBody');
+    if (!cur || !loaded) { body.innerHTML = '<p class="empty">Reading the month…</p>'; return; }
+    var items = itemList();
+    if (!items.length) { body.innerHTML = '<p class="empty">The shelf is empty — the guide starts when the stock does.</p>'; return; }
+    var h = '<table class="gtable"><thead><tr><th>Item</th><th>Used this month</th><th>On hand</th><th>Suggested order</th></tr></thead><tbody>';
+    items.forEach(function (it) {
+      var g = guideRow(it);
+      h += '<tr><td><b>' + esc(it.name) + '</b>' +
+        (g.sold != null ? '<div class="gsub">Sold this month: ' + esc(g.sold) + ' × ' + esc(it.menuName) + ' (finished orders)</div>' : '') +
+        '</td><td>' + esc(fmtQty(g.used)) + ' ' + esc(it.unit || '') + '</td>' +
+        '<td>' + esc(fmtQty(g.onHand)) + '</td>' +
+        '<td><span class="gsug">' + esc(g.suggested) + '</span>' +
+        (g.suggested > 0 && it.cost != null && it.cost !== '' ? '<div class="gsub">≈ ' + esc(money(g.suggested * num(it.cost))) + ' at cost</div>' : '') +
+        '</td></tr>';
+    });
+    h += '</tbody></table>';
+    body.innerHTML = h;
+  }
+  function orderListText() {
+    var lines = [];
+    lines.push('ORDER LIST — ' + (cur ? kitEst(cur) : '') + ' · ' + thisMonthName());
+    lines.push('From your own numbers — you place the order.');
+    var any = false;
+    itemList().forEach(function (it) {
+      var g = guideRow(it);
+      if (g.suggested > 0) {
+        any = true;
+        var line = it.name + ' — order ' + g.suggested + ' ' + (it.unit || 'units');
+        if (it.cost != null && it.cost !== '') line += ' · ≈ ' + money(g.suggested * num(it.cost)) + ' at cost';
+        lines.push(line);
+      }
+    });
+    if (!any) lines.push('Nothing to order — the shelf covers the pace.');
+    return lines.join('\n');
+  }
+
+  /* ---------- render: the ledger ---------- */
+  var KIND_LABEL = { grab: '➖ Grab', restock: '➕ Restock', distribute: '🚚 Distribute', count: '🔢 Count' };
+  function renderLedger() {
+    var sel = $('invLedgerFilter');
+    var items = itemList();
+    var curVal = ledgerItem;
+    sel.innerHTML = '';
+    var all = document.createElement('option');
+    all.value = ''; all.textContent = 'All items';
+    sel.appendChild(all);
+    items.forEach(function (it) {
+      var o = document.createElement('option');
+      o.value = it.id; o.textContent = it.name;
+      sel.appendChild(o);
+    });
+    sel.value = curVal;
+    var box = $('invLedger');
+    if (!cur || !loaded) { box.innerHTML = '<p class="empty">Reading the ledger…</p>'; return; }
+    var rows = moves.filter(function (m) { return !ledgerItem || m.itemId === ledgerItem; });
+    if (!rows.length) { box.innerHTML = '<p class="empty">No moves stand in the ledger yet — the first grab, restock, distribution, or count writes the first line.</p>'; return; }
+    var h = '';
+    rows.slice(0, 200).forEach(function (m) {
+      var it = itemsById[m.itemId];
+      var name = it ? it.name : '(retired item)';
+      var d = num(m.delta);
+      var dTxt = (d > 0 ? '+' : '') + fmtQty(d);
+      h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(KIND_LABEL[m.kind] || m.kind) + '</span>' +
+        '<span><b>' + esc(name) + '</b></span><span class="mvdelta">' + esc(dTxt) + '</span>' +
+        (m.to ? '<span>→ ' + esc(m.to) + '</span>' : '') +
+        '</div><div class="mvmeta">by <b>' + esc(m.by || '—') + '</b> · ' + esc(fmtWhen(m.at)) + ' · → <b>' + esc(fmtQty(m.qtyAfter)) + ' on hand</b></div></div>';
+    });
+    box.innerHTML = h;
+  }
+
+  /* ---------- render: the walk ---------- */
+  function renderWalk() {
+    var card = $('invWalkCard');
+    if (!walk) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    var total = walk.queue.length;
+    var doneN = walk.counted.length, skipN = walk.skipped.length;
+    if (walk.idx >= total) { card.style.display = 'none'; return; }
+    var it = itemsById[walk.queue[walk.idx]];
+    $('invWalkProg').innerHTML = 'Item <b>' + (walk.idx + 1) + ' of ' + total + '</b> · <b>' + doneN + ' counted</b> · <b>' + skipN + ' skipped</b>';
+    if (it) {
+      $('invWalkName').textContent = it.name;
+      $('invWalkBook').textContent = 'Book says: ' + fmtQty(it.qty) + ' ' + (it.unit || 'units');
+      var inp = $('invWalkCount');
+      if (document.activeElement !== inp) inp.value = '';
+    }
+  }
+
+  function render() {
+    renderPicker();
+    if (cur) $('invPurpose').textContent = '📦 INVENTORY — the stock room of ' + kitEst(cur) + '.';
+    $('invLeadCard').style.display = myLeadRole ? '' : 'none';
+    renderStory();
+    renderShelf();
+    renderGuide();
+    renderLedger();
+    renderWalk();
+  }
+
+  /* ---------- shelf actions ---------- */
+  $('invShelf').addEventListener('click', function (ev) {
+    var t = ev.target;
+    function closest(attr) { var n = t; while (n && n !== ev.currentTarget) { if (n.getAttribute && n.getAttribute(attr)) return n; n = n.parentNode; } return null; }
+    var actBtn = closest('data-act');
+    if (actBtn) {
+      var id = actBtn.getAttribute('data-id'), kind = actBtn.getAttribute('data-act');
+      if (openAction && openAction.itemId === id && openAction.kind === kind) openAction = null;
+      else { openAction = { itemId: id, kind: kind }; editingId = null; }
+      renderShelf();
+      var q = $('invActQty'); if (q) q.focus();
+      return;
+    }
+    var edBtn = closest('data-edit');
+    if (edBtn) {
+      var eid = edBtn.getAttribute('data-edit');
+      editingId = (editingId === eid) ? null : eid;
+      openAction = null;
+      renderShelf();
+      return;
+    }
+    var cf = closest('data-confirm');
+    if (cf) { confirmAction(cf.getAttribute('data-confirm')); return; }
+    var sv = closest('data-editsave');
+    if (sv) { saveEdit(sv.getAttribute('data-editsave')); return; }
+    var rt = closest('data-retire');
+    if (rt) { retireItem(rt.getAttribute('data-retire')); return; }
+    var cx = closest('data-cancel');
+    if (cx) { openAction = null; editingId = null; renderShelf(); return; }
+  });
+  function formMsg(itemId, txt) {
+    var m = document.querySelector('[data-formmsg="' + itemId + '"]');
+    if (m) m.textContent = txt;
+  }
+  function confirmAction(itemId) {
+    var it = itemsById[itemId];
+    if (!it || !openAction) return;
+    var kind = openAction.kind;
+    var raw = trim($('invActQty') ? $('invActQty').value : '');
+    var v = Number(raw);
+    if (raw === '' || isNaN(v)) { formMsg(itemId, 'A number is needed.'); return; }
+    if (kind === 'count') {
+      if (v < 0) { formMsg(itemId, 'A count can\'t be under zero.'); return; }
+      doCount(it, v);
+      openAction = null;
+      render();
+      return;
+    }
+    if (v <= 0) { formMsg(itemId, 'A number over zero is needed.'); return; }
+    var to = '';
+    if (kind === 'grab') to = trim($('invActTo') ? $('invActTo').value : '');
+    if (kind === 'distribute') {
+      to = trim($('invActTo') ? $('invActTo').value : '');
+      if (!to) { formMsg(itemId, 'Say where it goes — a distribution needs its destination.'); return; }
+    }
+    if ((kind === 'grab' || kind === 'distribute') && v > num(it.qty)) {
+      formMsg(itemId, 'Only ' + fmtQty(it.qty) + ' on hand — that\'s all there is.');
+      return;
+    }
+    var delta = (kind === 'restock') ? v : -v;
+    writeMove(it, kind, delta, to, num(it.qty) + delta);
+    openAction = null;
+    render();
+  }
+  function saveEdit(itemId) {
+    var it = itemsById[itemId];
+    if (!it || !myLeadRole) return;
+    var name = trim($('invEdName').value), unit = trim($('invEdUnit').value);
+    if (!name) { var m = document.querySelector('[data-editmsg="' + itemId + '"]'); if (m) m.textContent = 'The item needs its name.'; return; }
+    var now = new Date().toISOString();
+    var rec = { v: 1, id: it.id, name: name, unit: unit, qty: num(it.qty), by: myName, at: now };
+    var c = trim($('invEdCost').value), l = trim($('invEdLow').value), mn = trim($('invEdMenu').value);
+    if (c !== '' && !isNaN(Number(c))) rec.cost = Number(c);
+    if (l !== '' && !isNaN(Number(l))) rec.lowAt = Number(l);
+    if (mn) rec.menuName = mn;
+    writeRec('inv:', rec, function () {});
+    applyItem(rec);
+    editingId = null;
+    render();
+  }
+  function retireItem(itemId) {
+    var it = itemsById[itemId];
+    if (!it || !myLeadRole) return;
+    var rec = { v: 1, id: itemId, by: myName, at: new Date().toISOString() };
+    writeRec('inv-del:', rec, function () {});
+    delete itemsById[itemId];
+    if (!overlayItems[roomKey()]) overlayItems[roomKey()] = {};
+    overlayItems[roomKey()][itemId] = null;
+    editingId = null;
+    render();
+  }
+
+  /* ---------- lead setup: add an item ---------- */
+  $('invAddBtn').addEventListener('click', function () {
+    if (!myLeadRole || !cur) return;
+    var name = trim($('invNewName').value), unit = trim($('invNewUnit').value);
+    var qtyRaw = trim($('invNewQty').value);
+    var qty = qtyRaw === '' ? 0 : Number(qtyRaw);
+    if (!name) { $('invAddStatus').textContent = 'The item needs its name.'; return; }
+    if (isNaN(qty) || qty < 0) { $('invAddStatus').textContent = 'The starting number must be zero or more.'; return; }
+    var now = new Date().toISOString();
+    var rec = { v: 1, id: newId('inv'), name: name, unit: unit || 'each', qty: round3(qty), by: myName, at: now };
+    var c = trim($('invNewCost').value), l = trim($('invNewLow').value), mn = trim($('invNewMenu').value);
+    if (c !== '' && !isNaN(Number(c))) rec.cost = Number(c);
+    if (l !== '' && !isNaN(Number(l))) rec.lowAt = Number(l);
+    if (mn) rec.menuName = mn;
+    writeRec('inv:', rec, function () {});
+    applyItem(rec);
+    /* the opening count stands in the ledger from day one */
+    var mv = { v: 1, id: newId('mv'), itemId: rec.id, kind: 'count', delta: round3(qty), to: 'Opening count', qtyAfter: round3(qty), by: myName, at: now };
+    writeRec('inv-move:', mv, function () {});
+    applyMove(mv);
+    $('invNewName').value = ''; $('invNewUnit').value = ''; $('invNewQty').value = ''; $('invNewCost').value = ''; $('invNewLow').value = ''; $('invNewMenu').value = '';
+    $('invAddStatus').textContent = '✓ ' + name + ' is on the shelf with ' + fmtQty(qty) + ' ' + rec.unit + '.';
+    render();
+  });
+
+  /* ---------- the Order Guide controls ---------- */
+  $('invBufferSave').addEventListener('click', function () {
+    if (!myLeadRole || !cur) return;
+    var v = Number(trim($('invBuffer').value));
+    if (isNaN(v) || v < 0) v = 0;
+    bufferPct = v;
+    var rec = { v: 1, buffer: v, by: myName, at: new Date().toISOString() };
+    writeRec('inv-set:', rec, function () {});
+    overlaySet[roomKey()] = rec;
+    renderGuide();
+  });
+  $('invOrderBtn').addEventListener('click', function () {
+    var txt = orderListText();
+    var out = $('invOrderOut');
+    out.style.display = '';
+    out.textContent = txt;
+    $('invPrintArea').textContent = txt;
+    $('invCopyBtn').style.display = '';
+    $('invPrintBtn').style.display = '';
+  });
+  $('invCopyBtn').addEventListener('click', function () {
+    var txt = $('invOrderOut').textContent;
+    try { if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(txt); } catch (e) {}
+  });
+  $('invPrintBtn').addEventListener('click', function () { try { window.print(); } catch (e) {} });
+
+  /* ---------- search + ledger filter ---------- */
+  $('invSearch').addEventListener('input', function () { searchText = trim($('invSearch').value).toLowerCase(); renderShelf(); });
+  $('invLedgerFilter').addEventListener('change', function () { ledgerItem = $('invLedgerFilter').value; renderLedger(); });
+
+  /* ---------- the weekly check walk ---------- */
+  $('invStartCheck').addEventListener('click', function () {
+    if (!cur || !loaded) return;
+    var items = itemList();
+    if (!items.length) { $('invStoryStatus').textContent = 'The shelf is empty — there is nothing to count yet.'; return; }
+    walk = { queue: items.map(function (it) { return it.id; }), idx: 0, counted: [], skipped: [] };
+    $('invStoryStatus').textContent = '';
+    render();
+    var inp = $('invWalkCount'); if (inp) inp.focus();
+  });
+  function walkAdvance() {
+    walk.idx++;
+    $('invWalkMsg').textContent = '';
+    if (walk.idx >= walk.queue.length) { closeWalk(); return; }
+    render();
+    var inp = $('invWalkCount'); if (inp) inp.focus();
+  }
+  $('invWalkConfirm').addEventListener('click', function () {
+    if (!walk) return;
+    var it = itemsById[walk.queue[walk.idx]];
+    if (!it) { walk.skipped.push(walk.queue[walk.idx]); walkAdvance(); return; }
+    var raw = trim($('invWalkCount').value);
+    var v = Number(raw);
+    if (raw === '' || isNaN(v) || v < 0) { $('invWalkMsg').textContent = 'Count what stands on the shelf — a number, zero or more.'; return; }
+    doCount(it, v);
+    walk.counted.push(it.id);
+    renderShelf(); renderLedger();
+    walkAdvance();
+  });
+  $('invWalkSkip').addEventListener('click', function () {
+    if (!walk) return;
+    walk.skipped.push(walk.queue[walk.idx]);
+    walkAdvance();
+  });
+  $('invWalkFinish').addEventListener('click', function () {
+    if (!walk) return;
+    while (walk.idx < walk.queue.length) { walk.skipped.push(walk.queue[walk.idx]); walk.idx++; }
+    closeWalk();
+  });
+  function closeWalk() {
+    var rec = { v: 1, week: dayKey(mondayOf(new Date())), done: walk.counted.length, skipped: walk.skipped.slice(), by: myName, at: new Date().toISOString() };
+    writeRec('inv-check:', rec, function () {});
+    checksByWeek[rec.week] = rec;
+    overlayCheck(roomKey(), rec);
+    walk = null;
+    $('invStoryStatus').textContent = '✓ The weekly check is closed — ' + rec.done + ' counted' + (rec.skipped.length ? ', ' + rec.skipped.length + ' skipped' : '') + '.';
+    render();
+  }
+
+  /* ---------- boot: an existing GALA session signs you in here too ---------- */
+  try {
+    if (!window.supabase || !window.supabase.createClient) return;
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* signed out: the gate stands */
+      me = sess.user;
+      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+        stand();
+      }, function () { myName = me.email || 'Super Human'; stand(); });
+    }, function () {});
+  } catch (e) {}
+  function stand() {
+    $('gateView').style.display = 'none';
+    $('appView').style.display = 'block';
+    var chip = $('meChip');
+    chip.style.display = '';
+    chip.textContent = '📦 ' + myName + ' · the stock room of your workplace';
+    render();
+    subscribe();
+    loadAll();
+  }
+  render();
+})();
+</script>
+</body>
+</html>
+</body>
+</html>

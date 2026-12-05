@@ -1,0 +1,549 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>DELIVERY 🚗 · POW — the Point of Work System</title>
+<meta name="description" content="Delivery — the driver screen of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. The workplace's live delivery orders: where each one goes, how to get there, and the road from claim to delivered. POW never tracks drivers.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn.big{width:100%;text-align:center;padding:.8rem 1.1rem;font-size:1.05rem;margin-top:.7rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.kitmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.45rem}
+.kitmeta b{color:var(--ink)}
+/* ===== DELIVERY — the driver cards ===== */
+.dcard{border:1px solid var(--line2);border-radius:14px;background:var(--panel2);padding:.95rem 1rem;margin-top:.8rem}
+.dcard .daddr{font-size:1.45rem;font-weight:800;color:#fff;line-height:1.25;letter-spacing:.01em}
+.dcard .dline{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45rem .7rem;margin-top:.35rem}
+.dcard .dnum{font-size:1.1rem;font-weight:800;color:#fff}
+.dcard .dfor{font-weight:700}
+.dcard .dphone{font-weight:700;text-decoration:none;border-bottom:1px dashed var(--line2)}
+.dcard .dwait{font-family:ui-monospace,Menlo,Consolas,monospace;color:#fff;font-weight:700}
+.dcard .ditems{color:var(--dim);font-size:.95rem;margin-top:.45rem;line-height:1.55}
+.dcard .ditems b{color:var(--ink)}
+.dcard .dnote{margin-top:.4rem}
+.dcard .ddriver{color:var(--dim);font-size:.9rem;margin-top:.45rem}
+.dcard .ddriver b{color:var(--ink)}
+.chip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .6rem;font-size:.74rem;font-weight:800;letter-spacing:.08em;color:var(--ink);white-space:nowrap}
+.chip.st-unclaimed{border-color:#fff;color:#fff}
+.chip.st-claimed{color:var(--ink)}
+.chip.st-out{border-color:#fff;color:#000;background:#fff}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🚗 Delivery</h1>
+    <p class="purpose" id="dlvPurpose">🚗 DELIVERY — the orders going out, live right now.</p>
+    <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Delivery rides on your POW account — the same sign-in as the Workspace and the Employee Door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="dlvNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
+        <div class="fld">
+          <label for="dlvWp"><b>Workplace</b> — its name</label>
+          <input type="text" id="dlvWp" maxlength="60" placeholder="e.g. Happy Joe's — Green Bay" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="dlvChan"><b>Crew channel</b> — the channel name your owner gave you</label>
+          <input type="text" id="dlvChan" maxlength="60" placeholder="The workplace's channel" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="dlvCode">Channel join code</label>
+          <input type="text" id="dlvCode" maxlength="40" placeholder="The code that goes with the channel" autocomplete="off">
+        </div>
+        <button class="btn small" id="dlvJoin" type="button">Open this workplace 🚪</button>
+        <div class="statusline" id="dlvJoinStatus"></div>
+      </div>
+      <div id="dlvKitBox" style="display:none">
+        <div class="fld">
+          <label for="dlvSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="dlvSelect"></select>
+        </div>
+        <p class="fineprint kitmeta" id="dlvKitMeta" style="margin:.2rem 0 0"></p>
+        <p style="margin:.6rem 0 0"><button class="btn small ghost" id="dlvOther" type="button">Use a different workplace</button></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>🛣️ On the road</h2>
+      <p class="fineprint" style="margin-top:0">Every live delivery at this workplace, the longest waiting on top. <b style="color:var(--ink)">Claim</b> a delivery to make it yours, mark it <b style="color:var(--ink)">out for delivery</b> when you leave, and <b style="color:var(--ink)">delivered</b> when it's in the customer's hands — delivered is the finish, the same DONE the receipts read. Directions open in your own maps app.</p>
+      <div class="statusline" id="dlvStatus"></div>
+      <div id="dlvBoard"><p class="empty">Reading the deliveries…</p></div>
+      <p class="fineprint" id="dlvDoneLine" style="margin-top:.8rem"></p>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">⚖️ <b>The standing law of this screen:</b> POW never tracks drivers — no location, no live map of you. Directions open in your own maps app. We track work, never people.</div>
+  <div class="houserule" style="margin-top:.7rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: Delivery rides POW's own network. Workplace kits live in your browser only; the orders live in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>DELIVERY 🚗 · the driver screen, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= THE CLOCK + FULL SCREEN (the OS bar) ================= */
+  var clockEl = document.getElementById('powClock');
+  function tick() { try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+  var rootEl = document.documentElement;
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  document.getElementById('powMark').addEventListener('click', function () {
+    if (fsOn()) { var ex = document.exitFullscreen || document.webkitExitFullscreen; if (ex) { try { ex.call(document); } catch (e) {} } rootEl.classList.remove('pow-fs'); return; }
+    if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { var p = null; try { p = req.call(rootEl); } catch (e) { p = null; } if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); }); } }
+    else rootEl.classList.add('pow-fs');
+  });
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); });
+})();
+</script>
+<script>
+/* ===== 🚗 DELIVERY — the driver screen (Trevor's order, Dec 4, 2026, 23:58 CST):
+   "Can you have a delivery screen that shows for the delivery drivers? Where
+   the order has to go, how to get there? Give them directions."
+
+   THE BOARD: the workplace's LIVE delivery orders — order: records carrying
+   kind:"delivery" + addr (the register's delivery mark, Dec 4, 2026) whose
+   latest status: is not DONE/VOID. Dine-in orders never stand here.
+
+   THE DRIVER LEG rides the family's own status: contract — nothing new is
+   invented. A delivery step is a status: record in the orders room:
+     CLAIMED   {v:1, n, oid, st:"MAKING", station:"DELIVERY", sname:"Delivery",
+                dstep:"CLAIMED", driver:<hero>, by:<hero>, at:<ISO>}
+     OUT       {…same…, dstep:"OUT", driver:<the claimant>, by:<hero>, at}
+     DELIVERED {…same…, st:"DONE", dstep:"DELIVERED", driver:<claimant>, …}
+   station is the STRING "DELIVERY" on purpose: the kitchen board places
+   orders by NUMERIC station only, so the delivery leg never moves a ticket
+   on the line; sname "Delivery" is what station-aware readers print.
+   DELIVERED writes st:"DONE" — the X-off rule holds: delivered IS the
+   finish, and /receipts + the Accountant read it as a finished order.
+   The driver of a delivery = the driver named on the latest status: that
+   carries one. Only the claimant (or a lead — a lead: seat in the crew
+   room) advances their delivery.
+
+   ⚖️ NO TRACKING: this page reads no location and draws no map of anyone.
+   Directions are a plain maps link (the universal Google Maps directions
+   handoff) — the driver's own maps app takes it from there. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) {
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  function fmtTime(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtWait(ms) {
+    if (!(ms > 0)) ms = 0;
+    var s = Math.floor(ms / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    function p2(x) { return (x < 10 ? '0' : '') + x; }
+    return h > 0 ? (h + ':' + p2(m) + ':' + p2(ss)) : (m + ':' + p2(ss));
+  }
+  function dirHref(addr) { return 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(addr); }
+  function telHref(phone) { return 'tel:' + String(phone || '').replace(/[^0-9+]/g, ''); }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) { return ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))]; }
+  function wpRoom(name, code) { return 'wt:u:' + slug(name) + ':' + trim(code); }
+
+  /* An invite link's pre-fill (?wp/&ch/&code=) stands the workplace up. */
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search || '');
+      var wp = trim(q.get('wp')), ch = trim(q.get('ch')), code = trim(q.get('code'));
+      if (wp && code) {
+        var chan = ch || wp;
+        var found = null;
+        kits.forEach(function (k) { if (ordersRoom(k) === ('orders:' + slug(chan) + ':' + code)) found = k; });
+        if (!found) {
+          found = { id: 'wp' + Date.now().toString(36), est: wp, channel: chan, code: code, room: wpRoom(chan, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+          kits.push(found); saveKits();
+        }
+        cur = found;
+      }
+    } catch (e) {}
+  })();
+  if (!cur && kits.length) cur = kits[kits.length - 1];
+
+  /* ---------- record parsing — the register's own, faithfully ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseLead(body) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.display) return o; } catch (e) {}
+    return null;
+  }
+  function orderPhone(o) {
+    if (o.cust && o.cust.phone) return String(o.cust.phone);
+    if (typeof o.phone === 'string' && o.phone) return o.phone;   /* tolerant: a flat phone field */
+    return '';
+  }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null, myName = '';
+  var roomRows = [];            /* newest-first rows of the orders room */
+  var loaded = false;
+  var isLead = false;
+  var liveCh = null;
+
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertMsg(room, body, after) {
+    if (!sb || !me) { if (after) after(null); return; }
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  }
+
+  function loadAll() {
+    if (!cur) { render(); return; }
+    var room = ordersRoom(cur);
+    fetchRoom(room, 500).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = rows;
+      loaded = true;
+      render();
+    });
+  }
+  window.__powDeliveryLoad = loadAll; /* the page's own refresh path */
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribe() {
+    if (!sb || !cur) return;
+    if (liveCh) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; }
+    try {
+      var room = ordersRoom(cur);
+      liveCh = sb.channel('delivery-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { liveCh = null; }
+  }
+  setInterval(function () { if (me && cur) loadAll(); }, 20000);
+  /* the waiting clocks tick every second — labels only, from cached rows */
+  setInterval(function () {
+    if (!loaded) return;
+    var now = Date.now();
+    var spans = document.querySelectorAll('[data-wait]');
+    for (var i = 0; i < spans.length; i++) {
+      var placed = Number(spans[i].getAttribute('data-wait'));
+      if (placed) spans[i].textContent = '⏱ ' + fmtWait(now - placed);
+    }
+  }, 1000);
+
+  /* ---------- the lead check: a lead: seat in the crew room ---------- */
+  function loadLead() {
+    if (!cur || !myName) { isLead = false; return; }
+    var rooms = crewRooms(cur), jobs = [];
+    rooms.forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+    Promise.all(jobs).then(function (all) {
+      var mine = null;
+      all.forEach(function (rows) {
+        rows.forEach(function (r) {
+          if (mine) return;
+          var L = parseLead(r.body);
+          if (L && String(L.display) === myName) mine = L;   /* rows are newest-first: the first word on me is the truth */
+        });
+      });
+      isLead = !!(mine && !mine.left && (mine.role === 'owner' || mine.role === 'manager'));
+      render();
+    });
+  }
+
+  /* ---------- the delivery derivation — one pass over the room ---------- */
+  function deriveDeliveries() {
+    var statusByOid = {}, driverByOid = {}, stepByOid = {};
+    var orders = [];
+    roomRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s) {
+        if (!statusByOid[s.oid]) statusByOid[s.oid] = s;
+        if (!driverByOid[s.oid] && s.driver) driverByOid[s.oid] = String(s.driver);
+        if (!stepByOid[s.oid] && s.dstep) stepByOid[s.oid] = String(s.dstep);
+        return;
+      }
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    var live = [], deliveredCount = 0;
+    orders.forEach(function (e) {
+      var o = e.o;
+      if (o.kind !== 'delivery') return;              /* dine-in never stands here */
+      var s = statusByOid[e.row.id];
+      var st = s ? s.st : 'NEW';
+      if (st === 'VOID') return;
+      if (st === 'DONE') { deliveredCount++; return; }
+      var placed = 0;
+      try { placed = new Date(e.row.created_at).getTime() || 0; } catch (err) {}
+      if (!placed && o.at) { try { placed = new Date(o.at).getTime() || 0; } catch (err2) {} }
+      var step = stepByOid[e.row.id] || '';
+      var driver = driverByOid[e.row.id] || '';
+      var state = step === 'OUT' ? 'OUT' : (driver ? 'CLAIMED' : 'UNCLAIMED');
+      live.push({
+        oid: e.row.id, o: o, placed: placed, st: st, state: state,
+        driver: driver, taker: o.by || e.row.hero_name || '',
+        addr: String(o.addr || ''), phone: orderPhone(o)
+      });
+    });
+    live.sort(function (a, b) { return a.placed - b.placed; });  /* longest waiting on top */
+    return { live: live, deliveredCount: deliveredCount };
+  }
+
+  function itemSummary(o) {
+    return o.items.map(function (it) { return '<b>' + esc(it.qty) + ' × ' + esc(it.name) + '</b>'; }).join(' · ');
+  }
+
+  function cardHTML(e) {
+    var o = e.o;
+    var chip = e.state === 'OUT' ? '<span class="chip st-out">🛣️ OUT FOR DELIVERY</span>'
+      : e.state === 'CLAIMED' ? '<span class="chip st-claimed">🚗 CLAIMED</span>'
+      : '<span class="chip st-unclaimed">UNCLAIMED</span>';
+    var h = '<div class="dcard" data-oid="' + esc(e.oid) + '">';
+    h += '<div class="daddr">📍 ' + esc(e.addr || '— no address on this order —') + '</div>';
+    h += '<div class="dline"><span class="dnum">#' + esc(o.n) + '</span>' + chip +
+      '<span class="dfor">for ' + esc(o.forName || 'the counter') + '</span>' +
+      (e.phone ? '<a class="dphone" href="' + esc(telHref(e.phone)) + '">📞 ' + esc(e.phone) + '</a>' : '<span style="color:var(--dim)">no phone given</span>') +
+      '<span class="dwait" data-wait="' + e.placed + '">⏱ ' + esc(fmtWait(Date.now() - e.placed)) + '</span>' +
+      '<span style="color:var(--dim)">placed ' + esc(fmtTime(e.placed)) + ' · ' + esc(money(o.total)) + '</span></div>';
+    h += '<div class="ditems">' + itemSummary(o) + '</div>';
+    if (o.note) h += '<div class="dnote">📝 ' + esc(o.note) + '</div>';
+    h += '<div class="ddriver">' + (e.driver
+      ? 'Driver: <b>' + esc(e.driver) + '</b>' + (e.taker && e.taker !== e.driver ? ' · rung in by ' + esc(e.taker) : '')
+      : 'No driver yet — the first driver to claim it takes it.') + '</div>';
+    h += '<a class="btn blue big" href="' + esc(dirHref(e.addr)) + '" target="_blank" rel="noopener">🧭 DIRECTIONS</a>';
+    var mine = e.driver && e.driver === myName;
+    if (e.state === 'UNCLAIMED') {
+      h += '<button type="button" class="btn big" data-act="claim" data-oid="' + esc(e.oid) + '">🚗 CLAIM THIS DELIVERY</button>';
+    } else if (mine || isLead) {
+      if (e.state === 'CLAIMED') h += '<button type="button" class="btn big" data-act="out" data-oid="' + esc(e.oid) + '">🛣️ OUT FOR DELIVERY</button>';
+      if (e.state === 'OUT') h += '<button type="button" class="btn big" data-act="delivered" data-oid="' + esc(e.oid) + '">✅ DELIVERED</button>';
+    } else {
+      h += '<p class="fineprint" style="margin:.6rem 0 0">Only ' + esc(e.driver) + (isLead ? '' : ' or a lead') + ' can advance this delivery.</p>';
+    }
+    h += '</div>';
+    return h;
+  }
+
+  /* ---------- the driver leg writes ---------- */
+  var busyOid = null;
+  function writeStep(e, act, btn) {
+    if (!cur || busyOid) return;
+    busyOid = e.oid;
+    if (btn) btn.disabled = true;
+    var stLine = $('dlvStatus');
+    var rec;
+    if (act === 'claim') {
+      rec = { v: 1, n: e.o.n, oid: e.oid, st: 'MAKING', station: 'DELIVERY', sname: 'Delivery', dstep: 'CLAIMED', driver: myName, by: myName, at: new Date().toISOString() };
+    } else if (act === 'out') {
+      rec = { v: 1, n: e.o.n, oid: e.oid, st: 'MAKING', station: 'DELIVERY', sname: 'Delivery', dstep: 'OUT', driver: e.driver || myName, by: myName, at: new Date().toISOString() };
+    } else {
+      rec = { v: 1, n: e.o.n, oid: e.oid, st: 'DONE', station: 'DELIVERY', sname: 'Delivery', dstep: 'DELIVERED', driver: e.driver || myName, by: myName, at: new Date().toISOString() };
+    }
+    insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) {
+      busyOid = null;
+      if (btn) btn.disabled = false;
+      if (!row) { stLine.textContent = 'That step did not land — check your connection and tap again.'; return; }
+      stLine.textContent = act === 'claim' ? ('🚗 Order #' + e.o.n + ' is yours, ' + myName + '.')
+        : act === 'out' ? ('🛣️ Order #' + e.o.n + ' is out for delivery.')
+        : ('✅ Order #' + e.o.n + ' delivered — DONE.');
+      if (act === 'delivered' && e.taker) {
+        /* the same DONE page the Screen sends its taker — same room, same words */
+        insertMsg('pager:' + encodeURIComponent(e.taker), '🧾 Order #' + e.o.n + ' is DONE — thank you!', function () {});
+      }
+      loadAll();
+    });
+  }
+  $('dlvBoard').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-act'))) t = t.parentNode;
+    if (!t || !t.getAttribute) return;
+    var act = t.getAttribute('data-act'), oid = t.getAttribute('data-oid');
+    var d = deriveDeliveries();
+    for (var i = 0; i < d.live.length; i++) if (String(d.live[i].oid) === String(oid)) { writeStep(d.live[i], act, t); return; }
+  });
+
+  /* ---------- the workplace picker ---------- */
+  function renderPicker() {
+    var has = kits.length > 0;
+    $('dlvNoKit').style.display = has ? 'none' : '';
+    $('dlvKitBox').style.display = has ? '' : 'none';
+    if (has) {
+      var sel = $('dlvSelect');
+      sel.innerHTML = '';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = ordersRoom(k);
+        o.textContent = kitEst(k) + ' — ' + kitChannel(k);
+        if (cur && ordersRoom(k) === ordersRoom(cur)) o.selected = true;
+        sel.appendChild(o);
+      });
+      if (cur) $('dlvKitMeta').innerHTML = '🚗 The live deliveries of <b>' + esc(kitEst(cur)) + '</b> · channel <b>' + esc(kitChannel(cur)) + '</b> · code <b>' + esc(cur.code) + '</b> — read from this workplace\'s own order records.';
+    }
+  }
+  $('dlvSelect').addEventListener('change', function () {
+    var v = $('dlvSelect').value;
+    for (var i = 0; i < kits.length; i++) { if (ordersRoom(kits[i]) === v) { cur = kits[i]; break; } }
+    loaded = false; roomRows = [];
+    render(); subscribe(); loadAll(); loadLead();
+  });
+  $('dlvOther').addEventListener('click', function () { $('dlvNoKit').style.display = ''; $('dlvKitBox').style.display = 'none'; });
+  $('dlvJoin').addEventListener('click', function () {
+    var wp = trim($('dlvWp').value), ch = trim($('dlvChan').value) || trim($('dlvWp').value), code = trim($('dlvCode').value);
+    if (!wp || !code) { $('dlvJoinStatus').textContent = 'The workplace name and its join code are the key — both are needed.'; return; }
+    var k = null;
+    kits.forEach(function (kk) { if (ordersRoom(kk) === ('orders:' + slug(ch) + ':' + code)) k = kk; });
+    if (!k) {
+      k = { id: 'wp' + Date.now().toString(36), est: wp, channel: ch, code: code, room: wpRoom(ch, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(k); saveKits();
+    }
+    cur = k;
+    loaded = false; roomRows = [];
+    $('dlvJoinStatus').textContent = '';
+    render(); subscribe(); loadAll(); loadLead();
+  });
+
+  /* ---------- render ---------- */
+  function render() {
+    renderPicker();
+    if (cur) $('dlvPurpose').textContent = '🚗 DELIVERY — the orders going out from ' + kitEst(cur) + ', live right now.';
+    var board = $('dlvBoard');
+    if (!cur) { board.innerHTML = '<p class="empty">Open a workplace above and its live deliveries stand here.</p>'; $('dlvDoneLine').textContent = ''; return; }
+    if (!loaded) { board.innerHTML = '<p class="empty">Reading the deliveries…</p>'; return; }
+    var d = deriveDeliveries();
+    if (!d.live.length) board.innerHTML = '<p class="empty">No deliveries waiting — the road is clear. New delivery orders land here the moment the register rings them.</p>';
+    else board.innerHTML = d.live.map(cardHTML).join('');
+    $('dlvDoneLine').textContent = d.deliveredCount ? ('✅ Delivered from this room: ' + d.deliveredCount + (d.deliveredCount === 1 ? ' order' : ' orders') + ' — each one reads DONE on the receipts, the finish the X-off rule promises.') : '';
+  }
+
+  /* ---------- auth ---------- */
+  try {
+    if (!window.supabase || !window.supabase.createClient) throw new Error('no supabase');
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* signed out: the gate stands */
+      me = sess.user;
+      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+        stand();
+      }, function () { myName = me.email || 'Super Human'; stand(); });
+    }, function () {});
+  } catch (e) {}
+  function stand() {
+    $('gateView').style.display = 'none';
+    $('appView').style.display = 'block';
+    var chip = $('meChip');
+    chip.style.display = '';
+    chip.textContent = '🚗 ' + myName + ' · the delivery screen of your workplace';
+    render();
+    subscribe();
+    loadAll();
+    loadLead();
+  }
+  render();
+})();
+</script>
+</body>
+</html>

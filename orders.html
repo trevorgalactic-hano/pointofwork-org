@@ -1,0 +1,636 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>ORDERS 📋 · POW — the Point of Work System</title>
+<meta name="description" content="Orders — the live order database of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. What is live right now at your workplace: your orders up top, the whole floor below.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+textarea{resize:vertical}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.kitmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.45rem}
+.kitmeta b{color:var(--ink)}
+/* ===== LIVE ORDERS — the pull-up rows ===== */
+.orow{border:1px solid var(--line);border-radius:14px;background:var(--panel2);padding:.8rem .95rem;margin-top:.65rem;cursor:pointer;width:100%;text-align:left;color:var(--ink);font:inherit;display:block}
+.orow:hover{border-color:var(--line2)}
+.orow .oline{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45rem .7rem}
+.orow .onum{font-size:1.25rem;font-weight:800;color:#fff}
+.orow .ofor{font-weight:700;color:var(--ink)}
+.orow .oitems{color:var(--dim);font-size:.92rem;flex:1 1 200px}
+.orow .owait{font-family:ui-monospace,Menlo,Consolas,monospace;color:#fff;font-weight:700;font-size:.95rem}
+.chip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .6rem;font-size:.74rem;font-weight:800;letter-spacing:.08em;color:var(--ink);white-space:nowrap}
+.chip.st-new{border-color:#fff;color:#fff}
+.chip.st-making{color:var(--ink)}
+.chip.st-held{border-style:dashed;color:var(--dim)}
+.chip.station{background:var(--panel);color:var(--dim);border-color:var(--line)}
+.odetail{border:1px solid var(--line);border-top:none;border-radius:0 0 14px 14px;background:var(--panel);padding:.85rem .95rem;margin:-.65rem 0 0}
+.orow.open{border-radius:14px 14px 0 0;border-bottom-color:transparent}
+.odetail .ditem{display:flex;justify-content:space-between;gap:1rem;padding:.28rem 0;border-bottom:1px solid var(--line);font-size:.97rem}
+.odetail .dmods{color:var(--gold);font-weight:700;font-size:.92rem;padding:.15rem 0 .3rem;border-bottom:1px solid var(--line)}
+.odetail .ditem:last-of-type{border-bottom:none}
+.odetail .dmeta{color:var(--dim);font-size:.9rem;line-height:1.6;margin-top:.55rem}
+.odetail .dmeta b{color:var(--ink)}
+.odetail .dnote{color:var(--ink);margin-top:.45rem}
+/* ===== 🪑 MY SECTION — orders at my tables today ===== */
+.orow.secmine{border-color:#fff}
+.secsub{font-weight:800;color:#fff;font-size:.98rem;margin:.8rem 0 .1rem}
+.secsub:first-child{margin-top:0}
+.doorline{display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;justify-content:space-between}
+.doorline .dtxt{color:var(--dim);font-size:.93rem}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>📋 Orders</h1>
+    <p class="purpose" id="ordPurpose">📋 ORDERS — live right now.</p>
+    <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Orders rides on your POW account — the same sign-in as the Workspace and the Employee Door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="ordNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
+        <div class="fld">
+          <label for="ordWp"><b>Workplace</b> — its name</label>
+          <input type="text" id="ordWp" maxlength="60" placeholder="e.g. Happy Joe's — Green Bay" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="ordChan"><b>Crew channel</b> — the channel name your owner gave you</label>
+          <input type="text" id="ordChan" maxlength="60" placeholder="The workplace's channel" autocomplete="off">
+        </div>
+        <div class="fld">
+          <label for="ordCode">Channel join code</label>
+          <input type="text" id="ordCode" maxlength="40" placeholder="The code that goes with the channel" autocomplete="off">
+        </div>
+        <button class="btn small" id="ordJoin" type="button">Open this workplace 🚪</button>
+        <div class="statusline" id="ordJoinStatus"></div>
+      </div>
+      <div id="ordKitBox" style="display:none">
+        <div class="fld">
+          <label for="ordSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="ordSelect"></select>
+        </div>
+        <p class="fineprint kitmeta" id="ordKitMeta" style="margin:.2rem 0 0"></p>
+        <p style="margin:.6rem 0 0"><button class="btn small ghost" id="ordOther" type="button">Use a different workplace</button></p>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="doorline">
+        <span class="dtxt">📋 Orders is the pull-up view — reading only. The working controls live on the board.</span>
+        <a class="btn small" id="ordScreenDoor" href="/screen">Work the board on the Screen →</a>
+      </div>
+    </div>
+
+    <div class="card" id="ordMineCard">
+      <h2 id="ordMineHead">🙋 MY ORDERS</h2>
+      <div id="ordMine"><p class="empty">Reading the live orders…</p></div>
+    </div>
+
+    <div class="card" id="ordSectionCard">
+      <h2 id="ordSectionHead">🪑 MY SECTION</h2>
+      <div id="ordSection"><p class="empty">Reading the live orders…</p></div>
+    </div>
+
+    <div class="card" id="ordFloorCard">
+      <h2 id="ordFloorHead">🍽️ THE FLOOR</h2>
+      <div id="ordFloor"><p class="empty">Reading the live orders…</p></div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: Orders rides POW's own network. Workplace kits live in your browser only; the orders live in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>ORDERS 📋 · live right now, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  /* ================= THE CLOCK + FULL SCREEN (the OS bar) ================= */
+  var clockEl = document.getElementById('powClock');
+  function tick() { try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+  var rootEl = document.documentElement;
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  document.getElementById('powMark').addEventListener('click', function () {
+    if (fsOn()) { var ex = document.exitFullscreen || document.webkitExitFullscreen; if (ex) { try { ex.call(document); } catch (e) {} } rootEl.classList.remove('pow-fs'); return; }
+    if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { var p = null; try { p = req.call(rootEl); } catch (e) { p = null; } if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); }); } }
+    else rootEl.classList.add('pow-fs');
+  });
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); });
+})();
+</script>
+<script>
+/* ===== 📋 ORDERS — live right now (Trevor's order, Dec 4, 2026, 23:44 CST):
+   "Have a server be able to pull up their orders — for POW orders — have the
+   order use a database of orders that are live right now."
+
+   THE PULL-UP VIEW of the workplace's live order database. It reads the
+   workplace's existing orders room (orders:<slug>:<code>) and shows OPEN
+   orders only — the latest status: per order decides:
+     no status record        → NEW (stands at the first station)
+     NEW / MAKING            → live (a hold flag marks it ⏸ HELD)
+     DONE / VOID             → off the live view (DONE lives on /receipts as
+                               a finished receipt, per the X-off rule)
+   Record shapes are the register's own (read tolerantly, the family's way):
+     order:  {v, n, items:[{name, price, qty}], subtotal, taxRate, tax, total,
+              forName, note, by, at, tender, tendered, change, sq?}
+             — keyed by the chat row's id; `by` is who took it.
+     status: {v, n, oid, st, by, at, station?, sname?, hold?, reason?}
+             — latest per oid wins for st/hold; the latest one carrying a
+               station names where the order stands.
+     stations: {v:1, stations:[{name, action}]} — the shared station line.
+   🪑 SECTIONS (Trevor's order, Dec 5, 2026, 00:17 CST): the floor's
+   sections ride the same room — layout: may carry sections:[names] and
+   per-table section fields (tolerant; a floor without them behaves as
+   before), and section-assign: {v, section, hero, day, by, at} names
+   who works a section TODAY (latest per section+day wins). Orders at
+   tables in MY assigned section(s) today stand in 🪑 MY SECTION, under
+   MY ORDERS; the floor marks them too.
+   READ-ONLY: the working controls (start-making, X-off) stay on /screen.
+   This page writes NOTHING to any room. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function money(n) {
+    var v = Math.round((Number(n) || 0) * 100) / 100;
+    return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  }
+  /* 🍕 item modifiers — read from the order line exactly as the register wrote them */
+  function modsText(mods) {
+    if (!mods) return '';
+    var parts = [];
+    (mods.removed || []).forEach(function (n) { parts.push('NO ' + n); });
+    (mods.added || []).forEach(function (a) { parts.push('+ ' + a.name + ' (' + money(a.price) + ')'); });
+    return parts.length ? '— ' + parts.join(' · ') : '';
+  }
+  function fmtTime(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtWait(ms) {
+    if (!(ms > 0)) ms = 0;
+    var s = Math.floor(ms / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    function p2(x) { return (x < 10 ? '0' : '') + x; }
+    return h > 0 ? (h + ':' + p2(m) + ':' + p2(ss)) : (m + ':' + p2(ss));
+  }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function wpRoom(name, code) { return 'wt:u:' + slug(name) + ':' + trim(code); }
+  function prefill(k) { return '?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code)); }
+
+  /* An invite link's pre-fill (?wp/&ch/&code=) stands the workplace up. */
+  (function () {
+    try {
+      var q = new URLSearchParams(location.search || '');
+      var wp = trim(q.get('wp')), ch = trim(q.get('ch')), code = trim(q.get('code'));
+      if (wp && code) {
+        var chan = ch || wp;
+        var found = null;
+        kits.forEach(function (k) { if (ordersRoom(k) === ('orders:' + slug(chan) + ':' + code)) found = k; });
+        if (!found) {
+          found = { id: 'wp' + Date.now().toString(36), est: wp, channel: chan, code: code, room: wpRoom(chan, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+          kits.push(found); saveKits();
+        }
+        cur = found;
+      }
+    } catch (e) {}
+  })();
+  if (!cur && kits.length) cur = kits[kits.length - 1];
+
+  /* ---------- record parsing — the register's own, faithfully ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseStations(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && Array.isArray(o.stations)) return o.stations; } catch (e) {}
+    return null;
+  }
+  /* 🪑 sections — the floor's own record + today's assignments, tolerated */
+  function parseLayoutSecs(body) {
+    if (String(body || '').indexOf('layout:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (!o || !Array.isArray(o.tables)) return null;
+      var names = [], byLabel = {};
+      if (Array.isArray(o.sections)) o.sections.forEach(function (s) { var n = trim(s); if (n) names.push(n); });
+      o.tables.forEach(function (t) {
+        if (t && t.label && t.section) byLabel[trim(t.label).toLowerCase()] = String(t.section);
+      });
+      return { names: names, byLabel: byLabel };
+    } catch (e) {}
+    return null;
+  }
+  function parseAssign(body) {
+    if (String(body || '').indexOf('section-assign:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(15)); if (o && typeof o.section === 'string' && o.section && typeof o.day === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function todayKey() {
+    var d = new Date();
+    function p(x) { return (x < 10 ? '0' : '') + x; }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate());
+  }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null, myName = '';
+  var roomRows = [];            /* newest-first rows of the orders room */
+  var loaded = false;
+  var openOid = null;           /* the order whose detail stands open */
+  var liveCh = null;
+
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+
+  function loadAll() {
+    if (!cur) { render(); return; }
+    var room = ordersRoom(cur);
+    fetchRoom(room, 500).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = rows;
+      loaded = true;
+      render();
+    });
+  }
+  window.__powOrdersLoad = loadAll; /* the page's own refresh path */
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribe() {
+    if (!sb || !cur) return;
+    if (liveCh) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; }
+    try {
+      var room = ordersRoom(cur);
+      liveCh = sb.channel('orders-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { liveCh = null; }
+  }
+  setInterval(function () { if (me && cur) loadAll(); }, 20000);
+  /* the waiting clocks tick every second — labels only, from cached rows */
+  setInterval(function () {
+    if (!loaded) return;
+    var now = Date.now();
+    var spans = document.querySelectorAll('[data-wait]');
+    for (var i = 0; i < spans.length; i++) {
+      var placed = Number(spans[i].getAttribute('data-wait'));
+      if (placed) spans[i].textContent = '⏱ ' + fmtWait(now - placed);
+    }
+  }, 1000);
+
+  /* ---------- 🪑 the section picture — from the same room ---------- */
+  function sectionPicture() {
+    var lay = null, assigns = {}, tk = todayKey();
+    roomRows.forEach(function (r) {
+      if (!lay) { var L = parseLayoutSecs(r.body); if (L) lay = L; }
+      var a = parseAssign(r.body);
+      if (a && a.day === tk) {
+        var k = a.section.toLowerCase();
+        if (!(k in assigns)) assigns[k] = String(a.hero || '');
+      }
+    });
+    var mine = [];
+    if (lay && myName) {
+      lay.names.forEach(function (n) {
+        var h = assigns[n.toLowerCase()];
+        if (h && h.toLowerCase() === myName.toLowerCase()) mine.push(n);
+      });
+    }
+    return { lay: lay, assigns: assigns, mine: mine };
+  }
+
+  /* ---------- the live derivation — one pass over the room ---------- */
+  function deriveLive() {
+    var statusByOid = {}, stationByOid = {}, stations = null;
+    var orders = [];
+    roomRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s) {
+        if (!statusByOid[s.oid]) statusByOid[s.oid] = s;
+        if (!stationByOid[s.oid] && (s.sname || typeof s.station === 'number')) stationByOid[s.oid] = s;
+        return;
+      }
+      var st = parseStations(r.body);
+      if (st && !stations) { stations = st; return; }
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    var secs = sectionPicture();
+    var mySecKeys = {};
+    secs.mine.forEach(function (n) { mySecKeys[n.toLowerCase()] = 1; });
+    var live = [];
+    orders.forEach(function (e) {
+      var s = statusByOid[e.row.id];
+      var st = s ? s.st : 'NEW';
+      if (st === 'DONE' || st === 'VOID') return;   /* off the live view */
+      var srec = stationByOid[e.row.id];
+      var station = '';
+      if (srec) {
+        if (srec.sname) station = String(srec.sname);
+        else if (stations && stations[srec.station]) station = String(stations[srec.station].name || '');
+      } else if (!s && stations && stations.length) {
+        station = String(stations[0].name || '');  /* a fresh order stands at the first station */
+      }
+      var placed = 0;
+      try { placed = new Date(e.row.created_at).getTime() || 0; } catch (err) {}
+      if (!placed && e.o.at) { try { placed = new Date(e.o.at).getTime() || 0; } catch (err2) {} }
+      var osec = (secs.lay && e.o.forName) ? (secs.lay.byLabel[trim(e.o.forName).toLowerCase()] || '') : '';
+      live.push({
+        oid: e.row.id, o: e.o, placed: placed,
+        st: st, held: !!(s && s.hold), station: station,
+        taker: e.o.by || e.row.hero_name || '',
+        section: osec,
+        inMySection: !!(osec && mySecKeys[osec.toLowerCase()])
+      });
+    });
+    live.sort(function (a, b) { return a.placed - b.placed; });  /* longest waiting on top */
+    return live;
+  }
+
+  function itemSummary(o) {
+    var parts = [], restQty = 0;
+    o.items.forEach(function (it, i) {
+      if (i < 2) parts.push(it.qty + ' × ' + it.name);
+      else restQty += it.qty;
+    });
+    var txt = parts.join(', ');
+    if (restQty > 0) txt += ' · +' + restQty + ' more';
+    return txt;
+  }
+  function itemCount(o) { var k = 0; o.items.forEach(function (i) { k += i.qty; }); return k; }
+
+  function rowHTML(e) {
+    var o = e.o;
+    var chipCls = e.held ? 'st-held' : (e.st === 'MAKING' ? 'st-making' : 'st-new');
+    var chipTxt = e.held ? '⏸ HELD' : e.st;
+    var h = '<button type="button" class="orow' + (String(openOid) === String(e.oid) ? ' open' : '') + (e.inMySection ? ' secmine' : '') + '" data-oid="' + esc(e.oid) + '">' +
+      '<span class="oline">' +
+      '<span class="onum">#' + esc(o.n) + '</span>' +
+      '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
+      '<span class="oitems">' + esc(itemSummary(o)) + '</span>' +
+      (e.section ? '<span class="chip">🪑 ' + esc(e.section) + (e.inMySection ? ' · yours' : '') + '</span>' : '') +
+      (e.station ? '<span class="chip station">' + esc(e.station) + '</span>' : '') +
+      '<span class="chip ' + chipCls + '">' + esc(chipTxt) + '</span>' +
+      '<span class="owait" data-wait="' + e.placed + '">⏱ ' + esc(fmtWait(Date.now() - e.placed)) + '</span>' +
+      '</span></button>';
+    if (String(openOid) === String(e.oid)) {
+      h += '<div class="odetail" data-detail="' + esc(e.oid) + '">';
+      o.items.forEach(function (it) {
+        h += '<div class="ditem"><span>' + esc(it.qty) + ' × ' + esc(it.name) + '</span><span>' + esc(money(it.price * it.qty)) + '</span></div>';
+        if (it.mods && modsText(it.mods)) h += '<div class="dmods">' + esc(modsText(it.mods)) + '</div>';
+        if (it.note) h += '<div class="dnote">📝 ' + esc(it.note) + '</div>';
+      });
+      if (o.note) h += '<div class="dnote">📝 ' + esc(o.note) + '</div>';
+      var tender = 'Not tendered yet';
+      if (o.tender) {
+        tender = String(o.tender);
+        if (typeof o.tendered === 'number') tender += ' · tendered ' + money(o.tendered);
+        if (typeof o.change === 'number' && o.change > 0) tender += ' · change ' + money(o.change);
+        if (o.sq) tender += ' · Square ' + String(o.sq);
+      }
+      h += '<div class="dmeta">Taken by <b>' + esc(e.taker || '—') + '</b> · Placed <b>' + esc(fmtTime(e.placed)) + '</b> · ' + esc(itemCount(o)) + (itemCount(o) === 1 ? ' item' : ' items') + '<br>' +
+        'Subtotal <b>' + esc(money(typeof o.subtotal === 'number' ? o.subtotal : o.total)) + '</b>' +
+        (typeof o.tax === 'number' && o.tax > 0 ? ' · Tax <b>' + esc(money(o.tax)) + '</b>' : '') +
+        ' · Total <b>' + esc(money(o.total)) + '</b><br>Tender: <b>' + esc(tender) + '</b></div>';
+      h += '</div>';
+    }
+    return h;
+  }
+
+  /* ---------- the workplace picker ---------- */
+  function renderPicker() {
+    var has = kits.length > 0;
+    $('ordNoKit').style.display = has ? 'none' : '';
+    $('ordKitBox').style.display = has ? '' : 'none';
+    if (has) {
+      var sel = $('ordSelect');
+      sel.innerHTML = '';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = ordersRoom(k);
+        o.textContent = kitEst(k) + ' — ' + kitChannel(k);
+        if (cur && ordersRoom(k) === ordersRoom(cur)) o.selected = true;
+        sel.appendChild(o);
+      });
+      if (cur) $('ordKitMeta').innerHTML = '📋 The live orders of <b>' + esc(kitEst(cur)) + '</b> · channel <b>' + esc(kitChannel(cur)) + '</b> · code <b>' + esc(cur.code) + '</b> — read from this workplace\'s own order records.';
+    }
+    if (cur) $('ordScreenDoor').setAttribute('href', '/screen' + prefill(cur));
+  }
+  $('ordSelect').addEventListener('change', function () {
+    var v = $('ordSelect').value;
+    for (var i = 0; i < kits.length; i++) { if (ordersRoom(kits[i]) === v) { cur = kits[i]; break; } }
+    loaded = false; roomRows = []; openOid = null;
+    render(); subscribe(); loadAll();
+  });
+  $('ordOther').addEventListener('click', function () { $('ordNoKit').style.display = ''; $('ordKitBox').style.display = 'none'; });
+  $('ordJoin').addEventListener('click', function () {
+    var wp = trim($('ordWp').value), ch = trim($('ordChan').value) || trim($('ordWp').value), code = trim($('ordCode').value);
+    if (!wp || !code) { $('ordJoinStatus').textContent = 'The workplace name and its join code are the key — both are needed.'; return; }
+    var k = null;
+    kits.forEach(function (kk) { if (ordersRoom(kk) === ('orders:' + slug(ch) + ':' + code)) k = kk; });
+    if (!k) {
+      k = { id: 'wp' + Date.now().toString(36), est: wp, channel: ch, code: code, room: wpRoom(ch, code), at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(k); saveKits();
+    }
+    cur = k;
+    loaded = false; roomRows = []; openOid = null;
+    $('ordJoinStatus').textContent = '';
+    render(); subscribe(); loadAll();
+  });
+
+  /* ---------- render ---------- */
+  function render() {
+    renderPicker();
+    if (cur) $('ordPurpose').textContent = '📋 ORDERS — live right now at ' + kitEst(cur) + '.';
+    var mineEl = $('ordMine'), floorEl = $('ordFloor'), secEl = $('ordSection');
+    $('ordFloorHead').textContent = cur ? ('🍽️ THE FLOOR — every live order at ' + kitEst(cur)) : '🍽️ THE FLOOR';
+    if (!cur) {
+      $('ordMineHead').textContent = '🙋 MY ORDERS';
+      $('ordSectionHead').textContent = '🪑 MY SECTION';
+      mineEl.innerHTML = '<p class="empty">Sign in to see your own orders up top.</p>';
+      secEl.innerHTML = '<p class="empty">Sign in to see your section.</p>';
+      floorEl.innerHTML = '<p class="empty">Pick a workplace and its live orders stand here.</p>';
+      return;
+    }
+    if (!loaded) {
+      mineEl.innerHTML = '<p class="empty">Reading the live orders…</p>';
+      secEl.innerHTML = '<p class="empty">Reading the live orders…</p>';
+      floorEl.innerHTML = '<p class="empty">Reading the live orders…</p>';
+      return;
+    }
+    var live = deriveLive();
+    var mine = [];
+    if (myName) {
+      mine = live.filter(function (e) { return e.taker && e.taker.toLowerCase() === myName.toLowerCase(); });
+    }
+    $('ordMineHead').textContent = myName ? ('🙋 MY ORDERS — taken by ' + myName) : '🙋 MY ORDERS';
+    if (!myName) {
+      mineEl.innerHTML = '<p class="empty">Sign in to see your own orders up top.</p>';
+    } else if (!mine.length) {
+      mineEl.innerHTML = '<p class="empty">You haven\'t taken a live order yet.</p>';
+    } else {
+      mineEl.innerHTML = mine.map(rowHTML).join('');
+    }
+    /* 🪑 MY SECTION — the live orders at my tables today, whoever took them */
+    var secs = sectionPicture();
+    var secOrders = live.filter(function (e) { return e.inMySection; });
+    $('ordSectionHead').textContent = secs.mine.length ? ('🪑 MY SECTION — ' + secs.mine.join(', ') + ' · today') : '🪑 MY SECTION';
+    if (!secs.lay || !secs.lay.names.length) {
+      secEl.innerHTML = '<p class="empty">No sections stand on this floor yet — the owner or a manager names them on Layout.</p>';
+    } else if (!secs.mine.length) {
+      secEl.innerHTML = '<p class="empty">No section is yours today — a manager assigns the sections on Layout.</p>';
+    } else if (!secOrders.length) {
+      secEl.innerHTML = '<p class="empty">Your section is quiet — no live orders at your tables right now.</p>';
+    } else {
+      var sh = '';
+      secs.mine.forEach(function (n) {
+        var rows = secOrders.filter(function (e) { return e.section.toLowerCase() === n.toLowerCase(); });
+        if (!rows.length) return;
+        sh += '<div class="secsub">🪑 ' + esc(n) + '</div>' + rows.map(rowHTML).join('');
+      });
+      secEl.innerHTML = sh;
+    }
+    floorEl.innerHTML = live.length ? live.map(rowHTML).join('') : '<p class="empty">No live orders right now — the floor is clear.</p>';
+    [mineEl, secEl, floorEl].forEach(function (box) {
+      var rows = box.querySelectorAll('.orow');
+      for (var i = 0; i < rows.length; i++) {
+        rows[i].addEventListener('click', function () {
+          var oid = this.getAttribute('data-oid');
+          openOid = (String(openOid) === String(oid)) ? null : oid;
+          render();
+        });
+      }
+    });
+  }
+
+  /* ---------- boot: an existing GALA session signs you in here too ---------- */
+  try {
+    if (!window.supabase || !window.supabase.createClient) return;
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* signed out: the gate stands */
+      me = sess.user;
+      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+        stand();
+      }, function () { myName = me.email || 'Super Human'; stand(); });
+    }, function () {});
+  } catch (e) {}
+  function stand() {
+    $('gateView').style.display = 'none';
+    $('appView').style.display = 'block';
+    var chip = $('meChip');
+    chip.style.display = '';
+    chip.textContent = '📋 ' + myName + ' · the live orders of your workplace';
+    render();
+    subscribe();
+    loadAll();
+  }
+  render();
+})();
+</script>
+</body>
+</html>
