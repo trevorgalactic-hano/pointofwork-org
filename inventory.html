@@ -252,6 +252,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <label for="invSearch"><b>Find an item</b></label>
         <input type="text" id="invSearch" maxlength="60" placeholder="Search the shelf…" autocomplete="off">
       </div>
+      <div class="btnrow" style="margin-top:.2rem">
+        <a class="btn small" id="invScanDoor" href="/scan?mode=inventory">📷 Scan packages</a>
+      </div>
+      <p class="fineprint">Receiving or pulling stock? Scan each package on the Scanner and the shelf count stays true — restock, grab, and count, right at the package.</p>
       <div id="invShelf"><p class="empty">Reading the shelf…</p></div>
     </div>
 
@@ -281,6 +285,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="fld">
         <label for="invNewMenu">Feeds this menu item — optional (its name on the menu, for the Order Guide's sales pace)</label>
         <input type="text" id="invNewMenu" maxlength="60" placeholder="e.g. Space Cadet Pizza" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="invNewCode">🏷️ Package code — the barcode / SKU on the package, so the scanner knows this item (optional)</label>
+        <div style="display:flex;gap:.5rem"><input type="text" id="invNewCode" maxlength="80" placeholder="Scan it or type it" autocomplete="off" style="flex:1"><button class="btn small ghost" type="button" id="invNewScanBtn">📷 Scan</button></div>
       </div>
       <div class="btnrow">
         <button class="btn small" id="invAddBtn" type="button">➕ ADD TO THE SHELF</button>
@@ -316,6 +324,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="invLedger"><p class="empty">Reading the ledger…</p></div>
     </div>
+  </div>
+
+  <div class="card" id="invCodeScanCard" style="display:none">
+    <h2>📷 Scan a package code</h2>
+    <p class="fineprint" style="margin-top:0">The camera opens only when you tap, only for scanning — point it at the package's barcode and the code lands in the box. Where this browser can't read codes from the camera, type the code in the box instead; it saves exactly the same.</p>
+    <video id="invCodeVideo" playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
+    <div class="btnrow">
+      <button class="btn small ghost" id="invCodeScanStop" type="button">⏹ STOP CAMERA</button>
+    </div>
+    <div class="statusline" id="invCodeScanMsg"></div>
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
@@ -702,6 +720,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (item.cost != null) upd.cost = item.cost;
     if (item.lowAt != null) upd.lowAt = item.lowAt;
     if (item.menuName) upd.menuName = item.menuName;
+    if (item.code != null && String(item.code) !== '') upd.code = String(item.code);
     writeRec('inv-move:', mv, function () {});
     writeRec('inv:', upd, function () {});
     applyMove(mv);
@@ -818,6 +837,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       '<div class="fld"><label for="invEdCost">Cost per unit ($) — blank takes the cost off</label><input type="number" id="invEdCost" min="0" step="any" inputmode="decimal" value="' + (it.cost != null ? esc(it.cost) : '') + '"></div>' +
       '<div class="fld"><label for="invEdLow">Low-stock line — blank takes the line off</label><input type="number" id="invEdLow" min="0" step="any" inputmode="decimal" value="' + (it.lowAt != null ? esc(it.lowAt) : '') + '"></div>' +
       '<div class="fld"><label for="invEdMenu">Feeds this menu item — optional</label><input type="text" id="invEdMenu" maxlength="60" value="' + esc(it.menuName || '') + '"></div>' +
+      '<div class="fld"><label for="invEdCode">🏷️ Package code — the barcode / SKU on the package, so the scanner knows this item</label>' +
+      '<div style="display:flex;gap:.5rem"><input type="text" id="invEdCode" maxlength="80" value="' + esc(it.code || '') + '" autocomplete="off" style="flex:1"><button class="btn small ghost" type="button" data-scanfor="invEdCode">📷 Scan</button></div></div>' +
       '<div class="btnrow"><button class="btn small" type="button" data-editsave="' + esc(it.id) + '">✓ SAVE</button>' +
       '<button class="btn small ghost" type="button" data-cancel="1">Cancel</button>' +
       '<button class="btn small ghost" type="button" data-retire="' + esc(it.id) + '">Retire this item</button></div>' +
@@ -852,7 +873,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!lowN && !outN && items.length) sh += '<br>Nothing low, nothing out.';
     sum.innerHTML = sh;
 
-    var shown = items.filter(function (it) { return !searchText || String(it.name).toLowerCase().indexOf(searchText) >= 0; });
+    var shown = items.filter(function (it) { return !searchText || String(it.name).toLowerCase().indexOf(searchText) >= 0 || (it.code && String(it.code).toLowerCase().indexOf(searchText) >= 0); });
     if (!items.length) { box.innerHTML = '<p class="empty">The shelf is empty — owners and managers stock it from Shelf setup below.</p>'; return; }
     if (!shown.length) { box.innerHTML = '<p class="empty">Nothing on the shelf matches that search.</p>'; return; }
     var h = '<div class="invgrid">';
@@ -864,6 +885,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       meta += 'This week: <b>' + esc(fmtQty(weekUsage(it.id))) + ' out</b>';
       if (myLeadRole && it.cost != null && it.cost !== '') meta += ' · <b>' + esc(money(it.cost)) + '</b> each';
       if (it.menuName) meta += ' · feeds <b>' + esc(it.menuName) + '</b>';
+      if (it.code) meta += ' · 🏷️ <span class="mono">' + esc(it.code) + '</span>';
       h += '<div class="invitem" data-item="' + esc(it.id) + '">' +
         '<div class="invtop"><span class="invname">' + esc(it.name) + '</span>' + chip + '</div>' +
         '<div class="invqty">' + esc(fmtQty(it.qty)) + ' <span class="invunit">' + esc(it.unit || 'units') + '</span></div>' +
@@ -983,6 +1005,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   function render() {
     renderPicker();
+    var door = $('invScanDoor');
+    if (door) door.href = cur ? ('/scan?mode=inventory&wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code)) : '/scan?mode=inventory';
     if (cur) $('invPurpose').textContent = '📦 INVENTORY — the stock room of ' + kitEst(cur) + '.';
     $('invLeadCard').style.display = myLeadRole ? '' : 'none';
     renderStory();
@@ -996,6 +1020,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   $('invShelf').addEventListener('click', function (ev) {
     var t = ev.target;
     function closest(attr) { var n = t; while (n && n !== ev.currentTarget) { if (n.getAttribute && n.getAttribute(attr)) return n; n = n.parentNode; } return null; }
+    var scBtn = closest('data-scanfor');
+    if (scBtn) { startCodeScan(scBtn.getAttribute('data-scanfor')); return; }
     var actBtn = closest('data-act');
     if (actBtn) {
       var id = actBtn.getAttribute('data-id'), kind = actBtn.getAttribute('data-act');
@@ -1067,6 +1093,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (c !== '' && !isNaN(Number(c))) rec.cost = Number(c);
     if (l !== '' && !isNaN(Number(l))) rec.lowAt = Number(l);
     if (mn) rec.menuName = mn;
+    var cd = trim($('invEdCode') ? $('invEdCode').value : '');
+    if (cd) rec.code = cd;
     writeRec('inv:', rec, function () {});
     applyItem(rec);
     editingId = null;
@@ -1098,13 +1126,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (c !== '' && !isNaN(Number(c))) rec.cost = Number(c);
     if (l !== '' && !isNaN(Number(l))) rec.lowAt = Number(l);
     if (mn) rec.menuName = mn;
+    var cd = trim($('invNewCode').value);
+    if (cd) rec.code = cd;
     writeRec('inv:', rec, function () {});
     applyItem(rec);
     /* the opening count stands in the ledger from day one */
     var mv = { v: 1, id: newId('mv'), itemId: rec.id, kind: 'count', delta: round3(qty), to: 'Opening count', qtyAfter: round3(qty), by: myName, at: now };
     writeRec('inv-move:', mv, function () {});
     applyMove(mv);
-    $('invNewName').value = ''; $('invNewUnit').value = ''; $('invNewQty').value = ''; $('invNewCost').value = ''; $('invNewLow').value = ''; $('invNewMenu').value = '';
+    $('invNewName').value = ''; $('invNewUnit').value = ''; $('invNewQty').value = ''; $('invNewCost').value = ''; $('invNewLow').value = ''; $('invNewMenu').value = ''; $('invNewCode').value = '';
     $('invAddStatus').textContent = '✓ ' + name + ' is on the shelf with ' + fmtQty(qty) + ' ' + rec.unit + '.';
     render();
   });
@@ -1187,6 +1217,64 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('invStoryStatus').textContent = '✓ The weekly check is closed — ' + rec.done + ' counted' + (rec.skipped.length ? ', ' + rec.skipped.length + ' skipped' : '') + '.';
     render();
   }
+
+  /* ---------- scan a code into a code box (the /scan pattern, in miniature):
+     the camera opens ONLY on the member's tap, only for scanning; decoding
+     rides the browser's own BarcodeDetector where it exists, and where it
+     doesn't the page says so plainly and the typed box — always standing —
+     is the path. Nothing the camera sees is stored or sent anywhere. */
+  var codeScan = { det: null, stream: null, timer: null, target: null };
+  function codeScanStop() {
+    if (codeScan.timer) { clearInterval(codeScan.timer); codeScan.timer = null; }
+    if (codeScan.stream) { try { codeScan.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {} codeScan.stream = null; }
+    var v = $('invCodeVideo'); if (v) { try { v.srcObject = null; } catch (e) {} }
+    $('invCodeScanCard').style.display = 'none';
+    codeScan.target = null;
+  }
+  function startCodeScan(inputId) {
+    var input = $(inputId);
+    if (!input) return;
+    var card = $('invCodeScanCard'), msg = $('invCodeScanMsg');
+    card.style.display = '';
+    card.scrollIntoView({ block: 'nearest' });
+    if (typeof window.BarcodeDetector === 'undefined') {
+      msg.textContent = '📷 This browser can\'t read codes from the camera (it has no BarcodeDetector — iPhone Safari today is one). Nothing is faked: type the code in the box and it saves exactly the same.';
+      return;
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      msg.textContent = '📷 No camera is available to this page — type the code in the box instead.';
+      return;
+    }
+    if (!codeScan.det) {
+      try { codeScan.det = new window.BarcodeDetector({ formats: ['code_39', 'code_128', 'qr_code', 'ean_13', 'ean_8', 'upc_a', 'upc_e', 'codabar', 'itf'] }); }
+      catch (e) { try { codeScan.det = new window.BarcodeDetector(); } catch (e2) { codeScan.det = null; } }
+    }
+    if (!codeScan.det) { msg.textContent = '📷 The camera reader could not start — type the code in the box instead.'; return; }
+    codeScan.target = inputId;
+    msg.textContent = 'Point the camera at the package\'s barcode…';
+    navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' }, audio: false }).then(function (stream) {
+      codeScan.stream = stream;
+      var v = $('invCodeVideo');
+      v.srcObject = stream;
+      var pr = v.play(); if (pr && pr.catch) pr.catch(function () {});
+      codeScan.timer = setInterval(function () {
+        if (!codeScan.det || !codeScan.target) return;
+        codeScan.det.detect(v).then(function (rs) {
+          if (rs && rs.length && rs[0] && rs[0].rawValue) {
+            var el = $(codeScan.target);
+            var val = String(rs[0].rawValue);
+            codeScanStop();
+            if (el) { el.value = val; el.focus(); }
+          }
+        }, function () {});
+      }, 350);
+    }, function () {
+      msg.textContent = 'The camera didn\'t open — it may be blocked or busy. The box above takes the code typed, just the same.';
+    });
+  }
+  $('invCodeScanStop').addEventListener('click', codeScanStop);
+  window.addEventListener('pagehide', codeScanStop);
+  $('invNewScanBtn').addEventListener('click', function () { startCodeScan('invNewCode'); });
 
   /* ---------- boot: an existing GALA session signs you in here too ---------- */
   try {

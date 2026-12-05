@@ -368,6 +368,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>🔎 Scan a code</h2>
       <p class="fineprint" style="margin-top:0">An item’s code, the order code printed on a receipt, or a badge code — read against <b style="color:var(--ink)">the workplace picked above</b>, and no one else’s records.</p>
       <p class="statusline" id="scanReadState">Pick your workplace above and the scanner wakes up.</p>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin:.4rem 0 .2rem">
+        <button class="btn small" id="modeLookup" type="button">🔎 LOOKUP</button>
+        <button class="btn small ghost" id="modeInv" type="button">📦 INVENTORY SCAN</button>
+      </div>
+      <p class="fineprint" id="invModeLine" style="display:none">📦 <b style="color:var(--ink)">Inventory mode</b> — scan a package's barcode and the shelf count stays true: restock what came in, grab what goes out, count what's really there. <b style="color:var(--ink)">The camera opens only when you tap, only for scanning.</b></p>
       <div id="scanFinder" style="display:none">
         <video id="scanVideo" playsinline muted style="width:100%;border-radius:12px;background:#000"></video>
         <p class="fineprint">Point the camera at the code…</p>
@@ -538,11 +543,30 @@ function fetchRoom(room, limit) {
     try { var o = JSON.parse(String(body).slice(6)); if (o && o.hero) return o; } catch (e) {}
     return null;
   }
+  /* Inventory records — the same shapes /inventory writes, read from the
+     same orders room: inv: is the item's standing state (latest per id
+     wins), inv-del: retires one. The item's package code rides the
+     record's optional `code` field. */
+  function parseInvRec(body) {
+    if (String(body || '').indexOf('inv:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.id && o.name != null && o.qty != null) return o; } catch (e) {}
+    return null;
+  }
+  function parseInvDel(body) {
+    if (String(body || '').indexOf('inv-del:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.id) return o; } catch (e) {}
+    return null;
+  }
+  function round3(n) { return Math.round(Number(n || 0) * 1000) / 1000; }
+  function fmtQty(n) { return String(round3(n)); }
+  function newId(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
 
   /* ---------- state ---------- */
   var roomRows = [];        /* newest-first rows of the picked workplace's orders room */
   var loaded = false;
   var menuItems = [];
+  var invById = {};         /* id -> live inv record (retired ones absent) */
+  var invItems = [];        /* the live inv records */
   var empRank = {};         /* hero (exact) -> employee number */
   var empHero = {};         /* employee number -> hero */
   var liveCh = null;
@@ -550,6 +574,17 @@ function fetchRoom(room, limit) {
   function analyze(rows) {
     menuItems = [];
     for (var i = 0; i < rows.length; i++) { var mr = parseMenuRec(rows[i].body); if (mr) { menuItems = mr.items; break; } }
+    /* the shelf: rows arrive newest-first, so the first inv:/inv-del:
+       word per id is the standing one — /inventory's own reading. */
+    var decided = {};
+    rows.forEach(function (r) {
+      var d = parseInvDel(r.body);
+      if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var it = parseInvRec(r.body);
+      if (it && !(it.id in decided)) decided[it.id] = it;
+    });
+    invById = {}; invItems = [];
+    Object.keys(decided).forEach(function (id) { if (decided[id]) { invById[id] = decided[id]; invItems.push(decided[id]); } });
     /* employee numbers: creation order (created_at asc, the record's own
        `at` as tiebreak), the earliest record per hero stands — the same
        derivation /login and /controls read. */
@@ -693,6 +728,7 @@ function fetchRoom(room, limit) {
     if (!cur) { plainLine('Pick your workplace above first — a code only means something inside its own workplace’s records.'); return; }
     if (!loaded) { plainLine('Still reading ' + esc(cur.est) + '’s records — one moment, then scan again.'); return; }
     if (!input) { plainLine('Type a code in the box, or tap SCAN and point the camera.'); return; }
+    if (scanMode === 'inventory') { resolveInvCode(input); return; }
     var up = input.toUpperCase(), m;
     m = up.match(/^POWB1-([A-Z0-9-]+)-(\d{1,6})$/);
     if (m) { renderBadgeHit(m[1], parseInt(m[2], 10), input); return; }
@@ -709,6 +745,123 @@ function fetchRoom(room, limit) {
     }
     notFound(input);
   }
+  /* ---------- 📦 INVENTORY SCAN — Trevor's order, Dec 5, 2026, ~13:31 CST:
+     "add a scanner that can scan the different packages and make sure keep
+     inventory with the scanner of the different inventories."
+     A package's code is read against the workplace's inv: records (the
+     `code` field /inventory's shelf setup writes). Every confirmed move
+     writes the inv-move: ledger line AND the standing inv: record, in
+     exactly /inventory's shapes, so the two pages always agree. ===== */
+  var scanMode = 'lookup';
+  function findInvByCode(raw) {
+    var want = trim(raw);
+    if (!want) return null;
+    var i, it;
+    for (i = 0; i < invItems.length; i++) { it = invItems[i]; if (it.code != null && String(it.code) === want) return it; }
+    var low = want.toLowerCase();
+    for (i = 0; i < invItems.length; i++) { it = invItems[i]; if (it.code != null && String(it.code).toLowerCase() === low) return it; }
+    return null;
+  }
+  function applyInv(rec) {
+    var was = !!invById[rec.id];
+    invById[rec.id] = rec;
+    if (!was) invItems.push(rec);
+    else for (var i = 0; i < invItems.length; i++) if (invItems[i].id === rec.id) invItems[i] = rec;
+  }
+  /* one quantity change: the ledger line AND the standing item, together —
+     /inventory's writeMove, mirrored field for field. */
+  function writeInvMove(item, kind, delta, afterQty) {
+    var now = new Date().toISOString();
+    var mv = { v: 1, id: newId('mv'), itemId: item.id, kind: kind, delta: round3(delta), to: '', qtyAfter: round3(afterQty), by: myName, at: now };
+    var upd = { v: 1, id: item.id, name: item.name, unit: item.unit, qty: round3(afterQty), by: myName, at: now };
+    if (item.cost != null) upd.cost = item.cost;
+    if (item.lowAt != null) upd.lowAt = item.lowAt;
+    if (item.menuName) upd.menuName = item.menuName;
+    if (item.code != null && String(item.code) !== '') upd.code = String(item.code);
+    insertMsg(ordersRoom(cur), 'inv-move:' + JSON.stringify(mv), function () {});
+    insertMsg(ordersRoom(cur), 'inv:' + JSON.stringify(upd), function () {});
+    applyInv(upd);
+    return upd;
+  }
+  function renderInvPanel(it, note) {
+    setResult('<div class="scanhit"><div class="big">📦 ' + esc(it.name) + '</div>' +
+      '<div class="sub">On hand: <b style="color:#fff">' + esc(fmtQty(it.qty)) + ' ' + esc(it.unit || 'units') + '</b> · code <span class="mono">' + esc(it.code) + '</span> · ' + esc(cur.est) + '’s shelf</div>' +
+      (note ? '<div class="sub"><b style="color:#fff">' + note + '</b></div>' : '') +
+      '<div class="fld" style="margin-top:.7rem"><label for="invQtyIn"><b>How many</b> — for ➕ RESTOCK and ➖ GRAB, how many moved; for 🔢 COUNT, the true count on the shelf</label>' +
+      '<input type="number" id="invQtyIn" min="0" step="any" inputmode="decimal" value="1"></div>' +
+      '<div style="display:flex;gap:.5rem;flex-wrap:wrap">' +
+      '<button class="btn" id="invRestock" type="button">➕ RESTOCK</button>' +
+      '<button class="btn blue" id="invGrab" type="button">➖ GRAB</button>' +
+      '<button class="btn ghost" id="invCount" type="button">🔢 COUNT</button></div>' +
+      '<div class="statusline" id="invMsg"></div></div>');
+    function qtyVal() { var el = $('invQtyIn'); var v = Number(el ? el.value : ''); return (el && el.value !== '' && !isNaN(v)) ? v : null; }
+    function msg(t) { var m = $('invMsg'); if (m) m.textContent = t; }
+    function done(upd, verb) {
+      renderInvPanel(upd, '✓ ' + esc(upd.name) + ' — ' + verb + ' · now ' + esc(fmtQty(upd.qty)) + ' ' + esc(upd.unit || 'units') + '. Ready for the next package.');
+      var box = $('scanCode'); if (box) { box.focus(); box.select(); }
+    }
+    $('invRestock').addEventListener('click', function () {
+      var v = qtyVal();
+      if (v == null || v <= 0) { msg('A number over zero is needed.'); return; }
+      done(writeInvMove(it, 'restock', v, round3(Number(it.qty) + v)), 'restocked +' + esc(fmtQty(v)));
+    });
+    $('invGrab').addEventListener('click', function () {
+      var v = qtyVal();
+      if (v == null || v <= 0) { msg('A number over zero is needed.'); return; }
+      if (v > Number(it.qty)) { msg('Only ' + fmtQty(it.qty) + ' on hand — that’s all there is.'); return; }
+      done(writeInvMove(it, 'grab', -v, round3(Number(it.qty) - v)), 'grabbed −' + esc(fmtQty(v)));
+    });
+    $('invCount').addEventListener('click', function () {
+      var v = qtyVal();
+      if (v == null || v < 0) { msg('A count can’t be under zero.'); return; }
+      done(writeInvMove(it, 'count', round3(v - Number(it.qty)), v), 'counted true at ' + esc(fmtQty(v)));
+    });
+  }
+  function renderInvNew(code) {
+    setResult('<div class="scanhit"><div class="big">📦 A new package</div>' +
+      '<div class="sub">Code <span class="mono">' + esc(code) + '</span> isn’t on ' + esc(cur.est) + '’s shelf yet. Add it once — with its code — and it scans from here on.</div>' +
+      '<div class="fld" style="margin-top:.7rem"><label for="invNewName"><b>Item name</b></label><input type="text" id="invNewName" maxlength="60" placeholder="e.g. Paper Napkins" autocomplete="off"></div>' +
+      '<div class="fld"><label for="invNewUnit"><b>Unit</b> — how it comes (packs, cans, boxes, each…)</label><input type="text" id="invNewUnit" maxlength="20" placeholder="packs" autocomplete="off"></div>' +
+      '<div class="fld"><label for="invNewQty"><b>On hand now</b></label><input type="number" id="invNewQty" min="0" step="any" inputmode="decimal" value="0"></div>' +
+      '<button class="btn" id="invCreate" type="button">➕ ADD IT TO THE SHELF</button>' +
+      '<div class="statusline" id="invNewMsg"></div></div>');
+    $('invCreate').addEventListener('click', function () {
+      var name = trim($('invNewName').value), unit = trim($('invNewUnit').value) || 'each';
+      var qRaw = trim($('invNewQty').value), q = qRaw === '' ? 0 : Number(qRaw);
+      var m = $('invNewMsg');
+      if (!name) { if (m) m.textContent = 'The item needs its name.'; return; }
+      if (isNaN(q) || q < 0) { if (m) m.textContent = 'The starting number must be zero or more.'; return; }
+      var now = new Date().toISOString();
+      var rec = { v: 1, id: newId('inv'), name: name, unit: unit, qty: round3(q), code: code, by: myName, at: now };
+      insertMsg(ordersRoom(cur), 'inv:' + JSON.stringify(rec), function () {});
+      /* the opening count stands in the ledger from day one — /inventory's own way */
+      var mv = { v: 1, id: newId('mv'), itemId: rec.id, kind: 'count', delta: round3(q), to: 'Opening count', qtyAfter: round3(q), by: myName, at: now };
+      insertMsg(ordersRoom(cur), 'inv-move:' + JSON.stringify(mv), function () {});
+      applyInv(rec);
+      renderInvPanel(rec, '✓ ' + esc(name) + ' is on the shelf with its code — ' + esc(fmtQty(q)) + ' ' + esc(unit) + '.');
+    });
+  }
+  function resolveInvCode(raw) {
+    var input = trim(raw);
+    if (!cur) { plainLine('Pick your workplace above first — a package code only means something on its own workplace’s shelf.'); return; }
+    if (!loaded) { plainLine('Still reading ' + esc(cur.est) + '’s records — one moment, then scan again.'); return; }
+    if (!input) { plainLine('Scan a package, or type its code in the box.'); return; }
+    var it = findInvByCode(input);
+    if (it) { renderInvPanel(it); return; }
+    renderInvNew(input);
+  }
+  function setMode(m) {
+    scanMode = (m === 'inventory') ? 'inventory' : 'lookup';
+    var lk = $('modeLookup'), iv = $('modeInv'), line = $('invModeLine');
+    if (lk) lk.className = 'btn small' + (scanMode === 'lookup' ? '' : ' ghost');
+    if (iv) iv.className = 'btn small' + (scanMode === 'inventory' ? '' : ' ghost');
+    if (line) line.style.display = scanMode === 'inventory' ? '' : 'none';
+    setResult('<p class="empty">' + (scanMode === 'inventory' ? '📦 Inventory mode — scan a package, or type its code.' : 'Nothing scanned yet.') + '</p>');
+  }
+  $('modeLookup').addEventListener('click', function () { setMode('lookup'); });
+  $('modeInv').addEventListener('click', function () { setMode('inventory'); });
+  (function () { try { if (new URLSearchParams(location.search).get('mode') === 'inventory') setMode('inventory'); } catch (e) {} })();
+
   $('scanGo').addEventListener('click', function () { resolveCode($('scanCode').value); });
   $('scanCode').addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); resolveCode(this.value); } });
 
@@ -828,7 +981,7 @@ function fetchRoom(room, limit) {
     $('lgKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
       'Scanner database: <span class="mono">' + esc(ordersRoom(cur)) + '</span> — this workplace’s own room, and no one else’s.';
     loaded = false;
-    roomRows = []; menuItems = []; empRank = {}; empHero = {};
+    roomRows = []; menuItems = []; empRank = {}; empHero = {}; invById = {}; invItems = [];
     var st = $('scanReadState');
     if (st) st.textContent = 'Reading ' + cur.est + '’s records…';
     setResult('<p class="empty">Nothing scanned yet.</p>');
@@ -882,7 +1035,7 @@ function fetchRoom(room, limit) {
   })();
 
   /* ---------- boot ---------- */
-  window.__powScanner = { resolve: resolveCode, stop: stopScan, state: function () { return { loaded: loaded, workplace: cur ? cur.est : null, items: menuItems.length, employees: Object.keys(empRank).length }; } };
+  window.__powScanner = { resolve: resolveCode, invResolve: resolveInvCode, setMode: setMode, stop: stopScan, state: function () { return { loaded: loaded, workplace: cur ? cur.est : null, items: menuItems.length, invItems: invItems.length, mode: scanMode, employees: Object.keys(empRank).length }; } };
   bootCore(function () {
     $('loginAsLine').innerHTML = 'Logged in as <b>' + esc(myName) + '</b> — point the scanner at the work.';
     supportLine();
