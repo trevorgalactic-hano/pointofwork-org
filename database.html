@@ -1,0 +1,812 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>EMPLOYEE DATABASE 🗄️ · POW — the Point of Work System</title>
+<meta name="description" content="The Employee Database of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. One record per employee for the whole organization — their sales, their shifts, and the tasks they were given and checked off — read from the organization's own POW records. For large organizations and small ones alike.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:1em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+input[type=text],input[type=date],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=date]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--dim)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.8rem .95rem;color:var(--dim);font-size:.9rem;line-height:1.55}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.7}
+.foot .heart{color:var(--ink)}
+/* ===== top bar — values are POW OS's own, lifted from /POW/OS ===== */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+/* ===== database pieces ===== */
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.6rem;margin-top:.4rem}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
+.stat .sv{font-size:1.35rem;font-weight:800;color:#fff;line-height:1.2}
+.stat .sl{color:var(--dim);font-size:.78rem;letter-spacing:.08em;font-weight:700;margin-top:.15rem}
+.scopebar{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;margin-top:.2rem}
+.scopebar .scopelabel{color:var(--dim);font-size:.85rem;font-weight:700;letter-spacing:.06em;margin-right:.2rem}
+.scopebar button{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:.34rem .85rem;font:inherit;font-size:.88rem;cursor:pointer}
+.scopebar button:hover{color:var(--ink);border-color:var(--ink)}
+.scopebar button.on{background:#fff;color:#000;border-color:#fff;font-weight:700}
+.prow{display:flex;align-items:center;gap:.75rem;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;margin-top:.5rem;color:var(--ink);font:inherit;cursor:pointer}
+.prow:hover{border-color:#fff}
+.pavatar{width:40px;height:40px;border-radius:50%;border:1px solid var(--line2);background:rgba(127,127,127,.16);display:inline-flex;align-items:center;justify-content:center;font-weight:700;flex:none;overflow:hidden}
+.pavatar img{width:100%;height:100%;object-fit:cover;display:block}
+.pmain{flex:1;min-width:0}
+.pname{font-weight:700;color:#fff}
+.pmeta{color:var(--dim);font-size:.84rem;line-height:1.45}
+.rolebadge{display:inline-block;font-weight:800;font-size:.72rem;letter-spacing:.06em;border-radius:999px;padding:.12rem .55rem;vertical-align:middle}
+.rolebadge.owner{background:#fff;color:#000}
+.rolebadge.manager{background:transparent;color:var(--ink);border:1px solid #fff}
+.rolebadge.crew{background:transparent;color:var(--dim);border:1px solid var(--line2)}
+.dot{font-size:.8em;vertical-align:middle}
+.sheethead{display:flex;align-items:center;gap:.85rem;flex-wrap:wrap}
+.sheethead .pavatar{width:56px;height:56px;font-size:1.15rem}
+table.dbtab{width:100%;border-collapse:collapse;margin-top:.4rem;font-size:.93rem}
+table.dbtab th{text-align:left;color:var(--dim);font-size:.78rem;letter-spacing:.07em;padding:.35rem .5rem;border-bottom:1px solid var(--line2)}
+table.dbtab td{padding:.4rem .5rem;border-bottom:1px solid var(--line);vertical-align:top}
+table.dbtab tr:last-child td{border-bottom:none}
+.tdone{color:var(--ink)}
+.topen{color:var(--dim)}
+.kv{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;margin-top:.3rem}
+.kv div{font-size:.95rem}
+.kv b{color:#fff}
+</style>
+</head>
+<body>
+<script>
+/* POW LOGIN WALL: members only past this door. Front-door lock, fail-open by design. */
+(function(){try{
+var ok=false,raw=localStorage.getItem('powSessionV1');
+if(raw){ok=true;var t=0;
+try{var o=JSON.parse(raw);if(o&&typeof o==='object')t=+(o.ts||o.at||o.time||o.loginAt||0);else if(+o>1e12)t=+o;}
+catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
+if(t&&Date.now()-t>6048e5)ok=false;}
+if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
+if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
+}catch(e){}})();
+</script>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🗄️ Employee Database</h1>
+    <p class="purpose">Every employee, their sales, and their work — from your organization's own records.</p>
+    <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+  </header>
+
+  <div class="card" id="dbGate" style="display:none">
+    <h2>🔒 Owners and managers only</h2>
+    <p style="color:var(--dim);max-width:560px;margin:.2rem auto .8rem">The Employee Database holds the whole organization's record — every employee, their sales, and their work. It opens for the owner's and managers' seats of a workplace. Crew seats keep their own record on their Dashboard and Badge.</p>
+    <a class="btn" href="/POW/OS">Back to POW OS</a>
+  </div>
+
+  <div id="dbApp" style="display:none">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="dbNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. The database reads a workplace's own records — open this page from a device that carries your workplace kit (the one your POW was established with), or stand the workplace up from the POW OS desktop first.</p>
+        <div class="btnrow"><a class="btn small" href="/POW/OS">Open POW OS</a></div>
+      </div>
+      <div id="dbKitBox" style="display:none">
+        <div class="fld" id="dbPickWrap" style="display:none">
+          <label for="dbPick"><b>Workplace</b> — the kits this device knows</label>
+          <select id="dbPick"></select>
+        </div>
+        <p class="fineprint" id="dbKitMeta" style="margin:.2rem 0 0"></p>
+        <div class="btnrow"><button class="btn small ghost" id="dbRefresh" type="button">↻ Refresh the records</button></div>
+        <div class="statusline" id="dbStatus"></div>
+      </div>
+    </div>
+
+    <div class="card" id="dbSummaryCard" style="display:none">
+      <h2>📊 The organization today</h2>
+      <div class="statgrid">
+        <div class="stat"><div class="sv" id="sumPeople">—</div><div class="sl">PEOPLE ON THE ROSTER</div></div>
+        <div class="stat"><div class="sv" id="sumClock">—</div><div class="sl">ON THE CLOCK NOW</div></div>
+        <div class="stat"><div class="sv" id="sumSales">—</div><div class="sl">TODAY'S SALES — FINISHED ORDERS</div></div>
+        <div class="stat"><div class="sv" id="sumTasks">—</div><div class="sl">TODAY'S TASKS CHECKED OFF</div></div>
+      </div>
+      <p class="fineprint" style="margin:.7rem 0 0">Sales count finished orders only — an order counts when its latest word is DONE, the POW X-off rule. Every figure on this page is computed from this workplace's own records, shown as-is.</p>
+    </div>
+
+    <div class="card" id="dbRosterCard" style="display:none">
+      <h2>👥 The roster</h2>
+      <div class="scopebar" role="group" aria-label="Record scope">
+        <span class="scopelabel">SHOW:</span>
+        <button type="button" id="scopeToday">TODAY</button>
+        <button type="button" id="scopeWeek">THIS WEEK</button>
+        <button type="button" id="scopeAll">ALL TIME</button>
+      </div>
+      <div class="fld">
+        <label for="dbSearch"><b>Search the roster</b> — by name, employee number, or tag</label>
+        <input type="text" id="dbSearch" maxlength="60" placeholder="e.g. Emma, 001, EMP #001" autocomplete="off">
+      </div>
+      <div id="dbRoster"><p class="empty">Reading the roster…</p></div>
+    </div>
+
+    <div class="card" id="dbSheet" style="display:none">
+      <div class="btnrow" style="margin-top:0"><button class="btn small ghost" id="dbBack" type="button">‹ Back to the roster</button></div>
+      <div id="dbSheetBody"></div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — tasks, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: the Employee Database rides POW's own network and only reads. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, and points. Nothing is copied out, and this page writes nothing. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>EMPLOYEE DATABASE 🗄️ · one record per employee, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
+</div>
+
+<script>
+/* ===== 🗄️ EMPLOYEE DATABASE — one record per employee (Dec 5, 2026) =====
+   Trevor's order, Dec 5, 2026, ~13:12 CST: "Make it so a large organization
+   can keep a database on all their employees and their sales and what
+   they've done for their business including the tasks they're given and
+   tasks that are checked off throughout the work days" — and the same for
+   small organizations. One database for every size of organization.
+
+   THE ASSEMBLY, NOT A NEW LEDGER: POW already writes every record this
+   page needs. This page JOINS them per person and writes NOTHING:
+     roster   crew:<slug>            — crew entries (latest per hero wins,
+                                       a latest "left" retires the line),
+                                       lead: seats, photo: headshots
+     numbers  empno: in the orders room — rank by creation order
+     tags     pow:logins powlogin: records — the login number the front
+              door stored, matched by hero within this entity (the roster
+              rule from /employees: two tags under one name = no number
+              shown, never a wrong one)
+     shifts   clock: / break: in orders:<slug>:<code> — latest record per
+              hero + sid wins; hours are in → out with closed breaks taken
+              out; an unclosed break at clock-out ends with the out punch;
+              a shift with no out reads "clock-out not recorded" and its
+              hours are NEVER invented
+     sales    order: + status: in the orders room — the taker is the
+              order's own `by` (the row's hero_name when the record names
+              none); an order counts as a sale ONLY when its LATEST
+              status: is DONE — the X-off rule; VOID never counts; NEW /
+              MAKING / no status = open right now
+     tasks    task: / task-del: / task-done: in the orders room — the
+              newest word per id decides if a task stands; the latest
+              task-done: decides checked-off, and names who checked it
+     points   points:<slug>:<code> — pts:<hero>:<delta>:<reason>, summed
+   HONEST MATH LAW: every figure is computed from the organization's own
+   records and shown as-is. We track work, never people. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+  var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function todayStr() { return dayStr(Date.now()); }
+  function fmtClock(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtDay(key) { try { var p = String(key).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return key; } }
+  function money(n) { var v = Math.round((Number(n) || 0) * 100) / 100; return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function fmtHrs(ms) {
+    if (!(ms > 0)) return '0 hrs';
+    var m = Math.round(ms / 60000), h = Math.floor(m / 60), r = m % 60;
+    return h > 0 ? (h + ' hr' + (h === 1 ? '' : 's') + (r ? ' ' + r + ' min' : '')) : (r + ' min');
+  }
+  function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  function initials(name) { var p = String(name || '?').replace(/\s+/g, ' ').split(' '); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase(); }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function pointsRoom(k) { return 'points:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function kitKey(k) { return k.id || (kitEst(k) + '|' + trim(k.code)); }
+  function pickDefaultKit() {
+    if (!kits.length) return null;
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+  cur = pickDefaultKit();
+
+  /* ---------- the viewer's seat ---------- */
+  var sessionRole = '';
+  try { var sess = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (sess && sess.role) sessionRole = String(sess.role).toLowerCase(); } catch (e) {}
+  var sb = null, me = null, myHero = '';
+  if (window.supabase && window.supabase.createClient) { try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { sb = null; } }
+
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function authHero() {
+    return new Promise(function (res) {
+      if (!sb || !sb.auth || !sb.auth.getUser) { res(''); return; }
+      sb.auth.getUser().then(function (r) {
+        var u = r && r.data && r.data.user;
+        if (!u) { res(''); return; }
+        me = u;
+        sb.from('profiles').select('hero_name').eq('id', u.id).single().then(function (p) {
+          res((p && p.data && p.data.hero_name) ? String(p.data.hero_name) : '');
+        }, function () { res(''); });
+      }, function () { res(''); });
+    });
+  }
+
+  /* ---------- record parsing: the family's own shapes, read tolerantly ---------- */
+  /* The roster of record — crew:<slug>, exactly as /manager and /deep read it. */
+  function parseRosterRow(row) {
+    if (String(row.body || '').indexOf('lead:') === 0) return { hero: '', display: '', workplace: '', left: false };
+    if (String(row.body || '').indexOf('photo:') === 0) return { hero: '', display: '', workplace: '', left: false };
+    var hero = row.hero_name || '', display = '', wp = '', left = false;
+    var b = String(row.body || '');
+    if (b.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(b);
+        if (j) {
+          hero = j.hero || j.hero_name || j.name || hero;
+          display = j.display || j.display_name || '';
+          wp = j.workplace || j.est || j.workplace_name || '';
+          left = !!j.left;
+          if (!display && j.name && j.name !== hero) display = j.name;
+        }
+      } catch (e) {}
+    } else if (b.indexOf('crew:') === 0) {
+      var p = b.split(':');
+      if (p[1]) { try { hero = decodeURIComponent(p[1]); } catch (e) { hero = p[1]; } }
+      if (p[2]) { try { display = decodeURIComponent(p[2]); } catch (e) { display = p[2]; } }
+      if (p.length > 3) { var w = p.slice(3).join(':'); try { wp = decodeURIComponent(w); } catch (e) { wp = w; } }
+    } else if (b) { display = b; }
+    return { hero: hero, display: display, workplace: wp, left: left };
+  }
+  /* lead: seats {v, role:'owner'|'manager', display, at} — latest per hero wins. */
+  function parseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left };
+    } catch (e) {}
+    return null;
+  }
+  /* clock: {v:1, hero, day, in, out, sid} — as /login writes it. */
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  /* break: {v:1, hero, day, sid, at, kind:'start'|'end'} */
+  function parseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  /* empno: {v:1, hero, at} — the number is the record's rank in creation order. */
+  function parseEmpNo(body) {
+    if (String(body || '').indexOf('empno:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) return { hero: String(o.hero), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* photo: {v:1, hero, img, at} — newest word per hero wins; img:"" retires it. */
+  function parsePhoto(body) {
+    if (String(body || '').indexOf('photo:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) {
+        var img = String(o.img || '');
+        if (img && img.indexOf('data:image/') !== 0) img = '';
+        return { hero: String(o.hero), img: img };
+      }
+    } catch (e) {}
+    return null;
+  }
+  /* order: {v, n, items, …, total, by, at} — keyed by the chat row's id;
+     the taker is the record's own `by`, the row's hero_name behind it. */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  /* status: {v, n, oid, st, by, at, …} — latest per oid wins. */
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  /* task: {v:1, id, hero, text, day, station?, by, at} · task-del: tombstone ·
+     task-done: {v:1, id, done:1|0, by, at} — as /tasks reads them. */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
+  function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
+  function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
+  /* pts:<hero>:<delta>:<reason> — as /control sums it. */
+  function parsePts(body) {
+    body = String(body || '');
+    if (body.indexOf('pts:') !== 0) return null;
+    var parts = body.split(':');
+    if (parts.length < 3) return null;
+    var hero = parts[1];
+    try { hero = decodeURIComponent(parts[1]); } catch (e) {}
+    var delta = parseInt(parts[2], 10);
+    if (isNaN(delta)) return null;
+    return { hero: hero, delta: delta, reason: parts.slice(3).join(':') || 'Good work' };
+  }
+  /* powlogin: {…, hero, entity, entitySlug, tag} — the tag rule is
+     /employees' own: match by hero within this entity; two different tags
+     under one name = ambiguous, show NO number rather than a wrong one. */
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
+    } catch (e) {}
+    return null;
+  }
+  function buildTagMap(rows, k) {
+    var slugs = {};
+    [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    rows.forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o || !o.tag || byUid[o.uid]) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!slugs[s]) return;
+      byUid[o.uid] = o;
+    });
+    var byHero = {}, clash = {};
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid], key = o.hero.toLowerCase();
+      if (!key) return;
+      if (byHero[key] && byHero[key] !== o.tag) clash[key] = true;
+      else byHero[key] = o.tag;
+    });
+    Object.keys(clash).forEach(function (key) { delete byHero[key]; });
+    return byHero;
+  }
+
+  /* ---------- state ---------- */
+  var scope = 'today';           /* 'today' | 'week' | 'all' */
+  var crewRows = [], ordRows = [], ptsRows = [], loginRows = [];
+  var leadByKey = {};            /* hero key -> latest lead: seat */
+  var people = [];               /* the joined per-person records */
+  var peopleByKey = {};
+  var orgToday = { sales: 0, tasksDone: 0 };
+  var openKey = '';              /* hero key whose sheet stands open */
+  var loaded = false;
+
+  function scopeDays() {
+    var t = todayStr();
+    if (scope === 'today') return { from: t, to: t };
+    if (scope === 'all') return { from: '0000-01-01', to: '9999-12-31' };
+    var d = new Date(); d.setDate(d.getDate() - 6);
+    return { from: dayStr(d.getTime()), to: t };
+  }
+  function inScope(day) { var r = scopeDays(); return !!day && day >= r.from && day <= r.to; }
+
+  function setStatus(t) { var el = $('dbStatus'); if (el) el.textContent = t || ''; }
+
+  function loadData() {
+    if (!cur) { loaded = true; return Promise.resolve(); }
+    setStatus('Reading ' + kitEst(cur) + "'s records…");
+    var jobs = [];
+    crewRows = []; ordRows = []; ptsRows = []; loginRows = [];
+    crewRooms(cur).forEach(function (room) {
+      jobs.push(fetchRoom(room, 600).then(function (rows) { crewRows = crewRows.concat(rows); }));
+    });
+    jobs.push(fetchRoom(ordersRoom(cur), 2000).then(function (rows) { ordRows = rows; }));
+    jobs.push(fetchRoom(pointsRoom(cur), 1000).then(function (rows) { ptsRows = rows; }));
+    jobs.push(fetchRoom('pow:logins', 800).then(function (rows) { loginRows = rows; }));
+    return Promise.all(jobs).then(function () { loaded = true; analyze(); setStatus(''); });
+  }
+
+  /* ---------- the join: one record per person ---------- */
+  function analyze() {
+    var today = todayStr();
+    /* seats first — the gate and the roster both read them */
+    leadByKey = {};
+    crewRows.forEach(function (r) {
+      var ld = parseLead(r.body, r.hero_name);
+      if (!ld || !ld.hero) return;
+      var k = ld.hero.toLowerCase();
+      if (!leadByKey[k]) leadByKey[k] = ld;
+    });
+    /* the roster of record: latest entry per hero; a latest "left" retires */
+    var rosterByKey = {};
+    crewRows.forEach(function (r) {
+      var e = parseRosterRow(r);
+      if (!e.hero) return;
+      var k = e.hero.toLowerCase();
+      if (!rosterByKey[k]) rosterByKey[k] = e;
+    });
+    /* headshots: newest word per hero (an empty img retires the photo) */
+    var photoByKey = {};
+    crewRows.forEach(function (r) {
+      var ph = parsePhoto(r.body);
+      if (!ph) return;
+      var k = ph.hero.toLowerCase();
+      if (!(k in photoByKey)) photoByKey[k] = ph.img;
+    });
+    /* employee numbers: creation order in the orders room, earliest stands */
+    var recs = [];
+    ordRows.forEach(function (r) { var e = parseEmpNo(r.body); if (e) recs.push({ hero: e.hero, at: e.at, ca: r.created_at || '' }); });
+    recs.sort(function (a, b) { if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1; return a.at - b.at; });
+    var empByKey = {}, nextNo = 0;
+    recs.forEach(function (e) { var k = e.hero.toLowerCase(); if (!empByKey[k]) empByKey[k] = ++nextNo; });
+    /* login tags, matched by hero within this entity */
+    var tagByKey = cur ? buildTagMap(loginRows, cur) : {};
+    /* clock sessions: latest record per hero + sid wins */
+    var latestClock = {};
+    ordRows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c) return;
+      var k = String(c.hero).toLowerCase() + '|' + c.sid;
+      if (!latestClock[k]) latestClock[k] = c;
+    });
+    /* breaks, grouped per hero + sid, walked in time order */
+    var breaksBySid = {};
+    ordRows.forEach(function (r) {
+      var b = parseBreak(r.body);
+      if (!b) return;
+      var k = String(b.hero).toLowerCase() + '|' + b.sid;
+      (breaksBySid[k] = breaksBySid[k] || []).push(b);
+    });
+    Object.keys(breaksBySid).forEach(function (k) { breaksBySid[k].sort(function (a, b) { return a.at - b.at; }); });
+    function sessionBreaks(s) {
+      var list = breaksBySid[String(s.hero).toLowerCase() + '|' + s.sid] || [];
+      var ms = 0, openStart = null;
+      list.forEach(function (b) {
+        if (b.kind === 'start') { if (openStart == null) openStart = b.at; }
+        else if (openStart != null) {
+          var segA = Math.max(openStart, s.in), segB = (s.out != null) ? Math.min(b.at, s.out) : b.at;
+          if (segB > segA) ms += segB - segA;
+          openStart = null;
+        }
+      });
+      var onBreak = false;
+      if (openStart != null) {
+        if (s.out != null) { var a2 = Math.max(openStart, s.in); if (s.out > a2) ms += s.out - a2; }
+        else onBreak = true;
+      }
+      return { ms: ms, onBreak: onBreak };
+    }
+    var sessionsByKey = {};
+    Object.keys(latestClock).forEach(function (k) {
+      var c = latestClock[k], hk = String(c.hero).toLowerCase();
+      var br = sessionBreaks(c);
+      (sessionsByKey[hk] = sessionsByKey[hk] || []).push({ day: c.day, inTs: c.in, outTs: c.out, sid: c.sid, breakMs: br.ms, onBreak: br.onBreak });
+    });
+    Object.keys(sessionsByKey).forEach(function (k) { sessionsByKey[k].sort(function (a, b) { return a.inTs - b.inTs; }); });
+    /* orders + their latest word */
+    var statusByOid = {};
+    ordRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s; });
+    var orders = [];
+    ordRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o) return;
+      var taker = o.by || r.hero_name || '';
+      var st = statusByOid[r.id] ? String(statusByOid[r.id].st || '').toUpperCase() : '';
+      var day = (typeof o.at === 'number' && o.at) ? dayStr(o.at) : (r.created_at ? dayStr(Date.parse(r.created_at)) : '');
+      orders.push({ n: o.n, total: Number(o.total) || 0, taker: taker, day: day, at: (typeof o.at === 'number' ? o.at : Date.parse(r.created_at || '') || 0), st: st });
+    });
+    /* tasks: the newest word per id decides standing; latest done wins */
+    var taskSeen = {}, taskById = {}, doneById = {};
+    ordRows.forEach(function (r) {
+      var d = parseTaskDone(r.body);
+      if (d && !doneById[d.id]) doneById[d.id] = d;
+      var del = parseTaskDel(r.body);
+      if (del) { taskSeen[del.id] = true; return; }
+      var t = parseTask(r.body);
+      if (t && !taskSeen[t.id]) { taskSeen[t.id] = true; taskById[t.id] = t; }
+    });
+    var tasks = [];
+    Object.keys(taskById).forEach(function (id) {
+      var t = taskById[id], d = doneById[id];
+      tasks.push({ id: id, hero: t.hero, text: t.text, day: t.day, station: t.station || '', by: t.by || '', done: !!(d && (d.done === 1 || d.done === true || d.done === '1')), doneBy: d ? (d.by || '') : '' });
+    });
+    /* points balances */
+    var ptsByKey = {};
+    ptsRows.forEach(function (r) { var pt = parsePts(r.body); if (pt) { var k = pt.hero.toLowerCase(); ptsByKey[k] = (ptsByKey[k] || 0) + pt.delta; } });
+    /* organization today (always today, whatever the scope toggle says) */
+    orgToday = { sales: 0, tasksDone: 0 };
+    orders.forEach(function (o) { if (o.day === today && o.st === 'DONE') orgToday.sales = round2(orgToday.sales + o.total); });
+    tasks.forEach(function (t) { if (t.day === today && t.done) orgToday.tasksDone++; });
+    /* the people */
+    people = []; peopleByKey = {};
+    Object.keys(rosterByKey).forEach(function (k) {
+      var e = rosterByKey[k];
+      if (e.left) return;
+      var ld = leadByKey[k];
+      var sessions = sessionsByKey[k] || [];
+      var state = 'off', openSess = null;
+      sessions.forEach(function (s) { if (s.day === today && s.outTs == null) openSess = s; });
+      if (openSess) state = openSess.onBreak ? 'break' : 'on';
+      var p = {
+        key: k, hero: e.hero, display: e.display || '', role: (ld && !ld.left) ? ld.role : 'crew',
+        empNo: empByKey[k] || null, tag: tagByKey[k] || '', photo: photoByKey[k] || '',
+        points: ptsByKey[k] || 0, sessions: sessions, state: state, openSess: openSess,
+        orders: orders.filter(function (o) { return o.taker.toLowerCase() === k; }),
+        tasks: tasks.filter(function (t) { return String(t.hero).toLowerCase() === k; })
+      };
+      people.push(p); peopleByKey[k] = p;
+    });
+    var rank = { owner: 0, manager: 1, crew: 2 };
+    people.sort(function (a, b) {
+      if (rank[a.role] !== rank[b.role]) return rank[a.role] - rank[b.role];
+      if ((a.empNo || 99999) !== (b.empNo || 99999)) return (a.empNo || 99999) - (b.empNo || 99999);
+      return a.hero.toLowerCase() < b.hero.toLowerCase() ? -1 : 1;
+    });
+  }
+
+  /* ---------- per-person scoped figures ---------- */
+  function salesInScope(p) {
+    var n = 0, tot = 0;
+    p.orders.forEach(function (o) { if (o.st === 'DONE' && inScope(o.day)) { n++; tot += o.total; } });
+    return { n: n, tot: round2(tot) };
+  }
+  function openOrders(p) { return p.orders.filter(function (o) { return o.st === '' || o.st === 'NEW' || o.st === 'MAKING'; }).length; }
+  function tasksInScope(p) {
+    var g = 0, d = 0;
+    p.tasks.forEach(function (t) { if (inScope(t.day)) { g++; if (t.done) d++; } });
+    return { given: g, done: d };
+  }
+  function shiftsInScope(p) {
+    var days = {}, hrsMs = 0;
+    p.sessions.forEach(function (s) {
+      if (!inScope(s.day)) return;
+      days[s.day] = true;
+      if (s.outTs != null) hrsMs += Math.max(0, (s.outTs - s.inTs) - s.breakMs);
+    });
+    return { days: Object.keys(days).length, hrsMs: hrsMs };
+  }
+  function stateLine(p) {
+    if (p.state === 'on') return '🟢 On the clock' + (p.openSess ? ' since ' + fmtClock(p.openSess.inTs) : '');
+    if (p.state === 'break') return '🟢 On break' + (p.openSess ? ' — clocked in ' + fmtClock(p.openSess.inTs) : '');
+    return '🔴 Off work';
+  }
+  function avatarHtml(p, cls) {
+    if (p.photo) return '<span class="' + cls + '"><img alt="" src="' + esc(p.photo) + '"></span>';
+    return '<span class="' + cls + '">' + esc(initials(p.display || p.hero)) + '</span>';
+  }
+  function roleBadge(p) {
+    if (p.role === 'owner') return '<span class="rolebadge owner">OWNER</span>';
+    if (p.role === 'manager') return '<span class="rolebadge manager">MANAGER</span>';
+    return '<span class="rolebadge crew">CREW</span>';
+  }
+  function numbersLine(p) {
+    var parts = [];
+    if (p.empNo) parts.push(fmtEmpNo(p.empNo));
+    if (p.tag) parts.push('Tag ' + p.tag);
+    return parts.join(' · ');
+  }
+
+  /* ---------- rendering ---------- */
+  function renderKit() {
+    var has = !!cur;
+    $('dbNoKit').style.display = has ? 'none' : 'block';
+    $('dbKitBox').style.display = has ? 'block' : 'none';
+    $('dbSummaryCard').style.display = has ? 'block' : 'none';
+    $('dbRosterCard').style.display = has ? 'block' : 'none';
+    if (!has) return;
+    var wrap = $('dbPickWrap'), sel = $('dbPick');
+    if (kits.length > 1) {
+      wrap.style.display = 'block';
+      sel.innerHTML = '';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = kitKey(k);
+        o.textContent = '🏢 ' + kitEst(k) + ' — 📻 ' + kitChannel(k);
+        if (kitKey(k) === kitKey(cur)) o.selected = true;
+        sel.appendChild(o);
+      });
+    } else wrap.style.display = 'none';
+    $('dbKitMeta').innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · 📻 Channel: <b>' + esc(kitChannel(cur)) + '</b> · Join code: <b>' + esc(trim(cur.code)) + '</b>';
+  }
+  function renderSummary() {
+    if (!cur) return;
+    var on = 0;
+    people.forEach(function (p) { if (p.state === 'on' || p.state === 'break') on++; });
+    $('sumPeople').textContent = String(people.length);
+    $('sumClock').textContent = String(on);
+    $('sumSales').textContent = money(orgToday.sales);
+    $('sumTasks').textContent = String(orgToday.tasksDone);
+  }
+  function renderScope() {
+    [['scopeToday', 'today'], ['scopeWeek', 'week'], ['scopeAll', 'all']].forEach(function (pair) {
+      var el = $(pair[0]); if (el) el.className = (scope === pair[1]) ? 'on' : '';
+    });
+  }
+  function renderRoster() {
+    var box = $('dbRoster');
+    if (!cur) { box.innerHTML = ''; return; }
+    var q = trim(($('dbSearch') || {}).value || '').toLowerCase();
+    var shown = people.filter(function (p) {
+      if (!q) return true;
+      var hay = (p.hero + ' ' + (p.display || '') + ' ' + (p.empNo ? fmtEmpNo(p.empNo) : '') + ' ' + p.tag).toLowerCase();
+      return hay.indexOf(q) !== -1;
+    });
+    if (!people.length) { box.innerHTML = '<p class="empty">No crew on this workplace\'s roster yet. The roster is written when the crew joins from their Employee desk.</p>'; return; }
+    if (!shown.length) { box.innerHTML = '<p class="empty">Nobody on the roster matches that search.</p>'; return; }
+    box.innerHTML = '';
+    shown.forEach(function (p) {
+      var s = salesInScope(p), t = tasksInScope(p);
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'prow';
+      btn.setAttribute('data-hero', p.key);
+      btn.innerHTML = avatarHtml(p, 'pavatar') +
+        '<span class="pmain"><span class="pname">' + esc(p.display || p.hero) + '</span> ' + roleBadge(p) + '<br>' +
+        '<span class="pmeta">' + esc([numbersLine(p), stateLine(p), 'Sales ' + money(s.tot) + ' (' + s.n + ')', 'Tasks ' + t.done + '/' + t.given + ' ✓', 'Points ' + p.points].filter(function (x) { return x; }).join(' · ')) + '</span></span>' +
+        '<span aria-hidden="true">›</span>';
+      btn.addEventListener('click', function () { openSheet(p.key); });
+      box.appendChild(btn);
+    });
+  }
+  function renderSheet() {
+    var card = $('dbSheet'), body = $('dbSheetBody');
+    var p = peopleByKey[openKey];
+    if (!p) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    var s = salesInScope(p), t = tasksInScope(p), sh = shiftsInScope(p);
+    var scopeName = scope === 'today' ? 'Today' : (scope === 'week' ? 'This week' : 'All time');
+    var h = '';
+    h += '<div class="sheethead">' + avatarHtml(p, 'pavatar') + '<div><span class="pname" style="font-size:1.25rem">' + esc(p.display || p.hero) + '</span> ' + roleBadge(p) +
+      '<div class="pmeta">' + esc([numbersLine(p), stateLine(p)].filter(function (x) { return x; }).join(' · ')) + '</div></div></div>';
+    h += '<div class="kv"><div>⭐ INSPIRE Points balance: <b>' + p.points + '</b></div></div>';
+    /* shifts */
+    h += '<h3>🕐 Shifts — ' + scopeName + '</h3>';
+    h += '<div class="kv"><div>Days worked: <b>' + sh.days + '</b></div><div>Hours (closed shifts): <b>' + fmtHrs(sh.hrsMs) + '</b></div></div>';
+    var sess = p.sessions.filter(function (x) { return inScope(x.day); });
+    if (sess.length) {
+      h += '<table class="dbtab"><tr><th>Day</th><th>In</th><th>Out</th><th>Hours</th></tr>';
+      sess.slice().reverse().forEach(function (x) {
+        var out, hrs;
+        if (x.outTs != null) { out = fmtClock(x.outTs); hrs = fmtHrs(Math.max(0, (x.outTs - x.inTs) - x.breakMs)); }
+        else if (x.day === todayStr()) { out = '— on the clock'; hrs = '—'; }
+        else { out = 'clock-out not recorded'; hrs = 'not counted'; }
+        h += '<tr><td>' + esc(fmtDay(x.day)) + '</td><td>' + esc(fmtClock(x.inTs)) + '</td><td>' + esc(out) + '</td><td>' + esc(hrs) + '</td></tr>';
+      });
+      h += '</table>';
+    } else h += '<p class="empty">No shifts in this scope.</p>';
+    /* sales */
+    h += '<h3>🧾 Sales — ' + scopeName + '</h3>';
+    h += '<div class="kv"><div>Finished orders: <b>' + s.n + '</b></div><div>Sales: <b>' + money(s.tot) + '</b></div><div>Open orders right now: <b>' + openOrders(p) + '</b></div></div>';
+    var done = p.orders.filter(function (o) { return o.st === 'DONE' && inScope(o.day); }).sort(function (a, b) { return b.at - a.at; });
+    if (done.length) {
+      h += '<table class="dbtab"><tr><th>Order</th><th>Day</th><th>Total</th></tr>';
+      done.slice(0, 50).forEach(function (o) { h += '<tr><td>#' + esc(String(o.n)) + '</td><td>' + esc(fmtDay(o.day)) + '</td><td>' + esc(money(o.total)) + '</td></tr>'; });
+      h += '</table>';
+      if (done.length > 50) h += '<p class="fineprint">Showing the newest 50 of ' + done.length + ' finished orders in this scope.</p>';
+    } else h += '<p class="empty">No finished orders in this scope. An order counts when its latest word is DONE — the X-off rule.</p>';
+    /* tasks */
+    h += '<h3>✅ Tasks — ' + scopeName + '</h3>';
+    h += '<div class="kv"><div>Given: <b>' + t.given + '</b></div><div>Checked off: <b>' + t.done + '</b></div><div>Still open: <b>' + (t.given - t.done) + '</b></div></div>';
+    var list = p.tasks.filter(function (x) { return inScope(x.day); }).sort(function (a, b) { return (a.day < b.day ? 1 : a.day > b.day ? -1 : 0); });
+    if (list.length) {
+      h += '<table class="dbtab"><tr><th>Task</th><th>Day</th><th>State</th></tr>';
+      list.forEach(function (x) {
+        h += '<tr><td class="' + (x.done ? 'tdone' : 'topen') + '">' + esc(x.text) + (x.station ? ' <span class="mono">· ' + esc(x.station) + '</span>' : '') + '</td><td>' + esc(fmtDay(x.day)) + '</td><td>' +
+          (x.done ? '✓ Done' + (x.doneBy ? ' — checked off by ' + esc(x.doneBy) : '') : '○ Open') + '</td></tr>';
+      });
+      h += '</table>';
+    } else h += '<p class="empty">No tasks in this scope.</p>';
+    body.innerHTML = h;
+  }
+  function renderAll() { renderKit(); renderSummary(); renderScope(); renderRoster(); renderSheet(); }
+  function openSheet(key) { openKey = key; renderSheet(); var c = $('dbSheet'); if (c && c.scrollIntoView) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+
+  /* ---------- the seat gate ---------- */
+  function gateIn() { $('dbGate').style.display = 'none'; $('dbApp').style.display = 'block'; renderAll(); }
+  function gateOut() { $('dbApp').style.display = 'none'; $('dbGate').style.display = 'block'; }
+  function boot() {
+    if (sessionRole === 'owner' || sessionRole === 'manager') { gateIn(); loadData().then(renderAll); return; }
+    authHero().then(function (hero) {
+      myHero = hero || '';
+      if (!myHero || !cur) { gateOut(); return; }
+      loadData().then(function () {
+        var ld = leadByKey[myHero.toLowerCase()];
+        if (ld && !ld.left && (ld.role === 'owner' || ld.role === 'manager')) gateIn();
+        else gateOut();
+      });
+    });
+  }
+
+  /* ---------- chrome: clock, full-screen wordmark, controls ---------- */
+  function tick() { var el = $('powClock'); if (el) { try { el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} } }
+  tick(); setInterval(tick, 1000);
+  var rootEl = document.documentElement;
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  $('powMark').addEventListener('click', function () {
+    if (fsOn()) { var ex = document.exitFullscreen || document.webkitExitFullscreen; if (ex) { try { ex.call(document); } catch (e) {} } rootEl.classList.remove('pow-fs'); return; }
+    if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); return; }
+    var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+    if (req) { var pr = null; try { pr = req.call(rootEl); } catch (e) { pr = null; } if (pr && typeof pr.catch === 'function') { pr.catch(function () { rootEl.classList.add('pow-fs'); }); } }
+    else rootEl.classList.add('pow-fs');
+  });
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); });
+  $('dbPick').addEventListener('change', function () {
+    var v = $('dbPick').value;
+    kits.forEach(function (k) { if (kitKey(k) === v) cur = k; });
+    openKey = '';
+    loadData().then(renderAll);
+  });
+  $('dbRefresh').addEventListener('click', function () { loadData().then(renderAll); });
+  $('dbSearch').addEventListener('input', renderRoster);
+  $('scopeToday').addEventListener('click', function () { scope = 'today'; renderScope(); renderRoster(); renderSheet(); });
+  $('scopeWeek').addEventListener('click', function () { scope = 'week'; renderScope(); renderRoster(); renderSheet(); });
+  $('scopeAll').addEventListener('click', function () { scope = 'all'; renderScope(); renderRoster(); renderSheet(); });
+  $('dbBack').addEventListener('click', function () { openKey = ''; renderSheet(); });
+
+  boot();
+})();
+</script>
+</body>
+</html>
