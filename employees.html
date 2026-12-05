@@ -1,0 +1,1001 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Employees · POW</title>
+<meta name="description" content="EMPLOYEES - the manager crew builder for Corporate Infinity Systems (CIS): add employees, stand up their media communication network, and send tasks by pager. By Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--gold:#ffffff;--blue:#c9c9c9;--panel:#111111;--panel2:#1b1b1b;--ink:#f2f2f2;--dim:#b5b5b5;--green:#e2e2e2;--red:#9a9a9a;--line:#2e2e2e}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--blue)}
+.wrap{max-width:1060px;margin:0 auto;padding:1rem 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#111111;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#0a0a0a}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.recording{background:var(--red);border-color:var(--red);color:#0d0d0d}
+input[type=text],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.dot{display:inline-block;width:9px;height:9px;border-radius:50%;background:#555;flex:0 0 auto}
+.dot.on{background:var(--green);box-shadow:0 0 6px var(--green)}
+.friend{display:flex;align-items:center;gap:.6rem;padding:.5rem .35rem;border-bottom:1px solid var(--line)}
+.friend:last-child{border-bottom:none}
+.friend .avatar{width:36px;height:36px;border-radius:50%;background:#1f1f1f;border:1px solid var(--blue);color:#f0f0f0;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem;flex:0 0 auto}
+.friend .who{flex:1;min-width:0}
+.friend .nm{color:#fff;font-weight:600}
+.friend .st{color:var(--dim);font-size:.82rem}
+.badge{display:inline-block;min-width:20px;text-align:center;background:var(--gold);color:#111111;border-radius:999px;font-size:.75rem;font-weight:800;padding:.05rem .4rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.statusline{min-height:1.4em;color:var(--blue);font-size:.92rem;margin-top:.5rem}
+audio{max-width:100%;height:36px}
+.msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.msgrow:last-child{border-bottom:none}
+.msgrow .who{color:var(--gold);font-size:.84rem;font-weight:600}
+.msgrow .when{color:var(--dim);font-size:.78rem;margin-left:.45rem}
+.msgrow .what{margin-top:.15rem;word-wrap:break-word}
+.sysline{text-align:center;color:var(--dim);font-size:.85rem;padding:.4rem 0;font-style:italic}
+.talkbtn{touch-action:none;user-select:none;-webkit-user-select:none}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--gold);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.07);color:var(--ink);font-size:.93rem;line-height:1.55}
+
+</style>
+<style>
+.kitmeta{color:var(--dim);font-size:.93rem;line-height:1.6}
+.kitmeta b{color:#fff}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--blue)}
+textarea.instr{width:100%;min-height:96px;resize:vertical;margin-top:.55rem;font-size:.9rem;line-height:1.5}
+.addgrid{display:flex;flex-wrap:wrap;gap:.5rem}
+.addgrid input[name=hero]{flex:1 1 180px}
+.addgrid input[name=display]{flex:1 1 180px}
+.netrow{display:flex;align-items:center;gap:.7rem;padding:.6rem .35rem;border-bottom:1px solid var(--line)}
+.netrow:last-child{border-bottom:none}
+.netrow .nic{font-size:1.35rem;flex:0 0 auto}
+.netrow .nwho{flex:1;min-width:0}
+.netrow .nnm{color:#fff;font-weight:600}
+.netrow .nst{color:var(--dim);font-size:.85rem;line-height:1.45}
+.taskgrid{display:flex;flex-direction:column;gap:.55rem}
+.taskgrid .row2{display:flex;flex-wrap:wrap;gap:.5rem}
+.taskgrid .row2 input[name=title]{flex:2 1 240px}
+.taskgrid .row2 input[name=due]{flex:1 1 140px}
+.taskgrid textarea{min-height:74px;resize:vertical}
+select{max-width:100%}
+.cisline{color:var(--gold);font-weight:600;font-size:.98rem;margin:.15rem auto 0;max-width:680px}
+</style>
+<style id="pow-seamless-style">
+/* POW Seamless Pass · Dec 4, 2026 — one console strip on every desk: every seat one tap away */
+.powstrip{margin-top:.55rem;align-items:center}
+.powstrip .powlabel{color:var(--gold);font-weight:800;letter-spacing:.14em;font-size:.8rem;padding:.42rem .3rem}
+.powstrip a.here{border-color:var(--gold);color:var(--gold);font-weight:700;background:rgba(255,255,255,.12)}
+</style>
+<style id="pow-leads-style">
+/* POW Leads patch · Dec 4, 2026 — leadership seats + the employee contact drop menu */
+.leadrow{display:flex;gap:.6rem;align-items:baseline;padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.leadrow:last-child{border-bottom:none}
+.leadseat{flex:0 0 7.2rem;color:var(--gold);font-weight:700}
+.leadname{flex:1;min-width:0}
+.leadbtns{display:flex;gap:.5rem;flex-wrap:wrap;align-items:center;margin-top:.7rem}
+.leadgrid{display:flex;flex-wrap:wrap;gap:.5rem}
+.leadgrid input{flex:1 1 200px}
+.leadwho{font-size:1.02rem;margin-bottom:.55rem}
+.leaddoors{display:flex;flex-wrap:wrap;gap:.45rem;margin:.6rem 0 0}
+.leaddoors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.leaddoors a:hover{border-color:var(--gold)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<!-- POWOSD-START · the OS top bar — this page is a screen inside POW OS -->
+<header class="bar powosd-bar">
+  <div class="bar-left">
+    <a class="bar-os" href="/POW/OS" aria-label="Back to POW OS — the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powOsdClock" aria-label="The time now">--:--:--</div>
+  </div>
+  <div class="bar-mid">POINT OF WORK</div>
+  <button class="pow-mark" id="powMark" type="button" aria-label="POW — Point of Work — full screen" title="POW — full screen"><span class="powmark-word">POW</span><span class="powmark-sub">POINT OF WORK</span></button>
+</header>
+<!-- POWOSD-END -->
+  <header class="top">
+    <h1>🧑‍🤝‍🧑 Employees</h1>
+    <p class="byline">Build the crew, send the work — the manager's crew builder, <b>by Totally New Technologies</b></p>
+    <p class="cisline">🏢 Corporate Infinity Systems — CIS · the workplace system that puts the employee's own phone to work.</p>
+    <nav class="doors powstrip" aria-label="POW Consoles">
+      <span class="powlabel">⚡ POW CONSOLES</span><a href="/owner">🏢 Owner</a><a href="/manager">🗂️ Manager</a><a href="/employees" class="here" aria-current="page">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POS</a><a href="/deep">📡 Deep</a><a href="/walkietalkie">📻 Walkie Talkie</a><a href="/pager">📟 Pager</a>
+    </nav>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie. The manager leads by it.<br>
+  🪄 Magic hosts this network to protect the Super Humans of America. We the People are super, and we believe in law and order. Protect the women and children, and lead the families together on the correct path. We love America. 🇺🇸</div>
+
+  <div class="card" id="gateView">
+    <h2>Managers sign in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Building a crew rides on your free account. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="emNoKit" style="display:none">
+        <p class="empty">No workplace kits on this device yet. A kit is the workplace itself — its crew channel, its code, its doors.</p>
+        <p><a class="btn" href="/deep">🔧 Build a workplace at Deep</a> <a class="btn ghost" href="/owner">👑 Owner's Console</a></p>
+      </div>
+      <div id="emKitBox" style="display:none">
+        <select id="emSelect" aria-label="Pick a workplace"></select>
+        <div class="kitmeta" id="emKitMeta" style="margin-top:.6rem"></div>
+      </div>
+    </div>
+
+
+    <div class="card">
+      <h2>👑 Leadership — <span id="emLeadWp">the owner &amp; managers of your workplace</span></h2>
+      <p class="fineprint" style="margin-top:0">The seats of this workplace, signed in by the people who hold them — the person at the desk signs their own seat in, one tap, under their own hero name.</p>
+      <div id="emLeadBoard"><p class="empty">Pick a workplace above and the seats stand up here.</p></div>
+      <div class="leadbtns" id="emLeadBtns"></div>
+      <div class="statusline" id="emLeadStatus"></div>
+    </div>
+
+    <div class="card">
+      <h2>📇 Contact an Employee</h2>
+      <p class="fineprint" style="margin-top:0">One drop menu with everybody on the roster — pick a name and reach them with a page, the workplace channel, or a call. Contact is pages and doors, never tracking.</p>
+      <select id="emContactSel" style="width:100%;max-width:520px" aria-label="Pick an employee to contact"></select>
+      <p class="fineprint" id="emContactNote" style="margin:.45rem 0 0"></p>
+      <div id="emContactPanel" style="display:none;margin-top:.8rem">
+        <div class="leadwho" id="emContactWho"></div>
+        <div class="leadgrid">
+          <input type="text" id="emContactText" maxlength="160" placeholder="Your page — short (160 max)" autocomplete="off">
+          <button class="btn blue" id="emContactPageBtn" type="button">📟 Page them</button>
+        </div>
+        <p class="fineprint" style="margin:.4rem 0 0">📟 <strong>Pages are one-way. No reply</strong> — the pager law stands.</p>
+        <div class="statusline" id="emContactStatus"></div>
+        <nav class="leaddoors">
+          <a href="/walkietalkie">📻 Workplace channel</a><a href="/phone">📞 Call — Magic Phone</a>
+        </nav>
+      </div>
+      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emContactRefresh" type="button">↻ Refresh names</button></p>
+    </div>
+    <div class="card">
+      <h2>➕ Add employees</h2>
+      <p class="fineprint" style="margin-top:0">Add a crew member by their hero name — the name on their account. They land on this workplace's crew roster right away, added by you. When they sign in at <a href="/employee">/employee</a> and register, the line becomes their own.</p>
+      <div class="addgrid">
+        <input type="text" name="hero" id="emHero" maxlength="40" placeholder="Hero name — e.g. Comet Kid" autocomplete="off">
+        <input type="text" name="display" id="emDisplay" maxlength="40" placeholder="Display name (optional) — e.g. Sam at the counter" autocomplete="off">
+        <button class="btn" id="emAddBtn" type="button">Add to Crew ➕</button>
+      </div>
+      <div class="statusline" id="emAddStatus"></div>
+      <h3>🎫 The crew invite — hand this out</h3>
+      <p class="fineprint" style="margin:0">Everything a new hire needs: where to register, the channel name, and the code. Copy it, print it, text it — the name + code together are the key, so hand it only to your crew.</p>
+      <textarea class="instr" id="emInvite" readonly></textarea>
+    </div>
+
+    <div class="card">
+      <h2>🧑‍🤝‍🧑 The crew roster <span class="badge" id="emRosterCount" style="display:none"></span></h2>
+      <div id="emRoster"><p class="empty">No crew yet — add the first employee above.</p></div>
+      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emRosterRefresh" type="button">↻ Refresh roster</button></p>
+    </div>
+
+    <div class="card">
+      <h2>🌐 The crew's media communication network — the POW</h2>
+      <p class="fineprint" style="margin-top:0">Standing up this network stands up this workplace's <strong style="color:#fff">POW — the Point of Work system, by INSPIRE, created by Totally New Technologies</strong>: "A point of work system that works on every phone, with the goal of a more productive workplace." Four doors, all on the phone each employee already carries. No radios to buy, nothing to hand back at the end of a shift.</p>
+      <div id="emNet"></div>
+    </div>
+
+    <div class="card">
+      <h2>📟 Send a task with the pager</h2>
+      <p class="fineprint" style="margin-top:0">A task page is one-way, like every page: it lands on the employee's pager screen and waits there. Pick one employee, or the whole crew — the whole-crew send also posts the task on the crew channel.</p>
+      <div class="taskgrid">
+        <select id="emTaskTo" aria-label="Send the task to"></select>
+        <div class="row2">
+          <input type="text" name="title" id="emTaskTitle" maxlength="90" placeholder="Task title — e.g. Restock the cups">
+          <input type="text" name="due" id="emTaskDue" maxlength="40" placeholder="Due — e.g. Fri 3 PM">
+        </div>
+        <textarea id="emTaskDetails" maxlength="320" placeholder="What to do, in plain words — e.g. Two cases from storage, check the lids too."></textarea>
+      </div>
+      <div class="fineprint" style="margin-top:.45rem"><span id="emTaskCount">0 / 600</span></div>
+      <p style="margin:.5rem 0 0"><button class="btn" id="emTaskSend" type="button">Send Task 📟</button></p>
+      <div class="statusline" id="emTaskStatus"></div>
+      <p class="houserule" style="margin-top:.8rem">📋 A task is done when the employee reports it done — pages are one-way, the report is theirs to make.</p>
+    </div>
+
+    <div class="card">
+      <h2>🗂️ Tasks you've sent</h2>
+      <div id="emSent"><p class="empty">No tasks sent yet from this console.</p></div>
+      <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emSentRefresh" type="button">↻ Refresh sent tasks</button></p>
+    </div>
+
+    <p class="houserule" style="margin-top:1.1rem">🔒 <strong>We track work, never people:</strong> no location, no spying — presence, tasks, and points, that's all.</p>
+  </div>
+
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: workplace kits live in your browser only (galaWorkplacesV1). Nothing about you is collected, tracked, or shared. Ever. Hero names only · Be kind.</p>
+  <div class="foot">Employees 🧑‍🤝‍🧑 · Corporate Infinity Systems — CIS · POW by Totally New Technologies<br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function initials(name) { var p = String(name || '?').trim().split(/\s+/); return ((p[0] || '?').charAt(0) + (p.length > 1 ? p[p.length - 1].charAt(0) : '')).toUpperCase(); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+function pairRoom(prefix, a, b) { var pair = [String(a), String(b)].sort(function (x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1; }); return prefix + pair.map(function (n) { return encodeURIComponent(n); }).join(':'); }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function saveFriendsCloud() { if (!sb || !me) return; sb.from('member_state').upsert([{ user_id: me.id, state_key: 'fairyim_friends', state_value: JSON.stringify(friends) }], { onConflict: 'user_id,state_key' }).then(function () {}, function () {}); }
+function saveFriends() { saveFriendsLocal(); saveFriendsCloud(); onFriendsChanged(); }
+function isFriend(name) { return friends.some(function (f) { return f.name.toLowerCase() === String(name).toLowerCase(); }); }
+function addFriend(name) {
+  name = String(name || '').replace(/^\s+|\s+$/g, '');
+  if (!name || (myName && name.toLowerCase() === myName.toLowerCase()) || isFriend(name)) return false;
+  friends.push({ name: name }); saveFriends(); return true;
+}
+function lastRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); return m[room] || ''; } catch (e) { return ''; } }
+function markRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyimLastReadV1') || '{}'); m[room] = new Date().toISOString(); localStorage.setItem('fairyimLastReadV1', JSON.stringify(m)); } catch (e) {} }
+
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+
+function insertMsg(room, body, after) {
+  if (!sb || !me) return;
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+
+
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+
+  /* ===== Workplace kits — the same galaWorkplacesV1 kits /deep builds ===== */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function kitRoom(k) { return k.room || ('wt:u:' + slug(kitChannel(k)) + ':' + trim(k.code)); }
+  /* The roster of record lives in crew:<slug> — /employee writes there when a
+     worker registers; this console writes there when a manager adds a name.
+     Read both slug candidates (channel, establishment), like /owner does. */
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function parseCrew(body, heroName) {
+    if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', workplace: '', left: false }; /* lead: records are leadership seats, not roster lines (Leads patch, Dec 4 2026) */
+    if (String(body == null ? '' : body).indexOf('photo:') === 0) return { hero: '', display: '', workplace: '', left: false }; /* photo: records are profile photos, not roster lines (Profile Photo patch, Dec 5 2026) */
+    var out = { hero: heroName || '', display: '', workplace: '', left: false };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') {
+      out.hero = j.hero || j.hero_name || out.hero;
+      out.display = j.display || j.display_name || j.name || '';
+      out.workplace = j.workplace || j.establishment || j.est || '';
+      out.left = !!j.left;
+      return out;
+    }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      out.workplace = parts.slice(3).join(':') || '';
+      try { out.workplace = decodeURIComponent(out.workplace); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+  /* photo: {v:1, hero, img, at} — profile photos ride this same room
+     (Profile Photo patch, Dec 5 2026): the newest word per hero wins,
+     img:"" retires the photo. */
+  function parsePhoto(body) {
+    if (String(body || '').indexOf('photo:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) {
+        var img = String(o.img || '');
+        if (img && img.indexOf('data:image/') !== 0) img = '';
+        return { hero: String(o.hero), img: img };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+
+  /* ---------- workplace switcher ---------- */
+  function renderSwitcher() {
+    var sel = $('emSelect'); sel.innerHTML = '';
+    if (!kits.length) {
+      $('emNoKit').style.display = 'block';
+      $('emKitBox').style.display = 'none';
+      cur = null;
+      return;
+    }
+    $('emNoKit').style.display = 'none';
+    $('emKitBox').style.display = 'block';
+    kits.forEach(function (k, i) {
+      var o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = kitEst(k) + ' — channel "' + kitChannel(k) + '"';
+      sel.appendChild(o);
+    });
+    pick(0);
+  }
+  function pick(i) {
+    cur = kits[i] || null;
+    if (!cur) return;
+    $('emSelect').value = String(i);
+    $('emKitMeta').innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · 📻 Channel: <b>' + esc(kitChannel(cur)) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Crew channel room: <span class="mono">' + esc(kitRoom(cur)) + '</span> · Roster room: <span class="mono">' + esc(crewRooms(cur)[0]) + '</span>';
+    $('emInvite').value =
+      '🎫 You are on the crew at ' + kitEst(cur) + ' — welcome aboard!\n' +
+      '1) Register: open ' + location.host + '/employee, sign in, and pick ' + kitEst(cur) + ' as your workplace.\n' +
+      '2) Join the crew channel: open ' + location.host + '/walkietalkie — channel "' + kitChannel(cur) + '", code ' + cur.code + '.\n' +
+      '3) Your pager is ' + location.host + '/pager — tasks from your manager land there.\n' +
+      'Your phone is your walkie-talkie now. 📻';
+    renderNetwork();
+    refreshRoster();
+    refreshSent();
+  }
+  $('emSelect').addEventListener('change', function () { pick(parseInt(this.value, 10) || 0); });
+
+  /* ---------- the crew's media communication network ---------- */
+  function renderNetwork() {
+    var box = $('emNet'); box.innerHTML = '';
+    if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace above and its network stands up here.</p>'; return; }
+    var rows = [
+      { icon: '📻', name: 'Walkie Talkie — the crew channel', note: 'Hand the crew this: open the Walkie Talkie, join channel "' + kitChannel(cur) + '" with code ' + cur.code + '. Hold to talk — every phone on channel hears it.', href: '/walkietalkie', btn: 'Open 📻' },
+      { icon: '📟', name: 'The Pager — tasks & one-way pages', note: 'Hand the crew this: your pager is always on at /pager. Tasks from this console land there — no reply, just report when it is done.', href: '/pager', btn: 'Open 📟' },
+      { icon: '📞', name: 'Magic Phone — multiway calls', note: 'Hand the crew this: open the Magic Phone and join the multiway call — the whole crew talks from the phones in their pockets.', href: '/phone', btn: 'Open 📞' },
+      { icon: '📹', name: 'Video — face to face', note: 'Hand the crew this: video calls ride the same account at /video — a camera opens only when its owner taps it, never any other way.', href: '/video', btn: 'Open 📹' }
+    ];
+    rows.forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'netrow';
+      row.innerHTML = '<span class="nic">' + r.icon + '</span><span class="nwho"><span class="nnm">' + esc(r.name) + '</span><br><span class="nst">' + esc(r.note) + '</span></span>';
+      var a = document.createElement('a'); a.className = 'btn small'; a.href = r.href; a.textContent = r.btn;
+      row.appendChild(a); box.appendChild(row);
+    });
+  }
+
+  /* ---------- the roster ---------- */
+  var roster = []; /* [{hero, display, workplace}] — latest entry per hero wins */
+  function rosterHas(name) { return roster.some(function (m) { return m.hero.toLowerCase() === String(name).toLowerCase(); }); }
+  function isOnline(name) { return !!online[String(name).toLowerCase()]; }
+
+  function renderRoster() {
+    var box = $('emRoster'); box.innerHTML = '';
+    var cnt = $('emRosterCount');
+    if (!roster.length) {
+      cnt.style.display = 'none';
+      box.innerHTML = '<p class="empty">No crew on the roster yet — add the first employee above, or hand out the invite and let them register at /employee.</p>';
+    } else {
+      cnt.style.display = ''; cnt.textContent = roster.length + (roster.length === 1 ? ' on crew' : ' on crew');
+      roster.slice().sort(function (a, b) { return a.hero.toLowerCase() < b.hero.toLowerCase() ? -1 : 1; }).forEach(function (m) {
+        var row = document.createElement('div'); row.className = 'friend';
+        row.innerHTML = '<span class="avatar">' + (m.photo ? '<img src="' + esc(m.photo) + '" alt="" style="width:100%;height:100%;border-radius:50%;object-fit:cover;display:block">' : esc(initials(m.display || m.hero))) + '</span>' +
+          '<span class="who"><span class="nm">' + esc(m.display || m.hero) + '</span>' +
+          (m.display && m.display.toLowerCase() !== m.hero.toLowerCase() ? ' <span class="st">(' + esc(m.hero) + ')</span>' : '') +
+          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + '</span></span>' +
+          '<span class="dot' + (isOnline(m.hero) ? ' on' : '') + '"></span>';
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📋 Task';
+        b.addEventListener('click', function () {
+          var sel = $('emTaskTo'); sel.value = m.hero;
+          $('emTaskTitle').focus();
+          $('emTaskStatus').textContent = 'Task target: ' + m.hero + '.';
+        });
+        row.appendChild(b); box.appendChild(row);
+      });
+    }
+    renderTaskTargets();
+  }
+  function renderTaskTargets() {
+    var sel = $('emTaskTo'); if (!sel) return;
+    var keep = sel.value;
+    sel.innerHTML = '';
+    var all = document.createElement('option');
+    all.value = '__ALL__';
+    all.textContent = '🌐 The whole crew (' + roster.length + ')';
+    sel.appendChild(all);
+    roster.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = m.hero;
+      o.textContent = '📟 ' + (m.display || m.hero);
+      sel.appendChild(o);
+    });
+    if (keep && (keep === '__ALL__' || rosterHas(keep))) sel.value = keep;
+  }
+  function refreshRoster() {
+    if (!cur) return;
+    var byHero = {}, order = [];
+    function take(hero, display, workplace) {
+      if (!hero) return;
+      var key = hero.toLowerCase();
+      if (!byHero[key]) { byHero[key] = { hero: hero, display: display || '', workplace: workplace || '' }; order.push(key); }
+      else {
+        if (display && !byHero[key].display) byHero[key].display = display;
+        if (workplace && !byHero[key].workplace) byHero[key].workplace = workplace;
+      }
+    }
+    if (Array.isArray(cur.crew)) cur.crew.forEach(function (n) { take(String(n), '', kitEst(cur)); });
+    var rooms = crewRooms(cur);
+    Promise.all(rooms.map(function (r) { return fetchRoom(r, 100); })).then(function (perRoom) {
+      /* Rows arrive newest-first: the first entry seen per hero is the latest. */
+      var seen = {}, leftSet = {}, photos = {};
+      perRoom.forEach(function (rows) {
+        rows.forEach(function (r) {
+          var ph = parsePhoto(r.body);
+          if (ph) { var pk = String(ph.hero).toLowerCase(); if (!(pk in photos)) photos[pk] = ph.img; return; }
+          var e = parseCrew(r.body, r.hero_name);
+          if (!e.hero) return;
+          var key = e.hero.toLowerCase();
+          if (seen[key]) return;
+          if (e.workplace) {
+            var wp = e.workplace.toLowerCase();
+            if (wp !== kitEst(cur).toLowerCase() && wp !== kitChannel(cur).toLowerCase()) return;
+          }
+          seen[key] = true;
+          if (e.left) { leftSet[key] = true; return; } /* the newest word is a leaving note — the line is retired */
+          take(e.hero, e.display, e.workplace);
+        });
+      });
+      roster = order.map(function (k) { return byHero[k]; }).filter(function (m) { return !leftSet[m.hero.toLowerCase()]; });
+      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; });
+      renderRoster();
+    });
+  }
+  $('emRosterRefresh').addEventListener('click', refreshRoster);
+  onPresenceChanged = function () { if (cur) renderRoster(); };
+
+  /* ---------- add an employee ---------- */
+  function addEmployee() {
+    var st = $('emAddStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first — build one at /deep if the list is empty.'; return; }
+    var hero = trim($('emHero').value), display = trim($('emDisplay').value);
+    if (!hero) { st.textContent = 'Type the employee\'s hero name — the name on their account.'; return; }
+    if (myName && hero.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own name — the manager is not their own crew.'; return; }
+    if (rosterHas(hero)) { st.textContent = hero + ' is already on this crew.'; return; }
+    st.textContent = 'Adding…';
+    var entry = JSON.stringify({ hero: hero, display: display, workplace: kitEst(cur), by: 'manager', via: 'employees' });
+    insertMsg(crewRooms(cur)[0], entry, function (row) {
+      if (row) {
+        st.textContent = '➕ ' + hero + ' is on the crew at ' + kitEst(cur) + '. Hand them the invite below — when they sign in at /employee it becomes their own line.';
+        $('emHero').value = ''; $('emDisplay').value = '';
+        if (!Array.isArray(cur.crew)) cur.crew = [];
+        if (!cur.crew.some(function (n) { return String(n).toLowerCase() === hero.toLowerCase(); })) { cur.crew.push(hero); saveKits(); }
+        if (!isFriend(hero)) addFriend(hero);
+        refreshRoster();
+      } else st.textContent = 'The roster entry could not be written — check your connection and try again.';
+    });
+  }
+  $('emAddBtn').addEventListener('click', addEmployee);
+  $('emDisplay').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addEmployee(); });
+  $('emHero').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addEmployee(); });
+
+  /* ---------- send a task with the pager ---------- */
+  function taskBody() {
+    var title = trim($('emTaskTitle').value);
+    var details = trim($('emTaskDetails').value);
+    var due = trim($('emTaskDue').value);
+    if (!title) return null;
+    var b = '📋 TASK — ' + title;
+    if (due) b += ' · Due: ' + due;
+    if (details) b += ' · ' + details;
+    b += ' · From your manager at ' + kitEst(cur) + ' · No reply — report to your assignment';
+    return b;
+  }
+  function updateCount() {
+    var b = taskBody();
+    $('emTaskCount').textContent = (b ? b.length : 0) + ' / 600';
+  }
+  ['emTaskTitle', 'emTaskDetails', 'emTaskDue'].forEach(function (id) { $(id).addEventListener('input', updateCount); });
+
+  function sendTask() {
+    var st = $('emTaskStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    var body = taskBody();
+    if (!body) { st.textContent = 'Give the task a title first — what needs doing?'; return; }
+    if (body.length > 600) { st.textContent = 'That task runs long (' + body.length + ' of 600) — trim the details and send again.'; return; }
+    var target = $('emTaskTo').value;
+    var btn = $('emTaskSend'); btn.disabled = true;
+    function done(msg) { btn.disabled = false; st.textContent = msg; refreshSent(); }
+    if (target !== '__ALL__') {
+      st.textContent = 'Paging ' + target + '…';
+      insertMsg('pager:' + encodeURIComponent(target), body, function (row) {
+        if (row) { $('emTaskTitle').value = ''; $('emTaskDetails').value = ''; $('emTaskDue').value = ''; updateCount(); done('📟 Task sent to ' + target + ' — it waits on their pager screen.'); }
+        else done('The task page could not be sent — check your connection and try again.');
+      });
+      return;
+    }
+    if (!roster.length) { btn.disabled = false; st.textContent = 'The crew is empty — add employees first, then send the whole crew a task.'; return; }
+    var targets = roster.map(function (m) { return m.hero; }).filter(function (n) { return !myName || n.toLowerCase() !== myName.toLowerCase(); });
+    st.textContent = 'Paging the whole crew (' + targets.length + ')…';
+    var sent = 0, failed = 0, i = 0;
+    function next() {
+      if (i >= targets.length) {
+        insertMsg(kitRoom(cur), body, function (row) {
+          var chan = row ? ' and posted on the "' + kitChannel(cur) + '" channel' : ' (the channel post did not land — the pages did)';
+          done('📟 Task paged to ' + sent + ' of ' + targets.length + ' crew' + chan + '.' + (failed ? ' ' + failed + ' page(s) could not be sent.' : ''));
+          if (sent) { $('emTaskTitle').value = ''; $('emTaskDetails').value = ''; $('emTaskDue').value = ''; updateCount(); }
+        });
+        return;
+      }
+      var hero = targets[i++];
+      insertMsg('pager:' + encodeURIComponent(hero), body, function (row) { if (row) sent++; else failed++; next(); });
+    }
+    next();
+  }
+  $('emTaskSend').addEventListener('click', sendTask);
+
+  /* ---------- tasks you've sent ---------- */
+  function refreshSent() {
+    var box = $('emSent'); if (!box || !cur) return;
+    var jobs = [fetchRoom(kitRoom(cur), 60).then(function (rows) {
+      return rows.map(function (r) { return { r: r, where: '📻 Crew channel — "' + kitChannel(cur) + '"' }; });
+    })];
+    roster.forEach(function (m) {
+      jobs.push(fetchRoom('pager:' + encodeURIComponent(m.hero), 30).then(function (rows) {
+        return rows.map(function (r) { return { r: r, where: '📟 ' + m.hero + "'s pager" }; });
+      }));
+    });
+    Promise.all(jobs).then(function (groups) {
+      var mine = [];
+      groups.forEach(function (g) { g.forEach(function (x) {
+        if (x.r.hero_name === myName && String(x.r.body || '').indexOf('📋 TASK') === 0) mine.push(x);
+      }); });
+      mine.sort(function (a, b) { return (Date.parse(b.r.created_at) || 0) - (Date.parse(a.r.created_at) || 0); });
+      box.innerHTML = '';
+      if (!mine.length) { box.innerHTML = '<p class="empty">No tasks sent yet from this console.</p>'; return; }
+      mine.slice(0, 12).forEach(function (x) {
+        var row = document.createElement('div'); row.className = 'msgrow';
+        row.innerHTML = '<span class="who">' + esc(x.where) + '</span><span class="when">' + esc(fmtWhen(Date.parse(x.r.created_at) || Date.now())) + '</span><div class="what">' + esc(x.r.body) + '</div>';
+        box.appendChild(row);
+      });
+    });
+  }
+  $('emSentRefresh').addEventListener('click', refreshSent);
+
+  bootCore(function () { renderSwitcher(); });
+
+  /* ---------- 👑 Leadership seats + 📇 Contact an Employee (Leads patch · Dec 4, 2026) ----------
+     Seats ride the roster room crew:<slug> as records: body "lead:" + JSON
+     {v:1, role:"owner"|"manager", display, at}. The latest record per hero is
+     their seat; a record with "left":1 retires it (the roster tombstone law).
+     Leadership is self-declared by seat: the person at the desk signs their
+     own seat in, under their own hero name — nothing stronger is claimed.
+     Contact is pages and doors only — never tracking. No new storage keys. */
+  var leadSeats = {};   /* lowername -> { name, role, at } */
+  var leadRoster = [];  /* [{ hero, display }] — the roster of record, latest entry per hero wins */
+  var leadNames = [];   /* [{ name, label, tag }] — the drop menu, leadership first */
+  var leadRoomKey = null;
+  var LEAD_ROLES = ['owner', 'manager'];
+
+  function leadEst() { return cur ? String(kitEst(cur) || 'this workplace') : 'this workplace'; }
+  function leadWpOk(wp) {
+    if (!wp || !cur) return true;
+    var w = String(wp).toLowerCase();
+    return w === String(kitEst(cur) || '').toLowerCase() || w === String(kitChannel(cur) || '').toLowerCase();
+  }
+  function leadParseRow(r) { return parseCrew(r.body, r.hero_name); }
+  function leadParse(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('lead:') !== 0) return null;
+    try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
+    return null;
+  }
+  function leadOwnerSeat() {
+    var best = null;
+    Object.keys(leadSeats).forEach(function (k) { var s = leadSeats[k]; if (s.role === 'owner' && (!best || (s.at || 0) >= (best.at || 0))) best = s; });
+    return best;
+  }
+  function leadManagerSeats() {
+    return Object.keys(leadSeats).map(function (k) { return leadSeats[k]; }).filter(function (s) { return s.role === 'manager'; })
+      .sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+  }
+
+  function leadsRefresh() {
+    var board = $('emLeadBoard'), sel = $('emContactSel');
+    if (!board || !sel) return;
+    leadRoomKey = cur ? crewRooms(cur).join('|') : 'none';
+    if (!cur) {
+      board.innerHTML = '<p class="empty">No workplace on this device yet — build one at /deep and the seats stand up here.</p>';
+      $('emLeadBtns').innerHTML = '';
+      sel.innerHTML = '';
+      var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'No workplace picked yet'; sel.appendChild(o0);
+      $('emContactPanel').style.display = 'none';
+      return;
+    }
+    $('emLeadWp').textContent = 'The owner & managers of ' + leadEst();
+    var rooms = crewRooms(cur);
+    Promise.all(rooms.map(function (r) { return fetchRoom(r, 200); })).then(function (perRoom) {
+      var seen = {}, seats = {}, roster = [];
+      perRoom.forEach(function (rows) {
+        rows.forEach(function (r) {
+          var L = leadParse(r.body);
+          if (L) {
+            var lk = 'L:' + String(L.display).toLowerCase();
+            if (!seen[lk]) { seen[lk] = true; if (!L.left) seats[String(L.display).toLowerCase()] = { name: L.display, role: L.role, at: L.at || 0 }; }
+            return;
+          }
+          var e = leadParseRow(r);
+          if (!e.hero) return;
+          var k = 'R:' + e.hero.toLowerCase();
+          if (seen[k]) return;
+          if (!leadWpOk(e.workplace)) return;
+          seen[k] = true;
+          if (e.left) return;
+          roster.push({ hero: e.hero, display: e.display || '' });
+        });
+      });
+      if (Array.isArray(cur.crew)) cur.crew.forEach(function (n) {
+        var k = 'R:' + String(n).toLowerCase();
+        if (!seen[k]) { seen[k] = true; roster.push({ hero: String(n), display: '' }); }
+      });
+      leadSeats = seats; leadRoster = roster;
+      renderLeadBoard();
+      renderContactMenu();
+    });
+  }
+
+  function renderLeadBoard() {
+    var board = $('emLeadBoard');
+    var ownerSeat = leadOwnerSeat(), mgrs = leadManagerSeats();
+    board.innerHTML =
+      '<div class="leadrow"><span class="leadseat">👑 Owner</span><span class="leadname">' + (ownerSeat ? '<b>' + esc(ownerSeat.name) + '</b>' : '<span class="empty">Not signed in yet</span>') + '</span></div>' +
+      '<div class="leadrow"><span class="leadseat">🗂️ Managers</span><span class="leadname">' + (mgrs.length ? mgrs.map(function (m) { return '<b>' + esc(m.name) + '</b>'; }).join(' · ') : '<span class="empty">No managers signed in yet</span>') + '</span></div>';
+    var btns = $('emLeadBtns'); btns.innerHTML = '';
+    var mySeat = myName ? leadSeats[myName.toLowerCase()] : null;
+    LEAD_ROLES.forEach(function (role) {
+      if (mySeat && mySeat.role === role) {
+        var s = document.createElement('span'); s.className = 'fineprint'; s.textContent = '✓ You hold the ' + role + ' seat at ' + leadEst() + '.';
+        btns.appendChild(s);
+        var d = document.createElement('button'); d.type = 'button'; d.className = 'btn ghost small'; d.textContent = 'Step down';
+        d.addEventListener('click', function () { leadStepDown(role); });
+        btns.appendChild(d);
+      } else {
+        var b = document.createElement('button'); b.type = 'button'; b.className = 'btn'; b.textContent = role === 'owner' ? '👑 Sign in as the owner' : '🗂️ Sign in as a manager';
+        b.addEventListener('click', function () { leadSignIn(role); });
+        btns.appendChild(b);
+      }
+    });
+  }
+
+  function leadSignIn(role) {
+    var st = $('emLeadStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    if (!myName) { st.textContent = 'Sign in first — a seat rides on your hero name.'; return; }
+    st.textContent = 'Signing in…';
+    insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: role, display: myName, at: Date.now() }), function (row) {
+      if (row) { st.textContent = (role === 'owner' ? '👑 ' : '🗂️ ') + myName + ' holds the ' + role + ' seat at ' + leadEst() + '.'; leadsRefresh(); }
+      else st.textContent = 'The seat could not be signed — check your connection and try again.';
+    });
+  }
+  function leadStepDown(role) {
+    var st = $('emLeadStatus');
+    if (!cur || !myName) return;
+    st.textContent = 'Stepping down…';
+    insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: role, display: myName, left: 1, at: Date.now() }), function (row) {
+      if (row) { st.textContent = 'You stepped down from the ' + role + ' seat at ' + leadEst() + '.'; leadsRefresh(); }
+      else st.textContent = 'That could not be written — check your connection and try again.';
+    });
+  }
+
+  function renderContactMenu() {
+    var sel = $('emContactSel');
+    var keep = sel.value;
+    sel.innerHTML = '';
+    var names = [], used = {};
+    function push(name, label, tag) { var k = String(name).toLowerCase(); if (used[k]) return; used[k] = true; names.push({ name: name, label: label, tag: tag }); }
+    var ownerSeat = leadOwnerSeat();
+    if (ownerSeat) push(ownerSeat.name, ownerSeat.name, '👑 Owner');
+    leadManagerSeats().forEach(function (m) { push(m.name, m.name, '🗂️ Manager'); });
+    leadRoster.slice().sort(function (a, b) { return a.hero.toLowerCase() < b.hero.toLowerCase() ? -1 : 1; }).forEach(function (m) {
+      push(m.hero, (m.display && m.display.toLowerCase() !== m.hero.toLowerCase()) ? m.display + ' (' + m.hero + ')' : m.hero, '');
+    });
+    leadNames = names;
+    var note = $('emContactNote');
+    if (!names.length) {
+      var o = document.createElement('option'); o.value = ''; o.textContent = 'No employees on the roster yet'; sel.appendChild(o);
+      if (note) note.textContent = 'Add the first employee above — or hand out the crew invite and let them register at /employee.';
+      $('emContactPanel').style.display = 'none';
+      return;
+    }
+    if (note) note.textContent = '';
+    var ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Pick an employee to contact…'; sel.appendChild(ph);
+    names.forEach(function (n) {
+      var o = document.createElement('option'); o.value = n.name; o.textContent = n.tag ? n.tag + ' — ' + n.label : n.label; sel.appendChild(o);
+    });
+    if (keep && used[keep.toLowerCase()]) { sel.value = keep; showContactPanel(); }
+    else $('emContactPanel').style.display = 'none';
+  }
+  function showContactPanel() {
+    var name = $('emContactSel').value;
+    var panel = $('emContactPanel');
+    if (!name) { panel.style.display = 'none'; return; }
+    var entry = null;
+    leadNames.forEach(function (n) { if (n.name === name) entry = n; });
+    $('emContactWho').innerHTML = 'Contacting <b>' + esc(name) + '</b>' + (entry && entry.tag ? ' · ' + esc(entry.tag) : '');
+    panel.style.display = 'block';
+  }
+  function leadContactPage() {
+    var st = $('emContactStatus');
+    var name = $('emContactSel').value, t = trim($('emContactText').value);
+    if (!name) { st.textContent = 'Pick a name from the drop menu first.'; return; }
+    if (myName && name.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick someone else to contact.'; return; }
+    if (!t) { st.textContent = 'Write a short page first.'; return; }
+    st.textContent = 'Sending…';
+    insertMsg('pager:' + encodeURIComponent(name), t, function (row) {
+      if (row) {
+        st.textContent = '📟 Page sent to ' + name + '. It lands on their pager screen — one-way, no reply.';
+        $('emContactText').value = '';
+        if (!isFriend(name)) addFriend(name);
+      } else st.textContent = 'The page could not be sent — check your connection and try again.';
+    });
+  }
+
+  $('emContactSel').addEventListener('change', showContactPanel);
+  $('emContactPageBtn').addEventListener('click', leadContactPage);
+  $('emContactText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') leadContactPage(); });
+  $('emContactRefresh').addEventListener('click', leadsRefresh);
+  $('emSelect').addEventListener('change', function () { leadsRefresh(); });
+  setInterval(function () {
+    if (!me) return;
+    var k = cur ? crewRooms(cur).join('|') : 'none';
+    if (k !== leadRoomKey) leadsRefresh();
+  }, 900);
+})();
+
+</script>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — this page is a screen inside POW OS: the OS top bar,
+   the OS tiles, the OS palette — the same design system /POW/OS wears.
+   POW MINIMAL law stands: black & white only, nothing of the website. */
+:root{--bg:#000;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--line:#2b2b2b;--line2:#3d3d3d}
+.wrap{padding-top:0}
+header.bar{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-left{display:flex;align-items:center;gap:.9rem;min-width:0}
+.bar-os{display:inline-block;background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:999px;padding:.32rem .75rem;font-size:.86rem;font-weight:700;line-height:1.2;text-decoration:none;white-space:nowrap}
+.bar-os:hover{border-color:var(--ink)}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+#powMark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+#powMark:hover{border-color:var(--ink)}
+#powMark .powmark-word{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+#powMark .powmark-sub{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+#powMark:active{opacity:.6}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.doors a,.btn{border-radius:999px}
+input[type=text],input[type=tel],input[type=number],textarea,select{border-radius:10px}
+body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-index:2000;max-width:none}
+</style>
+<script>
+/* POW — the mark in the top right takes the page full screen
+   (Fullscreen API where allowed; a fixed full-viewport layer where not). */
+(function () {
+  'use strict';
+  var mark = document.getElementById('powMark');
+  if (!mark) return;
+  var fb = false;
+  function fallback() { fb = true; document.body.classList.add('pow-fs-fallback'); }
+  function enter() {
+    var el = document.documentElement;
+    try {
+      if (el.requestFullscreen && document.fullscreenEnabled !== false) {
+        var pr = el.requestFullscreen();
+        if (pr && pr.catch) pr.catch(function () { fallback(); });
+      } else fallback();
+    } catch (e) { fallback(); }
+  }
+  function exit() {
+    if (fb) { fb = false; document.body.classList.remove('pow-fs-fallback'); }
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  }
+  mark.addEventListener('click', function () { if (fb || document.fullscreenElement) exit(); else enter(); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && fb) exit(); });
+  document.addEventListener('fullscreenchange', function () {
+    if (!document.fullscreenElement && fb) { fb = false; document.body.classList.remove('pow-fs-fallback'); }
+  });
+})();
+</script>
+<script>
+/* POWOSD · the OS bar clock — the same tick /POW/OS runs */
+(function () {
+  'use strict';
+  var el = document.getElementById('powOsdClock');
+  if (!el) return;
+  function tick() { try { el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>
