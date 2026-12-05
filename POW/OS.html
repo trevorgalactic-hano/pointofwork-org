@@ -149,6 +149,35 @@ html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-colo
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
+<style id="pow-task-css">
+/* ===== ✅ TASK BAR + TASK DASHBOARD (Dec 5, 2026) =====
+   Trevor's orders: "Add a task bar to POWOS where they get their
+   assigned tasks for the day from the manager" and "they can check off
+   the task when it's done and then get the manager to sign off that
+   the task was completed — and the task dashboard of POWOS."
+   Pure black & white, the OS's own variables — light mode rides the
+   same palette flip as the rest of the page. */
+.ptbar-head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;font-weight:800;letter-spacing:.06em}
+.ptcount{color:var(--dim);font-weight:600;font-size:.88rem;letter-spacing:0;white-space:nowrap}
+.ptrow{display:flex;align-items:flex-start;gap:.6rem;padding:.5rem 0;border-top:1px solid var(--line)}
+.ptrow:first-child{border-top:none}
+.ptrow input[type=checkbox]{width:1.15rem;height:1.15rem;margin-top:.18rem;flex:0 0 auto;accent-color:#fff}
+html.light .ptrow input[type=checkbox]{accent-color:#000}
+.ptmain{flex:1;min-width:0}
+.pttext{line-height:1.45}
+.ptrow.done .pttext{color:var(--dim);text-decoration:line-through}
+.ptrow.signed .pttext{color:var(--dim)}
+.ptmeta{margin-top:.15rem;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
+.ptchip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .55rem;font-size:.76rem;font-weight:700;letter-spacing:.04em;white-space:nowrap}
+.ptchip.done{border-color:var(--ink)}
+.ptchip.signed{background:#fff;color:#000;border-color:#fff}
+html.light .ptchip.signed{background:#000;color:#fff;border-color:#000}
+.ptby{color:var(--dim);font-size:.82rem}
+.ptgrp{margin-top:1.1rem}
+.ptgrp-head{display:flex;justify-content:space-between;align-items:baseline;gap:1rem;font-weight:700;border-bottom:1px solid var(--line);padding-bottom:.3rem}
+.ptgrp-count{color:var(--dim);font-weight:600;font-size:.86rem;white-space:nowrap}
+</style>
+
 </head>
 <body>
 <script>
@@ -204,11 +233,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </script>
   </div>
 
+
+  <!-- ===== ✅ TODAY'S TASK BAR — your assigned tasks for the day (Dec 5, 2026) ===== -->
+  <div class="card" id="powTaskBar">
+    <div class="ptbar-head"><span>✅ MY TASKS — TODAY</span><span class="ptcount" id="powTaskBarCount"></span></div>
+    <div id="powTaskBarList"><p class="fineprint" style="margin:.35rem 0 0">Reading your tasks…</p></div>
+    <div class="statusline" id="powTaskBarStatus"></div>
+  </div>
   <!-- The desktop -->
   <div class="desklabel">THE DESKTOP</div>
   <nav class="desktop" id="powDesktop">
     <a class="tile" id="tile-login" href="/login"><div class="ticon">🔑</div><div class="tname">Login</div><div class="tjob">Clock in for the shift</div></a>
     <a class="tile" id="tile-dashboard" href="/dashboard"><div class="ticon">🖥️</div><div class="tname">Dashboard</div><div class="tjob">Your shift on one screen</div></a>
+    <!-- Task Dashboard: every seat's door — deliberately NOT one of the role-gated tiles; every member has tasks. -->
+    <a class="tile" id="tile-taskdash" href="#powTaskDash"><div class="ticon">✅</div><div class="tname">Task Dashboard</div><div class="tjob">Today&rsquo;s tasks — check off, sign off</div></a>
+
     <a class="tile" id="tile-workspace" href="/workspace"><div class="ticon">💼</div><div class="tname">Workspace</div><div class="tjob">Work and messaging</div></a>
     <a class="tile" id="tile-badge" href="/badge"><div class="ticon">🪪</div><div class="tname">Badge</div><div class="tjob">Your employee badge</div></a>
     <!-- Earnings: every seat's door — deliberately NOT one of the role-gated tiles above; every member has earnings. -->
@@ -235,6 +274,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <a class="tile" href="/pager"><div class="ticon">📟</div><div class="tname">Pager</div><div class="tjob">Tasks and pages</div></a>
     <a class="tile" href="/pointofwork"><div class="ticon">📃</div><div class="tname">About POW</div><div class="tjob">What POW is</div></a>
   </nav>
+  <!-- ===== ✅ TASK DASHBOARD — the day's tasks, checked + signed (Dec 5, 2026) ===== -->
+  <div class="card" id="powTaskDash" style="display:none">
+    <h2>✅ Task Dashboard — today</h2>
+    <p class="fineprint" id="powTaskDashMeta" style="margin-top:0"></p>
+    <div id="powTaskDashBody"><p class="fineprint">Reading the day&rsquo;s tasks…</p></div>
+    <div class="statusline" id="powTaskDashStatus"></div>
+    <div class="btnrow"><button class="btn ghost small" id="powTaskDashClose" type="button">Close</button></div>
+  </div>
+
 
   <!-- Establish -->
   <div class="card">
@@ -633,5 +681,478 @@ label();
   });
 })();
 </script>
+<script id="pow-taskbar">
+/* ===== POW-TASKBAR-MODULE-START ===== */
+/* ===== ✅ TASK BAR + TASK DASHBOARD (Trevor's orders, Dec 5, 2026) =====
+   "Add a task bar to POWOS where they get their assigned tasks for the
+   day from the manager" — and "make it so they can check off the task
+   when it's done and then get the manager to sign off that the task
+   was completed — and the task dashboard of POWOS."
+
+   NO NEW STATE STORE. Everything derives from the family's own records
+   in the workplace's ORDERS room (orders:<slug>:<code>) — the same
+   records /tasks writes and reads, in the same shapes:
+     task:      {v:1, id, hero, text, day, station?, by, at}
+     task-del:  {v:1, id, by, at}            (tombstone, newest wins)
+     task-done: {v:1, id, done:1|0, by, at}  (latest per task wins —
+                written here byte-for-byte the way /tasks writes it)
+     task-sign: {v:1, id, by, at}            (NEW — the manager's
+                sign-off; latest per task id wins; presence = signed;
+                sign-off is final, there is no un-sign)
+   A task's state is read off the three families:
+     a task-sign stands            → ✔ SIGNED OFF by <signer> (locked)
+     else latest task-done is done → ✓ DONE — AWAITING SIGN-OFF
+     else                          → ⏳ OPEN
+   Today only — "tasks for the day." The workplace is the OS's own
+   active kit (the signed-in member's business, the desktop's scoping);
+   the room is that kit's orders room and no other. Sign-off is an
+   owner/manager act: the seat is re-read from the crew rooms at write
+   time, and nobody signs off their own task — the assigner signs. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+  var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function todayKey() { return dayKey(new Date()); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+
+  /* ---------- session + workplace kits (the desktop's own scoping) ---------- */
+  var SES = null;
+  try { SES = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+  var mySlug = SES ? (SES.entitySlug || (SES.entity ? slug(SES.entity) : '')) : '';
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  var preferredEst = ''; /* follows the desktop's business switcher */
+  function resolveKit() {
+    var list = loadKits();
+    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+    var pick = null, i;
+    if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
+    if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
+    if (!pick && view.length) pick = view[view.length - 1];
+    return pick;
+  }
+
+  /* ---------- record parsing (tolerant, the family's way — /tasks' own) ---------- */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
+  function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
+  function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
+  function parseTaskSign(body) { var o = jparse(body, 'task-sign:'); return (o && o.id && o.by) ? o : null; }
+  function parseEmpno(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
+  function parseLead(body) {
+    var o = jparse(body, 'lead:');
+    return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
+  }
+  function parseCrew(body, heroName) {
+    if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
+    var out = { hero: heroName || '', display: '', left: false };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') {
+      out.hero = j.hero || j.hero_name || out.hero;
+      out.display = j.display || j.display_name || j.name || '';
+      out.left = !!j.left;
+      return out;
+    }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null, myName = '';
+  var cur = null, room = '';
+  var loaded = false, loadFailed = false;
+  var tasksById = {};   /* id -> live task record */
+  var doneById = {};    /* task id -> true/false, latest task-done wins */
+  var signById = {};    /* task id -> {by, at}, latest task-sign wins */
+  var roster = [];      /* [{name, role}] */
+  var myLeadRole = '';
+  var liveCh = null;
+
+  function stateOf(t) {
+    var s = signById[t.id];
+    if (s) return { k: 'signed', by: s.by };
+    if (doneById[t.id] === true) return { k: 'done' };
+    return { k: 'open' };
+  }
+  function tasksFor(hero, day) {
+    var out = [];
+    Object.keys(tasksById).forEach(function (id) {
+      var t = tasksById[id];
+      if (t.day === day && sameName(t.hero, hero)) out.push(t);
+    });
+    out.sort(function (a, b) {
+      var d = (a.at || 0) - (b.at || 0);
+      if (d) return d;
+      return String(a.id) < String(b.id) ? -1 : 1;
+    });
+    return out;
+  }
+  function heroesForDay(day) {
+    var seen = {}, out = [];
+    roster.forEach(function (r) { seen[String(r.name).toLowerCase()] = 1; out.push(r.name); });
+    var extras = {};
+    Object.keys(tasksById).forEach(function (id) {
+      var t = tasksById[id];
+      if (t.day === day && !seen[String(t.hero).toLowerCase()]) extras[String(t.hero)] = 1;
+    });
+    Object.keys(extras).sort().forEach(function (n) { out.push(n); });
+    return out;
+  }
+  function canCheck(t) { return !!myLeadRole || sameName(t.hero, myName); }
+
+  /* ---------- the wire (the family's own calls) ---------- */
+  function fetchRoom(r, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', r).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (x) { res((x && x.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertMsg(r, body, after) {
+    if (!sb || !me) { if (after) after(null); return; }
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: r }).select('id,user_id,hero_name,body,created_at')
+      .then(function (x) { if (after) after(x && x.data ? x.data[0] : null); }, function () { if (after) after(null); });
+  }
+  function writeRec(prefix, rec, after) { insertMsg(room, prefix + JSON.stringify(rec), after); }
+
+  function collect(ordersRows, crewRows) {
+    /* orders room: newest first — the first word per id is the truth */
+    var decided = {}, dones = {}, signs = {}, empHeroes = {};
+    ordersRows.forEach(function (r) {
+      var d = parseTaskDel(r.body);
+      if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var t = parseTask(r.body);
+      if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
+      var td = parseTaskDone(r.body);
+      if (td) { if (!(td.id in dones)) dones[td.id] = !!td.done; return; }
+      var ts = parseTaskSign(r.body);
+      if (ts) { if (!(ts.id in signs)) signs[ts.id] = { by: String(ts.by), at: ts.at || 0 }; return; }
+      var en = parseEmpno(r.body);
+      if (en) empHeroes[String(en.hero)] = 1;
+    });
+    tasksById = {};
+    Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
+    doneById = dones;
+    signById = signs;
+
+    /* crew rooms: the roster + the leadership seats (the family's read) */
+    var leadByName = {}, leadSeen = {}, crewByName = {};
+    crewRows.forEach(function (r) {
+      var ld = parseLead(r.body);
+      if (ld) {
+        var lk = String(ld.display).toLowerCase();
+        if (!leadSeen[lk]) { leadSeen[lk] = 1; if (!ld.left) leadByName[lk] = { name: String(ld.display), role: ld.role }; }
+        return;
+      }
+      var c = parseCrew(r.body, r.hero_name);
+      var name = c.display || c.hero;
+      if (!name) return;
+      var ck = String(name).toLowerCase();
+      if (!(ck in crewByName)) crewByName[ck] = { name: String(name), left: !!c.left };
+    });
+    var names = {}, list = [];
+    Object.keys(leadByName).forEach(function (k) { names[k] = 1; list.push({ name: leadByName[k].name, role: leadByName[k].role }); });
+    Object.keys(crewByName).forEach(function (k) {
+      if (crewByName[k].left || names[k]) return;
+      names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
+    });
+    Object.keys(empHeroes).forEach(function (n) {
+      var k = n.toLowerCase();
+      if (names[k]) return;
+      names[k] = 1; list.push({ name: n, role: '' });
+    });
+    list.sort(function (a, b) {
+      var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
+      var rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
+      if (ra !== rb) return ra - rb;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+    roster = list;
+
+    /* my own seat: the newest lead word on my name decides */
+    myLeadRole = leadRoleIn(crewRows, myName);
+  }
+  function leadRoleIn(crewRows, name) {
+    for (var i = 0; i < crewRows.length; i++) {
+      var ld = parseLead(crewRows[i].body);
+      if (!ld) continue;
+      if (!sameName(ld.display, name)) continue;
+      return ld.left ? '' : ld.role;
+    }
+    return '';
+  }
+
+  function loadAll() {
+    if (!cur || !me) { render(); return; }
+    var r = room;
+    var jobs = [fetchRoom(r, 800)];
+    crewRooms(cur).forEach(function (cr) { jobs.push(fetchRoom(cr, 300)); });
+    Promise.all(jobs).then(function (lists) {
+      if (!cur || room !== r) return;
+      var crewRows = [];
+      for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+      crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      collect(lists[0], crewRows);
+      loaded = true;
+      render();
+    });
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribe() {
+    if (!sb || !cur) return;
+    if (liveCh) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; }
+    try {
+      liveCh = sb.channel('os-tasks-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { liveCh = null; }
+  }
+  function bindKit() {
+    var k = resolveKit();
+    var r = k ? ordersRoom(k) : '';
+    if (r !== room) {
+      cur = k; room = r;
+      loaded = false;
+      tasksById = {}; doneById = {}; signById = {}; roster = []; myLeadRole = '';
+      subscribe();
+    } else {
+      cur = k;
+    }
+    loadAll();
+  }
+
+  /* ---------- rendering ---------- */
+  function setStatus(msg) {
+    var a = $('powTaskBarStatus'), b = $('powTaskDashStatus');
+    if (a) a.textContent = msg || '';
+    if (b) b.textContent = msg || '';
+  }
+  function chipHTML(t) {
+    var st = stateOf(t);
+    if (st.k === 'signed') return '<span class="ptchip signed">✔ SIGNED OFF by ' + esc(st.by) + '</span>';
+    if (st.k === 'done') return '<span class="ptchip done">✓ DONE — AWAITING SIGN-OFF</span>';
+    return '<span class="ptchip">⏳ OPEN</span>';
+  }
+  function rowHTML(t, withSign) {
+    var st = stateOf(t);
+    var locked = st.k === 'signed';
+    var checkable = !locked && canCheck(t);
+    var h = '<div class="ptrow ' + st.k + '">' +
+      '<input type="checkbox" data-tk="' + esc(t.id) + '"' + ((st.k !== 'open') ? ' checked' : '') + (checkable ? '' : ' disabled') + ' aria-label="Done: ' + esc(t.text) + '">' +
+      '<div class="ptmain"><div class="pttext">' + esc(t.text) + '</div>' +
+      '<div class="ptmeta">' + chipHTML(t) +
+      (t.station ? '<span class="ptchip">' + esc(t.station) + '</span>' : '') +
+      (t.by ? '<span class="ptby">from ' + esc(t.by) + '</span>' : '');
+    if (locked) h += '<span class="ptby">Signed off — this one is locked.</span>';
+    if (withSign && myLeadRole && st.k === 'done') {
+      if (sameName(t.hero, myName)) h += '<span class="ptby">Your own task — your assigner signs it off.</span>';
+      else h += '<button type="button" class="btn small" data-sign="' + esc(t.id) + '">✍️ SIGN OFF</button>';
+    }
+    h += '</div></div></div>';
+    return h;
+  }
+  function countsLine(list) {
+    var d = 0, s = 0;
+    list.forEach(function (t) { var st = stateOf(t); if (st.k !== 'open') d++; if (st.k === 'signed') s++; });
+    if (!list.length) return '';
+    return d + '/' + list.length + ' done' + (s ? ' · ' + s + ' signed off' : '');
+  }
+  function renderBar() {
+    var listEl = $('powTaskBarList'), countEl = $('powTaskBarCount');
+    if (!listEl) return;
+    if (!cur) {
+      countEl.textContent = '';
+      listEl.innerHTML = '<p class="fineprint" style="margin:.35rem 0 0">No workplace on this device yet — your tasks land here once your workplace is set up.</p>';
+      return;
+    }
+    if (!loaded) {
+      countEl.textContent = '';
+      listEl.innerHTML = '<p class="fineprint" style="margin:.35rem 0 0">' + (loadFailed ? 'The task list could not be reached — check your connection.' : 'Reading your tasks…') + '</p>';
+      return;
+    }
+    var mine = tasksFor(myName, todayKey());
+    countEl.textContent = countsLine(mine);
+    if (!mine.length) { listEl.innerHTML = '<p class="fineprint" style="margin:.35rem 0 0">No tasks assigned today.</p>'; return; }
+    listEl.innerHTML = mine.map(function (t) { return rowHTML(t, false); }).join('');
+  }
+  function renderDash() {
+    var panel = $('powTaskDash'), body = $('powTaskDashBody'), meta = $('powTaskDashMeta');
+    if (!panel || !body) return;
+    if (meta) meta.textContent = cur ? ('The day\u2019s tasks at ' + kitEst(cur) + ' — check a task off when it\u2019s done; the owner or a manager signs it off.') : '';
+    if (!cur) { body.innerHTML = '<p class="fineprint">No workplace on this device yet — the day\u2019s tasks stand here once your workplace is set up.</p>'; return; }
+    if (!loaded) { body.innerHTML = '<p class="fineprint">' + (loadFailed ? 'The task list could not be reached — check your connection.' : 'Reading the day\u2019s tasks…') + '</p>'; return; }
+    var day = todayKey();
+    var h = '';
+    var mine = tasksFor(myName, day);
+    h += '<div class="ptgrp"><div class="ptgrp-head"><span>🙋 MY TASKS' + (myName ? ' — ' + esc(myName) : '') + '</span><span class="ptgrp-count">' + countsLine(mine) + '</span></div>';
+    h += mine.length ? mine.map(function (t) { return rowHTML(t, true); }).join('') : '<p class="fineprint" style="margin:.4rem 0 0">No tasks assigned today.</p>';
+    h += '</div>';
+    if (myLeadRole) {
+      h += '<div class="ptgrp"><div class="ptgrp-head"><span>👥 THE CREW — TODAY</span><span class="ptgrp-count">' + esc(myLeadRole === 'owner' ? '👑 owner' : '🗂️ manager') + '</span></div>';
+      var heroes = heroesForDay(day);
+      var any = false;
+      heroes.forEach(function (hero) {
+        if (sameName(hero, myName)) return;
+        var list = tasksFor(hero, day);
+        if (!list.length) return;
+        any = true;
+        var role = '';
+        roster.forEach(function (r) { if (sameName(r.name, hero)) role = r.role; });
+        h += '<div class="ptgrp"><div class="ptgrp-head"><span>' + esc(hero) + (role ? ' · ' + (role === 'owner' ? '👑 owner' : '🗂️ manager') : '') + '</span><span class="ptgrp-count">' + countsLine(list) + '</span></div>' +
+          list.map(function (t) { return rowHTML(t, true); }).join('') + '</div>';
+      });
+      if (!any) h += '<p class="fineprint" style="margin:.4rem 0 0">Nobody else has tasks today.</p>';
+      h += '</div>';
+    } else {
+      h += '<p class="fineprint" style="margin-top:1rem">When a task is checked off, the owner or a manager of your workplace signs it off here — signed-off tasks are locked, finished for the day.</p>';
+    }
+    body.innerHTML = h;
+  }
+  function render() { renderBar(); renderDash(); }
+
+  /* ---------- the acts ---------- */
+  function toggleDone(id, done) {
+    var t = tasksById[id];
+    if (!t) return;
+    var st = stateOf(t);
+    if (st.k === 'signed') { setStatus('✔ Signed off by ' + st.by + ' — that task is locked.'); render(); return; }
+    if (!canCheck(t)) { setStatus('That is not your task to check off.'); render(); return; }
+    writeRec('task-done:', { v: 1, id: id, done: done ? 1 : 0, by: myName, at: Date.now() }, function (row) {
+      if (row) { setStatus(done ? '✓ Checked off — waiting on your manager\u2019s sign-off.' : '↩️ Back to open.'); loadAll(); }
+      else setStatus('It could not be written — check your connection and try again.');
+    });
+  }
+  function signOff(id) {
+    var t = tasksById[id];
+    if (!t) return;
+    var st = stateOf(t);
+    if (st.k === 'signed') { setStatus('✔ Already signed off by ' + st.by + '.'); return; }
+    if (st.k !== 'done') { setStatus('Sign-off comes after the check-off — that task is still open.'); return; }
+    if (sameName(t.hero, myName)) { setStatus('You can\u2019t sign off your own task — your assigner signs it.'); return; }
+    if (!cur) return;
+    /* the seat is re-read at write time — render alone never grants it */
+    var jobs = crewRooms(cur).map(function (cr) { return fetchRoom(cr, 300); });
+    Promise.all(jobs).then(function (lists) {
+      var rows = [];
+      lists.forEach(function (l) { rows = rows.concat(l); });
+      rows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      var role = leadRoleIn(rows, myName);
+      if (!role) { setStatus('Only the owner or a manager of this workplace can sign off a task.'); return; }
+      writeRec('task-sign:', { v: 1, id: id, by: myName, at: Date.now() }, function (row) {
+        if (row) { setStatus('✔ Signed off — ' + t.hero + '\u2019s task is finished for the day.'); loadAll(); }
+        else setStatus('It could not be written — check your connection and try again.');
+      });
+    });
+  }
+
+  /* ---------- events (delegated — the rows re-render, the ears stay) ---------- */
+  function onChange(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var id = el.getAttribute('data-tk');
+    if (id) toggleDone(id, !!el.checked);
+  }
+  function onClick(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var id = el.getAttribute('data-sign');
+    if (id) signOff(id);
+  }
+  var barList = $('powTaskBarList'), dashBody = $('powTaskDashBody');
+  if (barList) { barList.addEventListener('change', onChange); barList.addEventListener('click', onClick); }
+  if (dashBody) { dashBody.addEventListener('change', onChange); dashBody.addEventListener('click', onClick); }
+  var tile = $('tile-taskdash'), panel = $('powTaskDash');
+  if (tile && panel) {
+    tile.addEventListener('click', function (ev) {
+      if (ev && ev.preventDefault) ev.preventDefault();
+      panel.style.display = '';
+      if (panel.scrollIntoView) { try { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+      bindKit();
+    });
+  }
+  var closeBtn = $('powTaskDashClose');
+  if (closeBtn && panel) closeBtn.addEventListener('click', function () { panel.style.display = 'none'; });
+  /* follow the desktop's business switcher to the newly standing kit */
+  document.addEventListener('click', function (ev) {
+    var el = ev && ev.target;
+    if (!el) return;
+    var row = $('powSwitchRow');
+    if (!row || !row.contains || !row.contains(el)) return;
+    preferredEst = String(el.textContent || '');
+    setTimeout(bindKit, 80);
+  });
+
+  /* ---------- boot: the sign-in library loads at the foot of this page;
+     wait for it the way the widening step does, then read the member's
+     own login record for their name (pow:logins, by uid — the OS's own
+     read), with the profiles name and the session as fallbacks. ---------- */
+  var tries = 0;
+  var bootTimer = setInterval(function () {
+    tries++;
+    if (tries > 24) { clearInterval(bootTimer); loadFailed = true; render(); return; }
+    if (!(window.supabase && window.supabase.createClient)) return;
+    clearInterval(bootTimer);
+    try {
+      sb = window.supabase.createClient(SB_URL, SB_KEY);
+      sb.auth.getSession().then(function (r) {
+        var sess = r && r.data ? r.data.session : null;
+        if (!sess || !sess.user) { loadFailed = true; render(); return; }
+        me = sess.user;
+        resolveHero().then(function (hero) {
+          myName = hero;
+          bindKit();
+          setInterval(function () { if (me) bindKit(); }, 20000);
+        });
+      }, function () { loadFailed = true; render(); });
+    } catch (e) { loadFailed = true; render(); }
+  }, 250);
+  function resolveHero() {
+    return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (r) {
+      var hero = '';
+      ((r && r.data) || []).forEach(function (row) {
+        var b = String(row.body || '');
+        if (b.indexOf('powlogin:') !== 0) return;
+        try { var o = JSON.parse(b.slice(9)); if (o && o.uid === me.id && o.hero) hero = String(o.hero); } catch (e) {}
+      });
+      if (hero) return hero;
+      return sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+        return (p && p.data && p.data.hero_name) ? String(p.data.hero_name) : (SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'));
+      }, function () { return SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'); });
+    }, function () { return me.email || 'Super Human'; });
+  }
+
+  render();
+})();
+/* ===== POW-TASKBAR-MODULE-END ===== */
+</script>
+
 </body>
 </html>
