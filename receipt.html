@@ -1,0 +1,707 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Your Receipt 🧾 · POW</title>
+<meta name="description" content="Your Receipt — the customer side of POW POS. Find your sale, put your name on the receipt, and send it by phone, by email, or on paper. POW — the Point of Work system by INSPIRE, created by Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none;text-align:center}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigr{width:100%;font-size:1.05rem;padding:.75rem 1rem;margin-top:.55rem}
+input[type=text],input[type=tel],input[type=email],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=tel]:focus,input[type=email]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.findrow{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end}
+.findrow .f-num{flex:1 1 130px}
+.findrow .f-name{flex:2 1 190px}
+.salrow{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center;width:100%;text-align:left;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.6rem .75rem;margin-top:.5rem;cursor:pointer;color:var(--ink);font:inherit}
+.salrow:hover{border-color:var(--gold)}
+.salrow.on{border-color:var(--gold);background:rgba(255,255,255,.06)}
+.salrow .snum{color:#fff;font-weight:800}
+.salrow .sfor{color:var(--ink)}
+.salrow .stot{color:var(--gold);font-weight:700;margin-left:auto}
+.salrow .swhen{color:var(--dim);font-size:.8rem}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:#ffffff;border-color:#4d4d4d;background:#262626}
+.chip.st-void{color:#8a8a8a;border-color:#5a5a5a;border-style:dashed}
+#rcPaper{background:#fff;color:#111;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.88rem;line-height:1.5;white-space:pre-wrap;word-break:break-word;max-width:430px;margin:.4rem auto 0}
+#rcPrintSheet{display:none}
+@media print{.wrap{display:none!important}.no-print{display:none!important}#rcPrintSheet{display:block;background:#fff;color:#111;width:300px;max-width:300px;margin:0 auto;padding:0;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.85rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}}
+@page{margin:8mm}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🧾 YOUR RECEIPT — POW</h1>
+    <p class="byline">The customer's copy from <b>POW POS</b> — part of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🧾 <b>Your receipt, three ways.</b> Find your sale, put your name on it, and send it to yourself — 📱 by text, 📧 by email, or 🖨️ on paper. Your phone number and email are typed at send time, used only for this send on this device, and <b>never stored anywhere</b>.</div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Receipts ride on your POW account — the same sign-in as the Walkie Talkie and the Employee Door. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 The workplace</h2>
+      <div id="rcNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once at Deep or on the POW landing page — then this phone can pull up that workplace's receipts.</p>
+        <p><a class="btn small" href="/deep">🔧 Build a workplace at Deep</a> <a class="btn small ghost" href="/POW">⚡ Build your POW</a> <a class="btn small ghost" href="/pos">🧾 POW POS</a></p>
+      </div>
+      <div id="rcKitBox" style="display:none">
+        <div class="fld">
+          <label for="rcSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="rcSelect"></select>
+        </div>
+        <p class="fineprint" id="rcKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="rcFindCard">
+      <h2>🔎 Find the sale</h2>
+      <p class="fineprint" style="margin-top:0">By the <b style="color:var(--ink)">order number</b> on the ticket, or by the <b style="color:var(--ink)">name on the order</b> — or just tap the sale in today's list below.</p>
+      <div class="findrow">
+        <div class="f-num fld" style="margin:0">
+          <label for="rcFindNum"><b>Order #</b></label>
+          <input type="number" id="rcFindNum" min="1" step="1" placeholder="e.g. 3" inputmode="numeric">
+        </div>
+        <div class="f-name fld" style="margin:0">
+          <label for="rcFindName"><b>Name on the order</b></label>
+          <input type="text" id="rcFindName" maxlength="40" placeholder="e.g. Sam" autocomplete="off">
+        </div>
+        <button class="btn" id="rcFindBtn" type="button">🔎 Find it</button>
+        <button class="btn ghost" id="rcRefresh" type="button">↻ Refresh</button>
+      </div>
+      <div class="statusline" id="rcFindStatus"></div>
+      <h3>🧾 Today's sales — tap one for its receipt</h3>
+      <div id="rcSaleList"><p class="empty">Reading today's sales…</p></div>
+    </div>
+
+    <div class="card" id="rcReceiptCard" style="display:none">
+      <h2>🧾 The receipt</h2>
+      <div id="rcPaper"></div>
+      <p class="fineprint" style="text-align:center;margin-top:.6rem">This receipt lives at <span class="mono" data-orgpath="/receipt"></span> — hand the address to any customer and they can pull up their own.</p>
+    </div>
+
+    <div class="card" id="rcSendCard" style="display:none">
+      <h2>📤 Collect the name — and send the receipt</h2>
+      <p class="fineprint" style="margin-top:0">The name goes on the customer's copy. The phone or email is used <b style="color:var(--ink)">only for this send, on this device</b> — it is never stored, never sent to POW, never written anywhere.</p>
+      <div class="fld">
+        <label for="rcCustName"><b>Customer name</b> — whose receipt is this?</label>
+        <input type="text" id="rcCustName" maxlength="40" placeholder="The customer's name" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="rcPhone"><b>Phone</b> — for the text</label>
+        <input type="tel" id="rcPhone" maxlength="24" placeholder="e.g. 9205551234" autocomplete="off" inputmode="tel">
+      </div>
+      <div class="fld">
+        <label for="rcEmail"><b>Email</b> — for the email</label>
+        <input type="email" id="rcEmail" maxlength="80" placeholder="e.g. sam@example.com" autocomplete="off" inputmode="email">
+      </div>
+      <a class="btn bigr" id="rcTextBtn" href="#">📱 TEXT IT</a>
+      <a class="btn blue bigr" id="rcEmailBtn" href="#">📧 EMAIL IT</a>
+      <button class="btn ghost bigr no-print" id="rcPrintBtn" type="button">🖨️ PRINT RECEIPT</button>
+      <div class="statusline" id="rcSendStatus"></div>
+      <p class="fineprint">Text and email open <b style="color:var(--ink)">your own</b> messages or mail app with the receipt already written — you press send there, so the receipt rides from this device, not from a server. Print puts this receipt, and only this receipt, on paper.</p>
+      <p class="fineprint no-print">🖨️ Works with any printer this device can print to — receipt printers, AirPrint, or a regular printer. Connect the printer to this phone or computer the way you normally would; POW prints through it. No special hardware needed.</p>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this page only <i>reads</i> the workplace's orders room — POW's own network — and writes nothing at all. A customer's name, phone, or email typed here never leaves this device except inside the text or email the customer asked for. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>YOUR RECEIPT 🧾 · POW — the Point of Work system · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · Totally New Technologies · HANO</span></div>
+</div>
+
+<div id="rcPrintSheet"></div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== YOUR RECEIPT — the customer's side of POW POS.
+   Reads the workplace's orders room, orders:<slug>:<code> (the kit's channel
+   slug + code — the same room /pos writes), finds a sale by order # or by the
+   name on the order, puts the customer's name on the register's own receipt,
+   and hands it over three ways: 📱 text (sms:), 📧 email (mailto:), 🖨️ print.
+   This page WRITES NOTHING — no insert of any kind. The customer's phone and
+   email are typed at send time, live only inside the composer link on this
+   device, and are never stored or sent anywhere by POW. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+  var roomRows = [];
+  var sel = null; /* {row, o} */
+
+  /* ---------- doors in: ?oid= picks the sale, &print=1 opens the print
+     dialog once that sale's receipt has rendered (DONE sales only), and
+     ?wp=&ch=&code= names the workplace, exactly as the /receipts ledger's
+     print links pass them. No params, the page stands as it always has. --- */
+  var qs = null;
+  try { qs = new URLSearchParams(location.search); } catch (e) {}
+  function qparam(k) { try { return qs ? (qs.get(k) || '') : ''; } catch (e) { return ''; } }
+  var wantPrint = qparam('print') === '1';
+  var wantOid = trim(qparam('oid'));
+  var oidTried = false, printFired = false;
+
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+
+  /* ---------- record parsing — the register's own, mirrored from /pos ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseSettings(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  /* The tax jurisdiction line the business set for itself — read from the
+     order's own record when it carries one, else from the workplace's
+     latest settings: record in the same room. Absent both, no line is
+     printed: a jurisdiction is never invented. */
+  function taxJurLine(o) {
+    var jur = (o && o.taxJur) || null;
+    if (!jur) {
+      for (var i = 0; i < roomRows.length; i++) {
+        var s = parseSettings(roomRows[i].body);
+        if (!s) continue;
+        jur = s.taxJur || (s.tax && s.tax.taxJur) || null;
+        if (jur) break;
+      }
+    }
+    if (jur && jur.region && jur.country) return 'Tax rate set by the business for ' + jur.region + ', ' + jur.country;
+    return '';
+  }
+  function statusByOid() {
+    var m = {};
+    roomRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
+    return m;
+  }
+  function todayOrders() {
+    var out = [];
+    roomRows.forEach(function (r) { var o = parseOrder(r.body); if (o && isToday(r.created_at)) out.push({ row: r, o: o }); });
+    return out;
+  }
+
+  /* ---------- the receipt — the register's own figures, to the cent.
+     rich=true is the paper copy: THE RECEIPT heading, item modifiers, the
+     coupon line, the tax jurisdiction line, and the POWS stamp at the
+     foot. The screen / text / email copy (rich=false) is byte-for-byte
+     what this page has always written. ---------- */
+  function buildReceiptText(rich) {
+    if (!sel) return '';
+    var o = sel.o, L = [];
+    var nm = trim($('rcCustName').value) || o.forName || '';
+    if (rich) L.push('THE RECEIPT');
+    L.push('POW POS · POW by Totally New Technologies');
+    L.push(cur ? cur.est : '');
+    L.push('Order #' + o.n + ' · ' + new Date(sel.row.created_at).toLocaleString());
+    L.push('Taken by ' + (o.by || sel.row.hero_name || ''));
+    if (nm) L.push('For: ' + nm);
+    L.push('--------------------------------');
+    o.items.forEach(function (i) {
+      L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty));
+      if (rich && i.mods) {
+        (i.mods.removed || []).forEach(function (m) { L.push('   — NO ' + m); });
+        (i.mods.added || []).forEach(function (m) { L.push('   + ' + m.name + (typeof m.price === 'number' ? ' (' + money(m.price) + ')' : '')); });
+      }
+    });
+    L.push('--------------------------------');
+    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    L.push('Subtotal: ' + money(sub));
+    if (rich && o.coupon && o.coupon.code) L.push('Coupon ' + o.coupon.code + (typeof o.coupon.off === 'number' ? ': −' + money(o.coupon.off) : ' applied'));
+    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
+    if (rich) { var jl = taxJurLine(o); if (jl) L.push(jl); }
+    L.push('TOTAL: ' + money(o.total));
+    if (o.tender) {
+      L.push('Paid by: ' + o.tender);
+      if (typeof o.tendered === 'number') L.push('Tendered: ' + money(o.tendered));
+      if (typeof o.change === 'number') L.push('Change: ' + money(o.change));
+    }
+    if (o.note) L.push('Note: ' + o.note);
+    var srec = statusByOid()[sel.row.id] || null;
+    if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
+    L.push('--------------------------------');
+    L.push('Thank you from ' + (cur ? cur.est : 'us') + ' — powered by POW, the Point of Work system by Totally New Technologies 🇺🇸');
+    L.push('Your receipt lives at ' + location.origin + '/receipt');
+    if (rich) L.push('POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO');
+    return L.join('\n');
+  }
+
+  /* ---------- send panel ---------- */
+  function refreshSend() {
+    if (!sel) return;
+    var text = buildReceiptText(false);
+    $('rcPaper').textContent = text;
+    $('rcPrintSheet').textContent = buildReceiptText(true);
+    /* X-off: a receipt is finished — and printable — only when the order's
+       latest status is DONE. Any other state keeps the page's honest view
+       (a VOID still reads VOID) and offers no print button. */
+    var srec0 = statusByOid()[sel.row.id] || null;
+    $('rcPrintBtn').style.display = (srec0 && srec0.st === 'DONE') ? '' : 'none';
+    var phone = trim($('rcPhone').value).replace(/[^0-9+]/g, '');
+    var email = trim($('rcEmail').value);
+    $('rcTextBtn').href = 'sms:' + phone + '?&body=' + encodeURIComponent(text);
+    $('rcEmailBtn').href = 'mailto:' + email + '?subject=' + encodeURIComponent('Your receipt from ' + (cur ? cur.est : 'POW')) + '&body=' + encodeURIComponent(text);
+  }
+  ['rcCustName', 'rcPhone', 'rcEmail'].forEach(function (id) {
+    $(id).addEventListener('input', refreshSend);
+  });
+  $('rcTextBtn').addEventListener('click', function () {
+    $('rcSendStatus').textContent = '📱 Text composer opened — the receipt rides your messages app, from this device. POW sent nothing and stored nothing.';
+  });
+  $('rcEmailBtn').addEventListener('click', function () {
+    $('rcSendStatus').textContent = '📧 Email composer opened — the receipt rides your mail app, from this device. POW sent nothing and stored nothing.';
+  });
+  $('rcPrintBtn').addEventListener('click', function () {
+    $('rcSendStatus').textContent = '🖨️ Print opened — the receipt, and only the receipt, goes on paper.';
+    window.print();
+  });
+
+  /* ---------- selecting a sale ---------- */
+  function selectSale(entry) {
+    sel = entry;
+    var fn = entry.o.forName || '';
+    $('rcCustName').value = (fn && fn !== 'the counter') ? fn : '';
+    $('rcReceiptCard').style.display = 'block';
+    $('rcSendCard').style.display = 'block';
+    $('rcSendStatus').textContent = '';
+    refreshSend();
+    /* &print=1 (the ledger's print door): once this receipt has rendered,
+       open the print dialog — once, and only for a DONE sale. */
+    if (wantPrint && !printFired) {
+      var srec1 = statusByOid()[entry.row.id] || null;
+      if (srec1 && srec1.st === 'DONE') { printFired = true; window.print(); }
+    }
+    var rows = $('rcSaleList').querySelectorAll('.salrow');
+    rows.forEach(function (el) { el.classList.toggle('on', el.getAttribute('data-oid') === String(entry.row.id)); });
+  }
+
+  function renderList(list, note) {
+    var box = $('rcSaleList');
+    var stMap = statusByOid();
+    box.innerHTML = '';
+    if (note) { var p = document.createElement('p'); p.className = 'empty'; p.textContent = note; box.appendChild(p); }
+    if (!list.length) { box.innerHTML = '<p class="empty">No sales yet today at this workplace — the first one the register rings lands here.</p>'; return; }
+    list.forEach(function (e) {
+      var o = e.o, srec = stMap[e.row.id] || null, st = srec ? srec.st : 'NEW';
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'salrow' + (sel && sel.row.id === e.row.id ? ' on' : '');
+      b.setAttribute('data-oid', String(e.row.id));
+      var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
+      b.innerHTML = '<span class="snum">#' + o.n + '</span>' +
+        '<span class="chip st-' + st.toLowerCase() + '">' + esc(st) + '</span>' +
+        '<span class="sfor">For: ' + esc(o.forName || 'the counter') + '</span>' +
+        '<span class="swhen">' + esc(fmtWhen(e.row.created_at)) + ' · ' + esc(itemsTxt) + '</span>' +
+        '<span class="stot">' + esc(money(o.total)) + '</span>';
+      b.addEventListener('click', function () { selectSale(e); });
+      box.appendChild(b);
+    });
+  }
+
+  function loadRoom() {
+    if (!cur) return;
+    fetchRoom(ordersRoom(cur), 300).then(function (rows) {
+      roomRows = rows;
+      renderList(todayOrders());
+      if (sel) { var still = null; todayOrders().forEach(function (e) { if (e.row.id === sel.row.id) still = e; }); if (still) { sel = still; refreshSend(); } }
+      /* ?oid= — the ledger's print door names the sale: by room row id
+         first, then by order number. Any day in the fetched room counts;
+         the list below stays today's, the receipt is the one asked for. */
+      if (wantOid && !oidTried) {
+        oidTried = true;
+        var hit = null;
+        roomRows.forEach(function (r) { var oo = parseOrder(r.body); if (oo && !hit && String(r.id) === wantOid) hit = { row: r, o: oo }; });
+        if (!hit) roomRows.forEach(function (r) { var oo = parseOrder(r.body); if (oo && !hit && String(oo.n) === wantOid) hit = { row: r, o: oo }; });
+        if (hit) selectSale(hit);
+        else $('rcFindStatus').textContent = 'That receipt was not found among this workplace’s recent orders — find it by number or name below.';
+      }
+    });
+  }
+
+  /* ---------- find ---------- */
+  $('rcFindBtn').addEventListener('click', function () {
+    var st = $('rcFindStatus');
+    var numRaw = trim($('rcFindNum').value);
+    var nameRaw = trim($('rcFindName').value).toLowerCase();
+    var all = todayOrders();
+    if (numRaw) {
+      var n = parseInt(numRaw, 10);
+      var hit = null;
+      all.forEach(function (e) { if (e.o.n === n && !hit) hit = e; });
+      if (hit) { st.textContent = '✅ Found order #' + n + ' — its receipt is below.'; selectSale(hit); }
+      else st.textContent = 'No order #' + numRaw + ' at this workplace today. Check the number on the ticket — or tap the sale in the list.';
+      return;
+    }
+    if (nameRaw) {
+      var hits = all.filter(function (e) { return String(e.o.forName || '').toLowerCase().indexOf(nameRaw) !== -1; });
+      if (hits.length === 1) { st.textContent = '✅ Found the sale for ' + hits[0].o.forName + ' — its receipt is below.'; selectSale(hits[0]); }
+      else if (hits.length > 1) { st.textContent = hits.length + ' sales match that name today — tap the right one:'; renderList(hits); }
+      else st.textContent = 'No sale under that name at this workplace today. Check the spelling — or tap the sale in the list.';
+      return;
+    }
+    st.textContent = 'Type an order number or the name on the order — or tap a sale in the list below.';
+  });
+  $('rcRefresh').addEventListener('click', function () { $('rcFindStatus').textContent = '↻ Reading the orders room again…'; loadRoom(); });
+
+  /* ---------- workplace picker ---------- */
+  function renderKits() {
+    var noKit = $('rcNoKit'), box = $('rcKitBox'), selEl = $('rcSelect');
+    if (!kits.length) { noKit.style.display = 'block'; box.style.display = 'none'; cur = null; return; }
+    noKit.style.display = 'none'; box.style.display = 'block';
+    selEl.innerHTML = '';
+    kits.forEach(function (k, i) {
+      var op = document.createElement('option');
+      op.value = String(i); op.textContent = k.est + ' — ' + k.channel;
+      selEl.appendChild(op);
+    });
+    /* ?wp=&ch=&code= (the ledger's print door) opens on the workplace it
+       names when that kit is on this device; otherwise the first kit
+       stands, exactly as before. Read-only: nothing is joined or written. */
+    var start = 0;
+    var pch = slug(qparam('ch')), pcode = trim(qparam('code')), pwp = slug(qparam('wp'));
+    if (pch || pcode || pwp) {
+      for (var i = 0; i < kits.length; i++) {
+        var k2 = kits[i];
+        if (pch && slug(k2.channel) !== pch) continue;
+        if (pcode && trim(k2.code) !== pcode) continue;
+        if (!pch && !pcode && pwp && slug(k2.est) !== pwp) continue;
+        start = i; break;
+      }
+    }
+    cur = kits[start];
+    selEl.value = String(start);
+    $('rcKitMeta').textContent = 'Channel: ' + cur.channel + ' · Code: ' + cur.code + ' · Orders room: ' + ordersRoom(cur);
+    loadRoom();
+  }
+  $('rcSelect').addEventListener('change', function () {
+    var k = kits[parseInt(this.value, 10)];
+    if (!k) return;
+    cur = k; sel = null;
+    $('rcReceiptCard').style.display = 'none';
+    $('rcSendCard').style.display = 'none';
+    $('rcKitMeta').textContent = 'Channel: ' + cur.channel + ' · Code: ' + cur.code + ' · Orders room: ' + ordersRoom(cur);
+    loadRoom();
+  });
+
+  /* ---------- boot ---------- */
+  bootCore(function () {
+    renderKits();
+    setInterval(loadRoom, 20000);
+  });
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+<script>document.querySelectorAll('[data-orgpath]').forEach(function(e){e.textContent=location.origin+e.getAttribute('data-orgpath');});</script>
+</body>
+</html>

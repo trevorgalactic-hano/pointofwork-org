@@ -1,0 +1,1513 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>POW POS 🧾 · Point of Sale · POW</title>
+<meta name="description" content="POW POS — the Point of Sale that works with POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Employees take orders on any phone and relay the transmission to the whole crew. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--gold:#ffffff;--blue:#c9c9c9;--panel:#111111;--panel2:#1b1b1b;--ink:#f2f2f2;--dim:#b5b5b5;--green:#e2e2e2;--red:#9a9a9a;--line:#2e2e2e}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--blue)}
+.wrap{max-width:1060px;margin:0 auto;padding:1rem 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#111111;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#0a0a0a}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigsend{width:100%;font-size:1.08rem;padding:.8rem 1.1rem;margin-top:.7rem}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:var(--blue);font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.houserule{border:1px solid var(--gold);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.07);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--blue);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.06);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.menugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:.55rem;margin-top:.4rem}
+.mitem{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .65rem;cursor:pointer;text-align:left;color:var(--ink);font:inherit;width:100%}
+.mitem:hover{border-color:var(--gold)}
+.mitem .mn{display:block;font-weight:600;color:#fff;font-size:.95rem}
+.mitem .mp{display:block;color:var(--gold);font-weight:700;margin-top:.15rem}
+.mitem .mq{display:block;color:var(--blue);font-size:.8rem;margin-top:.1rem;min-height:1em}
+.mgrow{display:flex;align-items:center;gap:.55rem;padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.mgrow:last-child{border-bottom:none}
+.mgrow .mn{flex:1;color:#fff}
+.mgrow .mp{color:var(--gold);font-weight:600}
+.delbtn{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:8px;padding:.3rem .7rem;cursor:pointer;font-size:.85rem;font:inherit}
+.delbtn:hover{color:var(--red);border-color:var(--red)}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.qtybtn:hover{border-color:var(--gold)}
+.padline{display:flex;align-items:center;gap:.5rem;padding:.5rem .2rem;border-bottom:1px solid var(--line)}
+.padline:last-child{border-bottom:none}
+.padline .pn{flex:1}
+.padline .pn .pp{color:var(--dim);font-size:.82rem}
+.padline .pt{min-width:4.2rem;text-align:right;color:var(--gold);font-weight:700}
+.padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
+.padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
+.ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
+.ordrow:last-child{border-bottom:none}
+.ordrow .ohead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.ordrow .onum{color:#fff;font-weight:800;font-size:1.02rem}
+.ordrow .ofor{color:var(--ink)}
+.ordrow .owhen{color:var(--dim);font-size:.8rem;margin-left:auto}
+.ordrow .oitems{color:var(--dim);font-size:.9rem;margin-top:.2rem}
+.ordrow .onote{color:var(--ink);font-size:.9rem;margin-top:.15rem}
+.ordrow .oby{color:var(--dim);font-size:.82rem;margin-top:.15rem}
+.ordrow .oact{margin-top:.5rem}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:var(--green);border-color:var(--green)}
+.addrow{display:flex;gap:.5rem;flex-wrap:wrap}
+.addrow .f-name{flex:2 1 160px}
+.addrow .f-price{flex:1 1 90px}
+.quickrow{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}
+.quickrow button{background:transparent;border:1px dashed var(--line);color:var(--dim);border-radius:999px;padding:.22rem .7rem;cursor:pointer;font:inherit;font-size:.82rem}
+.quickrow button:hover{color:var(--ink);border-color:var(--gold)}
+.chip.st-void{color:var(--red);border-color:var(--red)}
+.padsum{display:flex;justify-content:space-between;align-items:baseline;margin-top:.4rem;color:var(--dim)}
+.padsum .amt{color:var(--ink);font-weight:600}
+.tenderrow{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.4rem}
+.tbtn{flex:1 1 90px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:.6rem .5rem;cursor:pointer;font:inherit;font-weight:700}
+.tbtn.on{border-color:var(--gold);color:var(--gold);background:rgba(255,255,255,.08)}
+.changeline{display:flex;justify-content:space-between;align-items:baseline;margin-top:.55rem;font-size:1.05rem;color:#fff}
+.changeline .amt{color:var(--green);font-weight:800;font-size:1.25rem}
+.shiftstate{font-size:1.05rem;margin:.2rem 0 .3rem;color:#fff}
+.voidbox{margin-top:.5rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem}
+#sheetOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;overflow:auto;padding:1.2rem .6rem 2rem}
+#sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
+/* ===== 🪄 POW MAGIC at the register ===== */
+.mgwords{font-size:1rem;color:var(--ink);line-height:1.6}
+.mgflag{padding:.45rem 0;border-bottom:1px solid var(--line);font-size:.97rem}
+.mgflag:last-child{border-bottom:none}
+@media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:none;border-radius:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+<!-- POWOSD-START · the OS top bar — this page is a screen inside POW OS -->
+<header class="bar powosd-bar">
+  <div class="bar-left">
+    <a class="bar-os" href="/POW/OS" aria-label="Back to POW OS — the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powOsdClock" aria-label="The time now">--:--:--</div>
+  </div>
+  <div class="bar-mid">POINT OF WORK</div>
+  <button class="pow-mark" id="powMark" type="button" aria-label="POW — Point of Work — full screen" title="POW — full screen"><span class="powmark-word">POW</span><span class="powmark-sub">POINT OF WORK</span></button>
+</header>
+<!-- POWOSD-END -->
+  <header class="top">
+    <h1>🧾 POW POS — Point of Sale</h1>
+    <p class="byline">The order arm of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🧾 <b>POW POS records the sale and relays the order.</b> Card processing stays with your payment provider — POW never touches card numbers. The order itself flies to the whole crew the moment it is rung up.</div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">The Point of Sale rides on your free account. One account, every POW door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="posNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once at Deep — then this phone sells for that workplace.</p>
+        <p><a class="btn small" href="/deep">🔧 Build a workplace at Deep</a> <a class="btn small ghost" href="/employee">🧑‍💼 Employee Door</a></p>
+      </div>
+      <div id="posKitBox" style="display:none">
+        <div class="fld">
+          <label for="posSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="posSelect"></select>
+        </div>
+        <p class="fineprint" id="posKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="posShiftCard">
+      <h2>🔐 The shift — the register opens and closes here</h2>
+      <div class="shiftstate" id="posShiftState">Reading the shift…</div>
+      <p class="fineprint" style="margin-top:0">Open the shift to start selling. Closing the shift writes the <b style="color:var(--ink)">Z-report</b> — the shift's sales, tax collected, tenders, top items, and voids, figured from the orders room itself.</p>
+      <button class="btn small" id="posShiftOpen" type="button" style="display:none">🟢 Open shift</button>
+      <button class="btn small blue" id="posShiftClose" type="button" style="display:none">🔴 Close shift &amp; Z-report</button>
+      <button class="btn small ghost" id="posZView" type="button" style="display:none">🧾 Last Z-report</button>
+      <div class="statusline" id="posShiftStatus"></div>
+    </div>
+
+    <div class="card" id="posMagicCard">
+      <h2>🪄 MAGIC AT THE REGISTER</h2>
+      <p class="fineprint" style="margin-top:0">POW Magic is this workplace's own assistant. It reads the same records this register reads — the orders, the shift, the voids — and turns them into plain words. Every number it speaks comes from the records in front of it; when the records don't carry an answer, Magic says so. No outside service, no keys — and Magic reads the work, never the people.</p>
+      <h3>📖 The day in words</h3>
+      <div class="mgwords" id="posMagicDay">Reading the shift…</div>
+      <h3>⚠️ Watch-outs</h3>
+      <div id="posMagicWatch"><p class="empty">Reading the board…</p></div>
+    </div>
+
+    <div class="card" id="posMenuCard">
+      <h2>🍽️ The menu — tap an item to ring it up</h2>
+      <div class="fld">
+        <label for="posMagicFind"><b>🪄 Quick find</b> — describe it ("the chicken one") and Magic finds it on this workplace's menu</label>
+        <input type="text" id="posMagicFind" maxlength="80" placeholder="Describe the item — Magic searches the menu…" autocomplete="off">
+      </div>
+      <div id="posMagicFindGrid" class="menugrid"></div>
+      <p class="empty" id="posMagicFindNote" style="display:none"></p>
+      <h3>⭐ Top sellers today — one tap rings them</h3>
+      <div id="posMagicTop" class="menugrid"></div>
+      <p class="empty" id="posMagicTopEmpty">No sales yet today — the day's top sellers land here as orders ring up.</p>
+      <div id="posMenuGrid" class="menugrid"></div>
+      <p class="empty" id="posMenuEmpty" style="display:none">No menu yet for this workplace. Add the first items below — the whole crew sells from the same menu.</p>
+      <h3>🛠️ Work the menu</h3>
+      <p class="fineprint" style="margin-top:0">Any signed-in crew member can build the menu — honestly labeled, no ranks here. Changes ride the orders room: press <b style="color:var(--ink)">Save the menu</b> and every crew phone loads the same one.</p>
+      <div id="posMenuManage"></div>
+      <div class="addrow" style="margin-top:.6rem">
+        <div class="f-name"><input type="text" id="posItemName" maxlength="48" placeholder="Item name — e.g. Taco Pizza Slice" autocomplete="off"></div>
+        <div class="f-price"><input type="number" id="posItemPrice" min="0" step="0.01" placeholder="Price $" inputmode="decimal"></div>
+        <button class="btn small ghost" id="posItemAdd" type="button">➕ Add item</button>
+      </div>
+      <div class="quickrow" id="posQuick">
+        <button type="button" data-q="Coffee">Coffee</button>
+        <button type="button" data-q="Soda">Soda</button>
+        <button type="button" data-q="Sandwich">Sandwich</button>
+        <button type="button" data-q="Pizza Slice">Pizza Slice</button>
+        <button type="button" data-q="Cookie">Cookie</button>
+      </div>
+      <div class="fld" style="max-width:280px;margin-top:.8rem">
+        <label for="posTaxRate"><b>Tax rate %</b> — set your local rate; it saves with the menu, so every crew phone charges the same tax</label>
+        <input type="number" id="posTaxRate" min="0" step="0.01" placeholder="0" inputmode="decimal">
+      </div>
+      <div style="margin-top:.7rem">
+        <button class="btn small" id="posMenuSave" type="button">💾 Save the menu for the crew</button>
+        <span class="statusline" id="posMenuStatus"></span>
+      </div>
+    </div>
+
+    <div class="card" id="posPadCard">
+      <h2>🧾 Take an order</h2>
+      <div id="posPadLines"><p class="empty">The pad is empty — tap menu items above and they land here.</p></div>
+      <div class="padsum"><span>Subtotal</span><span class="amt" id="posPadSub">$0.00</span></div>
+      <div class="padsum"><span>Tax <span id="posPadTaxRate"></span></span><span class="amt" id="posPadTax">$0.00</span></div>
+      <div class="padtotal"><span>Total</span><span class="amt" id="posPadTotal">$0.00</span></div>
+      <div class="fld">
+        <label for="posFor"><b>For</b> — the name on the order</label>
+        <input type="text" id="posFor" maxlength="40" placeholder="Who is this order for?" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="posNote">Note — anything the crew should know</label>
+        <input type="text" id="posNote" maxlength="120" placeholder="e.g. extra napkins, no onions…" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label><b>Paid by</b> — how this sale was tendered</label>
+        <div class="tenderrow" id="posTenderRow">
+          <button type="button" class="tbtn on" data-t="CASH">💵 Cash</button>
+          <button type="button" class="tbtn" data-t="CARD">💳 Card</button>
+          <button type="button" class="tbtn" data-t="OTHER">🧾 Other</button>
+          <button type="button" class="tbtn" data-t="SQUARE" id="posTenderSquare">💳 Square</button>
+        </div>
+      </div>
+      <p class="fineprint" id="posSqCardLine" style="margin-top:-.35rem">Cards are taken by Square in Square’s own app. POW only ever sees the total and Square’s transaction number — never a card.</p>
+      <div class="fld" id="posSquareBox" style="display:none">
+        <label><b>💳 Square</b> — how this payment runs</label>
+        <div id="posSquareBody"></div>
+      </div>
+      <div class="fld" id="posTenderedFld">
+        <label for="posTendered">Amount tendered — cash only, optional (blank = exact amount)</label>
+        <input type="number" id="posTendered" min="0" step="0.01" placeholder="e.g. 20" inputmode="decimal">
+        <div class="quickrow" id="posTenderQuick">
+          <button type="button" data-amt="5">$5</button>
+          <button type="button" data-amt="10">$10</button>
+          <button type="button" data-amt="20">$20</button>
+          <button type="button" data-amt="exact">Exact</button>
+        </div>
+      </div>
+      <div class="changeline" id="posChangeLine" style="display:none"><span>Change due</span><span class="amt" id="posChangeAmt">$0.00</span></div>
+      <div class="statusline" id="posTenderWarn" style="color:var(--red)"></div>
+      <button class="btn bigsend" id="posSend" type="button">📡 SEND ORDER — relay the transmission</button>
+      <div class="statusline" id="posSendStatus"></div>
+      <p class="fineprint">Sending writes the order to the crew's order board <i>and</i> bursts it onto the crew channel — the whole workplace hears it the moment it is taken. When an order is marked DONE, the employee who took it gets a page. <b style="color:var(--ink)">POW speaks through the crew channel and the pager.</b></p>
+    </div>
+
+    <div class="card" id="posBoardCard">
+      <h2>📋 The order board — today</h2>
+      <p class="fineprint" style="margin-top:0">Every order the crew has taken today, newest first. Work it together: <b style="color:var(--blue)">NEW</b> → <b style="color:var(--gold)">MAKING</b> → <b style="color:var(--green)">DONE</b>. A ticket that can't be filled can be <b style="color:var(--red)">VOIDED</b> with a reason — voids are counted on the Z-report but never count as sales. The latest word on an order is the truth — no duplicates, no lost tickets.</p>
+      <div id="posBoard"><p class="empty">Reading the board…</p></div>
+      <h3>⭐ Work the crew can see</h3>
+      <div id="posDoneCounts"><p class="empty">No completed orders yet today.</p></div>
+      <p class="fineprint">Completed orders by the crew member who took them — the honest record a manager's INSPIRE Points decisions feed from.</p>
+      <p><a class="btn small ghost" href="/manager">🎛️ Manager's Console</a> <a class="btn small ghost" href="/owner">👑 Owner's Console</a> <button class="btn small ghost" id="posRefresh" type="button">↻ Refresh the board</button></p>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: workplace kits and the menu cache live in your browser only. Nothing about you is collected, tracked, or shared. Ever. Hero names only · Be kind.</p>
+  <div class="foot">POW POS 🧾 · Point of Sale for the Point of Work · POW by Totally New Technologies<br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · Totally New Technologies · HANO</div>
+</div>
+
+<div id="sheetOverlay">
+  <div id="sheetPaper"></div>
+  <div id="sheetActions">
+    <button class="btn small" id="sheetPrint" type="button">🖨️ Print</button>
+    <button class="btn small ghost" id="sheetClose" type="button" style="color:#fff">✕ Close</button>
+  </div>
+</div>
+
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== POW POS v2 — our own full register inside the Point of Work system.
+   Everything rides the workplace's orders room, orders:<slug>:<code> (the kit's
+   channel slug + code — the same tail as points:<slug>:<code> and crew:<slug>:<code>):
+     menu:   {v, items:[{name, price}], tax, by, at}  — latest wins; the tax rate rides it
+     order:  {v, n, items, subtotal, taxRate, tax, total, forName, note, by, at,
+              tender, tendered, change}               — tender is a RECORD of the sale
+     status: {v, n, oid, st, by, at, reason?}         — latest per order wins (NEW/MAKING/DONE/VOID)
+     shift:  {v, act:'open'|'close', by, at}          — latest one is the register's state
+   Sending an order bursts one line into the crew's Walkie Talkie room
+   (the kit's room, wt:u:<slug>:<code>); marking one DONE pages the employee
+   who took it (pager:<hero>). POW speaks through the crew channel and the pager.
+   POW POS records sales and relays orders — card processing stays with the
+   workplace's payment provider. POW never touches card numbers, ever.
+   Square (POWSQ · Dec 4, 2026): the settings: record may carry sqApp /
+   sqLoc / sqLink (the owner's link — public identifiers only, never a
+   token or secret). Tender SQUARE hands the total to Square's own Point
+   of Sale app — square-commerce-v1://payment/create on iOS, the
+   documented intent: URL on Android (Square's Mobile Web Technical
+   Reference) — Square takes the card there and calls back with a
+   transaction id, which the order record keeps as `sq`. On desktop an
+   optional Square Payment Link opens instead, and the cashier confirms
+   the payment by hand (sq:"link"). ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  var MENU_CACHE_KEY = 'powPosMenuCacheV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+
+  /* ---------- the menu cache: ONE on-device key (v1's key, unchanged). The orders
+     room is the source of truth; the cache only paints the menu instantly on open
+     and holds it steady if the room read is slow. Keyed by orders room. v2 stores
+     the tax rate beside the items; v1 cache entries (no tax) read as tax 0. ---------- */
+  function cacheMenu(room, items, tax) {
+    try { var c = JSON.parse(localStorage.getItem(MENU_CACHE_KEY) || '{}'); c[room] = { items: items, tax: tax || 0, at: new Date().toISOString() }; localStorage.setItem(MENU_CACHE_KEY, JSON.stringify(c)); } catch (e) {}
+  }
+  function cachedMenu(room) {
+    try { var c = JSON.parse(localStorage.getItem(MENU_CACHE_KEY) || '{}'); var e = c[room]; return e && Array.isArray(e.items) ? { items: e.items, tax: (typeof e.tax === 'number' && e.tax >= 0) ? e.tax : 0 } : null; } catch (e) { return null; }
+  }
+
+  /* ---------- record parsing ---------- */
+  function parseMenuRec(body) {
+    if (String(body || '').indexOf('menu:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { return { name: String(i.name), price: round2(i.price) }; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    return null;
+  }
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseShift(body) {
+    if (String(body || '').indexOf('shift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && (o.act === 'open' || o.act === 'close')) return o; } catch (e) {}
+    return null;
+  }
+  function parseSettingsRec(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '' }; } catch (e) {}
+    return null;
+  }
+  function latestShift(rows) {
+    for (var i = 0; i < rows.length; i++) { var s = parseShift(rows[i].body); if (s) return { rec: s, row: rows[i] }; }
+    return null;
+  }
+
+  /* ---------- state ---------- */
+  var menuItems = [];
+  var menuDirty = false;
+  var taxRate = 0;
+  var taxDirty = false;
+  var pad = [];               /* [{name, price, qty}] */
+  var tender = 'CASH';
+  var roomRows = [];          /* newest-first rows of the orders room */
+  var shiftLatest = null;     /* {rec, row} — the latest shift record, or null */
+  var shiftBusy = false;
+  var lastZText = '';
+  var voidForOid = null;
+  var ordCh = null;
+  var sending = false;
+  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '' };  /* the owner's settings: record — its Square section */
+  var SQ_PENDING_KEY = 'powPosSquareV1';                  /* a Square handoff in flight — this device only */
+  var sqCallbackDone = false;
+
+  function padQty(name) { for (var i = 0; i < pad.length; i++) if (pad[i].name === name) return pad[i].qty; return 0; }
+  function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
+  function padTax() { return round2(padSubtotal() * taxRate / 100); }
+  function padTotal() { return round2(padSubtotal() + padTax()); }
+  function padCount() { var c = 0; pad.forEach(function (l) { c += l.qty; }); return c; }
+
+  /* ---------- tender ---------- */
+  function tenderInfo() {
+    var total = padTotal();
+    if (tender !== 'CASH') return { tendered: null, change: null, short: false };
+    var raw = trim($('posTendered').value);
+    if (raw === '') return { tendered: null, change: null, short: false };
+    var t = parseFloat(raw);
+    if (isNaN(t) || t < 0) return { tendered: null, change: null, short: false };
+    t = round2(t);
+    if (t < total) return { tendered: t, change: null, short: true };
+    return { tendered: t, change: round2(t - total), short: false };
+  }
+  function renderTender() {
+    $('posTenderedFld').style.display = tender === 'CASH' ? 'block' : 'none';
+    var info = tenderInfo();
+    var cl = $('posChangeLine'), warn = $('posTenderWarn');
+    if (tender === 'CASH' && pad.length && info.tendered != null && !info.short) { cl.style.display = 'flex'; $('posChangeAmt').textContent = money(info.change); }
+    else cl.style.display = 'none';
+    warn.textContent = info.short ? '⚠️ Tendered is ' + money(padTotal() - info.tendered) + ' short of the total.' : '';
+    renderSquare();
+  }
+  $('posTenderRow').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== this && !(t.getAttribute && t.getAttribute('data-t'))) t = t.parentNode;
+    if (!t || !t.getAttribute) return;
+    var v = t.getAttribute('data-t');
+    if (!v) return;
+    if (v === 'SQUARE' && !sqLinked()) {
+      $('posTenderWarn').textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.';
+      return;
+    }
+    tender = v;
+    var btns = this.querySelectorAll('.tbtn');
+    for (var i = 0; i < btns.length; i++) btns[i].className = 'tbtn' + (btns[i].getAttribute('data-t') === v ? ' on' : '');
+    renderTender();
+  });
+  $('posTendered').addEventListener('input', renderTender);
+  $('posTenderQuick').addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    var a = t.getAttribute('data-amt');
+    if (!a) return;
+    $('posTendered').value = a === 'exact' ? padTotal().toFixed(2) : a;
+    renderTender();
+  });
+
+  /* ---------- workplace ---------- */
+  function renderWorkplace() {
+    var sel = $('posSelect');
+    sel.innerHTML = '';
+    if (!kits.length) {
+      $('posNoKit').style.display = 'block';
+      $('posKitBox').style.display = 'none';
+      cur = null;
+      return;
+    }
+    $('posNoKit').style.display = 'none';
+    $('posKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = k.est + ' — channel "' + k.channel + '"';
+      sel.appendChild(o);
+    });
+    pick(kits[0].room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('posSelect').value = cur.room;
+    $('posKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(cur.room) + '</span>';
+    wpSettings = { sqApp: '', sqLoc: '', sqLink: '' };
+    pad = [];
+    menuDirty = false;
+    taxDirty = false;
+    shiftLatest = null;
+    voidForOid = null;
+    var cm = cachedMenu(ordersRoom(cur));
+    menuItems = cm ? cm.items : [];
+    taxRate = cm ? cm.tax : 0;
+    renderMenu();
+    renderPad();
+    renderShift();
+    $('posBoard').innerHTML = '<p class="empty">Reading the board…</p>';
+    subscribeOrders();
+    loadRoom();
+  }
+  $('posSelect').addEventListener('change', function () { pick(this.value); });
+
+  /* ---------- the room: load, realtime, poll ---------- */
+  function loadRoom() {
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    fetchRoom(room, 300).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = rows;
+      shiftLatest = latestShift(rows);
+      for (var si = 0; si < rows.length; si++) { var sqs = parseSettingsRec(rows[si].body); if (sqs) { wpSettings = sqs; break; } }
+      renderShift();
+      renderSquare();
+      if (!menuDirty) {
+        for (var i = 0; i < rows.length; i++) {
+          var mr = parseMenuRec(rows[i].body);
+          if (mr) { menuItems = mr.items; if (!taxDirty) taxRate = mr.tax; cacheMenu(room, mr.items, mr.tax); break; }
+        }
+        renderMenu();
+      }
+      renderBoard();
+      renderMagicPos();
+    });
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadRoom(); }, 400); }
+  function subscribeOrders() {
+    if (!sb) return;
+    if (ordCh) { try { sb.removeChannel(ordCh); } catch (e) {} ordCh = null; }
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    try {
+      ordCh = sb.channel('pos-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { ordCh = null; }
+  }
+  setInterval(function () { if (cur && me) loadRoom(); }, 20000);
+  $('posRefresh').addEventListener('click', function () { loadRoom(); });
+
+  /* ---------- the menu + tax ---------- */
+  function renderMenu() {
+    var grid = $('posMenuGrid'), mg = $('posMenuManage');
+    grid.innerHTML = ''; mg.innerHTML = '';
+    $('posMenuEmpty').style.display = menuItems.length ? 'none' : 'block';
+    menuItems.forEach(function (it, idx) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mitem';
+      var q = padQty(it.name);
+      b.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q ? '✓ ' + q + ' on the pad' : '') + '</span>';
+      b.addEventListener('click', function () { addToPad(it.name, it.price); });
+      grid.appendChild(b);
+      var row = document.createElement('div'); row.className = 'mgrow';
+      row.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span>';
+      var del = document.createElement('button');
+      del.type = 'button'; del.className = 'delbtn'; del.textContent = '✕ Remove';
+      del.addEventListener('click', function () {
+        menuItems.splice(idx, 1);
+        menuDirty = true;
+        $('posMenuStatus').textContent = 'Menu changed on this phone — press Save the menu so the whole crew gets it.';
+        renderMenu();
+      });
+      row.appendChild(del);
+      mg.appendChild(row);
+    });
+    if (!menuItems.length) mg.innerHTML = '<p class="empty">Nothing on the menu yet.</p>';
+    var ti = $('posTaxRate');
+    if (!taxDirty && document.activeElement !== ti) ti.value = String(taxRate);
+  }
+  $('posTaxRate').addEventListener('input', function () {
+    var v = parseFloat(this.value);
+    taxRate = (isNaN(v) || v < 0) ? 0 : round2(v);
+    taxDirty = true;
+    menuDirty = true;
+    renderPad();
+  });
+  $('posItemAdd').addEventListener('click', function () {
+    var name = trim($('posItemName').value);
+    var price = parseFloat($('posItemPrice').value);
+    var st = $('posMenuStatus');
+    if (!name) { st.textContent = 'Name the item first.'; return; }
+    if (isNaN(price) || price < 0) { st.textContent = 'Give the item an honest price — 0 is fine for a free item.'; return; }
+    price = round2(price);
+    var found = -1;
+    menuItems.forEach(function (it, i) { if (it.name.toLowerCase() === name.toLowerCase()) found = i; });
+    if (found >= 0) { menuItems[found].price = price; st.textContent = '"' + name + '" is already on the menu — its price is now ' + money(price) + ' here. Save to share it.'; }
+    else { menuItems.push({ name: name, price: price }); st.textContent = '"' + name + '" added on this phone — press Save the menu so the whole crew gets it.'; }
+    menuDirty = true;
+    $('posItemName').value = ''; $('posItemPrice').value = '';
+    renderMenu();
+  });
+  $('posQuick').addEventListener('click', function (ev) {
+    var t = ev.target; if (t && t.getAttribute && t.getAttribute('data-q')) { $('posItemName').value = t.getAttribute('data-q'); $('posItemPrice').focus(); }
+  });
+  $('posMenuSave').addEventListener('click', function () {
+    if (!cur) return;
+    var st = $('posMenuStatus');
+    st.textContent = 'Saving the menu to the crew…';
+    var rec = { v: 2, items: menuItems, tax: taxRate, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'menu:' + JSON.stringify(rec), function (row) {
+      if (!row) { st.textContent = 'The menu could not be saved — check your connection and try again.'; return; }
+      menuDirty = false;
+      taxDirty = false;
+      cacheMenu(ordersRoom(cur), menuItems, taxRate);
+      st.textContent = '💾 Menu saved — every crew phone loads this same menu, tax rate and all.';
+      loadRoom();
+    });
+  });
+
+  /* ---------- the register pad ---------- */
+  function addToPad(name, price) {
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === name) { pad[i].qty++; renderPad(); renderMenu(); return; }
+    pad.push({ name: name, price: price, qty: 1 });
+    renderPad(); renderMenu();
+  }
+  function renderPad() {
+    var box = $('posPadLines');
+    box.innerHTML = '';
+    if (!pad.length) box.innerHTML = '<p class="empty">The pad is empty — tap menu items above and they land here.</p>';
+    pad.forEach(function (l, idx) {
+      var row = document.createElement('div'); row.className = 'padline';
+      var nm = document.createElement('span'); nm.className = 'pn';
+      nm.innerHTML = esc(l.name) + '<span class="pp"> · ' + money(l.price) + ' each</span>';
+      row.appendChild(nm);
+      var minus = document.createElement('button'); minus.type = 'button'; minus.className = 'qtybtn'; minus.textContent = '−';
+      minus.addEventListener('click', function () { l.qty--; if (l.qty <= 0) pad.splice(idx, 1); renderPad(); renderMenu(); });
+      var q = document.createElement('span'); q.textContent = '× ' + l.qty; q.style.minWidth = '2.4rem'; q.style.textAlign = 'center';
+      var plus = document.createElement('button'); plus.type = 'button'; plus.className = 'qtybtn'; plus.textContent = '+';
+      plus.addEventListener('click', function () { l.qty++; renderPad(); renderMenu(); });
+      var rem = document.createElement('button'); rem.type = 'button'; rem.className = 'delbtn'; rem.textContent = '✕';
+      rem.title = 'Remove this line';
+      rem.addEventListener('click', function () { pad.splice(idx, 1); renderPad(); renderMenu(); });
+      var tot = document.createElement('span'); tot.className = 'pt'; tot.textContent = money(l.price * l.qty);
+      row.appendChild(minus); row.appendChild(q); row.appendChild(plus); row.appendChild(rem); row.appendChild(tot);
+      box.appendChild(row);
+    });
+    $('posPadSub').textContent = money(padSubtotal());
+    $('posPadTaxRate').textContent = taxRate ? '(' + String(round2(taxRate)) + '%)' : '';
+    $('posPadTax').textContent = money(padTax());
+    $('posPadTotal').textContent = money(padTotal());
+    renderTender();
+  }
+
+  /* ---------- send: record the sale, relay the transmission ---------- */
+  $('posSend').addEventListener('click', function () {
+    var st = $('posSendStatus');
+    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
+    if (sending) return;
+    if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    var tInfo = tenderInfo();
+    if (tInfo.short) { st.textContent = 'The amount tendered is short of the total — fix the tender first.'; return; }
+    if (tender === 'SQUARE') { squareSend(st); return; }
+    sending = true;
+    $('posSend').disabled = true;
+    st.textContent = 'Transmitting…';
+    var room = ordersRoom(cur);
+    fetchRoom(room, 300).then(function (rows) {
+      roomRows = rows;
+      var sh = latestShift(rows);
+      shiftLatest = sh;
+      renderShift();
+      if (!sh || sh.rec.act !== 'open') {
+        st.textContent = '🔐 The register is closed — open a shift above before ringing up orders.';
+        sending = false; $('posSend').disabled = false;
+        renderBoard();
+        return;
+      }
+      var n = 1;
+      rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) n++; });
+      var items = pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; });
+      var subtotal = padSubtotal(), taxAmt = padTax(), total = padTotal(), count = padCount();
+      var forName = trim($('posFor').value) || 'the counter';
+      var note = trim($('posNote').value);
+      var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: taxRate, tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
+      insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
+        if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
+        var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + forName;
+        insertMsg(cur.room, burst, function () {
+          st.textContent = '✅ Order #' + n + ' transmitted — the crew has it.';
+          pad = [];
+          $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
+          renderPad(); renderMenu();
+          sending = false; $('posSend').disabled = false;
+          loadRoom();
+        });
+      });
+    });
+  });
+
+  /* ---------- 💳 SQUARE — POWSQ · Dec 4, 2026 ----------
+     The handoff, built to Square's Mobile Web Technical Reference
+     (developer.squareup.com/docs/pos-api/web-technical-reference):
+       iOS:     square-commerce-v1://payment/create?data=<percent-encoded
+                JSON {amount_money:{amount(cents), currency_code:"USD"},
+                callback_url, client_id (the Application ID), version:"1.3",
+                location_id, notes, state, options:{supported_tender_types}}>
+                — the response returns to callback_url with ?data=<JSON
+                {status:"ok"|"error", transaction_id, client_transaction_id,
+                error_code, state}>.
+       Android: the documented intent:#Intent;action=com.squareup.pos.action
+                .CHARGE URL — the response returns as com.squareup.pos.*
+                query parameters (SERVER_TRANSACTION_ID / ERROR_CODE /
+                REQUEST_METADATA).
+     The order is written ONLY when Square reports success (or, on desktop,
+     when the cashier confirms a payment-link payment by hand). A cancelled
+     or failed Square run leaves the order unsent and the pad untouched in
+     spirit — the pending snapshot restores it exactly. Card data never
+     touches POW: Square's app takes every card. */
+  function sqLinked() { return !!(wpSettings.sqApp && wpSettings.sqLoc); }
+  function sqPlatform() {
+    var ua = navigator.userAgent || '';
+    if (/android/i.test(ua)) return 'android';
+    if (/iPad|iPhone|iPod/i.test(ua)) return 'ios';
+    return 'desktop';
+  }
+  function sqCallbackUrl() { return window.location.origin + '/pos'; }
+  function sqSnapshot() {
+    return { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
+  }
+  function renderSquare() {
+    var box = $('posSquareBox'), body = $('posSquareBody');
+    if (!box || !body) return;
+    if (tender !== 'SQUARE' || !cur) { box.style.display = 'none'; return; }
+    box.style.display = 'block';
+    body.innerHTML = '';
+    var note = document.createElement('p'); note.className = 'fineprint'; note.style.marginTop = '0';
+    if (!sqLinked()) {
+      note.textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.';
+      body.appendChild(note);
+      return;
+    }
+    var plat = sqPlatform();
+    if (plat === 'desktop') {
+      if (wpSettings.sqLink) {
+        note.innerHTML = 'On a phone or tablet, SEND ORDER hands the total to the Square Point of Sale app. On this computer there’s no Square app — open this workplace’s Square payment page instead. <b style="color:var(--ink)">A payment link can’t carry the order total</b>, so the customer pays <b style="color:var(--ink)">' + money(padTotal()) + '</b> there; when you’ve confirmed the payment in Square, press Mark paid.';
+        body.appendChild(note);
+        var row = document.createElement('div'); row.className = 'tenderrow';
+        var openB = document.createElement('button'); openB.type = 'button'; openB.className = 'tbtn'; openB.id = 'posSqOpenLink'; openB.textContent = '🔗 Open the Square payment page';
+        openB.addEventListener('click', function () { window.open(wpSettings.sqLink, '_blank'); });
+        var markB = document.createElement('button'); markB.type = 'button'; markB.className = 'tbtn'; markB.id = 'posSqMarkPaid'; markB.textContent = '✓ Mark paid — Square';
+        markB.addEventListener('click', function () { sqMarkPaidLink(markB); });
+        row.appendChild(openB); row.appendChild(markB);
+        body.appendChild(row);
+      } else {
+        note.textContent = 'On a phone or tablet, SEND ORDER hands the total to the Square Point of Sale app, and Square takes the card there. On this computer there’s no Square app, and the owner hasn’t added a Square payment link yet — so Square payments run from a phone or tablet at this workplace.';
+        body.appendChild(note);
+      }
+    } else {
+      note.innerHTML = 'Press <b style="color:var(--ink)">SEND ORDER</b> — you’ll be handed to the Square app for <b style="color:var(--ink)">' + money(padTotal()) + '</b>. Square takes the card in its own app; you come right back here, and the order is recorded with Square’s transaction number.';
+      body.appendChild(note);
+    }
+  }
+  function sqSavePending(p) { try { localStorage.setItem(SQ_PENDING_KEY, JSON.stringify(p)); } catch (e) {} }
+  function sqLoadPending() { try { var r = localStorage.getItem(SQ_PENDING_KEY); return r ? JSON.parse(r) : null; } catch (e) { return null; } }
+  function sqClearPending() { try { localStorage.removeItem(SQ_PENDING_KEY); } catch (e) {} }
+  function sqIosUrl(p) {
+    var data = {
+      amount_money: { amount: p.cents, currency_code: 'USD' },
+      callback_url: sqCallbackUrl(),
+      client_id: wpSettings.sqApp,
+      version: '1.3',
+      location_id: wpSettings.sqLoc,
+      notes: 'Order #' + p.n,
+      state: String(p.n),
+      options: { supported_tender_types: ['CREDIT_CARD', 'CASH', 'OTHER', 'SQUARE_GIFT_CARD', 'CARD_ON_FILE'], auto_return: true }
+    };
+    return 'square-commerce-v1://payment/create?data=' + encodeURIComponent(JSON.stringify(data));
+  }
+  function sqAndroidUrl(p) {
+    var cb = sqCallbackUrl();
+    return 'intent:#Intent;action=com.squareup.pos.action.CHARGE;package=com.squareup;' +
+      'S.browser_fallback_url=' + cb + ';' +
+      'S.com.squareup.pos.WEB_CALLBACK_URI=' + cb + ';' +
+      'S.com.squareup.pos.CLIENT_ID=' + wpSettings.sqApp + ';' +
+      'S.com.squareup.pos.LOCATION_ID=' + wpSettings.sqLoc + ';' +
+      'S.com.squareup.pos.API_VERSION=v2.1;' +
+      'i.com.squareup.pos.TOTAL_AMOUNT=' + p.cents + ';' +
+      'S.com.squareup.pos.CURRENCY_CODE=USD;' +
+      'S.com.squareup.pos.TENDER_TYPES=com.squareup.pos.TENDER_CARD,com.squareup.pos.TENDER_CASH,com.squareup.pos.TENDER_OTHER,com.squareup.pos.TENDER_CARD_ON_FILE;' +
+      'S.com.squareup.pos.NOTE=' + encodeURIComponent('Order #' + p.n) + ';' +
+      'S.com.squareup.pos.REQUEST_METADATA=' + p.n + ';end';
+  }
+  function sqPrepare(st, after) {
+    /* a fresh room read: the shift must stand open, and the next order
+       number is counted the register's own way */
+    var room = ordersRoom(cur);
+    fetchRoom(room, 300).then(function (rows) {
+      roomRows = rows;
+      var sh = latestShift(rows);
+      shiftLatest = sh;
+      renderShift();
+      if (!sh || sh.rec.act !== 'open') {
+        st.textContent = '🔐 The register is closed — open a shift above before ringing up orders.';
+        renderBoard();
+        return;
+      }
+      var n = 1;
+      rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) n++; });
+      after(n);
+    });
+  }
+  function sqWriteOrder(f, sqVal, done) {
+    var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: 'SQUARE', tendered: null, change: null, sq: sqVal };
+    insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
+      if (!row) { done(false); return; }
+      var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — SQUARE — for ' + f.forName;
+      insertMsg(f.wt, burst, function () { done(true); });
+    });
+  }
+  function sqClearPad() {
+    pad = [];
+    $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
+    renderPad(); renderMenu();
+  }
+  function squareSend(st) {
+    if (!sqLinked()) { st.textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.'; return; }
+    var plat = sqPlatform();
+    if (plat === 'desktop') {
+      st.textContent = wpSettings.sqLink ? 'On this computer, Square runs through the payment page above — open it, confirm the payment in Square, then press ✓ Mark paid — Square.' : 'Square payments run from a phone or tablet at this workplace — this computer has no Square app, and no payment link is set.';
+      renderSquare();
+      return;
+    }
+    st.textContent = 'Handing this sale to Square…';
+    sqPrepare(st, function (n) {
+      var snap = sqSnapshot();
+      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
+      sqSavePending(pend);
+      window.__powSqUrl = plat === 'android' ? sqAndroidUrl(pend) : sqIosUrl(pend);
+      window.location.href = window.__powSqUrl;
+    });
+  }
+  function sqMarkPaidLink(btn) {
+    var st = $('posSendStatus');
+    if (!cur) return;
+    if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    if (btn) btn.disabled = true;
+    st.textContent = 'Recording the Square payment…';
+    sqPrepare(st, function (n) {
+      var snap = sqSnapshot();
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      sqWriteOrder(f, 'link', function (ok) {
+        if (btn) btn.disabled = false;
+        if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
+        st.textContent = '✅ Order #' + n + ' transmitted — paid by Square (payment link, confirmed by hand).';
+        sqClearPad();
+        loadRoom();
+      });
+    });
+  }
+  function sqCleanUrl() {
+    try {
+      var u = new URL(window.location.href);
+      ['data', 'com.squareup.pos.SERVER_TRANSACTION_ID', 'com.squareup.pos.CLIENT_TRANSACTION_ID', 'com.squareup.pos.ERROR_CODE', 'com.squareup.pos.ERROR_DESCRIPTION', 'com.squareup.pos.REQUEST_METADATA'].forEach(function (k) { u.searchParams.delete(k); });
+      window.history.replaceState(null, '', u.toString());
+    } catch (e) {}
+  }
+  function sqHandleCallback() {
+    if (sqCallbackDone) return;
+    var q;
+    try { q = new URLSearchParams(window.location.search); } catch (e) { return; }
+    var dataRaw = q.get('data');
+    var aTxn = q.get('com.squareup.pos.SERVER_TRANSACTION_ID') || q.get('com.squareup.pos.CLIENT_TRANSACTION_ID');
+    var aErr = q.get('com.squareup.pos.ERROR_CODE');
+    if (!dataRaw && !aTxn && !aErr) return;
+    sqCallbackDone = true;
+    var st = $('posSendStatus');
+    var pend = sqLoadPending();
+    var ok = false, txn = null, stateEcho = null, errCode = null;
+    if (dataRaw) {
+      try {
+        var d = JSON.parse(dataRaw);
+        if (d) {
+          stateEcho = d.state != null ? String(d.state) : null;
+          if (d.status === 'ok') { ok = true; txn = d.transaction_id || d.client_transaction_id || null; }
+          else errCode = d.error_code || 'error';
+        }
+      } catch (e) { errCode = 'unreadable_response'; }
+    } else if (aTxn) {
+      ok = true; txn = aTxn;
+      stateEcho = q.get('com.squareup.pos.REQUEST_METADATA');
+    } else if (aErr) {
+      errCode = aErr;
+      stateEcho = q.get('com.squareup.pos.REQUEST_METADATA');
+    }
+    sqCleanUrl();
+    if (!pend) { if (st) st.textContent = 'Square sent back a result, but no sale was waiting on this device — nothing was recorded.'; return; }
+    var stateOk = stateEcho == null || String(pend.n) === String(stateEcho);
+    sqClearPending();
+    if (ok && txn && stateOk) {
+      sqWriteOrder(pend, txn, function (wrote) {
+        if (!wrote) { if (st) st.textContent = 'Square took the payment (transaction ' + txn + '), but the order could not be written — check your connection and refresh; the sale stands in Square.'; return; }
+        if (st) st.textContent = '✅ Square payment complete — Order #' + pend.n + ' transmitted. Square transaction ' + txn + '.';
+        sqClearPad();
+        if (cur && ordersRoom(cur) === pend.room) loadRoom();
+      });
+    } else {
+      /* not paid: the pad comes back exactly as it left, so the cashier can
+         retry Square or take another tender — the order is NOT marked paid */
+      pad = pend.items.map(function (i) { return { name: i.name, price: i.price, qty: i.qty }; });
+      if (typeof pend.taxRate === 'number' && pend.taxRate >= 0) taxRate = pend.taxRate;
+      $('posFor').value = pend.forName === 'the counter' ? '' : pend.forName;
+      $('posNote').value = pend.note || '';
+      renderPad(); renderMenu();
+      if (st) st.textContent = 'Square didn’t complete that payment — the order is not marked paid.' + (errCode ? ' (Square said: ' + errCode + '.)' : '') + ' The pad is back as it was — retry Square, or take another tender.';
+    }
+  }
+
+  /* ---------- the order board ---------- */
+  function renderBoard() {
+    var box = $('posBoard');
+    var statusByOid = {}, orders = [];
+    roomRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(r.body);
+      if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
+    });
+    box.innerHTML = '';
+    if (!orders.length) box.innerHTML = '<p class="empty">No orders yet today — the first transmission of the day lands here.</p>';
+    var doneBy = {}, doneNames = [];
+    orders.forEach(function (e) {
+      var o = e.o, srec = statusByOid[e.row.id] || null, st = srec ? srec.st : 'NEW';
+      if (st === 'DONE') { var by = o.by || e.row.hero_name || ''; if (!doneBy[by]) { doneBy[by] = 0; doneNames.push(by); } doneBy[by]++; }
+      var div = document.createElement('div'); div.className = 'ordrow';
+      var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
+      var chipCls = st === 'NEW' ? 'st-new' : st === 'MAKING' ? 'st-making' : st === 'DONE' ? 'st-done' : 'st-void';
+      var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + st + '</span>' +
+        '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
+      var html = '<div class="ohead">' + head + '</div>' +
+        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(o.total) + '</b>' + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
+        (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
+        (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
+        '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>';
+      div.innerHTML = html;
+      var act = document.createElement('div'); act.className = 'oact';
+      if (voidForOid === e.row.id) {
+        var vb = document.createElement('div'); vb.className = 'voidbox';
+        var vin = document.createElement('input');
+        vin.type = 'text'; vin.maxLength = 120; vin.placeholder = 'Reason for the void — e.g. wrong order, customer left';
+        vin.id = 'voidReason-' + e.row.id;
+        var vc = document.createElement('div'); vc.style.marginTop = '.5rem'; vc.style.display = 'flex'; vc.style.gap = '.5rem'; vc.style.flexWrap = 'wrap';
+        var vOk = document.createElement('button'); vOk.type = 'button'; vOk.className = 'btn small'; vOk.textContent = '🚫 Confirm void';
+        vOk.addEventListener('click', function () { doVoid(e.row.id, o.n, trim(vin.value), vOk); });
+        var vNo = document.createElement('button'); vNo.type = 'button'; vNo.className = 'btn small ghost'; vNo.textContent = 'Cancel';
+        vNo.addEventListener('click', function () { voidForOid = null; renderBoard(); });
+        vc.appendChild(vOk); vc.appendChild(vNo);
+        vb.appendChild(vin); vb.appendChild(vc);
+        act.appendChild(vb);
+      } else {
+        if (st === 'NEW' || st === 'MAKING') {
+          var btn = document.createElement('button');
+          btn.type = 'button'; btn.className = 'btn small ' + (st === 'NEW' ? '' : 'blue');
+          btn.textContent = st === 'NEW' ? '👨‍🍳 Start making' : '✅ Mark done';
+          btn.addEventListener('click', function () { advance(e.row.id, o.n, st === 'NEW' ? 'MAKING' : 'DONE', o.by || e.row.hero_name || '', btn); });
+          act.appendChild(btn);
+          var vBtn = document.createElement('button');
+          vBtn.type = 'button'; vBtn.className = 'btn small ghost'; vBtn.textContent = '🚫 Void';
+          vBtn.style.marginLeft = '.45rem';
+          vBtn.addEventListener('click', function () { voidForOid = e.row.id; renderBoard(); var inp = $('voidReason-' + e.row.id); if (inp) inp.focus(); });
+          act.appendChild(vBtn);
+        }
+        var rBtn = document.createElement('button');
+        rBtn.type = 'button'; rBtn.className = 'btn small ghost'; rBtn.textContent = '🧾 Receipt';
+        rBtn.style.marginLeft = (st === 'NEW' || st === 'MAKING') ? '.45rem' : '0';
+        rBtn.addEventListener('click', function () { showSheet(buildReceipt(e, srec)); });
+        act.appendChild(rBtn);
+      }
+      div.appendChild(act);
+      box.appendChild(div);
+    });
+    var dc = $('posDoneCounts');
+    if (!doneNames.length) { dc.innerHTML = '<p class="empty">No completed orders yet today.</p>'; return; }
+    dc.innerHTML = doneNames.map(function (nm) { return '<span class="chip st-done" style="margin:0 .35rem .35rem 0">⭐ ' + esc(nm) + ' — ' + doneBy[nm] + ' done</span>'; }).join('');
+  }
+  function advance(oid, n, next, taker, btn) {
+    if (!cur) return;
+    if (btn) btn.disabled = true;
+    var rec = { v: 1, n: n, oid: oid, st: next, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) {
+      if (btn) btn.disabled = false;
+      if (row) {
+        if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
+        loadRoom();
+      }
+    });
+  }
+  function doVoid(oid, n, reason, btn) {
+    if (!cur) return;
+    if (btn) btn.disabled = true;
+    var rec = { v: 2, n: n, oid: oid, st: 'VOID', reason: reason, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) {
+      if (btn) btn.disabled = false;
+      if (row) { voidForOid = null; loadRoom(); }
+    });
+  }
+
+  /* ---------- receipts + the sheet ---------- */
+  function showSheet(text) { $('sheetPaper').textContent = text; $('sheetOverlay').style.display = 'block'; }
+  $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; });
+  $('sheetPrint').addEventListener('click', function () { window.print(); });
+  $('sheetOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
+  function buildReceipt(e, srec) {
+    var o = e.o, L = [];
+    L.push('POW POS · POW by Totally New Technologies');
+    L.push(cur ? cur.est : '');
+    L.push('Order #' + o.n + ' · ' + new Date(e.row.created_at).toLocaleString());
+    L.push('Taken by ' + (o.by || e.row.hero_name || ''));
+    if (o.forName) L.push('For: ' + o.forName);
+    L.push('--------------------------------');
+    o.items.forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty)); });
+    L.push('--------------------------------');
+    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    L.push('Subtotal: ' + money(sub));
+    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
+    L.push('TOTAL: ' + money(o.total));
+    if (o.tender) {
+      L.push('Paid by: ' + o.tender);
+      if (typeof o.tendered === 'number') L.push('Tendered: ' + money(o.tendered));
+      if (typeof o.change === 'number') L.push('Change: ' + money(o.change));
+      if (o.sq) L.push('Square: ' + (o.sq === 'link' ? 'paid by payment link (confirmed by hand)' : 'transaction ' + o.sq));
+    }
+    if (o.note) L.push('Note: ' + o.note);
+    if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
+    L.push('--------------------------------');
+    L.push('Thank you! 🇺🇸');
+    return L.join('\n');
+  }
+
+  /* ---------- the shift + the Z-report ---------- */
+  function renderShift() {
+    var state = $('posShiftState'), open = shiftLatest;
+    var isOpen = !!(open && open.rec.act === 'open');
+    if (isOpen) state.innerHTML = '🟢 Shift <b>OPEN</b> — opened ' + esc(fmtWhen(open.row.created_at)) + ' by ' + esc(open.rec.by || open.row.hero_name || '');
+    else state.innerHTML = '🔴 Register <b>CLOSED</b>' + (open ? ' — last shift closed ' + esc(fmtWhen(open.row.created_at)) + ' by ' + esc(open.rec.by || open.row.hero_name || '') : ' — no shift has been opened yet');
+    $('posShiftOpen').style.display = isOpen ? 'none' : 'inline-block';
+    $('posShiftClose').style.display = isOpen ? 'inline-block' : 'none';
+    $('posZView').style.display = lastZText ? 'inline-block' : 'none';
+    $('posShiftOpen').disabled = shiftBusy;
+    $('posShiftClose').disabled = shiftBusy;
+  }
+  $('posShiftOpen').addEventListener('click', function () {
+    if (!cur || shiftBusy) return;
+    var st = $('posShiftStatus');
+    shiftBusy = true; renderShift();
+    st.textContent = 'Opening the shift…';
+    var rec = { v: 1, act: 'open', by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'shift:' + JSON.stringify(rec), function (row) {
+      shiftBusy = false;
+      if (!row) { st.textContent = 'The shift could not be opened — check your connection and try again.'; renderShift(); return; }
+      st.textContent = '🟢 Shift open — the register is selling.';
+      loadRoom();
+    });
+  });
+  $('posShiftClose').addEventListener('click', function () {
+    if (!cur || shiftBusy) return;
+    var st = $('posShiftStatus');
+    var open = shiftLatest;
+    if (!open || open.rec.act !== 'open') { st.textContent = 'No shift is open.'; return; }
+    shiftBusy = true; renderShift();
+    st.textContent = 'Closing the shift…';
+    var rec = { v: 1, act: 'close', by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'shift:' + JSON.stringify(rec), function (row) {
+      shiftBusy = false;
+      if (!row) { st.textContent = 'The shift could not be closed — check your connection and try again.'; renderShift(); return; }
+      fetchRoom(ordersRoom(cur), 300).then(function (rows) {
+        roomRows = rows;
+        shiftLatest = latestShift(rows);
+        var z = computeZ(rows, open.row, row);
+        lastZText = buildZ(z, open.rec, open.row, rec);
+        st.textContent = '🔴 Shift closed — the Z-report is on screen.';
+        renderShift();
+        renderBoard();
+        showSheet(lastZText);
+      });
+    });
+  });
+  $('posZView').addEventListener('click', function () { if (lastZText) showSheet(lastZText); });
+  function computeZ(rows, openRow, closeRow) {
+    var statusByOid = {}, orders = [];
+    rows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    var from = openRow ? openRow.created_at : null, to = closeRow ? closeRow.created_at : null;
+    var sales = [], voids = [];
+    orders.forEach(function (e) {
+      if (from && e.row.created_at < from) return;
+      if (to && e.row.created_at > to) return;
+      var s = statusByOid[e.row.id];
+      if (s && s.st === 'VOID') voids.push(e); else sales.push(e);
+    });
+    var gross = 0, taxC = 0, byT = { CASH: 0, CARD: 0, SQUARE: 0, OTHER: 0 }, items = {}, itemNames = [], doneBy = {}, doneNames = [];
+    sales.forEach(function (e) {
+      var o = e.o;
+      gross += o.total;
+      taxC += (typeof o.tax === 'number' ? o.tax : 0);
+      var t = (o.tender === 'CASH' || o.tender === 'CARD' || o.tender === 'SQUARE') ? o.tender : 'OTHER';
+      byT[t] += o.total;
+      o.items.forEach(function (i) {
+        if (!items[i.name]) { items[i.name] = { qty: 0, amt: 0 }; itemNames.push(i.name); }
+        items[i.name].qty += i.qty;
+        items[i.name].amt += i.price * i.qty;
+      });
+      var s = statusByOid[e.row.id];
+      if (s && s.st === 'DONE') { var by = o.by || e.row.hero_name || ''; if (!doneBy[by]) { doneBy[by] = 0; doneNames.push(by); } doneBy[by]++; }
+    });
+    itemNames.sort(function (a, b) { return items[b].qty - items[a].qty; });
+    return { sales: sales, voids: voids, gross: round2(gross), tax: round2(taxC), byT: { CASH: round2(byT.CASH), CARD: round2(byT.CARD), SQUARE: round2(byT.SQUARE), OTHER: round2(byT.OTHER) }, top: itemNames.slice(0, 5).map(function (n) { return { name: n, qty: items[n].qty, amt: round2(items[n].amt) }; }), doneBy: doneBy, doneNames: doneNames, statusByOid: statusByOid };
+  }
+  function buildZ(z, openRec, openRow, closeRec) {
+    var L = [];
+    L.push('Z-REPORT · POW POS · POW by Totally New Technologies');
+    L.push(cur ? cur.est : '');
+    L.push('Shift opened ' + (openRow ? new Date(openRow.created_at).toLocaleString() : '') + (openRec ? ' by ' + openRec.by : ''));
+    L.push('Shift closed ' + new Date().toLocaleString() + (closeRec ? ' by ' + closeRec.by : ''));
+    L.push('--------------------------------');
+    L.push('Orders (sales): ' + z.sales.length);
+    L.push('Voids: ' + z.voids.length);
+    L.push('Gross sales: ' + money(z.gross));
+    L.push('Tax collected: ' + money(z.tax));
+    L.push('Cash: ' + money(z.byT.CASH));
+    L.push('Card: ' + money(z.byT.CARD));
+    L.push('Square: ' + money(z.byT.SQUARE));
+    L.push('Other: ' + money(z.byT.OTHER));
+    L.push('--------------------------------');
+    L.push('Top items:');
+    if (!z.top.length) L.push('  (none)');
+    z.top.forEach(function (t) { L.push('  ' + t.name + ' × ' + t.qty + ' — ' + money(t.amt)); });
+    L.push('Completed orders:');
+    if (!z.doneNames.length) L.push('  (none)');
+    z.doneNames.forEach(function (n) { L.push('  ' + n + ' — ' + z.doneBy[n] + ' done'); });
+    if (z.voids.length) {
+      L.push('Voided orders:');
+      z.voids.forEach(function (e) { var s = z.statusByOid[e.row.id]; L.push('  #' + e.o.n + ' — ' + (s && s.reason ? s.reason : 'no reason given')); });
+    }
+    L.push('--------------------------------');
+    L.push('We track work, never people. 🇺🇸');
+    return L.join('\n');
+  }
+
+  /* ---------- 🪄 POW MAGIC AT THE REGISTER ----------
+     Magic reads the same records this register reads — orders, statuses, the
+     shift — and speaks plain language from them. Every figure is computed from
+     roomRows; nothing is invented and nothing leaves the room. */
+  function magicTodayOrders() {
+    var statusByOid = {}, orders = [];
+    roomRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(r.body);
+      if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
+    });
+    orders.forEach(function (e) { var s = statusByOid[e.row.id]; e.st = s ? s.st : 'NEW'; e.srec = s || null; });
+    return orders;
+  }
+  /* the standing shift window: the open shift, or the last closed one */
+  function magicShiftWindow() {
+    var recs = [];
+    roomRows.forEach(function (r) { var s = parseShift(r.body); if (s) recs.push({ rec: s, row: r }); });
+    recs.sort(function (a, b) { return a.row.created_at < b.row.created_at ? -1 : 1; });
+    var open = null, closed = null;
+    recs.forEach(function (x) {
+      if (x.rec.act === 'open') open = { from: x.row.created_at, by: x.rec.by || x.row.hero_name || '' };
+      else if (x.rec.act === 'close' && open) { closed = { from: open.from, to: x.row.created_at, by: open.by }; open = null; }
+    });
+    if (open) return { from: open.from, to: null, openNow: true, by: open.by };
+    if (closed) return { from: closed.from, to: closed.to, openNow: false, by: closed.by };
+    return null;
+  }
+  function magicHourLabel(h) { var ap = h < 12 ? 'AM' : 'PM'; var hh = h % 12; if (hh === 0) hh = 12; return hh + ' ' + ap; }
+  function magicDayWords() {
+    var orders = magicTodayOrders();
+    var win = magicShiftWindow();
+    if (!win) return 'No shift record stands in the room — open a shift and Magic will keep the day\'s story from the records.';
+    var inWin = orders.filter(function (e) { return e.row.created_at >= win.from && (!win.to || e.row.created_at <= win.to); });
+    var sales = inWin.filter(function (e) { return e.st !== 'VOID'; });
+    var openLine = (win.openNow ? 'Since the shift opened' : 'On the last shift, which opened') + ' at ' + fmtTime(win.from) + (win.by ? ' by ' + win.by : '');
+    if (!sales.length) return openLine + ': no orders yet — the story starts with the first ticket.';
+    var gross = 0, byT = {}, items = {}, itemNames = [], hours = {};
+    sales.forEach(function (e) {
+      gross += e.o.total;
+      var t = e.o.tender || 'OTHER'; byT[t] = (byT[t] || 0) + e.o.total;
+      e.o.items.forEach(function (i) { if (!items[i.name]) { items[i.name] = 0; itemNames.push(i.name); } items[i.name] += i.qty; });
+      var h = new Date(e.row.created_at).getHours(); hours[h] = (hours[h] || 0) + 1;
+    });
+    var topT = null, topTA = -1;
+    Object.keys(byT).forEach(function (k) { if (byT[k] > topTA) { topTA = byT[k]; topT = k; } });
+    itemNames.sort(function (a, b) { return items[b] - items[a]; });
+    var busyH = null, busyN = 0;
+    Object.keys(hours).forEach(function (k) { if (hours[k] > busyN) { busyN = hours[k]; busyH = Number(k); } });
+    var L = [];
+    L.push(openLine + ': ' + sales.length + (sales.length === 1 ? ' order' : ' orders') + ', ' + money(round2(gross)) + ' in sales.');
+    L.push('Mostly ' + String(topT).toLowerCase() + ' — ' + money(round2(topTA)) + ' of it.');
+    if (itemNames.length) L.push('Top seller: ' + itemNames[0] + ' × ' + items[itemNames[0]] + '.');
+    if (busyH != null) L.push('Busiest hour: ' + magicHourLabel(busyH) + '–' + magicHourLabel((busyH + 1) % 24) + ' with ' + busyN + (busyN === 1 ? ' order' : ' orders') + '.');
+    return L.join(' ');
+  }
+  function renderMagicPos() {
+    var day = $('posMagicDay'), watch = $('posMagicWatch');
+    if (!day || !watch) return;
+    if (!cur) { day.textContent = 'Pick a workplace and Magic reads its register.'; watch.innerHTML = '<p class="empty">No workplace picked yet.</p>'; renderMagicTop(); return; }
+    day.textContent = magicDayWords();
+    var orders = magicTodayOrders();
+    var flags = [];
+    var voids = orders.filter(function (e) { return e.st === 'VOID'; });
+    if (voids.length) {
+      var byReason = {};
+      voids.forEach(function (e) { var r = (e.srec && e.srec.reason) ? e.srec.reason : 'no reason given'; byReason[r] = (byReason[r] || 0) + 1; });
+      var parts = Object.keys(byReason).map(function (r) { return '"' + r + '"' + (byReason[r] > 1 ? ' × ' + byReason[r] : ''); });
+      flags.push('🚫 <b style="color:var(--ink)">' + voids.length + (voids.length === 1 ? ' void' : ' voids') + ' today</b> — the reasons on the record: ' + parts.map(function (p) { return esc(p); }).join(' · ') + '. Voids never count as sales.');
+    }
+    var win = magicShiftWindow();
+    if (win && win.openNow) {
+      var hrs = (Date.now() - new Date(win.from).getTime()) / 3600000;
+      if (hrs > 12) flags.push('🕐 <b style="color:var(--ink)">This shift has been open ' + Math.floor(hrs) + ' h ' + Math.floor((hrs % 1) * 60) + ' min</b> — opened at ' + esc(fmtTime(win.from)) + '. If the day is done, closing the shift writes the Z-report.');
+    }
+    var standingNew = orders.filter(function (e) { return e.st === 'NEW'; });
+    standingNew.forEach(function (e) {
+      var newer = orders.filter(function (x) { return x.row.created_at > e.row.created_at && x.st === 'DONE'; });
+      if (newer.length) flags.push('⏳ <b style="color:var(--ink)">Order #' + e.o.n + ' has stood unmade</b> since ' + esc(fmtTime(e.row.created_at)) + ' while ' + newer.length + (newer.length === 1 ? ' newer order' : ' newer orders') + ' finished — it may be lost under the rail.');
+    });
+    watch.innerHTML = flags.length ? flags.map(function (x) { return '<div class="mgflag">' + x + '</div>'; }).join('') : '<div class="mgflag">✅ Nothing flagged — the register\'s records look clean.</div>';
+    renderMagicTop();
+  }
+  function renderMagicTop() {
+    var grid = $('posMagicTop'), empty = $('posMagicTopEmpty');
+    if (!grid) return;
+    grid.innerHTML = '';
+    var orders = magicTodayOrders();
+    var counts = {}, names = [], prices = {};
+    orders.forEach(function (e) {
+      if (e.st === 'VOID') return;
+      e.o.items.forEach(function (i) { if (!counts[i.name]) { counts[i.name] = 0; names.push(i.name); prices[i.name] = i.price; } counts[i.name] += i.qty; });
+    });
+    names.sort(function (a, b) { return counts[b] - counts[a]; });
+    var top = names.slice(0, 5);
+    if (empty) empty.style.display = top.length ? 'none' : 'block';
+    top.forEach(function (nm) {
+      var price = prices[nm];
+      menuItems.forEach(function (it) { if (it.name === nm) price = it.price; });
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mitem';
+      var q = padQty(nm);
+      b.innerHTML = '<span class="mn">⭐ ' + esc(nm) + '</span><span class="mp">' + money(price) + '</span><span class="mq">' + counts[nm] + ' sold today' + (q ? ' · ✓ ' + q + ' on the pad' : '') + '</span>';
+      b.addEventListener('click', function () { addToPad(nm, price); renderMagicTop(); renderMagicFind(); });
+      grid.appendChild(b);
+    });
+  }
+  function magicFindMatches(qRaw) {
+    var stop = { the: 1, a: 1, an: 1, one: 1, some: 1, with: 1, please: 1, that: 1, this: 1, me: 1, of: 1 };
+    var toks = String(qRaw || '').toLowerCase().split(/[^a-z0-9]+/).filter(function (t) { return t && !stop[t] && t.length >= 2; });
+    if (!toks.length) return null;
+    return menuItems.filter(function (it) { var nm = it.name.toLowerCase(); return toks.some(function (t) { return nm.indexOf(t) >= 0; }); });
+  }
+  function renderMagicFind() {
+    var grid = $('posMagicFindGrid'), note = $('posMagicFindNote'), inp = $('posMagicFind');
+    if (!grid || !inp) return;
+    grid.innerHTML = '';
+    var q = trim(inp.value);
+    if (!q) { if (note) note.style.display = 'none'; return; }
+    var m = magicFindMatches(q);
+    if (m === null) { if (note) { note.style.display = 'block'; note.textContent = 'Give Magic a word from the item\'s name — "chicken", "fries", "coffee".'; } return; }
+    if (!m.length) { if (note) { note.style.display = 'block'; note.textContent = 'Magic couldn\'t find that on this workplace\'s menu. The menu carries: ' + (menuItems.length ? menuItems.slice(0, 6).map(function (i) { return i.name; }).join(', ') : 'nothing yet') + '.'; } return; }
+    if (note) note.style.display = 'none';
+    m.forEach(function (it) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'mitem';
+      var q2 = padQty(it.name);
+      b.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q2 ? '✓ ' + q2 + ' on the pad' : '') + '</span>';
+      b.addEventListener('click', function () { addToPad(it.name, it.price); renderMagicFind(); renderMagicTop(); });
+      grid.appendChild(b);
+    });
+  }
+  $('posMagicFind').addEventListener('input', renderMagicFind);
+  /* the Z-report gains Magic's line: when the sheet shows a Z, the shift in
+     words joins it — figured from the same records the Z itself was. */
+  var magicZDone = false;
+  setInterval(function () {
+    var ov = $('sheetOverlay'), paper = $('sheetPaper');
+    if (!ov || !paper) return;
+    if (ov.style.display !== 'block') { magicZDone = false; return; }
+    var t = paper.textContent || '';
+    if (t.indexOf('Z-REPORT') === 0 && t.indexOf('🪄 Magic') < 0 && !magicZDone) {
+      magicZDone = true;
+      paper.textContent = t + '\n--------------------------------\n🪄 Magic — the shift in words: ' + magicDayWords();
+    }
+  }, 500);
+
+  bootCore(function () { renderWorkplace(); sqHandleCallback(); });
+})();
+</script>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — this page is a screen inside POW OS: the OS top bar,
+   the OS tiles, the OS palette — the same design system /POW/OS wears.
+   POW MINIMAL law stands: black & white only, nothing of the website. */
+:root{--bg:#000;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--line:#2b2b2b;--line2:#3d3d3d}
+.wrap{padding-top:0}
+header.bar{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-left{display:flex;align-items:center;gap:.9rem;min-width:0}
+.bar-os{display:inline-block;background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:999px;padding:.32rem .75rem;font-size:.86rem;font-weight:700;line-height:1.2;text-decoration:none;white-space:nowrap}
+.bar-os:hover{border-color:var(--ink)}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+#powMark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+#powMark:hover{border-color:var(--ink)}
+#powMark .powmark-word{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+#powMark .powmark-sub{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+#powMark:active{opacity:.6}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.doors a,.btn{border-radius:999px}
+input[type=text],input[type=tel],input[type=number],textarea,select{border-radius:10px}
+body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-index:2000;max-width:none}
+.mitem{border-radius:14px}
+.qtybtn{border-radius:10px}
+.delbtn{border-radius:10px}
+</style>
+<script>
+/* POW — the mark in the top right takes the page full screen
+   (Fullscreen API where allowed; a fixed full-viewport layer where not). */
+(function () {
+  'use strict';
+  var mark = document.getElementById('powMark');
+  if (!mark) return;
+  var fb = false;
+  function fallback() { fb = true; document.body.classList.add('pow-fs-fallback'); }
+  function enter() {
+    var el = document.documentElement;
+    try {
+      if (el.requestFullscreen && document.fullscreenEnabled !== false) {
+        var pr = el.requestFullscreen();
+        if (pr && pr.catch) pr.catch(function () { fallback(); });
+      } else fallback();
+    } catch (e) { fallback(); }
+  }
+  function exit() {
+    if (fb) { fb = false; document.body.classList.remove('pow-fs-fallback'); }
+    try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
+  }
+  mark.addEventListener('click', function () { if (fb || document.fullscreenElement) exit(); else enter(); });
+  document.addEventListener('keydown', function (ev) { if (ev.key === 'Escape' && fb) exit(); });
+  document.addEventListener('fullscreenchange', function () {
+    if (!document.fullscreenElement && fb) { fb = false; document.body.classList.remove('pow-fs-fallback'); }
+  });
+})();
+</script>
+<script>
+/* POWOSD · the OS bar clock — the same tick /POW/OS runs */
+(function () {
+  'use strict';
+  var el = document.getElementById('powOsdClock');
+  if (!el) return;
+  function tick() { try { el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>

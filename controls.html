@@ -1,0 +1,1340 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 --><script src="/age-gate.js"></script>
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Controls 🗂️ · The Management Records Office · POW — Point of Work</title>
+<meta name="description" content="CONTROLS — the management records office of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. The database of employees and names, the manager monitor, and report cards of work — every figure from the workplace's own records. Part of Corporate Infinity Systems — CIS.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--gold:#ffffff;--blue:#d6d6d6;--panel:#101010;--panel2:#1a1a1a;--ink:#f2f2f2;--dim:#a6a6a6;--green:#ffffff;--red:#8c8c8c;--line:#2b2b2b}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--blue)}
+.wrap{max-width:1060px;margin:0 auto;padding:1rem 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:.9em 0 .35em;font-size:1rem}
+.btn{display:inline-block;background:var(--gold);color:#0a0a0a;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:var(--blue);border-color:var(--blue);color:#0a0a0a}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigsend{width:100%;font-size:1.08rem;padding:.8rem 1.1rem;margin-top:.7rem}
+input[type=text],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.statusline{min-height:1.4em;color:var(--blue);font-size:.92rem;margin-top:.5rem}
+#gateView{text-align:center}
+#appView{display:none}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.houserule{border:1px solid var(--gold);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.07);color:var(--ink);font-size:.93rem;line-height:1.55}
+.scope{border:1px solid var(--blue);border-radius:12px;padding:.7rem .9rem;background:rgba(255,255,255,.06);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.menugrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:.55rem;margin-top:.4rem}
+.mitem{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .65rem;cursor:pointer;text-align:left;color:var(--ink);font:inherit;width:100%}
+.mitem:hover{border-color:var(--gold)}
+.mitem .mn{display:block;font-weight:600;color:#fff;font-size:.95rem}
+.mitem .mp{display:block;color:var(--gold);font-weight:700;margin-top:.15rem}
+.mitem .mq{display:block;color:var(--blue);font-size:.8rem;margin-top:.1rem;min-height:1em}
+.mgrow{display:flex;align-items:center;gap:.55rem;padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.mgrow:last-child{border-bottom:none}
+.mgrow .mn{flex:1;color:#fff}
+.mgrow .mp{color:var(--gold);font-weight:600}
+.delbtn{background:transparent;border:1px solid var(--line);color:var(--dim);border-radius:8px;padding:.3rem .7rem;cursor:pointer;font-size:.85rem;font:inherit}
+.delbtn:hover{color:var(--red);border-color:var(--red)}
+.qtybtn{background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:8px;width:2rem;height:2rem;cursor:pointer;font:inherit;font-size:1rem;line-height:1}
+.qtybtn:hover{border-color:var(--gold)}
+.padline{display:flex;align-items:center;gap:.5rem;padding:.5rem .2rem;border-bottom:1px solid var(--line)}
+.padline:last-child{border-bottom:none}
+.padline .pn{flex:1}
+.padline .pn .pp{color:var(--dim);font-size:.82rem}
+.padline .pt{min-width:4.2rem;text-align:right;color:var(--gold);font-weight:700}
+.padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
+.padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
+.ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
+.ordrow:last-child{border-bottom:none}
+.ordrow .ohead{display:flex;flex-wrap:wrap;gap:.45rem;align-items:center}
+.ordrow .onum{color:#fff;font-weight:800;font-size:1.02rem}
+.ordrow .ofor{color:var(--ink)}
+.ordrow .owhen{color:var(--dim);font-size:.8rem;margin-left:auto}
+.ordrow .oitems{color:var(--dim);font-size:.9rem;margin-top:.2rem}
+.ordrow .onote{color:var(--ink);font-size:.9rem;margin-top:.15rem}
+.ordrow .oby{color:var(--dim);font-size:.82rem;margin-top:.15rem}
+.ordrow .oact{margin-top:.5rem}
+.chip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.chip.st-new{color:var(--blue);border-color:var(--blue)}
+.chip.st-making{color:var(--gold);border-color:var(--gold)}
+.chip.st-done{color:var(--green);border-color:var(--green)}
+.addrow{display:flex;gap:.5rem;flex-wrap:wrap}
+.addrow .f-name{flex:2 1 160px}
+.addrow .f-price{flex:1 1 90px}
+.quickrow{display:flex;flex-wrap:wrap;gap:.4rem;margin-top:.45rem}
+.quickrow button{background:transparent;border:1px dashed var(--line);color:var(--dim);border-radius:999px;padding:.22rem .7rem;cursor:pointer;font:inherit;font-size:.82rem}
+.quickrow button:hover{color:var(--ink);border-color:var(--gold)}
+.chip.st-void{color:var(--red);border-color:var(--red)}
+.padsum{display:flex;justify-content:space-between;align-items:baseline;margin-top:.4rem;color:var(--dim)}
+.padsum .amt{color:var(--ink);font-weight:600}
+.tenderrow{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.4rem}
+.tbtn{flex:1 1 90px;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:.6rem .5rem;cursor:pointer;font:inherit;font-weight:700}
+.tbtn.on{border-color:var(--gold);color:var(--gold);background:rgba(255,255,255,.08)}
+.changeline{display:flex;justify-content:space-between;align-items:baseline;margin-top:.55rem;font-size:1.05rem;color:#fff}
+.changeline .amt{color:var(--green);font-weight:800;font-size:1.25rem}
+.shiftstate{font-size:1.05rem;margin:.2rem 0 .3rem;color:#fff}
+.voidbox{margin-top:.5rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem}
+#sheetOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;overflow:auto;padding:1.2rem .6rem 2rem}
+#sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
+@media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:none;border-radius:0}}
+.statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:.6rem;margin-top:.5rem}
+.stat{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
+.stat .sl{color:var(--dim);font-size:.78rem;letter-spacing:.06em}
+.stat .sv{color:#fff;font-weight:800;font-size:1.4rem;margin-top:.15rem}
+.stat .sv.gold{color:var(--gold)}
+.stat .sd{color:var(--dim);font-size:.8rem;line-height:1.45;margin-top:.3rem}
+table.emp{width:100%;border-collapse:collapse;margin-top:.4rem}
+table.emp th,table.emp td{padding:.55rem .4rem;border-bottom:1px solid var(--line);text-align:left;font-size:.93rem;vertical-align:top}
+table.emp th{color:var(--dim);font-size:.78rem;letter-spacing:.06em}
+table.emp td.num,table.emp th.num{text-align:right}
+.empnochip{color:var(--gold);font-weight:700;font-size:.8rem;white-space:nowrap}
+.empnochip.dim{color:var(--dim)}
+.tblwrap{overflow-x:auto}
+.rolechip{display:inline-block;border-radius:999px;padding:.08rem .6rem;font-size:.78rem;border:1px solid var(--line);color:var(--dim);font-weight:700;letter-spacing:.04em}
+.rolechip.owner{color:var(--gold);border-color:var(--gold)}
+.rolechip.manager{color:var(--blue);border-color:var(--blue)}
+.statusleft{color:var(--red);font-weight:700}
+.statusactive{color:var(--green);font-weight:700}
+.mgrblock{border:1px solid var(--line);border-radius:12px;padding:.8rem .9rem;margin-top:.7rem;background:var(--panel2)}
+.mgrblock .mh{display:flex;flex-wrap:wrap;gap:.5rem;align-items:baseline}
+.mgrblock .mh .mn{color:#fff;font-weight:800;font-size:1.02rem}
+.mgrblock .mh .mw{color:var(--dim);font-size:.82rem;margin-left:auto}
+.mgrgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.5rem;margin-top:.6rem}
+.mgrgrid .mg{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+.mgrgrid .mg .ml{color:var(--dim);font-size:.76rem;letter-spacing:.05em}
+.mgrgrid .mg .mv{color:#fff;font-weight:700;font-size:1.05rem;margin-top:.1rem}
+.mgrgrid .mg .md{color:var(--dim);font-size:.78rem;line-height:1.4}
+.sysrow{display:flex;flex-wrap:wrap;gap:.5rem;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:.93rem}
+.sysrow:last-child{border-bottom:none}
+.sysrow .sk{color:var(--dim);flex:0 1 170px}
+.sysrow .sv2{flex:1;color:var(--ink)}
+.sumline{border:1px solid var(--gold);border-radius:12px;padding:.8rem .95rem;background:rgba(255,255,255,.07);color:var(--ink);font-size:1rem;line-height:1.6;margin-top:.8rem}
+.pickrow{display:flex;gap:.5rem;flex-wrap:wrap;align-items:flex-end}
+.pickrow .f-pick{flex:1 1 220px}
+.pickrow .f-period{flex:0 1 200px}
+</style>
+<style id="pow-minimal-style">
+/* POW Minimal · Dec 4, 2026 — POW is a different OS: black & white only, no website
+   furniture, and the POW wordmark fixed in the top right is the full-screen takeover. */
+.powstrip{margin-top:.55rem;align-items:center}
+.powstrip .powlabel{color:#fff;font-weight:800;letter-spacing:.14em;font-size:.8rem;padding:.42rem .3rem}
+.powstrip a.here{border-color:#fff;color:#fff;font-weight:700;background:rgba(255,255,255,.12)}
+header.top{padding-top:2.4rem}
+#powMark{position:fixed;top:.55rem;right:.55rem;z-index:300;background:#000;color:#fff;border:1px solid #fff;border-radius:10px;padding:.32rem .62rem .38rem;cursor:pointer;font:inherit;text-align:center;line-height:1.05}
+#powMark .powm-pow{display:block;font-weight:800;font-size:1.02rem;letter-spacing:.18em}
+#powMark .powm-sub{display:block;font-size:.5rem;font-weight:700;letter-spacing:.22em;color:#d6d6d6;margin-top:.16rem}
+#powMark:hover,#powMark:focus-visible{background:#fff;color:#000;outline:none}
+#powMark:hover .powm-sub,#powMark:focus-visible .powm-sub{color:#333}
+body.pow-fs .wrap{position:fixed;inset:0;max-width:none;overflow:auto;background:#000;z-index:150}
+</style>
+<style id="pow-osd-style">
+/* ===== POW OS DESIGN · Dec 4, 2026 — this page is a screen inside POW OS.
+   One design system, the one /POW/OS wears: the OS top bar, flat black-and-
+   white tile panels, the OS hand. Values lifted from pow-os.html. ===== */
+:root{--bg:#000;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--line:#2b2b2b;--line2:#3d3d3d;--gold:#ffffff;--blue:#d6d6d6;--green:#f5f5f5;--red:#8c8c8c}
+.wrap{padding-top:0}
+/* the OS top bar — identical in structure to /POW/OS */
+header.bar{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.osd-left{display:flex;align-items:center;gap:.7rem}
+.osd-home{display:inline-block;background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;text-decoration:none;white-space:nowrap}
+.osd-home:hover{color:var(--ink);border-color:var(--ink)}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+/* the POW mark — one mark, in the bar, wearing the OS hand */
+.osd-bar #powMark,.osd-bar .powmark{position:static;margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1;box-shadow:none}
+.osd-bar #powMark:hover,.osd-bar .powmark:hover{border-color:var(--ink);background:transparent;color:var(--ink)}
+.osd-bar .powm-pow,.osd-bar .powmark-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.osd-bar .powm-sub,.osd-bar .powmark-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+.osd-bar #powMark:hover .powm-sub{color:var(--dim)}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+/* panels are OS tiles; forms, buttons, chips wear the OS flat B/W */
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px}
+.card h2{color:#fff}
+.btn.blue{background:transparent;color:var(--ink);border-color:var(--line2)}
+.powstrip .powlabel{color:var(--dim);letter-spacing:.3em;font-size:.75rem;font-weight:700}
+.houserule{border-color:var(--line2);border-radius:14px;background:var(--panel)}
+.foot .stamp{color:var(--ink);font-weight:600}
+
+header.top{padding-top:.8rem}
+.scope{border-color:var(--line2);border-radius:14px;background:var(--panel)}
+.stat{border-radius:14px}
+.mgrblock{border-radius:14px}
+.mgrgrid .mg{border-radius:14px}
+.mitem{border-radius:14px}
+.sumline{border-color:var(--line2);border-radius:14px;background:var(--panel)}
+</style>
+</head>
+<body>
+<div class="wrap">
+<!-- POWOSD-START · POW OS design — the OS top bar: ⌂ OS door + live clock · POINT OF WORK · the POW mark, one mark, in the bar (POW OS design pass, Dec 4 2026) -->
+<header class="bar osd-bar">
+<div class="osd-left"><a class="osd-home" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a><div class="bar-clock" id="osdClock">--:--:--</div></div>
+<div class="bar-mid">POINT OF WORK</div>
+<button id="powMark" type="button" aria-pressed="false" title="POW — Point of Work · tap for full screen, tap again to step back"><span class="powm-pow">POW</span><span class="powm-sub">POINT OF WORK</span></button>
+</header>
+<!-- POWOSD-END -->
+  <header class="top">
+    <h1>🗂️ CONTROLS — POW</h1>
+    <p class="byline">The management records office of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <nav class="doors powstrip" aria-label="POW Consoles">
+      <span class="powlabel">⚡ POW CONSOLES</span><a href="/owner">🏢 Owner</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POS</a><a href="/deep">📡 Deep</a><a href="/walkietalkie">📻 Walkie Talkie</a><a href="/pager">📟 Pager</a>
+    </nav>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🗂️ <b>Controls keeps the records of the work</b> — who did what work, and how it came out. We track work, never people: no location, no cameras, no watching. Every figure on this desk is counted from the workplace's own records — the roster, the orders room, the points ledger, and the crew channel — and each one says what it counts.</div>
+
+  <div class="card" id="gateView">
+    <h2>Crew sign-in</h2>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Controls rides on your free account — the same sign-in as the POW POS, Receipts &amp; Sales, and the Owner's Console. One account, every door.</p>
+    <a class="btn" href="/signup">Sign Up Free</a>
+    <a class="btn blue" href="/signin">Sign In</a>
+    <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
+  </div>
+
+  <div id="appView">
+    <div class="card">
+      <h2>🏢 Your workplace</h2>
+      <div id="ctNoKit" style="display:none">
+        <p class="empty">No workplace kit on this device yet. A kit is built once at Deep — then this office reads that workplace's records.</p>
+        <p><a class="btn small" href="/deep">🔧 Build a workplace at Deep</a> <a class="btn small ghost" href="/POW">⚡ POW — build yours</a> <a class="btn small ghost" href="/owner">👑 Owner's Console</a></p>
+      </div>
+      <div id="ctKitBox" style="display:none">
+        <div class="fld">
+          <label for="ctSelect"><b>Workplace</b> — the kits this device knows</label>
+          <select id="ctSelect"></select>
+        </div>
+        <p class="fineprint" id="ctKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="ctDbCard">
+      <h2>👥 The employee database</h2>
+      <p class="fineprint" style="margin-top:0">Every name this workplace knows — the roster of record (registrations from the Employee Door and the crew builder) merged with the leadership seats, and anyone the work records themselves name. Each line says where the name came from and when it was first seen. The latest word on a person is the truth: a leaving note retires the line, and it stays in the database marked <b style="color:var(--red)">Left</b>.</p>
+      <div class="fld" style="max-width:340px">
+        <label for="ctDbSearch"><b>Search the database</b> — by name</label>
+        <input type="text" id="ctDbSearch" maxlength="40" placeholder="Type a name…" autocomplete="off">
+      </div>
+      <div class="fld" style="max-width:340px">
+        <label for="ctDbSort"><b>Sort the database</b></label>
+        <select id="ctDbSort">
+          <option value="directory">Directory order — leadership first, then A–Z</option>
+          <option value="empno">Employee number — EMP #001 first</option>
+        </select>
+      </div>
+      <div class="tblwrap" id="ctDb"><p class="empty">Reading the database…</p></div>
+      <p class="fineprint" id="ctDbCount" style="margin:.6rem 0 0"></p>
+      <div id="ctClockBox" style="margin-top:1rem;border-top:1px solid var(--line);padding-top:.85rem">
+        <h3 style="margin-top:0">⏱ ON THE CLOCK NOW</h3>
+        <p class="fineprint" style="margin-top:0">The clock starts when you log in for work and stops when you clock out — it records your shift, never your location.</p>
+        <div id="ctClock"><p class="empty">Reading the work clock…</p></div>
+        <p class="fineprint" id="ctClockCount" style="margin:.5rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="ctMgrCard">
+      <h2>🗂️ Monitor managers</h2>
+      <p class="fineprint" style="margin-top:0">The management view, counted from the work records themselves — across all the records the rooms carry. Points a manager awarded are the ledger rows they sent; broadcasts are their 📣 posts on the crew channel; orders advanced and completed are the status records carrying their name; shifts are the register records they signed.</p>
+      <div id="ctMgr"><p class="empty">Reading the managers…</p></div>
+      <p class="fineprint" id="ctMgrTotals" style="margin:.8rem 0 0"></p>
+      <h3>🛠️ The management systems</h3>
+      <p class="fineprint" style="margin-top:0">The systems the managers run, as the workplace's own records describe them right now.</p>
+      <div id="ctSys"><p class="empty">Reading the systems…</p></div>
+    </div>
+
+    <div class="card" id="ctCardCard">
+      <h2>📇 Report cards of work</h2>
+      <p class="fineprint" style="margin-top:0">Pick a person and a period. Every figure is computed from the workplace's own records, and each one is labeled with what it counts. Print the card and hand it over — report cards are meant to be handed over.</p>
+      <div class="pickrow">
+        <div class="f-pick">
+          <div class="fld" style="margin:0">
+            <label for="ctEmpSel"><b>Employee</b> — from the database</label>
+            <select id="ctEmpSel"></select>
+          </div>
+        </div>
+        <div class="f-period">
+          <div class="fld" style="margin:0">
+            <label for="ctPeriod"><b>Period</b></label>
+            <select id="ctPeriod">
+              <option value="today">Today</option>
+              <option value="week">This week — the last 7 days</option>
+              <option value="all">All records the rooms carry</option>
+            </select>
+          </div>
+        </div>
+        <button class="btn small ghost" id="ctRefresh" type="button">↻ Refresh</button>
+      </div>
+      <div id="ctReport"><p class="empty">Pick an employee to read their report card.</p></div>
+      <h3>🏢 The workplace summary</h3>
+      <p class="fineprint" style="margin-top:0">The whole business for the same period, in the same style — counted from the same records.</p>
+      <div id="ctSummary"><p class="empty">Reading the workplace…</p></div>
+    </div>
+  </div>
+
+  <div class="houserule" style="margin-top:1.1rem"><b>We track work, never people:</b> no location, no spying — presence, orders, and points, that's all.</div>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: this office only reads the workplace's own rooms. Workplace kits live in your browser only. Nothing about you is collected, tracked, or shared. Ever. Hero names only · Be kind.</p>
+  <div class="foot">CONTROLS 🗂️ · The management records office of the Point of Work<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · Totally New Technologies · HANO</span></div>
+</div>
+
+<div id="sheetOverlay">
+  <div id="sheetPaper"></div>
+  <div id="sheetActions">
+    <button class="btn small" id="sheetPrint" type="button">🖨️ Print</button>
+    <button class="btn small ghost" id="sheetClose" type="button" style="color:#fff">✕ Close</button>
+  </div>
+</div>
+<script>
+/* ===== Magic Comms shared core — the Fairy/Genie IM pattern: same Supabase project,
+   same publishable key, same rooms, same friends, same presence. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '', friends = [], online = {};
+var onFriendsChanged = function () {}, onPresenceChanged = function () {};
+
+function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
+function saveFriendsLocal() { try { localStorage.setItem('fairyimFriendsV1', JSON.stringify(friends)); } catch (e) {} }
+function startPresence() {
+  var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
+  ch.on('presence', { event: 'sync' }, function () {
+    var state = ch.presenceState(); online = {};
+    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    onPresenceChanged();
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+}
+
+/* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
+   No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
+function bootCore(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) return; /* gate stays visible */
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      friends = loadFriendsLocal();
+      sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'fairyim_friends').then(function (rr) {
+        if (rr && rr.data && rr.data[0] && rr.data[0].state_value) { try { var cloud = JSON.parse(rr.data[0].state_value); if (Array.isArray(cloud)) { friends = cloud; saveFriendsLocal(); } } catch (e) {} }
+        onFriendsChanged();
+      }, function () {});
+      startPresence();
+      ready();
+    });
+  });
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+</script>
+<script>
+/* ===== CONTROLS — the management records office of POW.
+   This desk only READS the workplace's own rooms and counts what they carry:
+     crew rooms   crew:<slug(channel)> (+ crew:<slug(est)>) — the roster of record:
+                  JSON registrations from /employee ({crew:1, display, workplace,
+                  channel, code, left?}) and from the crew builder at /employees
+                  ({hero, display, workplace, by:'manager', via:'employees'}),
+                  plus the legacy crew: text lines. The latest entry per hero
+                  wins; a "left" entry retires the line. Leadership seats ride the
+                  same rooms as lead: records — "lead:" + JSON {v:1, role:
+                  'owner'|'manager', display, at, left?}, latest per hero wins.
+     points room  points:<slug>:<code> — body "pts:<hero>:<delta>:<reason>";
+                  the row's hero_name is who awarded them.
+     orders room  orders:<slug>:<code> — the POW POS records: order: (its "by"
+                  is the taker), status: (latest per order wins; its "by" is
+                  the hand that moved it), shift: (act open/close, by),
+                  stations: (the workflow line), screen: (registrations),
+                  clock: (the work clock — "clock:" + JSON {v:1, hero, day,
+                  in:<ms epoch>, out:<ms epoch|null>, auto, sid}; records group
+                  by hero + sid: the first record per sid is the clock-in and
+                  the latest per sid is its state, because a clock-out arrives
+                  as a newer clock: record carrying the same sid, never as an
+                  edit — so a day may hold two shifts, and both count),
+                  empno: (the employee number — "empno:" + JSON {v:1, hero,
+                  at}, written once per hero when they first log in at /login;
+                  the number is the record's rank among the room's empno:
+                  records in creation order, the earliest per hero stands).
+     crew channel the kit's WT room — 📣 BROADCAST rows (sender on the row)
+                  and the wtchan: department registrations.
+   Controls keeps the records of the work — who did what work, and how it
+   came out. We track work, never people: no location, no cameras, no watching.
+   This page writes nothing and keeps no keys of its own. ===== */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function todayKey() { return dayKey(new Date()); }
+  function rowDay(iso) { try { return dayKey(new Date(iso)); } catch (e) { return ''; } }
+  function fmtDate(iso) { try { return new Date(iso).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } }
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel), 'crew:' + slug(k.est)];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function pointsRoom(k) { return 'points:' + slug(k.channel) + ':' + trim(k.code); }
+  function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  function mainRoom(k) { return k.room || ('wt:u:' + slug(k.channel) + ':' + trim(k.code)); }
+
+  /* ---------- record parsing — the family's own, faithfully ---------- */
+  function parseCrewEntry(body, heroName) {
+    var out = { hero: heroName || '', display: '', workplace: '', left: false, by: '' };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') {
+      out.hero = j.hero || j.hero_name || out.hero;
+      out.display = j.display || j.display_name || j.name || '';
+      out.workplace = j.workplace || j.establishment || j.est || '';
+      out.left = !!j.left;
+      out.by = j.by || '';
+      return out;
+    }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      out.workplace = parts.slice(3).join(':') || '';
+      try { out.workplace = decodeURIComponent(out.workplace); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+  function parseLead(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('lead:') !== 0) return null;
+    try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
+    return null;
+  }
+  function parsePts(body) {
+    body = String(body || '');
+    if (body.indexOf('pts:') !== 0) return null;
+    var parts = body.split(':');
+    if (parts.length < 3) return null;
+    var hero = parts[1];
+    try { hero = decodeURIComponent(parts[1]); } catch (e) {}
+    var delta = parseInt(parts[2], 10);
+    if (isNaN(delta)) return null;
+    return { hero: hero, delta: delta, reason: parts.slice(3).join(':') || 'Good work' };
+  }
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseShift(body) {
+    if (String(body || '').indexOf('shift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && (o.act === 'open' || o.act === 'close')) return o; } catch (e) {}
+    return null;
+  }
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o === 'object') {
+      var inMs = Number(o.in);
+      if (isNaN(inMs) || !inMs) return null;
+      var outMs = (o.out === null || o.out === undefined || o.out === '') ? null : Number(o.out);
+      if (outMs !== null && (isNaN(outMs) || !outMs)) outMs = null;
+      var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : dayKey(new Date(inMs));
+      var sid = Number(o.sid);
+      if (isNaN(sid) || !sid) sid = inMs; /* records written before sid: the in-time names the shift */
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+    } } catch (e) {}
+    return null;
+  }
+  function parseEmpNo(body) {
+    if (String(body || '').indexOf('empno:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.hero) return { hero: String(o.hero), at: Number(o.at) || 0 }; } catch (e) {}
+    return null;
+  }
+  /* The number is derived from the database itself: the rank of a hero's
+     earliest empno: record among all the room's empno: records in creation
+     order (the rows' created_at — the fetch's own order — with the
+     record's at as tiebreak). No stored counter, so nothing can collide,
+     and a duplicate record never moves a number. */
+  var empNoByKey = {};
+  function computeEmpNos() {
+    empNoByKey = {};
+    var recs = [];
+    ordRows.forEach(function (r) {
+      var e = parseEmpNo(r.body);
+      if (e) recs.push({ hero: e.hero, at: e.at, ca: r.created_at || '' });
+    });
+    recs.sort(function (a, b) {
+      if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1;
+      return a.at - b.at;
+    });
+    var next = 0;
+    recs.forEach(function (e) {
+      var key = e.hero.toLowerCase();
+      if (empNoByKey[key]) return;
+      empNoByKey[key] = ++next;
+    });
+  }
+  function empNoFor(name) { return empNoByKey[String(name || '').toLowerCase()] || null; }
+  function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  function empNoLabel(name) { var n = empNoFor(name); return n ? fmtEmpNo(n) : 'EMP #—'; }
+  function empNoChip(name) { var n = empNoFor(name); return n ? '<span class="empnochip">' + esc(fmtEmpNo(n)) + '</span>' : '<span class="empnochip dim">EMP #—</span>'; }
+
+  function parseStations(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && Array.isArray(o.stations) && o.stations.length) {
+      var st = o.stations.filter(function (s) { return s && trim(s.name); }).map(function (s) { return { name: String(s.name), action: String(s.action || '') }; });
+      if (st.length) return st;
+    } } catch (e) {}
+    return null;
+  }
+  function parseScreen(body) {
+    if (String(body || '').indexOf('screen:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.id) return o; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- state ---------- */
+  var crewRows = [];   /* every row of the crew rooms, newest first */
+  var ptsRows = [];    /* the points ledger room, newest first */
+  var ordRows = [];    /* the orders room, newest first */
+  var wtRows = [];     /* the crew channel, newest first */
+  var people = [];     /* the computed database, in display order */
+  var peopleByKey = {};
+  var period = 'today';
+  var selEmp = '';
+  var dbSort = 'directory';
+  var chans = [];      /* realtime channels to drop on a workplace switch */
+
+  /* ---------- the period ---------- */
+  function inPeriod(iso) {
+    if (period === 'all') return true;
+    var t = Date.parse(iso);
+    if (isNaN(t)) return false;
+    if (period === 'today') return rowDay(iso) === todayKey();
+    /* week: the last 7 days, today included */
+    var start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6);
+    return t >= start.getTime();
+  }
+  function periodName() {
+    if (period === 'today') return 'Today';
+    if (period === 'week') return 'This week — the last 7 days';
+    return 'All records the rooms carry';
+  }
+
+  /* ---------- the work clock ---------- */
+  function fmtDurMs(ms) {
+    var mins = Math.max(0, Math.round(Number(ms || 0) / 60000));
+    var h = Math.floor(mins / 60), m = mins % 60;
+    if (h && m) return h + 'h ' + m + 'm';
+    if (h) return h + 'h';
+    return m + 'm';
+  }
+  function fmtHoursDec(ms) { return String(Math.round(Number(ms || 0) / 36000) / 100); }
+  function fmtClockTime(ms) { try { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  /* Clock records group by shift — (hero, sid). ordRows arrive newest
+     first, so the first record seen per (hero, sid) is the LATEST word on
+     that shift — its state; an earlier record for the same sid is the
+     clock-in itself, and can only move the shift's start earlier. A day
+     may hold two shifts for one hero: both stand, and both count. */
+  function latestClockRecs() {
+    var byKey = {}, out = [];
+    ordRows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c) return;
+      if (!c.hero) c.hero = r.hero_name || '';
+      if (!c.hero) return;
+      var key = c.hero.toLowerCase() + '|' + c.sid;
+      var prev = byKey[key];
+      if (!prev) {
+        c.rowAt = r.created_at;
+        byKey[key] = c;
+        out.push(c);
+      } else if (c.in < prev.in) {
+        prev.in = c.in;
+        prev.day = c.day;
+      }
+    });
+    return out;
+  }
+  function clockInPeriod(c) {
+    if (period === 'all') return true;
+    if (period === 'today') return c.day === todayKey();
+    var start = new Date(); start.setHours(0, 0, 0, 0); start.setDate(start.getDate() - 6);
+    return c.in >= start.getTime();
+  }
+  /* Honest hours: only a recorded in→out pair earns hours. A shift with no
+     recorded out counts as a shift, its hours stay "—", and it is flagged —
+     an out time is never invented. */
+  function clockStats(recs) {
+    var ms = 0, unclosed = 0;
+    recs.forEach(function (c) {
+      if (c.out !== null && c.out > c.in) ms += (c.out - c.in);
+      else unclosed++;
+    });
+    return { shifts: recs.length, ms: ms, unclosed: unclosed, recs: recs };
+  }
+  function clockFor(name) {
+    var key = String(name).toLowerCase();
+    var recs = latestClockRecs().filter(function (c) { return c.hero.toLowerCase() === key && clockInPeriod(c); });
+    recs.sort(function (a, b) { return a.in - b.in; });
+    return clockStats(recs);
+  }
+  function clockAll() {
+    return clockStats(latestClockRecs().filter(clockInPeriod));
+  }
+
+  /* ---------- the people database ---------- */
+  function wpOk(wp) {
+    if (!wp || !cur) return true;
+    var w = String(wp).toLowerCase();
+    return w === String(cur.est || '').toLowerCase() || w === String(cur.channel || '').toLowerCase();
+  }
+  function person(key, name) {
+    if (!peopleByKey[key]) peopleByKey[key] = { key: key, name: name, display: '', role: 'Crew', joined: '', firstSeen: '', status: 'Active' };
+    return peopleByKey[key];
+  }
+  function earlier(p, iso) { if (iso && (!p.firstSeen || Date.parse(iso) < Date.parse(p.firstSeen))) p.firstSeen = iso; }
+
+  function computePeople() {
+    peopleByKey = {};
+    /* 1) The roster of record. Rows arrive newest-first, so the first entry
+       seen per hero is their latest word; every row feeds first-seen. */
+    var latest = {}, joinedSrc = {};
+    crewRows.forEach(function (r) {
+      if (String(r.body || '').indexOf('lead:') === 0) return;
+      var e = parseCrewEntry(r.body, r.hero_name);
+      if (!e.hero || !wpOk(e.workplace)) return;
+      var key = e.hero.toLowerCase();
+      var p = person(key, e.hero);
+      earlier(p, r.created_at);
+      if (e.display && !p.display) p.display = e.display;
+      if (!latest[key]) {
+        latest[key] = e;
+        if (!e.left) joinedSrc[key] = e;
+      }
+      if (e.left && !joinedSrc[key] && latest[key] === e) joinedSrc[key] = null;
+    });
+    Object.keys(latest).forEach(function (key) {
+      var p = peopleByKey[key], e = latest[key];
+      p.status = e.left ? 'Left' : 'Active';
+      var src = joinedSrc[key] || e;
+      p.joined = (src && src.by === 'manager') ? 'Added by a manager' : 'Signed up themselves';
+    });
+    /* 2) The leadership seats — latest lead: record per hero wins. */
+    var leadSeen = {};
+    crewRows.forEach(function (r) {
+      var L = parseLead(r.body);
+      if (!L) return;
+      var key = String(L.display).toLowerCase();
+      if (leadSeen[key]) return;
+      leadSeen[key] = true;
+      var p = person(key, L.display);
+      earlier(p, r.created_at);
+      if (!L.left) { p.role = (L.role === 'owner') ? 'Owner' : 'Manager'; if (!p.joined) p.joined = 'Leadership seat'; }
+    });
+    /* 3) Anyone the work records themselves name joins the database too,
+       honestly labeled — an order's taker, a status record's hand, a shift
+       signer, a points earner or awarder, a broadcast voice. */
+    function seenIn(name, iso) {
+      if (!name) return;
+      var key = String(name).toLowerCase();
+      if (peopleByKey[key]) return;
+      var p = person(key, name);
+      p.joined = 'Seen in the work records';
+      p.firstSeen = iso || '';
+    }
+    ordRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (o) seenIn(o.by || r.hero_name, r.created_at);
+      var s = parseStatus(r.body);
+      if (s) seenIn(s.by || r.hero_name, r.created_at);
+      var sh = parseShift(r.body);
+      if (sh) seenIn(sh.by || r.hero_name, r.created_at);
+      var ck = parseClock(r.body);
+      if (ck) seenIn(ck.hero || r.hero_name, r.created_at);
+    });
+    ptsRows.forEach(function (r) {
+      var pt = parsePts(r.body);
+      if (pt) { seenIn(pt.hero, r.created_at); seenIn(r.hero_name, r.created_at); }
+    });
+    wtRows.forEach(function (r) {
+      if (String(r.body || '').indexOf('📣 BROADCAST') === 0) seenIn(r.hero_name, r.created_at);
+    });
+    var rank = { Owner: 0, Manager: 1, Crew: 2 };
+    people = Object.keys(peopleByKey).map(function (k) { return peopleByKey[k]; });
+    people.sort(function (a, b) {
+      if (rank[a.role] !== rank[b.role]) return rank[a.role] - rank[b.role];
+      if (a.status !== b.status) return a.status === 'Active' ? -1 : 1;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+  }
+
+  /* ---------- shared tallies ---------- */
+  function statusByOid() {
+    var m = {};
+    ordRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
+    return m;
+  }
+  function takerOf(e) { return e.o.by || e.row.hero_name || ''; }
+
+  /* ---------- the report card ---------- */
+  function computeCard(name) {
+    var key = String(name).toLowerCase();
+    var byOid = statusByOid();
+    var taken = [], sales = 0, voids = 0;
+    ordRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || !inPeriod(r.created_at)) return;
+      if (String(takerOf({ o: o, row: r })).toLowerCase() !== key) return;
+      taken.push({ row: r, o: o });
+      var s = byOid[r.id];
+      if (s && s.st === 'VOID') voids++; else sales += o.total;
+    });
+    var completed = {}, stationsSet = {}, daysSet = {};
+    ordRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && inPeriod(r.created_at) && String(s.by || r.hero_name || '').toLowerCase() === key) {
+        if (s.st === 'DONE') completed[s.oid] = true;
+        var stn = (typeof s.station === 'string' && s.station) ? s.station : (s.sname || '');
+        if (stn) stationsSet[stn] = true;
+        daysSet[rowDay(r.created_at)] = true;
+      }
+      var sh = parseShift(r.body);
+      if (sh && inPeriod(r.created_at) && String(sh.by || r.hero_name || '').toLowerCase() === key) daysSet[rowDay(r.created_at)] = true;
+    });
+    taken.forEach(function (e) { daysSet[rowDay(e.row.created_at)] = true; });
+    wtRows.forEach(function (r) {
+      if (String(r.body || '').indexOf('📣 BROADCAST') === 0 && String(r.hero_name || '').toLowerCase() === key && inPeriod(r.created_at)) daysSet[rowDay(r.created_at)] = true;
+    });
+    var ptsNet = 0, ptsCount = 0;
+    ptsRows.forEach(function (r) {
+      var pt = parsePts(r.body);
+      if (pt && inPeriod(r.created_at) && pt.hero.toLowerCase() === key) { ptsNet += pt.delta; ptsCount++; }
+    });
+    var clock = clockFor(name);
+    return {
+      name: name, taken: taken.length, sales: round2(sales), voids: voids,
+      completed: Object.keys(completed).length,
+      stations: Object.keys(stationsSet).sort(),
+      days: Object.keys(daysSet).filter(function (d) { return d; }).length,
+      ptsNet: ptsNet, ptsCount: ptsCount,
+      shifts: clock.shifts, clockMs: clock.ms, clockUnclosed: clock.unclosed, clockRecs: clock.recs
+    };
+  }
+  function cardSummary(c) {
+    var when = period === 'today' ? 'today' : (period === 'week' ? 'in the last 7 days' : 'across all the records the rooms carry');
+    return c.name + ' worked ' + c.days + (c.days === 1 ? ' day' : ' days') + ' ' + when + ', took ' + c.taken + (c.taken === 1 ? ' order' : ' orders') +
+      ', completed ' + c.completed + ', and earned ' + c.ptsNet + ' INSPIRE Points.' +
+      ' Clock: worked ' + c.shifts + (c.shifts === 1 ? ' shift' : ' shifts') + ', ' + fmtHoursDec(c.clockMs) + ' hours on the clock (' + fmtDurMs(c.clockMs) + ')' +
+      (c.clockUnclosed ? ' · ' + c.clockUnclosed + (c.clockUnclosed === 1 ? ' shift has no' : ' shifts have no') + ' clock-out recorded — those hours are not counted' : '') + '.';
+  }
+
+  /* ---------- the workplace summary ---------- */
+  function computeSummary() {
+    var byOid = statusByOid();
+    var taken = 0, sales = 0, voids = 0, completed = {};
+    ordRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (o && inPeriod(r.created_at)) {
+        taken++;
+        var s = byOid[r.id];
+        if (s && s.st === 'VOID') voids++; else sales += o.total;
+      }
+      var st = parseStatus(r.body);
+      if (st && st.st === 'DONE' && inPeriod(r.created_at)) completed[st.oid] = true;
+    });
+    var given = 0, net = 0;
+    ptsRows.forEach(function (r) {
+      var pt = parsePts(r.body);
+      if (pt && inPeriod(r.created_at)) { net += pt.delta; if (pt.delta > 0) given += pt.delta; }
+    });
+    var active = 0;
+    people.forEach(function (p) { if (p.status === 'Active') active++; });
+    var clock = clockAll();
+    return { taken: taken, sales: round2(sales), voids: voids, completed: Object.keys(completed).length, given: given, net: net, active: active, total: people.length, shifts: clock.shifts, clockMs: clock.ms, clockUnclosed: clock.unclosed };
+  }
+
+  /* ---------- monitor managers ---------- */
+  function computeMgr(p) {
+    var key = p.key;
+    var awards = 0, given = 0, corrections = 0;
+    ptsRows.forEach(function (r) {
+      if (String(r.hero_name || '').toLowerCase() !== key) return;
+      var pt = parsePts(r.body);
+      if (!pt) return;
+      awards++;
+      if (pt.delta > 0) given += pt.delta; else if (pt.delta < 0) corrections++;
+    });
+    var casts = 0;
+    wtRows.forEach(function (r) {
+      if (String(r.body || '').indexOf('📣 BROADCAST') === 0 && String(r.hero_name || '').toLowerCase() === key) casts++;
+    });
+    var adv = {}, done = {}, vd = {}, opens = 0, closes = 0;
+    ordRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && String(s.by || r.hero_name || '').toLowerCase() === key) {
+        if (s.st === 'MAKING') adv[s.oid] = true;
+        else if (s.st === 'DONE') done[s.oid] = true;
+        else if (s.st === 'VOID') vd[s.oid] = true;
+      }
+      var sh = parseShift(r.body);
+      if (sh && String(sh.by || r.hero_name || '').toLowerCase() === key) { if (sh.act === 'open') opens++; else closes++; }
+    });
+    return { awards: awards, given: given, corrections: corrections, casts: casts, advanced: Object.keys(adv).length, completed: Object.keys(done).length, voided: Object.keys(vd).length, opens: opens, closes: closes };
+  }
+
+  /* ---------- renders ---------- */
+  function renderDb() {
+    var box = $('ctDb');
+    var q = trim($('ctDbSearch').value).toLowerCase();
+    var shown = people.filter(function (p) { return !q || p.name.toLowerCase().indexOf(q) >= 0 || (p.display && p.display.toLowerCase().indexOf(q) >= 0); });
+    if (dbSort === 'empno') {
+      shown.sort(function (a, b) {
+        var na = empNoFor(a.name), nb = empNoFor(b.name);
+        if (na && nb) return na - nb;
+        if (na) return -1;
+        if (nb) return 1;
+        return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+      });
+    }
+    if (!people.length) { box.innerHTML = '<p class="empty">No names yet. Crew land here when they register at the Employee Door or are added at the crew builder — and leadership seats appear when the owner and managers sign them in.</p>'; $('ctDbCount').textContent = ''; return; }
+    if (!shown.length) { box.innerHTML = '<p class="empty">No name in the database matches "' + esc($('ctDbSearch').value) + '".</p>'; $('ctDbCount').textContent = ''; return; }
+    var h = '<table class="emp"><thead><tr><th>Name</th><th>Role</th><th>How they joined</th><th>First seen</th><th>Status</th></tr></thead><tbody>';
+    shown.forEach(function (p) {
+      var shownName = (p.display && p.display.toLowerCase() !== p.name.toLowerCase()) ? p.display + ' <span style="color:var(--dim)">(' + esc(p.name) + ')</span>' : esc(p.name);
+      var chip = p.role === 'Owner' ? '<span class="rolechip owner">👑 Owner</span>' : (p.role === 'Manager' ? '<span class="rolechip manager">🗂️ Manager</span>' : '<span class="rolechip">Crew</span>');
+      h += '<tr><td><b style="color:#fff">' + shownName + '</b> ' + empNoChip(p.name) + '</td><td>' + chip + '</td><td>' + esc(p.joined) + '</td><td>' + esc(p.firstSeen ? fmtDate(p.firstSeen) : '—') + '</td><td>' +
+        (p.status === 'Left' ? '<span class="statusleft">Left</span>' : '<span class="statusactive">Active</span>') + '</td></tr>';
+    });
+    h += '</tbody></table>';
+    box.innerHTML = h;
+    var act = 0, left = 0;
+    people.forEach(function (p) { if (p.status === 'Left') left++; else act++; });
+    $('ctDbCount').textContent = people.length + (people.length === 1 ? ' name' : ' names') + ' in the database · ' + act + ' active' + (left ? ' · ' + left + ' left' : '') + '. Counted from the roster and leadership records the rooms carry.';
+  }
+
+  function mgCell(label, value, desc) {
+    return '<div class="mg"><div class="ml">' + label + '</div><div class="mv">' + value + '</div><div class="md">' + desc + '</div></div>';
+  }
+  function renderMgr() {
+    var box = $('ctMgr');
+    var leaders = people.filter(function (p) { return p.role === 'Owner' || p.role === 'Manager'; });
+    if (!leaders.length) {
+      box.innerHTML = '<p class="empty">No leadership seats are signed in yet. The owner signs in at the Owner\'s Console and managers at the Manager\'s Console — their seats and their management work land here.</p>';
+      $('ctMgrTotals').textContent = '';
+      renderSys();
+      return;
+    }
+    box.innerHTML = '';
+    var T = { awards: 0, given: 0, casts: 0, advanced: 0, completed: 0, opens: 0, closes: 0 };
+    leaders.forEach(function (p) {
+      var m = computeMgr(p);
+      T.awards += m.awards; T.given += m.given; T.casts += m.casts; T.advanced += m.advanced; T.completed += m.completed; T.opens += m.opens; T.closes += m.closes;
+      var d = document.createElement('div'); d.className = 'mgrblock';
+      d.innerHTML =
+        '<div class="mh"><span class="mn">' + (p.role === 'Owner' ? '👑 ' : '🗂️ ') + esc(p.name) + '</span>' +
+        '<span class="rolechip ' + (p.role === 'Owner' ? 'owner' : 'manager') + '">' + p.role + '</span>' +
+        (p.status === 'Left' ? '<span class="statusleft">Left</span>' : '') +
+        '<span class="mw">on the records since ' + esc(p.firstSeen ? fmtDate(p.firstSeen) : '—') + '</span></div>' +
+        '<div class="mgrgrid">' +
+        mgCell('POINTS AWARDED', m.awards + (m.awards === 1 ? ' award' : ' awards'), '⭐ ' + m.given + ' given' + (m.corrections ? ' · ' + m.corrections + (m.corrections === 1 ? ' correction' : ' corrections') : '') + ' — ledger rows they sent') +
+        mgCell('BROADCASTS SENT', m.casts, '📣 posts under their name on the crew channel') +
+        mgCell('ORDERS ADVANCED', m.advanced, 'orders their status records moved to MAKING') +
+        mgCell('ORDERS COMPLETED', m.completed, 'orders their status records marked DONE') +
+        mgCell('SHIFTS SIGNED', m.opens + ' opened · ' + m.closes + ' closed', 'the register\'s shift records carrying their name') +
+        '</div>';
+      box.appendChild(d);
+    });
+    $('ctMgrTotals').innerHTML = '<b style="color:var(--ink)">Management totals:</b> ' + T.awards + ' points awards (⭐ ' + T.given + ' given) · ' + T.casts + ' broadcasts · ' + T.advanced + ' orders advanced · ' + T.completed + ' orders completed · ' + T.opens + ' shifts opened · ' + T.closes + ' shifts closed — all counted from the records themselves.';
+    renderSys();
+  }
+
+  function renderSys() {
+    var box = $('ctSys');
+    var line = null;
+    for (var i = 0; i < ordRows.length; i++) { var st = parseStations(ordRows[i].body); if (st) { line = st; break; } }
+    var lineTxt = line ? line.map(function (s) { return '<b style="color:var(--ink)">' + esc(s.name) + '</b>' + (s.action ? ' — ' + esc(s.action) : ''); }).join(' → ')
+      : 'The default line — Station 1 → Station 2 → Station 3 (no workflow saved yet; Screens Control saves one)';
+    var scrById = {}, scrOrder = [];
+    ordRows.slice().reverse().forEach(function (r) {
+      var sc = parseScreen(r.body);
+      if (sc) { if (!scrById[sc.id]) scrOrder.push(sc.id); scrById[sc.id] = sc; }
+    });
+    var scrTxt = scrOrder.length ? scrOrder.map(function (id) { var sc = scrById[id]; return esc(sc.name || id) + ' at ' + esc(sc.station || '—'); }).join(' · ') : 'None registered yet — a screen signs itself in at /screen';
+    var sh = null;
+    for (var j = 0; j < ordRows.length; j++) { var s2 = parseShift(ordRows[j].body); if (s2) { sh = { rec: s2, row: ordRows[j] }; break; } }
+    var shTxt = !sh ? 'No shift records yet — the register opens at the POW POS'
+      : (sh.rec.act === 'open' ? '🟢 <b>OPEN</b>' : '🔴 <b>CLOSED</b>') + ' — signed by ' + esc(sh.rec.by || sh.row.hero_name || '') + ', ' + esc(fmtWhen(sh.row.created_at));
+    var regs = {};
+    wtRows.slice().reverse().forEach(function (r) {
+      var b = String(r.body || '');
+      if (b.indexOf('wtchan:') === 0) {
+        var parts = b.slice(7).split(':');
+        if (parts[0] && parts.length >= 3) { var nm = parts[1]; try { nm = decodeURIComponent(nm); } catch (e) {} regs[parts[0]] = nm; }
+      } else if (b.indexOf('wtchan-del:') === 0) {
+        var gone = trim(b.slice(11)); if (gone) delete regs[gone];
+      }
+    });
+    var deptNames = Object.keys(regs).sort().map(function (ds) { return regs[ds]; });
+    var chanTxt = '<b style="color:var(--ink)">' + esc(cur.channel) + '</b> · Main channel' + (deptNames.length ? ' · Departments: ' + deptNames.map(function (n) { return esc(n); }).join(' · ') : ' · No department channels yet — they are added on the Walkie Talkie');
+    box.innerHTML =
+      '<div class="sysrow"><span class="sk">🔀 The workflow line</span><span class="sv2">' + lineTxt + '</span></div>' +
+      '<div class="sysrow"><span class="sk">📺 Screens registered</span><span class="sv2">' + scrOrder.length + ' — ' + scrTxt + '</span></div>' +
+      '<div class="sysrow"><span class="sk">🧾 POS register</span><span class="sv2">' + shTxt + '</span></div>' +
+      '<div class="sysrow"><span class="sk">📻 Channels</span><span class="sv2">' + chanTxt + '</span></div>';
+  }
+
+  function statCell(label, value, desc, gold) {
+    return '<div class="stat"><div class="sl">' + label + '</div><div class="sv' + (gold ? ' gold' : '') + '">' + value + '</div><div class="sd">' + desc + '</div></div>';
+  }
+  function renderReports() {
+    var sel = $('ctEmpSel');
+    var keep = sel.value || selEmp;
+    sel.innerHTML = '';
+    people.forEach(function (p) {
+      var o = document.createElement('option');
+      o.value = p.name;
+      o.textContent = (empNoFor(p.name) ? fmtEmpNo(empNoFor(p.name)) + ' · ' : '') + (p.role === 'Owner' ? '👑 ' : (p.role === 'Manager' ? '🗂️ ' : '')) + p.name + (p.status === 'Left' ? ' (left)' : '');
+      sel.appendChild(o);
+    });
+    if (keep && peopleByKey[keep.toLowerCase()]) sel.value = keep;
+    selEmp = sel.value || (people.length ? people[0].name : '');
+    if (selEmp) sel.value = selEmp;
+    renderCard();
+    renderSummary();
+  }
+  function clockShiftRows(c) {
+    if (!c.clockRecs || !c.clockRecs.length) return '<p class="empty">No clock records in this period.</p>';
+    var h = '';
+    c.clockRecs.forEach(function (r) {
+      var doneShift = (r.out !== null && r.out > r.in);
+      h += '<div class="sysrow"><span class="sk">' + esc(fmtDate(new Date(r.in).toISOString())) + '</span><span class="sv2">' +
+        esc(fmtClockTime(r.in)) + ' → ' + (r.out !== null ? esc(fmtClockTime(r.out)) : '—') +
+        ' · ' + (doneShift ? '<b style="color:var(--ink)">' + esc(fmtDurMs(r.out - r.in)) + '</b>' : '—') +
+        (r.out !== null && r.auto ? ' · auto clock-out (page closed)' : '') +
+        (doneShift ? '' : ' · <span class="statusleft">clock-out not recorded</span>') +
+        '</span></div>';
+    });
+    return h;
+  }
+  function renderCard() {
+    var box = $('ctReport');
+    if (!selEmp || !peopleByKey[selEmp.toLowerCase()]) { box.innerHTML = '<p class="empty">No one is in the database yet — report cards begin with the first registration.</p>'; return; }
+    var c = computeCard(selEmp);
+    var p = peopleByKey[selEmp.toLowerCase()];
+    box.innerHTML =
+      '<div class="statgrid">' +
+      statCell('ORDERS TAKEN', c.taken, 'Orders in the period whose record names ' + esc(c.name) + ' as the taker') +
+      statCell('SALES RUNG', money(c.sales), 'The totals of those orders, leaving out any that were voided', true) +
+      statCell('ORDERS COMPLETED', c.completed, 'Orders they marked DONE — the finishing hand') +
+      statCell('INSPIRE POINTS', (c.ptsNet > 0 ? '+' : '') + c.ptsNet, 'Net from the points ledger — ' + c.ptsCount + (c.ptsCount === 1 ? ' entry' : ' entries') + ' with their name on it') +
+      statCell('STATIONS WORKED', c.stations.length ? esc(c.stations.join(' · ')) : '—', 'Stations named on the move records they signed') +
+      statCell('ACTIVE DAYS', c.days, 'Days in the period with their name on a work record') +
+      statCell('SHIFTS', c.shifts, 'Shifts in the period — each clock-in opens its own shift on the clock') +
+      statCell('HOURS ON THE CLOCK', fmtDurMs(c.clockMs), fmtHoursDec(c.clockMs) + ' hours recorded — only shifts with a recorded clock-out count' + (c.clockUnclosed ? ' · ' + c.clockUnclosed + ' clock-out not recorded' : ''), true) +
+      statCell('VOIDS', c.voids, 'Orders they took that were voided — counted, never sold') +
+      '</div>' +
+      '<div id="ctClockShifts" style="margin-top:.9rem"><h3 style="margin:.2em 0 .35em">⏱ Shifts on the clock</h3>' + clockShiftRows(c) + '</div>' +
+      '<div class="sumline">📇 ' + esc(cardSummary(c)) + '</div>' +
+      '<p style="margin-top:.8rem"><button class="btn small" id="ctPrintCard" type="button">🖨️ Print this report card</button> ' +
+      '<span class="fineprint">' + esc(empNoLabel(p.name)) + ' · ' + esc(p.role) + ' · ' + esc(p.joined) + ' · first seen ' + esc(p.firstSeen ? fmtDate(p.firstSeen) : '—') + ' · ' + p.status + ' · Period: ' + esc(periodName()) + '</span></p>';
+    $('ctPrintCard').addEventListener('click', function () { printCard(c); });
+  }
+  function renderSummary() {
+    var box = $('ctSummary');
+    var s = computeSummary();
+    box.innerHTML =
+      '<div class="statgrid">' +
+      statCell('PEOPLE', s.active + ' active', 'of ' + s.total + ' names in the database') +
+      statCell('ORDERS TAKEN', s.taken, 'Every order the register rang in the period') +
+      statCell('SALES', money(s.sales), 'The totals of those orders, leaving out the voided ones', true) +
+      statCell('ORDERS COMPLETED', s.completed, 'Orders marked DONE in the period') +
+      statCell('POINTS AWARDED', '⭐ ' + s.given, 'Given in the period — net ' + (s.net > 0 ? '+' : '') + s.net + ' after corrections') +
+      statCell('SHIFTS RECORDED', s.shifts, 'Clock records in the period — each clock-in is its own shift') +
+      statCell('HOURS ON THE CLOCK', fmtDurMs(s.clockMs), fmtHoursDec(s.clockMs) + ' total recorded hours — only shifts with a recorded clock-out count' + (s.clockUnclosed ? ' · ' + s.clockUnclosed + ' clock-out not recorded' : ''), true) +
+      statCell('VOIDS', s.voids, 'Voided orders — counted, never sold') +
+      '</div>' +
+      '<p style="margin-top:.8rem"><button class="btn small ghost" id="ctPrintSummary" type="button">🖨️ Print the workplace summary</button> <span class="fineprint">Period: ' + esc(periodName()) + '</span></p>';
+    $('ctPrintSummary').addEventListener('click', function () { printSummary(s); });
+  }
+
+  /* ---------- the printed sheets ---------- */
+  function showSheet(text) { $('sheetPaper').textContent = text; $('sheetOverlay').style.display = 'block'; }
+  $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; });
+  $('sheetPrint').addEventListener('click', function () { window.print(); });
+  $('sheetOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
+  function sheetHead(kind) {
+    return ['CONTROLS · POW by Totally New Technologies', cur ? cur.est : '', kind, 'Period: ' + periodName(), 'Printed ' + new Date().toLocaleString(), '--------------------------------'];
+  }
+  function printCard(c) {
+    var p = peopleByKey[c.name.toLowerCase()] || {};
+    var L = sheetHead('📇 REPORT CARD OF WORK');
+    L.push('Name: ' + c.name + ' · ' + empNoLabel(c.name));
+    L.push('Role: ' + (p.role || 'Crew') + ' · ' + (p.joined || '') + ' · Status: ' + (p.status || 'Active'));
+    L.push('--------------------------------');
+    L.push('Orders taken: ' + c.taken);
+    L.push('Sales rung: ' + money(c.sales) + ' (voided orders left out)');
+    L.push('Orders completed: ' + c.completed);
+    L.push('INSPIRE Points: ' + (c.ptsNet > 0 ? '+' : '') + c.ptsNet + ' net · ' + c.ptsCount + ' ledger entries');
+    L.push('Stations worked: ' + (c.stations.length ? c.stations.join(', ') : '—'));
+    L.push('Active days: ' + c.days);
+    L.push('Voids: ' + c.voids);
+    L.push('Shifts on the clock: ' + c.shifts);
+    L.push('Hours on the clock: ' + fmtDurMs(c.clockMs) + ' (' + fmtHoursDec(c.clockMs) + ' hours) — only shifts with a recorded clock-out count');
+    (c.clockRecs || []).forEach(function (r) {
+      var doneShift = (r.out !== null && r.out > r.in);
+      L.push('  ' + r.day + ': ' + fmtClockTime(r.in) + ' -> ' + (r.out !== null ? fmtClockTime(r.out) : '—') + ' · ' + (doneShift ? fmtDurMs(r.out - r.in) : '—') + (doneShift ? '' : ' · clock-out not recorded'));
+    });
+    if (c.clockUnclosed) L.push('Clock-out not recorded: ' + c.clockUnclosed + (c.clockUnclosed === 1 ? ' shift' : ' shifts') + ' — those hours are not counted.');
+    L.push('--------------------------------');
+    L.push(cardSummary(c));
+    L.push('');
+    L.push('Counted from the workplace\'s own records — the roster, the orders room, and the points ledger.');
+    L.push('We track work, never people: no location, no cameras, no watching.');
+    showSheet(L.join('\n'));
+  }
+  function printSummary(s) {
+    var L = sheetHead('🏢 WORKPLACE SUMMARY');
+    L.push('People: ' + s.active + ' active of ' + s.total + ' in the database');
+    L.push('Orders taken: ' + s.taken);
+    L.push('Sales: ' + money(s.sales) + ' (voided orders left out)');
+    L.push('Orders completed: ' + s.completed);
+    L.push('Points awarded: ' + s.given + ' given · net ' + (s.net > 0 ? '+' : '') + s.net);
+    L.push('Voids: ' + s.voids);
+    L.push('Shifts recorded: ' + s.shifts);
+    L.push('Total recorded hours: ' + fmtDurMs(s.clockMs) + ' (' + fmtHoursDec(s.clockMs) + ' hours) — only shifts with a recorded clock-out count' + (s.clockUnclosed ? ' · ' + s.clockUnclosed + ' clock-out not recorded' : ''));
+    L.push('--------------------------------');
+    L.push('Counted from the workplace\'s own records — the roster, the orders room, and the points ledger.');
+    L.push('We track work, never people: no location, no cameras, no watching.');
+    showSheet(L.join('\n'));
+  }
+
+  function renderClockNow() {
+    var box = $('ctClock'); if (!box) return;
+    var now = Date.now();
+    /* The standing state is the hero's LATEST shift: an older unclosed
+       shift does not put anyone back on the clock once a newer shift of
+       theirs has closed. */
+    var latestByHero = {};
+    latestClockRecs().forEach(function (c) {
+      var key = c.hero.toLowerCase();
+      var prev = latestByHero[key];
+      if (!prev || c.sid > prev.sid) latestByHero[key] = c;
+    });
+    var on = Object.keys(latestByHero).map(function (k) { return latestByHero[k]; }).filter(function (c) { return c.day === todayKey() && c.out === null; });
+    on.sort(function (a, b) { return a.in - b.in; });
+    if (!on.length) {
+      box.innerHTML = '<p class="empty">Nobody is on the clock right now.</p>';
+      $('ctClockCount').textContent = 'A name appears here the moment their clock record for today carries a clock-in and no clock-out yet.';
+      return;
+    }
+    var h = '';
+    on.forEach(function (c) {
+      h += '<div class="sysrow"><span class="sk" style="color:var(--ink)"><b>' + esc(c.hero) + '</b> ' + empNoChip(c.hero) + '</span><span class="sv2">clocked in at ' + esc(fmtClockTime(c.in)) + ' · <b style="color:var(--gold)">' + esc(fmtDurMs(now - c.in)) + '</b> so far</span></div>';
+    });
+    box.innerHTML = h;
+    $('ctClockCount').textContent = on.length + (on.length === 1 ? ' person' : ' people') + ' on the clock now — counted from today\'s clock records in the orders room, refreshed as this desk refreshes.';
+  }
+
+  function renderAll() {
+    computeEmpNos();
+    computePeople();
+    renderDb();
+    renderClockNow();
+    renderMgr();
+    renderReports();
+  }
+
+  /* ---------- workplace ---------- */
+  function renderWorkplace() {
+    var sel = $('ctSelect');
+    sel.innerHTML = '';
+    if (!kits.length) {
+      $('ctNoKit').style.display = 'block';
+      $('ctKitBox').style.display = 'none';
+      cur = null;
+      return;
+    }
+    $('ctNoKit').style.display = 'none';
+    $('ctKitBox').style.display = 'block';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = k.room;
+      o.textContent = k.est + ' — channel "' + k.channel + '"';
+      sel.appendChild(o);
+    });
+    pick(kits[0].room);
+  }
+  function pick(room) {
+    cur = null;
+    kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (!cur) return;
+    $('ctSelect').value = cur.room;
+    $('ctKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
+      'Records: <span class="mono">' + esc(crewRooms(cur)[0]) + '</span> · <span class="mono">' + esc(ordersRoom(cur)) + '</span> · <span class="mono">' + esc(pointsRoom(cur)) + '</span> — this office only reads them.';
+    subscribeAll();
+    loadAll();
+  }
+  $('ctSelect').addEventListener('change', function () { pick(this.value); });
+  $('ctDbSearch').addEventListener('input', renderDb);
+  $('ctDbSort').addEventListener('change', function () { dbSort = this.value; renderDb(); });
+  $('ctEmpSel').addEventListener('change', function () { selEmp = this.value; renderCard(); });
+  $('ctPeriod').addEventListener('change', function () { period = this.value; renderCard(); renderSummary(); });
+  $('ctRefresh').addEventListener('click', function () { loadAll(); });
+
+  /* ---------- the rooms: load, realtime, poll ---------- */
+  function loadAll() {
+    if (!cur) return;
+    var k = cur;
+    var fetches = crewRooms(k).map(function (r) { return fetchRoom(r, 500); });
+    fetches.push(fetchRoom(pointsRoom(k), 500));
+    fetches.push(fetchRoom(ordersRoom(k), 500));
+    fetches.push(fetchRoom(mainRoom(k), 300));
+    Promise.all(fetches).then(function (res) {
+      if (!cur || cur !== k) return;
+      var nCrew = crewRooms(k).length;
+      crewRows = [];
+      for (var i = 0; i < nCrew; i++) crewRows = crewRows.concat(res[i]);
+      crewRows.sort(function (a, b) { return a.created_at < b.created_at ? 1 : -1; });
+      ptsRows = res[nCrew];
+      ordRows = res[nCrew + 1];
+      wtRows = res[nCrew + 2];
+      renderAll();
+    });
+  }
+  var loadTimer = null;
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 400); }
+  function subscribeAll() {
+    chans.forEach(function (c) { try { sb.removeChannel(c); } catch (e) {} });
+    chans = [];
+    if (!sb || !cur) return;
+    var rooms = crewRooms(cur).concat([pointsRoom(cur), ordersRoom(cur), mainRoom(cur)]);
+    rooms.forEach(function (room) {
+      try {
+        var ch = sb.channel('controls-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+        chans.push(ch);
+      } catch (e) {}
+    });
+  }
+  setInterval(function () { if (cur && me) loadAll(); }, 20000);
+  setInterval(function () { if (cur && me) renderClockNow(); }, 30000);
+
+  bootCore(function () { renderWorkplace(); });
+})();
+</script>
+<script>
+/* POW Minimal — the top-right POW mark takes the page full screen (and steps back).
+   Fullscreen API first; on iPhone Safari, where element fullscreen does not exist,
+   the page itself becomes the fixed full-screen layer. The mark stays as the exit. */
+(function () {
+  var b = document.getElementById('powMark');
+  if (!b) return;
+  function setPressed(on) { b.setAttribute('aria-pressed', on ? 'true' : 'false'); }
+  function fallback(on) { document.body.classList.toggle('pow-fs', on); setPressed(on); }
+  b.addEventListener('click', function () {
+    if (document.body.classList.contains('pow-fs')) { fallback(false); return; }
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      var ex = document.exitFullscreen || document.webkitExitFullscreen;
+      if (ex) ex.call(document);
+      return;
+    }
+    var el = document.documentElement;
+    if (el.requestFullscreen) {
+      var p = el.requestFullscreen();
+      if (p && p.catch) p.catch(function () { fallback(true); });
+    } else if (el.webkitRequestFullscreen) {
+      try { el.webkitRequestFullscreen(); } catch (e) { fallback(true); }
+    } else { fallback(true); }
+  });
+  document.addEventListener('fullscreenchange', function () {
+    setPressed(!!(document.fullscreenElement || document.body.classList.contains('pow-fs')));
+  });
+  document.addEventListener('webkitfullscreenchange', function () {
+    setPressed(!!(document.webkitFullscreenElement || document.body.classList.contains('pow-fs')));
+  });
+})();
+</script>
+
+<!-- POWOSD · the OS bar clock — the same hand as /POW/OS -->
+<script>
+(function () {
+  var el = document.getElementById('osdClock');
+  if (!el) return;
+  function tick() { try { el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+  tick(); setInterval(tick, 1000);
+})();
+</script>
+</body>
+</html>
