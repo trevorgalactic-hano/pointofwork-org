@@ -189,6 +189,8 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .mitem .mn{display:block;font-weight:600;color:#fff;font-size:.95rem}
 .mitem .mp{display:block;color:var(--gold);font-weight:700;margin-top:.15rem}
 .mitem .mq{display:block;color:var(--blue);font-size:.8rem;margin-top:.1rem;min-height:1em}
+.mitem .mimg{display:block;width:100%;height:84px;object-fit:cover;border-radius:8px;margin-bottom:.45rem;background:var(--panel)}
+.mgrow .mthumb{width:44px;height:44px;object-fit:cover;border-radius:8px;flex:0 0 auto;border:1px solid var(--line)}
 .mgrow{display:flex;align-items:center;gap:.55rem;padding:.45rem .2rem;border-bottom:1px solid var(--line)}
 .mgrow:last-child{border-bottom:none}
 .mgrow .mn{flex:1;color:#fff}
@@ -383,6 +385,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h3>🛠️ Work the menu</h3>
       <p class="fineprint" style="margin-top:0">Any signed-in crew member can build the menu — honestly labeled, no ranks here. Changes ride the orders room: press <b style="color:var(--ink)">Save the menu</b> and every crew phone loads the same one.</p>
       <div id="posMenuManage"></div>
+      <input type="file" id="posImgFile" accept="image/*" style="display:none">
       <div class="addrow" style="margin-top:.6rem">
         <div class="f-name"><input type="text" id="posItemName" maxlength="48" placeholder="Item name — e.g. Taco Pizza Slice" autocomplete="off"></div>
         <div class="f-price"><input type="number" id="posItemPrice" min="0" step="0.01" placeholder="Price $" inputmode="decimal"></div>
@@ -622,7 +625,7 @@ function fetchRoom(room, limit) {
   /* ---------- record parsing ---------- */
   function parseMenuRec(body) {
     if (String(body || '').indexOf('menu:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { return { name: String(i.name), price: round2(i.price) }; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
     return null;
   }
   function parseOrder(body) {
@@ -844,6 +847,49 @@ function fetchRoom(room, limit) {
   setInterval(function () { if (cur && me) loadRoom(); }, 20000);
   $('posRefresh').addEventListener('click', function () { loadRoom(); });
 
+  /* ---------- item photos (Dec 5, 2026): an item may carry ONE photo, kept on
+     the menu record itself as `img` — a JPEG dataURL shrunk on this device to
+     at most 320px on its long edge BEFORE it is ever saved, so the orders room
+     stays lean and the raw photo never leaves the phone. Photos live on the
+     menu only: order lines stay {name, price, qty} and never copy the image,
+     so receipts stay lean too. ---------- */
+  function itemImgSrc(it) { return (it && typeof it.img === 'string' && it.img.indexOf('data:image/') === 0) ? it.img : ''; }
+  function itemImgHtml(it) { var s = itemImgSrc(it); return s ? '<img class="mimg" src="' + s + '" alt="">' : ''; }
+  var imgTargetIdx = -1;
+  function pickItemImage(idx) { imgTargetIdx = idx; var f = $('posImgFile'); if (!f) return; f.value = ''; f.click(); }
+  function removeItemImage(idx) {
+    if (!menuItems[idx]) return;
+    var nm = menuItems[idx].name;
+    delete menuItems[idx].img;
+    menuDirty = true;
+    $('posMenuStatus').textContent = 'Photo removed from "' + nm + '" on this phone — press Save the menu so the whole crew gets it.';
+    renderMenu();
+  }
+  function downscaleImage(file, done) {
+    var url = null;
+    try { url = URL.createObjectURL(file); } catch (e) { done(''); return; }
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth || img.width || 0, h = img.naturalHeight || img.height || 0;
+      var out = '';
+      if (w && h) {
+        var scale = Math.min(1, 320 / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(w * scale));
+        cv.height = Math.max(1, Math.round(h * scale));
+        try {
+          var cx = cv.getContext('2d');
+          cx.drawImage(img, 0, 0, cv.width, cv.height);
+          out = cv.toDataURL('image/jpeg', 0.8);
+        } catch (e) { out = ''; }
+      }
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      done(out && out.indexOf('data:image/') === 0 ? out : '');
+    };
+    img.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) {} done(''); };
+    img.src = url;
+  }
+
   /* ---------- the menu + tax ---------- */
   function renderMenu() {
     var grid = $('posMenuGrid'), mg = $('posMenuManage');
@@ -853,11 +899,27 @@ function fetchRoom(room, limit) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mitem';
       var q = padQty(it.name);
-      b.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q ? '✓ ' + q + ' on the pad' : '') + '</span>';
+      b.innerHTML = itemImgHtml(it) + '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q ? '✓ ' + q + ' on the pad' : '') + '</span>';
       b.addEventListener('click', function () { addToPad(it.name, it.price); });
       grid.appendChild(b);
       var row = document.createElement('div'); row.className = 'mgrow';
       row.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span>';
+      var isrc = itemImgSrc(it);
+      if (isrc) {
+        var th = document.createElement('img');
+        th.className = 'mthumb'; th.src = isrc; th.alt = '';
+        row.insertBefore(th, row.firstChild);
+      }
+      var pic = document.createElement('button');
+      pic.type = 'button'; pic.className = 'delbtn'; pic.textContent = isrc ? '📷 Change photo' : '📷 Add photo';
+      pic.addEventListener('click', function () { pickItemImage(idx); });
+      row.appendChild(pic);
+      if (isrc) {
+        var rim = document.createElement('button');
+        rim.type = 'button'; rim.className = 'delbtn'; rim.textContent = 'Remove image';
+        rim.addEventListener('click', function () { removeItemImage(idx); });
+        row.appendChild(rim);
+      }
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'delbtn'; del.textContent = '✕ Remove';
       del.addEventListener('click', function () {
@@ -894,6 +956,22 @@ function fetchRoom(room, limit) {
     menuDirty = true;
     $('posItemName').value = ''; $('posItemPrice').value = '';
     renderMenu();
+  });
+  $('posImgFile').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    var idx = imgTargetIdx; imgTargetIdx = -1;
+    if (!file || idx < 0 || !menuItems[idx]) return;
+    var st = $('posMenuStatus');
+    var nm = menuItems[idx].name;
+    st.textContent = '📷 Shrinking the photo for "' + nm + '"…';
+    downscaleImage(file, function (dataUrl) {
+      if (!menuItems[idx]) return;
+      if (!dataUrl) { st.textContent = 'That photo could not be read — try a different one.'; return; }
+      menuItems[idx].img = dataUrl;
+      menuDirty = true;
+      st.textContent = '📷 Photo set for "' + nm + '" on this phone — press Save the menu so the whole crew gets it.';
+      renderMenu();
+    });
   });
   $('posQuick').addEventListener('click', function (ev) {
     var t = ev.target; if (t && t.getAttribute && t.getAttribute('data-q')) { $('posItemName').value = t.getAttribute('data-q'); $('posItemPrice').focus(); }
@@ -1558,11 +1636,12 @@ function fetchRoom(room, limit) {
     if (empty) empty.style.display = top.length ? 'none' : 'block';
     top.forEach(function (nm) {
       var price = prices[nm];
-      menuItems.forEach(function (it) { if (it.name === nm) price = it.price; });
+      var topItem = null;
+      menuItems.forEach(function (it) { if (it.name === nm) { price = it.price; topItem = it; } });
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mitem';
       var q = padQty(nm);
-      b.innerHTML = '<span class="mn">⭐ ' + esc(nm) + '</span><span class="mp">' + money(price) + '</span><span class="mq">' + counts[nm] + ' sold today' + (q ? ' · ✓ ' + q + ' on the pad' : '') + '</span>';
+      b.innerHTML = itemImgHtml(topItem) + '<span class="mn">⭐ ' + esc(nm) + '</span><span class="mp">' + money(price) + '</span><span class="mq">' + counts[nm] + ' sold today' + (q ? ' · ✓ ' + q + ' on the pad' : '') + '</span>';
       b.addEventListener('click', function () { addToPad(nm, price); renderMagicTop(); renderMagicFind(); });
       grid.appendChild(b);
     });
@@ -1587,7 +1666,7 @@ function fetchRoom(room, limit) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mitem';
       var q2 = padQty(it.name);
-      b.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q2 ? '✓ ' + q2 + ' on the pad' : '') + '</span>';
+      b.innerHTML = itemImgHtml(it) + '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q2 ? '✓ ' + q2 + ' on the pad' : '') + '</span>';
       b.addEventListener('click', function () { addToPad(it.name, it.price); renderMagicFind(); renderMagicTop(); });
       grid.appendChild(b);
     });
