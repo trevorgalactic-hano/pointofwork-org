@@ -1,0 +1,1481 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>The Dashboard 🖥️ · POW — Point of Work</title>
+<meta name="description" content="The POW Dashboard — your shift on one screen: your clock, your tasks, the order screen, your orders and your pages. By Totally New Technologies.">
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigclock{width:100%;font-size:1.25rem;padding:1rem 1.1rem;margin-top:.7rem;letter-spacing:.04em}
+input[type=text],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem}
+select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.badge{display:inline-block;min-width:20px;text-align:center;background:var(--gold);color:#000000;border-radius:999px;font-size:.75rem;font-weight:800;padding:.05rem .4rem}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
+.msgrow:last-child{border-bottom:none}
+.msgrow .who{color:var(--gold);font-size:.84rem;font-weight:600}
+.msgrow .when{color:var(--dim);font-size:.78rem;margin-left:.45rem}
+.msgrow .what{margin-top:.15rem;word-wrap:break-word;white-space:pre-wrap}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem}
+</style>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+<style id="pow-dashboard-style">
+/* POW DASHBOARD · Dec 5, 2026 — the employee's shift screen: one page left
+   open on the phone for the whole shift. Big, calm, glanceable type; pure
+   black & white like the whole family; the only color is the shift light
+   (🟢 on the clock · 🟡 on break · ⚪ off), which is emoji, not paint. */
+.dashhead{text-align:center;padding:1.2rem 0 .2rem}
+.bigclock{font-size:clamp(2.7rem,11vw,4.2rem);font-weight:800;color:#fff;letter-spacing:.04em;font-variant-numeric:tabular-nums;line-height:1.1}
+.dateline{color:var(--dim);font-size:1rem;margin-top:.15rem}
+.idline{margin-top:.7rem;font-size:1.05rem;color:var(--ink)}
+.idline .wpname{font-weight:800;color:#fff}
+.idline .empno{white-space:nowrap}
+.purpose{color:var(--dim);font-size:.95rem;margin:.8rem auto 0;max-width:34rem;line-height:1.55}
+.purpose b{color:var(--ink)}
+#kitPickWrap{margin-top:.7rem}
+#kitPick{max-width:100%}
+.statebig{font-size:clamp(1.45rem,6vw,1.9rem);color:#fff;font-weight:800;margin:.2rem 0 .1rem;line-height:1.25}
+.elapsed{font-size:2.4rem;font-weight:800;color:var(--gold);letter-spacing:.06em;font-variant-numeric:tabular-nums;line-height:1.15}
+.shiftline{color:var(--dim);font-size:.95rem;margin-top:.3rem}
+.shiftline b{color:var(--ink)}
+.stkcount{color:var(--dim);font-size:.9rem;margin:.1rem 0 .5rem}
+.stkrow{display:flex;align-items:flex-start;gap:.65rem;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
+.stkrow:last-child{border-bottom:none}
+.stkrow input[type=checkbox]{width:1.35rem;height:1.35rem;margin-top:.15rem;accent-color:#ffffff;flex:0 0 auto;cursor:pointer}
+.stkrow .stktext{flex:1;font-size:1.02rem}
+.stkrow.done .stktext{color:var(--dim);text-decoration:line-through}
+.stkrow .stkstation{color:var(--dim);font-size:.82rem;border:1px solid var(--line);border-radius:999px;padding:.05rem .5rem;white-space:nowrap}
+.stnhead{color:#fff;font-weight:800;font-size:1.05rem;margin:.85rem 0 .2rem;letter-spacing:.03em}
+.stnhead:first-child{margin-top:.1rem}
+.scrow{display:flex;align-items:baseline;flex-wrap:wrap;gap:.45rem .6rem;padding:.6rem .2rem;border-bottom:1px solid var(--line)}
+.scrow:last-child{border-bottom:none}
+.scnum{font-size:1.35rem;font-weight:800;color:#fff}
+.scfor{font-size:1.05rem}
+.scitems{color:var(--dim);font-size:.95rem;flex:1 1 100%}
+.scwait{color:var(--dim);font-size:.9rem;font-variant-numeric:tabular-nums;white-space:nowrap;margin-left:auto}
+.chip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .55rem;font-size:.78rem;font-weight:700;letter-spacing:.05em;white-space:nowrap}
+.chip.st-new{border-color:#ffffff;color:#ffffff}
+.chip.st-making{color:var(--ink)}
+.chip.st-held{border-color:#ffffff;background:#ffffff;color:#000000}
+.mrow{display:flex;align-items:baseline;flex-wrap:wrap;gap:.45rem .6rem;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
+.mrow:last-child{border-bottom:none}
+.mrow .mnum{font-size:1.15rem;font-weight:800;color:#fff}
+.mrow .mfor{font-size:1rem}
+.mrow .mcount{color:var(--dim);font-size:.9rem}
+.pgimg{max-width:180px;border-radius:10px;border:1px solid var(--line);display:block;margin-top:.35rem}
+</style>
+<style id="pow-dashboard-light">
+/* powThemeV1 "light" — black on white, the family's one personal choice.
+   A personal choice wins; else the workplace's settings: themeDefault;
+   else dark. Applied by toggling .light on <html>. */
+html.light{--bg:#ffffff;--panel:#f4f4f4;--panel2:#e9e9e9;--ink:#141414;--dim:#5a5a5a;--line:#c9c9c9;--line2:#a3a3a3;--gold:#000000}
+html.light body{background:#ffffff}
+html.light h1,html.light .bigclock,html.light .idline .wpname,html.light .statebig,html.light .scnum,html.light .stnhead,html.light .mrow .mnum,html.light .statusline{color:#000}
+html.light .btn{color:#ffffff}
+html.light .btn.ghost{color:#141414}
+html.light .stkrow input[type=checkbox]{accent-color:#000000}
+html.light .chip.st-new{border-color:#000000;color:#000000}
+html.light .chip.st-held{background:#000000;color:#ffffff;border-color:#000000}
+html.light .bar-os:hover{border-color:#000}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+
+  <div id="gateView">
+    <div class="dashhead">
+      <h1>🖥️ THE DASHBOARD</h1>
+      <p class="byline">Your shift, on one screen — the page an employee leaves open on their phone for the whole shift, <b>by Totally New Technologies</b></p>
+    </div>
+    <div class="card" style="text-align:center">
+      <p class="empty" id="gateLine">One moment — checking your sign-in…</p>
+      <p style="margin-top:.8rem"><a class="btn" href="/login">Sign in for work →</a></p>
+      <p class="fineprint">The dashboard wakes up the moment you sign in: your clock, your tasks, the order screen, your orders and your pages — one screen, all shift long. We track work, never people.</p>
+    </div>
+  </div>
+
+  <div id="appView" style="display:none">
+    <div class="dashhead">
+      <div class="bigclock" id="dashClock">--:--:--</div>
+      <div class="dateline" id="dashDate"></div>
+      <div class="idline" id="idLine"></div>
+      <div id="kitPickWrap" style="display:none"><select id="kitPick" aria-label="Pick a workplace"></select></div>
+      <p class="purpose">🖥️ <b>THE DASHBOARD — your shift, on one screen.</b> Leave this page open while you work. Everything on it is read from your workplace's own work records. We track work, never people.</p>
+    </div>
+
+    <div class="card" id="noKitCard" style="display:none">
+      <h2>🏢 YOUR WORKPLACE</h2>
+      <p class="empty">Open your workplace on this device first — join it from the Login page or from the invite link your owner sent you, and this dashboard becomes yours.</p>
+      <p style="margin-top:.6rem"><a class="btn ghost small" href="/login">Open the Login page →</a></p>
+    </div>
+
+    <div id="wpView">
+      <div id="powPhotoSlot"></div>
+      <div class="card">
+        <h2>🕐 MY SHIFT</h2>
+        <div id="clockBody"><p class="empty">Reading the clock…</p></div>
+        <p id="clockStatus" class="statusline"></p>
+        <p style="margin-top:.5rem"><button class="btn ghost small" id="fsBtn" type="button">⛶ TAKE OVER MY SCREEN</button></p>
+        <p class="fineprint" id="fsNote" style="display:none;margin-top:.5rem"></p>
+      </div>
+
+      <div class="card">
+        <h2>✅ MY TASKS</h2>
+        <div id="taskBody"><p class="empty">Reading your list…</p></div>
+      </div>
+
+      <div class="card">
+        <h2>📺 POW SCREEN</h2>
+        <p class="fineprint" style="margin-top:0">Every open order at this workplace, oldest first — the same board as the big screen, sized for your phone. Work happens on the full screen and the register; this board is for your eyes.</p>
+        <div id="screenBody"><p class="empty">Reading the board…</p></div>
+        <p style="margin-top:.7rem"><a class="btn ghost small" id="scrDoor" href="/screen">Open the full screen ↗</a></p>
+      </div>
+
+      <div class="card">
+        <h2>🧾 MY ORDERS</h2>
+        <div id="mineBody"><p class="empty">Reading your orders…</p></div>
+      </div>
+
+      <div class="card">
+        <h2>📟 MY PAGES</h2>
+        <div id="pagesBody"><p class="empty">Reading your pager…</p></div>
+        <p style="margin-top:.7rem"><a class="btn ghost small" href="/pager">Open my pager ↗</a></p>
+      </div>
+
+      <div class="card">
+        <h2>🔆 STAY AWAKE</h2>
+        <button class="btn bigclock" id="wakeBtn" type="button">🔆 KEEP SCREEN AWAKE</button>
+        <p class="fineprint" id="wakeLine" style="margin-top:.6rem">Tap, and this page asks your phone to keep the screen on while you work. Your phone decides how long it can — POW only asks, and asks again when you come back to the page.</p>
+        <p style="margin-top:.5rem"><button class="btn ghost small" id="dashRefresh" type="button">↻ Refresh everything</button></p>
+      </div>
+
+      <nav class="doors" id="doorRow" aria-label="POW doors"></nav>
+    </div>
+  </div>
+
+  <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>DASHBOARD · The employee's shift screen · POW by Totally New Technologies<br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</div>
+</div>
+
+<script>
+/* ===== POW shared core — the family's pattern: same Supabase project, same
+   publishable key, same rooms. One account everywhere. ===== */
+var SB_URL = 'https://ybfqhbbpntfsvzkixrmd.supabase.co';
+var SB_KEY = 'sb_publishable_eql-gimqJiKlIG7jFeb5ew_uw_QuQa1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
+
+var sb = null, me = null, myName = '';
+
+function insertMsg(room, body, after) {
+  if (!sb || !me) return;
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+
+/* bootDashboard(ready): the family's gate — an existing GALA session signs
+   you in here too. No session → the gate card stays up with the door to
+   /login. Nothing is faked. */
+function bootDashboard(ready) {
+  if (!window.supabase || !window.supabase.createClient) { var gl = $('gateLine'); if (gl) gl.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) { var gl2 = $('gateLine'); if (gl2) gl2.textContent = 'You are signed out — sign in and this screen is yours.'; return; }
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var g = $('gateView'); if (g) g.style.display = 'none';
+      var a = $('appView'); if (a) a.style.display = 'block';
+      ready();
+    });
+  });
+}
+</script>
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+<script>
+/* ===== POW DASHBOARD · Dec 5, 2026 =====
+   Your shift, on one screen — the page an employee leaves open on their
+   phone for the whole shift. Everything here is read from the workplace's
+   own records, in the family's own shapes:
+     clock: / break: / empno: / task: / task-done: — the /login contracts,
+       in orders:<slug>:<code>;
+     order: / status: / stations: — the /screen board's read, mirrored;
+     pager:<hero> — the /pager inbox, newest five.
+   The one-button shift toggle writes exactly the records /login writes —
+   same sid rules, same local day string; a missed clock-out is never
+   invented. Work state only: we track work, never people. No location is
+   read, nothing new is collected. */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function fmtClock(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtElapsed(ms) {
+    if (ms < 0) ms = 0;
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    return h + ':' + pad2(m) + ':' + pad2(ss);
+  }
+  function fmtHrs(ms) {
+    if (ms < 0) ms = 0;
+    var mins = Math.round(ms / 60000), h = Math.floor(mins / 60), m = mins % 60;
+    return h > 0 ? (h + 'h ' + m + 'm') : (m + 'm');
+  }
+  function fmtWait(ms) {
+    if (!(ms > 0)) ms = 0;
+    var s = Math.floor(ms / 1000);
+    var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    return h > 0 ? (h + ':' + pad2(m) + ':' + pad2(ss)) : (m + ':' + pad2(ss));
+  }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+
+  /* ---------- theme: powThemeV1 — personal choice, then the workplace's
+     settings: themeDefault, then dark. The family's one personal choice. */
+  function themeEff() {
+    var t = null;
+    try { t = localStorage.getItem('powThemeV1'); } catch (e) {}
+    if (t === 'light' || t === 'dark') return t;
+    return window.__powThemeDefault === 'light' ? 'light' : 'dark';
+  }
+  function applyTheme() { document.documentElement.classList.toggle('light', themeEff() === 'light'); }
+  applyTheme();
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var cur = null;
+
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function kitCode(k) { return trim(k.code || ''); }
+  function kitKey(k) { return k.id || (kitEst(k) + '|' + kitCode(k)); }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + kitCode(k); }
+  function crewRooms(k) {
+    var out = [], a = 'crew:' + slug(kitChannel(k)), b = 'crew:' + slug(kitEst(k));
+    out.push(a); if (b !== a) out.push(b);
+    return out;
+  }
+  function prefill(k) { return '?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(kitCode(k)); }
+  function myPagerRoom() { return 'pager:' + encodeURIComponent(myName); }
+
+  /* ---------- record parsing: the family's own shapes, read tolerantly ---------- */
+  function parseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in; /* early records: the in-time is the shift id */
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function clockBody(rec) { return 'clock:' + JSON.stringify(rec); }
+  function parseBreak(body) {
+    if (String(body || '').indexOf('break:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.sid === 'number' && typeof o.at === 'number' && (o.kind === 'start' || o.kind === 'end')) return o;
+    } catch (e) {}
+    return null;
+  }
+  function breakBody(rec) { return 'break:' + JSON.stringify(rec); }
+  function parseEmpNo(body) {
+    if (String(body || '').indexOf('empno:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) return { hero: String(o.hero), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function fmtEmpNo(n) { var s = String(n); while (s.length < 3) s = '0' + s; return 'EMP #' + s; }
+  /* lead: seats {v:1, role:'owner'|'manager', display, at} — parsed exactly
+     as /deep's crew board parses them: latest per hero wins (rows arrive
+     newest-first, so the first record seen stands), and a "left" note
+     retires the seat. A viewer with no lead: record is an employee. */
+  function parseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left };
+    } catch (e) {}
+    return null;
+  }
+  function parseShiftTask(body) {
+    if (String(body || '').indexOf('task:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.id && o.hero && o.text && o.day) return o; } catch (e) {}
+    return null;
+  }
+  function parseShiftTaskDel(body) {
+    if (String(body || '').indexOf('task-del:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.id) return o; } catch (e) {}
+    return null;
+  }
+  function parseShiftTaskDone(body) {
+    if (String(body || '').indexOf('task-done:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(10)); if (o && o.id) return o; } catch (e) {}
+    return null;
+  }
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseStations(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    var raw = null;
+    try { raw = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    var list = null;
+    if (Array.isArray(raw)) list = raw;
+    else if (raw && Array.isArray(raw.stations)) list = raw.stations;
+    else if (raw && Array.isArray(raw.names)) list = raw.names;
+    if (!list) return null;
+    var out = [];
+    list.forEach(function (e) {
+      if (typeof e === 'string') { if (trim(e)) out.push({ name: trim(e), action: '' }); }
+      else if (e && typeof e.name === 'string' && trim(e.name)) out.push({ name: trim(e.name), action: typeof e.action === 'string' ? e.action : '' });
+    });
+    return out.length ? out : null;
+  }
+  function parseSettings(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- shift state (from the room's records, exactly as /login) ---------- */
+  var roomRows = [];
+  var myOpen = null, myShifts = [];
+  var myBreakOpen = null, myBreakSpans = [];
+  var empByKey = {}, myEmpNo = null, empnoTried = '';
+  var clockBusy = false;
+  var myRole = '';          /* my lead: seat at the picked workplace: 'owner', 'manager', or '' — an employee */
+  var leadRowsCache = [];   /* the picked workplace's crew-room rows, scanned for lead: seats */
+
+  function analyze() {
+    var today = dayStr(Date.now());
+    var latest = {};
+    roomRows.forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c || c.day !== today) return;
+      var key = c.hero + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* rows arrive newest-first: first seen is the latest word */
+    });
+    var all = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
+    myShifts = all.filter(function (c) { return c.hero === myName; });
+    myOpen = null;
+    myShifts.forEach(function (c) { if (c.out == null) myOpen = c; });
+    /* my break state on the standing shift, as the toggle pages walk it */
+    myBreakOpen = null; myBreakSpans = [];
+    if (myOpen) {
+      var evs = [];
+      roomRows.forEach(function (r) {
+        var b = parseBreak(r.body);
+        if (b && b.hero === myName && b.sid === myOpen.sid) evs.push(b);
+      });
+      evs.sort(function (a, b) { return a.at - b.at; });
+      var pending = null;
+      evs.forEach(function (b) {
+        if (b.kind === 'start') { if (pending == null) pending = b.at; }
+        else if (pending != null) { myBreakSpans.push({ start: pending, end: b.at }); pending = null; }
+      });
+      myBreakOpen = pending;
+    }
+    /* employee numbers: creation order (created_at), the record's at as
+       the tiebreak — the database itself assigns the number */
+    empByKey = {};
+    var recs = [];
+    roomRows.forEach(function (r) {
+      var e = parseEmpNo(r.body);
+      if (e) recs.push({ hero: e.hero, at: e.at, ca: r.created_at || '' });
+    });
+    recs.sort(function (a, b) { if (a.ca !== b.ca) return a.ca < b.ca ? -1 : 1; return a.at - b.at; });
+    var next = 0;
+    recs.forEach(function (e) {
+      var k = e.hero.toLowerCase();
+      if (empByKey[k]) return;
+      empByKey[k] = ++next;
+    });
+    myEmpNo = myName ? (empByKey[String(myName).toLowerCase()] || null) : null;
+    /* the workplace's theme default, until a personal choice stands */
+    for (var i = 0; i < roomRows.length; i++) {
+      var st = parseSettings(roomRows[i].body);
+      if (st) { if (st.themeDefault === 'light' || st.themeDefault === 'dark') { window.__powThemeDefault = st.themeDefault; applyTheme(); } break; }
+    }
+  }
+
+  /* The assignment moment, exactly as /login: clock-in ensures my empno:
+     record exists in this workplace's room — check-then-write, at most one
+     attempt per room per session. */
+  function ensureEmpNo() {
+    if (!cur || !me || !myName) return;
+    if (myEmpNo) return;
+    var room = ordersRoom(cur);
+    if (empnoTried === room) return;
+    empnoTried = room;
+    insertMsg(room, 'empno:' + JSON.stringify({ v: 1, hero: myName, at: Date.now() }), function (row) {
+      if (row) loadRoom();
+    });
+  }
+
+  /* ---------- my seat at this workplace: owner, manager, or employee ----------
+     Read from the workplace's own lead: records, exactly as /deep's crew
+     board reads them: the crew rooms first, then this workplace's orders
+     room, first record seen per hero standing. The seat decides the doors:
+     the Owner and Deep doors exist on this dashboard only for the owner
+     (Trevor's order, Dec 5, 2026) — for managers and employees they are
+     never rendered at all. Recomputed whenever the workplace changes. */
+  function computeRole() {
+    var leads = {};
+    leadRowsCache.concat(roomRows).forEach(function (r) {
+      var ld = parseLead(r.body, r.hero_name);
+      if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
+    });
+    var mine = myName ? leads[String(myName).toLowerCase()] : null;
+    myRole = (mine && !mine.left) ? mine.role : '';
+  }
+  function loadLeads() {
+    if (!cur) { leadRowsCache = []; computeRole(); renderDoors(); return; }
+    var k = cur, all = [], seq = Promise.resolve();
+    crewRooms(k).forEach(function (room) {
+      seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) { all = all.concat(rows); });
+    });
+    seq.then(function () {
+      if (cur !== k) return;
+      leadRowsCache = all;
+      computeRole();
+      renderDoors();
+    });
+  }
+
+  /* ---------- the room: load, realtime, poll ---------- */
+  var liveCh = null, loadTimer = null;
+  function loadRoom() {
+    if (!cur || !me) return;
+    var room = ordersRoom(cur);
+    fetchRoom(room, 400).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      roomRows = rows;
+      analyze();
+      computeRole();
+      renderIdentity();
+      renderClock();
+      renderTasks();
+      renderScreen();
+      renderMine();
+      renderDoors();
+    });
+  }
+  function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadRoom(); }, 400); }
+  function subscribeRoom() {
+    if (!sb) return;
+    if (liveCh) { try { sb.removeChannel(liveCh); } catch (e) {} liveCh = null; }
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    try {
+      liveCh = sb.channel('dashboard-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
+    } catch (e) { liveCh = null; }
+  }
+  setInterval(function () { if (cur && me) { loadRoom(); fetchPages(); } }, 25000);
+
+  /* ---------- identity line ---------- */
+  function renderIdentity() {
+    var el = $('idLine');
+    if (!el) return;
+    el.innerHTML = '';
+    if (!cur) { el.textContent = myName; return; }
+    var wp = document.createElement('span'); wp.className = 'wpname'; wp.textContent = '🏢 ' + kitEst(cur);
+    el.appendChild(wp);
+    el.appendChild(document.createTextNode(' · ' + myName));
+    if (myEmpNo) {
+      var em = document.createElement('span'); em.className = 'empno';
+      em.textContent = ' · 🪪 ' + fmtEmpNo(myEmpNo);
+      el.appendChild(em);
+    }
+  }
+  function renderPicker() {
+    var wrap = $('kitPickWrap'), sel = $('kitPick');
+    if (!wrap || !sel) return;
+    if (kits.length < 2) { wrap.style.display = 'none'; return; }
+    wrap.style.display = 'block';
+    sel.innerHTML = '';
+    kits.forEach(function (k) {
+      var o = document.createElement('option');
+      o.value = kitKey(k);
+      o.textContent = '🏢 ' + kitEst(k) + ' — 📻 ' + kitChannel(k);
+      if (cur && o.value === kitKey(cur)) o.selected = true;
+      sel.appendChild(o);
+    });
+  }
+
+  /* ---------- 🕐 MY SHIFT — the one-button toggle, as /login walks it ---------- */
+  function shiftStage() {
+    if (!myOpen) return 'in';
+    if (myBreakOpen != null) return 'off';
+    if (myBreakSpans.length) return 'out';
+    return 'brk';
+  }
+  function renderClock() {
+    var box = $('clockBody');
+    if (!box) return;
+    if (!cur) { box.innerHTML = '<p class="empty">Open your workplace on this device and the clock wakes up.</p>'; return; }
+    var stage = shiftStage();
+    var dis = clockBusy ? ' disabled' : '';
+    var html = '';
+    if (myOpen) {
+      if (stage === 'off') {
+        html = '<div class="statebig">🟡 ON BREAK — since ' + esc(fmtClock(myBreakOpen)) + '</div>' +
+          '<div class="elapsed" id="elapsedEl">' + esc(fmtElapsed(Date.now() - myOpen.in)) + '</div>' +
+          '<p class="shiftline">On the clock since <b>' + esc(fmtClock(myOpen.in)) + '</b> at <b>' + esc(kitEst(cur)) + '</b> — your shift is still running, and the break is part of its record.</p>' +
+          '<button class="btn bigclock" id="shiftBtn" data-stage="off" type="button"' + dis + '>▶️ OFF BREAK — back to work</button>';
+      } else if (stage === 'out') {
+        var sp = myBreakSpans[myBreakSpans.length - 1];
+        html = '<div class="statebig">🟢 ON THE CLOCK — since ' + esc(fmtClock(myOpen.in)) + '</div>' +
+          '<div class="elapsed" id="elapsedEl">' + esc(fmtElapsed(Date.now() - myOpen.in)) + '</div>' +
+          '<p class="shiftline">Break taken: <b>' + esc(fmtClock(sp.start)) + ' → ' + esc(fmtClock(sp.end)) + '</b> · ' + esc(fmtHrs(sp.end - sp.start)) + '. One more tap ends the shift.</p>' +
+          '<button class="btn bigclock" id="shiftBtn" data-stage="out" type="button"' + dis + '>🔴 CLOCK OUT — end the shift</button>';
+      } else {
+        html = '<div class="statebig">🟢 ON THE CLOCK — since ' + esc(fmtClock(myOpen.in)) + '</div>' +
+          '<div class="elapsed" id="elapsedEl">' + esc(fmtElapsed(Date.now() - myOpen.in)) + '</div>' +
+          '<p class="shiftline">Your shift clock is running at <b>' + esc(kitEst(cur)) + '</b>. The button walks your day in order: break, then clock out.</p>' +
+          '<button class="btn bigclock" id="shiftBtn" data-stage="brk" type="button"' + dis + '>☕ ON BREAK — start your break</button>';
+      }
+    } else if (myShifts.length) {
+      html = '<div class="statebig">⚪ OFF THE CLOCK</div>';
+      var total = 0;
+      myShifts.forEach(function (c) {
+        total += (c.out - c.in);
+        html += '<p class="shiftline">Shift: <b>' + esc(fmtClock(c.in)) + ' → ' + esc(fmtClock(c.out)) + '</b> · ' + esc(fmtHrs(c.out - c.in)) + (c.auto ? ' · closed the page' : '') + '</p>';
+      });
+      html += '<p class="shiftline">Total on the clock today: <b>' + esc(fmtHrs(total)) + '</b> at <b>' + esc(kitEst(cur)) + '</b>.</p>' +
+        '<button class="btn bigclock" id="shiftBtn" data-stage="in" type="button"' + dis + '>🟢 CLOCK IN — a second shift</button>';
+    } else {
+      html = '<div class="statebig">⚪ OFF THE CLOCK</div>' +
+        '<p class="shiftline">Ready when you are, ' + esc(myName) + '. Clocking in starts your shift at <b>' + esc(kitEst(cur)) + '</b> — and puts you in the Point of Work system for the day.</p>' +
+        '<button class="btn bigclock" id="shiftBtn" data-stage="in" type="button"' + dis + '>🟢 CLOCK IN — start the shift</button>';
+    }
+    box.innerHTML = html;
+    var btn = $('shiftBtn');
+    if (btn) btn.addEventListener('click', shiftToggle);
+  }
+  /* ---------- ⛶ the screen takeover ----------
+     The same tap that clocks you in also asks the browser for the whole
+     screen (Trevor's order, Dec 5, 2026) — requested inside the tap itself,
+     because browsers only grant fullscreen to a tap, and only on the
+     clock-in step of the toggle: break and clock-out taps never ask. The
+     ⛶ button in this card asks any time, for anyone who arrived already
+     clocked in. A refusal is never papered over: the card says the browser
+     kept the window as-is and points at the wordmark, which carries the
+     family's own takeover. Nothing loads fullscreen on its own — arriving
+     from /login's clock-in redirect asks nothing until a tap. */
+  function fsRefused() {
+    var n = $('fsNote');
+    if (n) { n.textContent = 'Your browser kept the window as-is — the wordmark top-right also takes over the screen.'; n.style.display = 'block'; }
+  }
+  function takeOverScreen() {
+    try {
+      if (document.fullscreenElement || document.webkitFullscreenElement) return;
+      var rootEl = document.documentElement;
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (!req) { fsRefused(); return; }
+      var p = req.call(rootEl);
+      if (p && typeof p.catch === 'function') p.catch(function () { fsRefused(); });
+    } catch (e) { fsRefused(); }
+  }
+  function shiftToggle() {
+    var stage = shiftStage();
+    if (stage === 'in') clockIn();
+    else if (stage === 'brk') breakStart();
+    else if (stage === 'off') breakEnd();
+    else clockOut();
+  }
+  function clockIn() {
+    if (!cur || clockBusy || myOpen) return;
+    takeOverScreen(); /* the clock-in tap asks for the whole screen, in the tap */
+    ensureEmpNo();
+    clockBusy = true; renderClock();
+    var now = Date.now();
+    var rec = { v: 1, hero: myName, day: dayStr(now), in: now, out: null, auto: false, sid: now };
+    insertMsg(ordersRoom(cur), clockBody(rec), function (row) {
+      clockBusy = false;
+      if (!row) { $('clockStatus').textContent = 'The clock could not punch in — check your connection and try again.'; renderClock(); return; }
+      $('clockStatus').textContent = '⏱ You are on the clock at ' + kitEst(cur) + ' — since ' + fmtClock(now) + '. Have a great shift!';
+      loadRoom();
+    });
+  }
+  function clockOut() {
+    if (!cur || clockBusy || !myOpen) return;
+    clockBusy = true; renderClock();
+    var open = myOpen;
+    var rec = { v: 1, hero: open.hero, day: open.day, in: open.in, out: Date.now(), auto: false, sid: open.sid };
+    insertMsg(ordersRoom(cur), clockBody(rec), function (row) {
+      clockBusy = false;
+      if (!row) { $('clockStatus').textContent = 'The clock could not punch out — check your connection and try again.'; renderClock(); return; }
+      $('clockStatus').textContent = '⚪ Clocked out at ' + fmtClock(rec.out) + ' — shift length ' + fmtHrs(rec.out - rec.in) + '. See you next shift!';
+      loadRoom();
+    });
+  }
+  function breakStart() {
+    if (!cur || clockBusy || !myOpen || myBreakOpen != null) return;
+    clockBusy = true; renderClock();
+    var now = Date.now();
+    var rec = { v: 1, hero: myName, day: myOpen.day, sid: myOpen.sid, at: now, kind: 'start' };
+    insertMsg(ordersRoom(cur), breakBody(rec), function (row) {
+      clockBusy = false;
+      if (!row) { $('clockStatus').textContent = 'The break could not start — check your connection and try again.'; renderClock(); return; }
+      $('clockStatus').textContent = '☕ On break since ' + fmtClock(now) + ' — your shift is still running. Enjoy it!';
+      loadRoom();
+    });
+  }
+  function breakEnd() {
+    if (!cur || clockBusy || !myOpen || myBreakOpen == null) return;
+    clockBusy = true; renderClock();
+    var now = Date.now();
+    var rec = { v: 1, hero: myName, day: myOpen.day, sid: myOpen.sid, at: now, kind: 'end' };
+    insertMsg(ordersRoom(cur), breakBody(rec), function (row) {
+      clockBusy = false;
+      if (!row) { $('clockStatus').textContent = 'The break could not end — check your connection and try again.'; renderClock(); return; }
+      $('clockStatus').textContent = '▶️ Off break at ' + fmtClock(now) + ' — back on the floor at ' + kitEst(cur) + '.';
+      loadRoom();
+    });
+  }
+
+  /* ---------- ✅ MY TASKS — today's list for me, as /login renders it ---------- */
+  function myShiftTasks() {
+    var today = dayStr(Date.now());
+    var decided = {}, dones = {};
+    roomRows.forEach(function (r) {
+      var d = parseShiftTaskDel(r.body);
+      if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var t = parseShiftTask(r.body);
+      if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
+      var td = parseShiftTaskDone(r.body);
+      if (td && !(td.id in dones)) dones[td.id] = !!td.done;
+    });
+    var out = [];
+    Object.keys(decided).forEach(function (id) {
+      var t = decided[id];
+      if (t && t.day === today && t.hero === myName) out.push({ task: t, done: dones[id] === true });
+    });
+    out.sort(function (a, b) {
+      var d = (a.task.at || 0) - (b.task.at || 0);
+      if (d) return d;
+      return String(a.task.id) < String(b.task.id) ? -1 : 1;
+    });
+    return out;
+  }
+  function renderTasks() {
+    var box = $('taskBody');
+    if (!box) return;
+    if (!cur) { box.innerHTML = '<p class="empty">Open your workplace on this device and your list lands here.</p>'; return; }
+    var mine = myShiftTasks();
+    if (!mine.length) {
+      box.innerHTML = '<p class="empty">No tasks on your list yet today — when your manager writes your shift list at /tasks, it lands right here.</p>';
+      return;
+    }
+    var doneN = 0;
+    mine.forEach(function (m) { if (m.done) doneN++; });
+    var html = '<p class="stkcount">' + doneN + '/' + mine.length + ' done — check a task off as you finish it; your manager watches the list fill in.</p>';
+    mine.forEach(function (m) {
+      html += '<div class="stkrow' + (m.done ? ' done' : '') + '">' +
+        '<input type="checkbox" data-stk="' + esc(m.task.id) + '"' + (m.done ? ' checked' : '') + ' aria-label="Done: ' + esc(m.task.text) + '">' +
+        '<span class="stktext">' + esc(m.task.text) + '</span>' +
+        (m.task.station ? '<span class="stkstation">' + esc(m.task.station) + '</span>' : '') +
+        '</div>';
+    });
+    box.innerHTML = html;
+    var boxes = box.querySelectorAll('input[type=checkbox][data-stk]');
+    for (var i = 0; i < boxes.length; i++) {
+      boxes[i].addEventListener('change', function () {
+        var id = this.getAttribute('data-stk'), done = this.checked;
+        insertMsg(ordersRoom(cur), 'task-done:' + JSON.stringify({ v: 1, id: id, done: done ? 1 : 0, by: myName, at: Date.now() }), function (row) {
+          if (row) loadRoom();
+        });
+      });
+    }
+  }
+
+  /* ---------- 📺 POW SCREEN + 🧾 MY ORDERS — the /screen read, mirrored ---------- */
+  var DEFAULT_LINE = ['Station 1', 'Station 2', 'Station 3'];
+  function stationIndexOf(line, name) { for (var i = 0; i < line.length; i++) if (line[i].name === name) return i; return -1; }
+  /* where an order stands, resolved exactly as /screen resolves it:
+     {idx, st, hold} — idx -1 = off the line (DONE/VOID) */
+  function orderPlace(line, status) {
+    if (!status) return { idx: 0, st: 'NEW', hold: false };
+    if (status.st === 'DONE') return { idx: -1, st: 'DONE', hold: false };
+    if (status.st === 'VOID') return { idx: -1, st: 'VOID', hold: false };
+    var held = (status.hold === 1 || status.hold === true);
+    var st = (status.st === 'NEW') ? 'NEW' : 'MAKING';
+    if (typeof status.station === 'string' && stationIndexOf(line, status.station) >= 0) return { idx: stationIndexOf(line, status.station), st: st, hold: held };
+    if (typeof status.sname === 'string' && stationIndexOf(line, status.sname) >= 0) return { idx: stationIndexOf(line, status.sname), st: st, hold: held };
+    if (typeof status.sidx === 'number' && isFinite(status.sidx)) return { idx: Math.max(0, Math.min(line.length - 1, Math.floor(status.sidx))), st: st, hold: held };
+    if (typeof status.station === 'number' && isFinite(status.station)) return { idx: Math.max(0, Math.min(line.length - 1, Math.floor(status.station))), st: st, hold: held };
+    return { idx: 0, st: st, hold: held };
+  }
+  function liveOrders() {
+    var line = null;
+    for (var i = 0; i < roomRows.length; i++) { line = parseStations(roomRows[i].body); if (line) break; }
+    if (!line) line = DEFAULT_LINE.map(function (n) { return { name: n, action: '' }; });
+    var statusByOid = {};
+    roomRows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+    });
+    var list = [];
+    roomRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || !isToday(r.created_at)) return;
+      var p = orderPlace(line, statusByOid[r.id] || null);
+      if (p.idx < 0) return; /* DONE / VOID stand at no station */
+      var placed = 0;
+      try { placed = new Date(r.created_at).getTime() || 0; } catch (err) {}
+      if (!placed && o.at) { try { placed = new Date(o.at).getTime() || 0; } catch (err2) {} }
+      list.push({ row: r, o: o, idx: p.idx, st: p.st, hold: p.hold, placed: placed, taker: o.by || r.hero_name || '' });
+    });
+    list.sort(function (a, b) { return a.placed - b.placed; }); /* oldest first — the line works first-in, first-out */
+    return { line: line, list: list };
+  }
+  function itemSummary(o) {
+    var parts = [], restQty = 0;
+    o.items.forEach(function (it, i) {
+      if (i < 2) parts.push(it.qty + ' × ' + it.name);
+      else restQty += it.qty;
+    });
+    var txt = parts.join(', ');
+    if (restQty > 0) txt += ' · +' + restQty + ' more';
+    return txt;
+  }
+  function itemCount(o) { var k = 0; o.items.forEach(function (i) { k += i.qty; }); return k; }
+  function chipHTML(e) {
+    if (e.hold) return '<span class="chip st-held">⏸ HELD</span>';
+    return '<span class="chip ' + (e.st === 'MAKING' ? 'st-making' : 'st-new') + '">' + esc(e.st) + '</span>';
+  }
+  function renderScreen() {
+    var box = $('screenBody');
+    if (!box) return;
+    var door = $('scrDoor');
+    if (door && cur) door.href = '/screen' + prefill(cur);
+    if (!cur) { box.innerHTML = '<p class="empty">Open your workplace on this device and its board lands here.</p>'; return; }
+    var live = liveOrders();
+    if (!live.list.length) { box.innerHTML = '<p class="empty">The board is clear — no open orders right now.</p>'; return; }
+    var html = '';
+    live.line.forEach(function (s, idx) {
+      var here = live.list.filter(function (e) { return e.idx === idx; });
+      if (!here.length) return;
+      html += '<div class="stnhead">📺 ' + esc(s.name) + '</div>';
+      here.forEach(function (e) {
+        html += '<div class="scrow">' +
+          '<span class="scnum">#' + esc(e.o.n) + '</span>' +
+          '<span class="scfor">for ' + esc(e.o.forName || 'the counter') + '</span>' +
+          chipHTML(e) +
+          '<span class="scwait" data-wait="' + e.placed + '">⏱ ' + esc(fmtWait(Date.now() - e.placed)) + '</span>' +
+          '<span class="scitems">' + esc(itemSummary(e.o)) + '</span>' +
+          '</div>';
+      });
+    });
+    box.innerHTML = html || '<p class="empty">The board is clear — no open orders right now.</p>';
+  }
+  function renderMine() {
+    var box = $('mineBody');
+    if (!box) return;
+    if (!cur) { box.innerHTML = '<p class="empty">Open your workplace on this device and your orders land here.</p>'; return; }
+    var live = liveOrders();
+    var mine = live.list.filter(function (e) { return String(e.taker).toLowerCase() === String(myName).toLowerCase(); });
+    if (!mine.length) { box.innerHTML = '<p class="empty">You haven\'t taken a live order yet.</p>'; return; }
+    var html = '';
+    mine.forEach(function (e) {
+      html += '<div class="mrow">' +
+        '<span class="mnum">#' + esc(e.o.n) + '</span>' +
+        '<span class="mfor">for ' + esc(e.o.forName || 'the counter') + '</span>' +
+        '<span class="mcount">' + itemCount(e.o) + (itemCount(e.o) === 1 ? ' item' : ' items') + '</span>' +
+        chipHTML(e) +
+        '<span class="scwait" data-wait="' + e.placed + '">⏱ ' + esc(fmtWait(Date.now() - e.placed)) + '</span>' +
+        '</div>';
+    });
+    box.innerHTML = html;
+  }
+
+  /* ---------- 📟 MY PAGES — the /pager inbox, newest five ---------- */
+  function pagerReadMap() {
+    var map = {};
+    try {
+      var raw = JSON.parse(localStorage.getItem('galaPagerV1') || '[]');
+      if (Array.isArray(raw)) raw.forEach(function (e) { if (e && e.id) map[String(e.id)] = !!e.read; });
+    } catch (e) {}
+    return map;
+  }
+  /* an image page carries its picture as an 'img:' + data URL line — the
+     messengers' img: trick, exactly as /pager parses it */
+  function parseImagePage(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), src = null, cap = [], i, ln, payload;
+    for (i = 0; i < lines.length; i++) {
+      ln = lines[i].replace(/^\s+|\s+$/g, '');
+      payload = null;
+      if (ln.indexOf('img:') === 0) payload = ln.slice(4);
+      else if (ln.indexOf('data:image/') === 0) payload = ln;
+      if (payload && payload.indexOf('data:image/') === 0 && !/\s/.test(payload)) src = payload;
+      else if (ln) cap.push(ln);
+    }
+    if (!src) return null;
+    return { src: src, caption: cap.join('\n') };
+  }
+  function fetchPages() {
+    if (!sb || !me || !myName) return;
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', myPagerRoom()).order('created_at', { ascending: false }).limit(60)
+      .then(function (r) { renderPages((r && r.data) || []); }, function () {});
+  }
+  function renderPages(rows) {
+    var box = $('pagesBody');
+    if (!box) return;
+    box.innerHTML = '';
+    if (!rows.length) { box.innerHTML = '<p class="empty">No pages yet. When a manager or the training pages you, it lands here.</p>'; return; }
+    var readMap = pagerReadMap();
+    rows.slice(0, 5).forEach(function (r) {
+      var row = document.createElement('div'); row.className = 'msgrow';
+      var head = document.createElement('div');
+      var who = document.createElement('span'); who.className = 'who'; who.textContent = '📟 ' + (r.hero_name || 'A Super');
+      var when = document.createElement('span'); when.className = 'when'; when.textContent = fmtWhen(r.created_at);
+      head.appendChild(who); head.appendChild(when);
+      if (!readMap['srv' + r.id]) {
+        var b = document.createElement('span'); b.className = 'badge'; b.style.marginLeft = '.45rem'; b.textContent = 'new';
+        head.appendChild(b);
+      }
+      row.appendChild(head);
+      var what = document.createElement('div'); what.className = 'what';
+      var ip = parseImagePage(r.body);
+      if (ip) {
+        var cap = document.createElement('div'); cap.textContent = ip.caption || '📷 IMAGE page';
+        what.appendChild(cap);
+        var img = document.createElement('img'); img.className = 'pgimg'; img.src = ip.src; img.alt = ip.caption || 'Image page';
+        what.appendChild(img);
+      } else {
+        what.textContent = String(r.body || '');
+      }
+      row.appendChild(what);
+      box.appendChild(row);
+    });
+  }
+
+  /* ---------- 🔆 KEEP SCREEN AWAKE — the phone decides; POW only asks ---------- */
+  var wakeLock = null, wakeWanted = false;
+  function renderWake() {
+    var btn = $('wakeBtn'), line = $('wakeLine');
+    if (!btn) return;
+    btn.textContent = wakeWanted ? '🔆 SCREEN AWAKE — tap to let it sleep' : '🔆 KEEP SCREEN AWAKE';
+    if (line) {
+      line.textContent = wakeWanted
+        ? 'Awake is on — this page asked your phone to keep the screen on, and asks again whenever you come back to it. Your phone decides how long it can; POW only asks.'
+        : 'Tap, and this page asks your phone to keep the screen on while you work. Your phone decides how long it can — POW only asks, and asks again when you come back to the page.';
+    }
+  }
+  function askWake() {
+    if (!('wakeLock' in navigator) || !navigator.wakeLock || typeof navigator.wakeLock.request !== 'function') {
+      var line = $('wakeLine');
+      if (line) line.textContent = 'This phone\'s browser can\'t be asked to stay awake — no harm done; the dashboard still refreshes itself while it stands open.';
+      return;
+    }
+    try {
+      var p = navigator.wakeLock.request('screen');
+      if (p && typeof p.then === 'function') {
+        p.then(function (lock) {
+          wakeLock = lock;
+          try {
+            lock.addEventListener('release', function () { if (wakeLock === lock) wakeLock = null; });
+          } catch (e) {}
+        }, function () { wakeLock = null; });
+      }
+    } catch (e) {}
+  }
+  function dropWake() {
+    if (wakeLock) { try { var pr = wakeLock.release(); if (pr && pr.catch) pr.catch(function () {}); } catch (e) {} wakeLock = null; }
+  }
+  $('wakeBtn').addEventListener('click', function () {
+    wakeWanted = !wakeWanted;
+    if (wakeWanted) askWake(); else dropWake();
+    renderWake();
+  });
+  document.addEventListener('visibilitychange', function () {
+    if (wakeWanted && document.visibilityState === 'visible' && !wakeLock) askWake();
+  });
+
+  /* ---------- doors ---------- */
+  function renderDoors() {
+    var nav = $('doorRow');
+    if (!nav) return;
+    var doors = [
+      ['🧑‍💼', 'Employee', '/employee', true],
+      ['🧾', 'POS', '/pos', true],
+      ['📺', 'Screen', '/screen', true],
+      ['📋', 'Orders', '/orders', true],
+      ['📟', 'Pager', '/pager', true],
+      ['📻', 'Walkie Talkie', '/walkietalkie', false],
+      ['💼', 'Workspace', '/workspace', true]
+    ];
+    /* The owner's doors — rendered only when my lead: seat at this
+       workplace is owner. For managers and employees these two doors are
+       absent from the page entirely, never merely hidden. */
+    if (myRole === 'owner') {
+      doors.push(['🏢', 'Owner', '/owner', true]);
+      doors.push(['📡', 'Deep', '/deep', true]);
+    }
+    nav.innerHTML = '';
+    doors.forEach(function (d) {
+      var a = document.createElement('a');
+      a.href = d[2] + ((d[3] && cur) ? prefill(cur) : '');
+      a.textContent = d[0] + ' ' + d[1];
+      nav.appendChild(a);
+    });
+  }
+
+  /* ---------- the big clock + ticking times ---------- */
+  function tickDash() {
+    var c = $('dashClock');
+    if (c) { try { c.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {} }
+    var d = $('dashDate');
+    if (d) { try { d.textContent = new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' }); } catch (e) {} }
+    var el = $('elapsedEl');
+    if (el && myOpen) el.textContent = fmtElapsed(Date.now() - myOpen.in);
+    var waits = document.querySelectorAll('[data-wait]');
+    for (var i = 0; i < waits.length; i++) {
+      var t0 = Number(waits[i].getAttribute('data-wait'));
+      if (t0) waits[i].textContent = '⏱ ' + fmtWait(Date.now() - t0);
+    }
+  }
+  setInterval(tickDash, 1000);
+
+  /* ---------- workplace picking ---------- */
+  function kitFromParams() {
+    var q = null;
+    try { q = new URLSearchParams(location.search || ''); } catch (e) {}
+    if (!q) return null;
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+    if (!wp || !code) return null;
+    var chan = ch || wp;
+    var found = null;
+    kits.forEach(function (k) { if (ordersRoom(k) === ('orders:' + slug(chan) + ':' + code)) found = k; });
+    if (!found) {
+      found = { id: 'wp' + Date.now().toString(36), est: wp, channel: chan, code: code, room: 'wt:u:' + slug(chan) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+      kits.push(found); saveKits();
+    }
+    return found;
+  }
+  function pickDefaultKit() {
+    if (!kits.length) return null;
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+  function pick(k) {
+    cur = k || null;
+    roomRows = []; myOpen = null; myShifts = []; myBreakOpen = null; myBreakSpans = [];
+    empByKey = {}; myEmpNo = null; empnoTried = '';
+    myRole = ''; leadRowsCache = [];
+    var noKit = $('noKitCard'), wp = $('wpView');
+    if (!cur) {
+      if (noKit) noKit.style.display = 'block';
+      if (wp) wp.style.display = 'none';
+      renderIdentity();
+      renderDoors();
+      return;
+    }
+    if (noKit) noKit.style.display = 'none';
+    if (wp) wp.style.display = 'block';
+    renderPicker();
+    renderIdentity();
+    renderDoors();
+    subscribeRoom();
+    loadRoom();
+    loadLeads();
+    fetchPages();
+  }
+  $('kitPick').addEventListener('change', function () {
+    var v = this.value;
+    for (var i = 0; i < kits.length; i++) { if (kitKey(kits[i]) === v) { pick(kits[i]); return; } }
+  });
+  $('dashRefresh').addEventListener('click', function () { if (cur && me) { loadRoom(); fetchPages(); } });
+  var fsBtnEl = $('fsBtn');
+  if (fsBtnEl) fsBtnEl.addEventListener('click', takeOverScreen);
+
+  /* ---------- boot ---------- */
+  bootDashboard(function () {
+    tickDash();
+    var fromLink = kitFromParams();
+    pick(fromLink || pickDefaultKit());
+  });
+})();
+</script>
+<style id="pow-photo-style">
+.powphoto-av{width:64px;height:64px;border-radius:50%;border:1px solid rgba(127,127,127,.65);background:rgba(127,127,127,.16);color:inherit;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:1.5rem;flex:none;overflow:hidden}
+.powphoto-av img{width:100%;height:100%;object-fit:cover;display:block}
+.powphoto-row{display:flex;gap:.9rem;align-items:center;flex-wrap:wrap;margin-top:.4rem}
+.powphoto-ctl{display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+</style>
+<script>
+/* ===== POW PROFILE PHOTO · Dec 5, 2026 =====
+   Every seat can put a face on their Point of Work profile — employee,
+   manager, or owner. The record rides the workplace's own roster room,
+   crew:<slug>, in the family's newest-per-hero discipline:
+     body "photo:" + JSON {v:1, hero, img, at}
+   img is a JPEG data URL shrunk on this device to at most 240x240 with a
+   hard cap of ~60 KB of encoded text — shrink further or refuse, never
+   write bigger. img:"" is the removing note. The hero written is ALWAYS
+   this page's own signed-in name (myName): the module has no other name
+   to write, so nobody can set another person's photo. The picker is the
+   device's own file picker (accept="image/*") — POW never opens a
+   camera itself. */
+(function () {
+  'use strict';
+  var slot = document.getElementById('powPhotoSlot');
+  if (!slot) return;
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  var WP_KEY = 'galaWorkplacesV1';
+  var MAX_URL = 61440; /* ~60 KB of encoded image — the hard cap */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function roomsFor(k) {
+    var out = [], a = 'crew:' + slug(kitChannel(k)), b = 'crew:' + slug(kitEst(k));
+    out.push(a); if (b !== a) out.push(b);
+    return out;
+  }
+  var kit = null;       /* the workplace this card is aimed at */
+  var myPhoto = '';     /* my photo of record ('' = none) */
+  var pending = '';     /* a chosen photo, shrunk, waiting for SAVE */
+  var els = null;
+
+  function resolveKit() {
+    if (typeof myReg !== 'undefined' && myReg && myReg.channel) return { est: myReg.est || '', channel: myReg.channel, code: myReg.code || '' };
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var q = null; try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q && (q.get('wp') || q.get('ch') || q.get('code'))) {
+      var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+      for (var i = 0; i < kits.length; i++) {
+        var k = kits[i];
+        if (code && trim(k.code || '') !== code) continue;
+        if (ch && slug(ch) !== slug(kitChannel(k))) continue;
+        if (wp && slug(wp) !== slug(kitEst(k)) && slug(wp) !== slug(kitChannel(k))) continue;
+        return k;
+      }
+    }
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+  function parsePhoto(body) {
+    if (String(body || '').indexOf('photo:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero) {
+        var img = String(o.img || '');
+        if (img && img.indexOf('data:image/') !== 0) img = '';
+        return { hero: String(o.hero), img: img };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 200)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function loadMyPhoto() {
+    if (!kit) return;
+    var photos = {}, seq = Promise.resolve();
+    roomsFor(kit).forEach(function (room) {
+      seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) {
+        /* rows arrive newest first — the first sighting of a hero is their latest word */
+        rows.forEach(function (r) {
+          var p = parsePhoto(r.body);
+          if (!p) return;
+          var k = p.hero.toLowerCase();
+          if (!(k in photos)) photos[k] = p.img;
+        });
+      });
+    });
+    seq.then(function () { myPhoto = photos[String(myName).toLowerCase()] || ''; paint(); });
+  }
+  function writePhoto(img, after) {
+    /* the one write path — the hero is this page's signed-in name, always */
+    var body = 'photo:' + JSON.stringify({ v: 1, hero: myName, img: img, at: Date.now() });
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: roomsFor(kit)[0] })
+      .select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { after(r && r.data ? r.data[0] : null); }, function () { after(null); });
+  }
+  function shrink(file, done) {
+    var rd = new FileReader();
+    rd.onload = function () {
+      var img = new Image();
+      img.onload = function () {
+        var side = Math.min(img.naturalWidth || 0, img.naturalHeight || 0);
+        if (!side) { done(''); return; }
+        var size = Math.min(240, side);
+        (function attempt() {
+          var cv = document.createElement('canvas'); cv.width = size; cv.height = size;
+          var cx = cv.getContext('2d');
+          cx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, size, size);
+          var url = '';
+          try { url = cv.toDataURL('image/jpeg', 0.72); } catch (e) { url = ''; }
+          if (url && url.length <= MAX_URL) { done(url); return; }
+          if (size <= 64) { done(''); return; }
+          size = Math.max(64, Math.floor(size * 0.8));
+          attempt();
+        })();
+      };
+      img.onerror = function () { done(''); };
+      img.src = rd.result;
+    };
+    rd.onerror = function () { done(''); };
+    rd.readAsDataURL(file);
+  }
+  function paint() {
+    if (!els) return;
+    var shown = pending || myPhoto;
+    els.av.innerHTML = '';
+    if (shown) {
+      var im = document.createElement('img'); im.src = shown; im.alt = 'Your profile photo';
+      els.av.appendChild(im);
+    } else {
+      els.av.textContent = String(myName || '?').charAt(0).toUpperCase();
+    }
+    els.where.textContent = kit ? ('🏢 ' + kitEst(kit)) : '';
+    els.save.style.display = pending ? '' : 'none';
+    els.remove.style.display = (!pending && myPhoto) ? '' : 'none';
+    els.note.textContent = pending ? 'New photo picked — tap SAVE to put it on your profile.' : '';
+  }
+  function build() {
+    slot.innerHTML = '';
+    var card = document.createElement('div'); card.className = 'card powphoto';
+    var h = document.createElement('h2'); h.textContent = '🖼️ MY PHOTO'; card.appendChild(h);
+    var law = document.createElement('p'); law.className = 'fineprint'; law.style.marginTop = '0';
+    law.textContent = 'Your photo shows on your workplace\'s crew boards so your team can put a face to your name. Only you can set your photo.';
+    card.appendChild(law);
+    var where = document.createElement('p'); where.className = 'fineprint'; card.appendChild(where);
+    /* a workplace picker, only when this device knows more than one and
+       the page itself has not already named my workplace (myReg) */
+    var kits = loadKits();
+    var hasReg = (typeof myReg !== 'undefined' && myReg && myReg.channel);
+    if (!hasReg && kits.length > 1) {
+      var sel = document.createElement('select'); sel.id = 'powPhotoKit'; sel.style.cssText = 'width:100%;max-width:520px;margin:.2rem 0 .4rem';
+      kits.forEach(function (k) {
+        var o = document.createElement('option');
+        o.value = kitChannel(k) + '|' + kitEst(k) + '|' + trim(k.code || '');
+        o.textContent = '🏢 ' + kitEst(k) + ' — 📻 ' + kitChannel(k);
+        if (kit && o.value === kitChannel(kit) + '|' + kitEst(kit) + '|' + trim(kit.code || '')) o.selected = true;
+        sel.appendChild(o);
+      });
+      sel.addEventListener('change', function () {
+        var p = sel.value.split('|');
+        kit = { channel: p[0], est: p[1], code: p[2] || '' };
+        pending = ''; setStatus('');
+        loadMyPhoto(); paint();
+      });
+      card.appendChild(sel);
+    }
+    var row = document.createElement('div'); row.className = 'powphoto-row';
+    var av = document.createElement('span'); av.className = 'powphoto-av';
+    var ctl = document.createElement('div'); ctl.className = 'powphoto-ctl';
+    var label = document.createElement('label'); label.className = 'btn ghost small'; label.htmlFor = 'powPhotoFile'; label.textContent = '📷 Choose a photo';
+    var file = document.createElement('input'); file.type = 'file'; file.id = 'powPhotoFile'; file.accept = 'image/*'; file.style.display = 'none';
+    var save = document.createElement('button'); save.type = 'button'; save.className = 'btn small'; save.textContent = '💾 SAVE';
+    var remove = document.createElement('button'); remove.type = 'button'; remove.className = 'btn ghost small'; remove.textContent = '🗑️ REMOVE';
+    ctl.appendChild(label); ctl.appendChild(save); ctl.appendChild(remove);
+    row.appendChild(av); row.appendChild(ctl);
+    var note = document.createElement('p'); note.className = 'fineprint';
+    var st = document.createElement('div'); st.className = 'statusline';
+    card.appendChild(row); card.appendChild(file); card.appendChild(note); card.appendChild(st);
+    slot.appendChild(card);
+    els = { av: av, where: where, save: save, remove: remove, note: note, st: st };
+    function setStatus(t) { st.textContent = t; }
+    file.addEventListener('change', function () {
+      var f = file.files && file.files[0];
+      file.value = '';
+      if (!f) return;
+      setStatus('Shrinking your photo…');
+      shrink(f, function (url) {
+        if (!url) { setStatus('That photo could not be shrunk under the size cap — try a smaller or simpler image.'); return; }
+        pending = url; setStatus(''); paint();
+      });
+    });
+    save.addEventListener('click', function () {
+      if (!pending || !kit) return;
+      save.disabled = true; setStatus('Saving…');
+      writePhoto(pending, function (row) {
+        save.disabled = false;
+        if (row) { myPhoto = pending; pending = ''; setStatus('Saved ✓ — your photo is on your crew boards.'); }
+        else setStatus('That did not save — check your connection and try again.');
+        paint();
+      });
+    });
+    remove.addEventListener('click', function () {
+      if (!kit || !myPhoto) return;
+      remove.disabled = true; setStatus('Removing…');
+      writePhoto('', function (row) {
+        remove.disabled = false;
+        if (row) { myPhoto = ''; pending = ''; setStatus('Removed ✓ — your boards show your initial again.'); }
+        else setStatus('That did not go through — check your connection and try again.');
+        paint();
+      });
+    });
+    paint();
+  }
+  function buildNoKit() {
+    slot.innerHTML = '';
+    var card = document.createElement('div'); card.className = 'card powphoto';
+    var h = document.createElement('h2'); h.textContent = '🖼️ MY PHOTO'; card.appendChild(h);
+    var p = document.createElement('p'); p.className = 'fineprint'; p.style.marginTop = '0';
+    p.textContent = 'Your photo shows on your workplace\'s crew boards so your team can put a face to your name. Only you can set your photo. Join a workplace on this device and this card is yours.';
+    card.appendChild(p);
+    slot.appendChild(card);
+  }
+  /* wait for this page's own sign-in to name me, exactly as the family does */
+  var waited = 0;
+  var iv = setInterval(function () {
+    waited += 400;
+    var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
+    if (ready) {
+      clearInterval(iv);
+      kit = resolveKit();
+      if (kit) { build(); loadMyPhoto(); }
+      else {
+        buildNoKit();
+        var iv2 = setInterval(function () {
+          var k2 = resolveKit();
+          if (k2) { clearInterval(iv2); kit = k2; build(); loadMyPhoto(); }
+        }, 5000);
+      }
+    } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
+})();
+</script>
+</body>
+</html>

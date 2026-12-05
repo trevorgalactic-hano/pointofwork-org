@@ -1,0 +1,488 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>POW — Build Your Point of Work</title>
+<meta name="description" content="POW — the Point of Work system by INSPIRE, created by Totally New Technologies (Corporate Infinity Systems, CIS). Owners of corporations and small businesses: build your own POW free, in minutes — your company name on it — and send invite links for the owner, manager, and employee levels.">
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.mast1{color:#fff;font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem);margin-top:1rem}
+.mast2{color:var(--gold);font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem)}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.45rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.def{color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);font-style:italic;max-width:640px;margin:.6rem auto .2rem;line-height:1.55}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:1em 0 .35em;font-size:1rem}
+.card p{line-height:1.6}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+input[type=text],input[type=email],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25rem}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--dim)}
+.cisline{color:var(--gold);font-weight:600;font-size:.98rem;margin:.15rem auto 0;max-width:680px}
+ul.plain{margin:.3rem 0 .3rem 1.1rem;padding:0;line-height:1.65}
+ul.plain li{margin:.2rem 0}
+.lawrow{padding:.45rem 0;border-bottom:1px solid var(--line);line-height:1.55}
+.lawrow:last-child{border-bottom:none}
+.lawrow b{color:#fff}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+.builtmast{display:none;border:1px solid var(--line);border-radius:16px;padding:1rem 1.15rem;margin-top:1.1rem;text-align:center;background:var(--panel)}
+.builtmast .bm-name{color:#fff;font-weight:800;font-size:clamp(1.25rem,4vw,1.7rem);line-height:1.3}
+.builtmast .bm-sub{color:var(--gold);font-weight:600;margin-top:.2rem}
+.kitcard{border:1px solid var(--line);border-radius:12px;padding:.85rem .95rem;margin-top:.8rem;background:var(--panel)}
+.kitcard h3{color:#fff;margin:.1em 0 .3em;font-size:1.12rem}
+.kitmeta{color:var(--dim);font-size:.92rem;line-height:1.6}
+.kitmeta b{color:var(--ink)}
+.lvlcard{border:1px solid var(--line);border-radius:12px;padding:.85rem .95rem;margin-top:.8rem;background:var(--panel)}
+.lvlcard .lvlhead{display:flex;align-items:center;gap:.55rem;flex-wrap:wrap}
+.lvlbadge{display:inline-block;background:var(--gold);color:#000000;font-weight:800;font-size:.78rem;letter-spacing:.06em;border-radius:999px;padding:.18rem .65rem}
+.lvlbadge.mgr{background:transparent;color:var(--ink);border:1px solid #fff}
+.lvlbadge.emp{background:transparent;color:var(--ink);border:1px solid var(--line2)}
+.lvlcard .lvldesc{color:var(--dim);font-size:.9rem;line-height:1.5;margin:.35rem 0 .55rem}
+input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem;color:var(--ink)}
+.runrow{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.6rem}
+.runrow a{border:1px solid var(--line);background:var(--panel2);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.runrow a:hover{border-color:var(--gold)}
+.empty{color:var(--dim)}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <div class="mast1">TOTALLY NEW TECHNOLOGIES</div>
+    <div class="mast2">CORPORATE INFINITY SYSTEMS</div>
+    <h1>⚡ POW — Point of Work</h1>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.06em;font-size:1rem">POW by Totally New Technologies</p>
+    <p style="color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem auto .2rem;line-height:1.55"><strong>For corporations and small businesses — build your own Point of Work system, free, in minutes. Your company name on it. Your crew on it. Nobody to call.</strong></p>
+    <p style="color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem auto .2rem;line-height:1.55"><strong>The workplace Point of Work system for enterprises and small businesses — built to replace outdated POS terminals and walkie-talkie systems.</strong></p>
+    <p class="def">&ldquo;A point of work system that works on every phone, with the goal of a more productive workplace.&rdquo;</p>
+    <p class="byline">by <b>INSPIRE</b> · created by <b>Totally New Technologies</b></p>
+    <p class="cisline">🏢 Corporate Infinity Systems — CIS · the workplace functionality that incorporates the employee's phone into the work.</p>
+    <p class="byline" style="max-width:640px;margin:.35rem auto 0">How it began: Trevor was at work when they upgraded the radios — and standing there, he knew he could make the better system. POW is that system.</p>
+    <p style="margin:.7rem 0 0"><a class="btn ghost small" href="/pointofwork">📖 New to POW? Start with the story →</a></p>
+  </header>
+
+  <div class="builtmast" id="powBuiltMast">
+    <div class="bm-name" id="powBuiltName"></div>
+    <div class="bm-sub">⚡ on POW · Point of Work by Totally New Technologies</div>
+  </div>
+
+  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie.</div>
+
+  <div class="card">
+    <h2>🏗️ Build your POW</h2>
+    <p style="margin-top:0">This page is the self-serve front door of POW. Owners build their own system right here — no sales call, no account needed to start, nothing to install. Put in your company name, and POW stands up your workplace: your crew channel, your join code, and invite links for every level of the system.</p>
+    <label class="flabel" for="powCompany">Your company name — the business or corporation</label>
+    <input type="text" id="powCompany" maxlength="60" placeholder="e.g. Delta Cafe" autocomplete="off">
+    <label class="flabel" for="powOwner">Your name — the owner building it</label>
+    <input type="text" id="powOwner" maxlength="40" placeholder="e.g. Dana" autocomplete="off">
+    <div class="btnrow">
+      <button class="btn" id="powBuild" type="button">🏗️ Build my POW — free</button>
+    </div>
+    <div class="statusline" id="powStatus"></div>
+    <p class="fineprint" style="margin-bottom:0">Free means free: no price, no card, no catch. <strong style="color:#fff">We believe the best things in life are free.</strong> Your workplace is built on this device — the invite links below are how it travels to every other phone.</p>
+  </div>
+
+  <div class="card" id="powBuiltCard" style="display:none">
+    <h2>🏢 Your POW — built and live</h2>
+    <p class="fineprint" style="margin-top:0">Each workplace you build stands here as its own landing page: run it from the doors, and send its invite links to bring in each level. Your system is live the moment you build it.</p>
+    <div id="powKits"></div>
+  </div>
+
+  <div class="card">
+    <h2>🚀 Run your system</h2>
+    <p style="margin-top:0;color:#fff;font-size:1.02rem">🎧 <strong>While working, just wear headphones — stay connected at work with POW by INSPIRE, a Totally New Technologies project.</strong> Headphones on, the radio in the background — and when the channel breaks in, your crew is right there.</p>
+    <p style="margin-top:0">Every desk of POW, one tap away — the same workplace, the same crew, the same channel, from every seat.</p>
+    <div class="runrow">
+      <a href="/owner">🏢 Owner's Console</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POW POS</a><a href="/deep">📡 Deep</a>
+    </div>
+    <h3>POW's voice</h3>
+    <p class="fineprint" style="margin-top:0">The Walkie Talkie is how the workplace talks; the Pager is how tasks and pages land. Every workplace on POW speaks through these two.</p>
+    <div class="runrow">
+      <a href="/walkietalkie">📻 Walkie Talkie — the crew channel</a><a href="/pager">📟 Pager — tasks &amp; pages</a><a href="/phone">📞 Magic Phone</a><a href="/video">📹 Video</a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>⚖️ The laws of the system</h2>
+    <div class="lawrow"><b>1 · Privacy is the foundation.</b> Nothing about anyone is collected, tracked, or shared. No location — ever.</div>
+    <div class="lawrow"><b>2 · We track work, never people.</b> Presence, tasks, and points — that's all. No spying: a camera opens only by its owner's tap, with the light on.</div>
+    <div class="lawrow"><b>3 · Protect the Super Humans.</b> Law and order; protect the women and children; families together on the correct path.</div>
+    <div class="lawrow"><b>4 · The Suit Rule.</b> Everyone on camera wears clothing; the POW standard is a full suit — suit coat, button shirt, and tie.</div>
+    <div class="lawrow"><b>5 · The best things in life are free.</b> POW is free to join and free to use.</div>
+    <p style="margin:.8rem 0 0">🪄 Magic hosts this network to protect the Super Humans of America. We the People are super, and we believe in law and order. Protect the women and children, and lead the families together on the correct path. Accept corrections, learn from others, work together — as We the People enjoy the media. We love America. 🇺🇸</p>
+  </div>
+
+  <footer class="foot">
+    <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
+    <span class="heart">❤️🤍💙</span><br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  /* ================= WORKPLACE KITS =================
+     The same kit the /deep Workplace Builder makes, in the family's exact
+     shape, in the same on-device key — so /deep, /owner, /manager and /pos
+     pick a workplace built here straight up. Kits live on this device;
+     the invite links are how a workplace travels to other phones. */
+  var WP_KEY = 'galaWorkplacesV1';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function wpRoom(name, code) { return 'wt:u:' + slug(name) + ':' + trim(code); }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
+  var kits = loadKits();
+  var ownerByKit = {}; /* owner names ride the session only — the kit shape stays the family's */
+
+  /* The join code, generated the way /deep's Suggest button makes one:
+     the first word of the slugged name + a three-digit number. */
+  function genCode(est) {
+    var base = slug(est).split('-')[0] || 'crew';
+    return base + Math.floor(100 + Math.random() * 900);
+  }
+
+  var LEVELS = [
+    { key: 'owner', badge: '👑 OWNER LEVEL', cls: '', base: location.origin + '/owner',
+      desc: "For a co-owner or partner — the owner's console: command the team, post orders to the whole crew, award INSPIRE Points." },
+    { key: 'manager', badge: '🗂️ MANAGER LEVEL', cls: ' mgr', base: location.origin + '/manager',
+      desc: 'For your managers — broadcast to every employee at once, manage the media systems, and recognize good work with points.' },
+    { key: 'employee', badge: '🧑‍💼 EMPLOYEE LEVEL', cls: ' emp', base: location.origin + '/employee',
+      desc: 'For your crew — register your name + workplace, join the crew channel, and carry the pager.' }
+  ];
+
+  function inviteLink(k, lv) {
+    return lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
+  }
+
+  function inviter(k) { return ownerByKit[k.id] || ('The team at ' + k.est); }
+
+  function inviteBody(k, lv) {
+    var link = inviteLink(k, lv);
+    var head = 'Hi! ' + inviter(k) + ' invites you to join ' + k.est + ' on POW — the Point of Work system by INSPIRE (Totally New Technologies). It works on your phone — no app to buy, nothing to install. ';
+    if (lv.key === 'owner') {
+      return head + 'Your level: OWNER. Open the Owner\u2019s Console: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can post orders to the whole crew, page a member, and award INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
+    if (lv.key === 'manager') {
+      return head + 'Your level: MANAGER. Open the Manager desk: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can broadcast to every employee, manage the media systems, and recognize good work with INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
+    return head + 'Your level: EMPLOYEE. 1) Register here: ' + link + ' (channel: ' + k.channel + ', code: ' + k.code + ') 2) Join the crew channel: ' + location.origin + '/walkietalkie 3) Your pager: ' + location.origin + '/pager — See you on the crew! 🇺🇸';
+  }
+
+  function inviteSubject(k, lv) {
+    var names = { owner: 'Owner', manager: 'Manager', employee: 'Employee' };
+    return "You're invited to join " + k.est + ' on POW — ' + names[lv.key] + ' level';
+  }
+
+  function smsSep() { return /iphone|ipad|ipod/i.test(navigator.userAgent || '') ? '&' : '?'; }
+
+  function status(t) { $('powStatus').textContent = t || ''; }
+
+  function copyText(text, inputEl, doneMsg) {
+    function done() { status(doneMsg); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {
+        if (inputEl) { inputEl.focus(); inputEl.select(); try { document.execCommand('copy'); } catch (e) {} }
+        done();
+      });
+    } else if (inputEl) {
+      inputEl.focus(); inputEl.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      done();
+    }
+  }
+
+  function renderKits() {
+    var box = $('powKits'); box.innerHTML = '';
+    var has = kits.length > 0;
+    $('powBuiltCard').style.display = has ? '' : 'none';
+    var mast = $('powBuiltMast');
+    if (has) {
+      var latest = kits[kits.length - 1];
+      $('powBuiltName').textContent = latest.est + ' — on POW · Point of Work by Totally New Technologies';
+      mast.style.display = 'block';
+      try { document.title = latest.est + ' on POW — Point of Work'; } catch (e) {}
+    } else {
+      mast.style.display = 'none';
+    }
+    kits.forEach(function (k) {
+      var card = document.createElement('div'); card.className = 'kitcard';
+      var when = ''; try { when = new Date(k.at).toLocaleDateString(); } catch (e) {}
+      var head = '<h3>🏢 ' + esc(k.est) + '</h3>' +
+        '<div class="kitmeta">📻 Crew channel: <b>' + esc(k.channel) + '</b> · Join code: <b>' + esc(k.code) + '</b><br>' +
+        'Channel room: <span class="mono">' + esc(k.room) + '</span>' + (when ? ' · Built ' + esc(when) : '') + '</div>' +
+        '<div class="runrow">' +
+        '<a href="/owner">🏢 Owner\u2019s Console</a><a href="/manager">🗂️ Manager</a><a href="/pos">🧾 POW POS</a><a href="/walkietalkie">📻 The crew channel</a><a href="/employees">👥 Employees</a><a href="/deep">📡 Deep</a>' +
+        '</div>' +
+        '<h3 style="margin-top:1rem">🔗 Invite links — one for each level</h3>' +
+        '<p class="fineprint" style="margin:.2rem 0 0">Send each level its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their level of your POW.</p>';
+      card.innerHTML = head;
+      LEVELS.forEach(function (lv) {
+        var link = inviteLink(k, lv);
+        var lc = document.createElement('div'); lc.className = 'lvlcard';
+        lc.innerHTML = '<div class="lvlhead"><span class="lvlbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
+          '<p class="lvldesc">' + esc(lv.desc) + '</p>';
+        var inp = document.createElement('input');
+        inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = link;
+        inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
+        lc.appendChild(inp);
+        var row = document.createElement('div'); row.className = 'btnrow';
+        var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
+        cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + lv.key + '.'); });
+        row.appendChild(cp);
+        var em = document.createElement('a'); em.className = 'btn small blue'; em.textContent = '📧 Send by email';
+        em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
+        row.appendChild(em);
+        var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
+        sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv));
+        row.appendChild(sm);
+        lc.appendChild(row);
+        card.appendChild(lc);
+      });
+      var note = document.createElement('p');
+      note.className = 'fineprint'; note.style.margin = '.7rem 0 0';
+      note.textContent = 'Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the level it belongs to.';
+      card.appendChild(note);
+      box.appendChild(card);
+    });
+  }
+
+  function buildPow() {
+    var est = trim($('powCompany').value);
+    var owner = trim($('powOwner').value);
+    if (!est) { status('Name your company first — whose POW is this?'); $('powCompany').focus(); return; }
+    var ch = est; /* the channel carries the company name, the way /deep defaults it */
+    var code = genCode(est), room = wpRoom(ch, code), tries = 0;
+    while (kits.some(function (k) { return k.room === room; }) && tries < 60) { code = genCode(est); room = wpRoom(ch, code); tries++; }
+    if (kits.some(function (k) { return k.room === room; })) { status('That exact channel is already built on this device — its landing is below.'); return; }
+    var k = { id: 'wp' + Date.now().toString(36), est: est, channel: ch, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 };
+    if (owner) ownerByKit[k.id] = owner;
+    kits.push(k); saveKits(); renderKits();
+    status('🏗️ ' + est + ' is on POW! Channel "' + ch + '" · code ' + code + ' — your landing is below, and the invite links are ready to send.');
+    $('powCompany').value = '';
+    var card = $('powBuiltCard');
+    if (card && card.scrollIntoView) { try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {} }
+  }
+  $('powBuild').addEventListener('click', buildPow);
+  $('powCompany').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); buildPow(); } });
+
+  renderKits();
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,454 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<!-- GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-07: child mode. -->
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="theme-color" content="#000000">
+<title>Point of Work — POW by INSPIRE</title>
+<meta name="description" content="POW — the Point of Work system by INSPIRE, created by Totally New Technologies (Corporate Infinity Systems, CIS). A point of work system that works on every phone, with the goal of a more productive workplace. Free for any business: build your workplace, invite your crew by email or text.">
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+header.top .brand{color:var(--gold);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.mast1{color:#fff;font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem);margin-top:1rem}
+.mast2{color:var(--gold);font-weight:800;letter-spacing:.14em;font-size:clamp(1.05rem,3.6vw,1.5rem)}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.45rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.def{color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);font-style:italic;max-width:640px;margin:.6rem auto .2rem;line-height:1.55}
+.doors{display:flex;flex-wrap:wrap;gap:.45rem;justify-content:center;margin:.9rem 0 .2rem}
+.doors a{border:1px solid var(--line);background:var(--panel);color:var(--ink);text-decoration:none;padding:.42rem .8rem;border-radius:999px;font-size:.88rem}
+.doors a:hover{border-color:var(--gold)}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.card h3{color:#fff;margin:1em 0 .35em;font-size:1rem}
+.card p{line-height:1.6}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.blue{background:transparent;border-color:var(--line2);color:var(--ink)}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+input[type=text],input[type=email],input[type=tel],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=email]:focus,input[type=tel]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25rem}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.statusline{min-height:1.4em;color:#fff;font-size:.92rem;margin-top:.5rem}
+.houserule{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.93rem;line-height:1.55}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.foot .heart{color:var(--gold)}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--dim)}
+.cisline{color:var(--gold);font-weight:600;font-size:.98rem;margin:.15rem auto 0;max-width:680px}
+.showrow{display:flex;align-items:flex-start;gap:.7rem;padding:.6rem .35rem;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.showrow:last-child{border-bottom:none}
+.showrow:hover .snm{color:var(--gold)}
+.showrow .sic{font-size:1.35rem;flex:0 0 auto;line-height:1.3}
+.showrow .swho{flex:1;min-width:0}
+.showrow .snm{display:block;color:#fff;font-weight:600}
+.showrow .sst{display:block;color:var(--dim);font-size:.88rem;line-height:1.45}
+.step{display:flex;gap:.8rem;padding:.55rem 0;border-bottom:1px solid var(--line)}
+.step:last-child{border-bottom:none}
+.step .snum{flex:0 0 auto;width:34px;height:34px;border-radius:50%;background:var(--gold);color:#000000;font-weight:800;display:flex;align-items:center;justify-content:center;font-size:1rem}
+.step .stxt{flex:1;min-width:0;line-height:1.55}
+.step .stxt b{color:#fff}
+ul.plain{margin:.3rem 0 .3rem 1.1rem;padding:0;line-height:1.65}
+ul.plain li{margin:.2rem 0}
+.lawrow{padding:.45rem 0;border-bottom:1px solid var(--line);line-height:1.55}
+.lawrow:last-child{border-bottom:none}
+.lawrow b{color:#fff}
+textarea.inviteprev{width:100%;min-height:150px;resize:vertical;margin-top:.55rem;font-size:.92rem;line-height:1.55}
+.btnrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+</style>
+
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <div class="mast1">TOTALLY NEW TECHNOLOGIES</div>
+    <div class="mast2">CORPORATE INFINITY SYSTEMS</div>
+    <h1>⚡ POW — the Point of Work system</h1>
+    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.06em;font-size:1rem">POW by Totally New Technologies</p>
+    <p class="def">&ldquo;A point of work system that works on every phone, with the goal of a more productive workplace.&rdquo;</p>
+    <p class="byline">by <b>INSPIRE</b> · created by <b>Totally New Technologies</b></p>
+    <p style="color:#fff;font-size:clamp(1.02rem,2.8vw,1.2rem);max-width:680px;margin:.55rem auto .2rem;line-height:1.55"><strong>The workplace Point of Work system for enterprises and small businesses — built to replace outdated POS terminals and walkie-talkie systems.</strong></p>
+    <p class="cisline">🏢 Corporate Infinity Systems — CIS · the workplace functionality that incorporates the employee's phone into the work.</p>
+  </header>
+
+  <div class="houserule" style="max-width:760px;margin:1rem auto 0">👔 <strong>The house standard:</strong> everyone on camera wears clothing — the POW standard is a full suit: suit coat, button shirt, and tie.</div>
+
+  <div class="card">
+    <h2>📻 How POW began</h2>
+    <p>Trevor — the founder of Totally New Technologies — was at work one day when they upgraded the radios. New hardware, same old way of working: one more fleet of devices to buy, charge, hand out, lose, and repair. Standing there, watching the old way get its upgrade, he knew he could make the better system.</p>
+    <p>Every person on that crew already carried a better radio in their pocket. So he built it: <strong style="color:#fff">POW — the Point of Work system</strong> — the crew's own phones, carrying the work. That is the whole idea, and it started on a shift, not in a boardroom.</p>
+  </div>
+
+  <div class="card">
+    <h2>❓ What is POW?</h2>
+    <p>The <strong style="color:#fff">point of work</strong> is wherever the work actually happens — the counter, the floor, the dock, the kitchen, the field. POW puts the whole workplace system at that point, on the phone that is already there. One system carries the crew's channel, their pager, their tasks, their recognition points, and their order relay.</p>
+    <p><strong style="color:#fff">A point of work system for corporations or small businesses alike.</strong> A family cafe with a crew of four and a corporation with workplaces across the country run the same POW — one workplace or a hundred, the same channel, the same system, free.</p>
+    <h3>What it replaces</h3>
+    <ul class="plain">
+      <li><strong style="color:#fff">The radio fleet</strong> → 📻 walkie-talkie channels on every smartphone, with join codes for your crew</li>
+      <li><strong style="color:#fff">The intercom &amp; the bulletin board</strong> → 📣 one broadcast from the owner's console, and the whole crew's channel hears it</li>
+      <li><strong style="color:#fff">The desk phone system</strong> → 📞 Magic Phone: dial your people, live voice, video, multiway, voice memos</li>
+      <li><strong style="color:#fff">Shouted &amp; paper orders</strong> → 🧾 POW POS: take the order on the phone, relay the transmission to the crew's board</li>
+      <li><strong style="color:#fff">The scattered group text</strong> → 📟 tasks by pager and one crew channel where the work lives</li>
+    </ul>
+    <h3>Why it works</h3>
+    <ul class="plain">
+      <li><strong style="color:#fff">No hardware.</strong> Nothing to buy, charge, lose, or repair — the phone in every pocket is the whole system.</li>
+      <li><strong style="color:#fff">Works on every phone.</strong> Any phone with a browser joins — no app to buy, nothing to install.</li>
+      <li><strong style="color:#fff">Set up in minutes.</strong> One workplace, one channel, one code.</li>
+      <li><strong style="color:#fff">Privacy is the foundation.</strong> We track work, never people: no location, no spying — presence, tasks, and points, that's all. A camera opens only by its owner's tap.</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>🗣️ The voice of POW</h2>
+    <p><strong style="color:#fff">POW speaks two ways — 📻 the Walkie Talkie and 📟 the Pager.</strong> They are not side tools; together they are the voice of the system, and every workplace on POW talks through them.</p>
+    <a class="showrow" href="/walkietalkie"><span class="sic">📻</span><span class="swho"><span class="snm">The Walkie Talkie — how the workplace talks</span><span class="sst">The crew channel is POW's live voice: hold to talk, live voice + text, the whole crew on one channel. This is the radio the system was born to replace — carried on the phone instead.</span></span></a>
+    <a class="showrow" href="/pager"><span class="sic">📟</span><span class="swho"><span class="snm">The Pager — how tasks and pages land</span><span class="sst">The pager is POW's written word: one-way tasks and pages that always land on the crew member's phone. No reply, no thread to lose — the page arrives, and the work gets reported.</span></span></a>
+    <p class="fineprint" style="margin-bottom:0">Use the Walkie Talkie to talk it out live; use the Pager when it has to land in writing. Every desk below speaks through these two.</p>
+  </div>
+
+  <div class="card">
+    <h2>🗂️ The system, door by door</h2>
+    <p>POW is <strong style="color:#fff">one system with three seats — the employee, the manager, and the owner</strong> — flowing together on the same workplace: the same crew roster, the same channel, the same INSPIRE Points ledger. What the employee earns, the manager sees; what the manager broadcasts, the owner's console already knows. Nothing is copied between separate tools, because there are no separate tools — only seats at one table.</p>
+    <p class="fineprint">Every desk below is live. Open any door and look around — this is the application, working.</p>
+    <h3>The workplace desks</h3>
+    <a class="showrow" href="/deep"><span class="sic">📡</span><span class="swho"><span class="snm">Deep — Site Monitor + Workplace Builder</span><span class="sst">Watch the health of every house door at a glance — and build your workplace: name it, and POW mints your crew channel + join code.</span></span></a>
+    <a class="showrow" href="/owner"><span class="sic">🏢</span><span class="swho"><span class="snm">Owner — the Owner's Console</span><span class="sst">Command the team from one screen: post an order to the whole crew, page a member, work the media units, and award INSPIRE Points.</span></span></a>
+    <a class="showrow" href="/manager"><span class="sic">🗂️</span><span class="swho"><span class="snm">Manager — Broadcast + Media</span><span class="sst">Broadcast to every employee at once, manage the workplace's media systems, and recognize good work with points.</span></span></a>
+    <a class="showrow" href="/employee"><span class="sic">🧑‍💼</span><span class="swho"><span class="snm">Employee — the Employee Door</span><span class="sst">Where every employee starts: sign in, register your name + workplace, join your crew roster, and see your own INSPIRE Points.</span></span></a>
+    <a class="showrow" href="/employees"><span class="sic">👥</span><span class="swho"><span class="snm">Employees — Crew Builder + Tasks</span><span class="sst">Managers add employees to the roster, stand up the crew's communication network, and send tasks by pager.</span></span></a>
+    <a class="showrow" href="/pos"><span class="sic">🧾</span><span class="swho"><span class="snm">POW POS — Point of Sale</span><span class="sst">Take an order on the phone and relay the transmission: the order lands on the crew's board and bursts onto the channel the moment it's taken.</span></span></a>
+    <h3>The network underneath</h3>
+    <a class="showrow" href="/pager"><span class="sic">📟</span><span class="swho"><span class="snm">Pager</span><span class="sst">One-way pages to any crew member. No reply — to answer a page, send a new page.</span></span></a>
+    <a class="showrow" href="/walkietalkie"><span class="sic">📻</span><span class="swho"><span class="snm">Walkie Talkie</span><span class="sst">Hold-to-talk crew channels on the phone — house channels plus your workplace's own channel. The radio fleet, without the radios.</span></span></a>
+    <a class="showrow" href="/phone"><span class="sic">📞</span><span class="swho"><span class="snm">Magic Phone</span><span class="sst">Dial your people by their numbers: live voice, video calls, multiway calls — and voice memos when they're away.</span></span></a>
+    <a class="showrow" href="/video"><span class="sic">📹</span><span class="swho"><span class="snm">Video</span><span class="sst">Record on your own device and make video calls under the Suit Rule. Your recordings stay on your device — nothing is uploaded.</span></span></a>
+  </div>
+
+  <div class="card">
+    <h2>🎁 Bring POW into your business — free</h2>
+    <p>POW is free for any business — a cafe, a shop, a warehouse, a crew of three or a company of three hundred. No price, no card, no catch. <strong style="color:#fff">We believe the best things in life are free.</strong> Three steps and your workplace is on the system:</p>
+    <div class="step"><div class="snum">1</div><div class="stxt"><b>Build your workplace at Deep — free.</b> Name your establishment and POW mints your crew channel + join code, saved on your device.<br><a class="btn small" href="/deep" style="margin-top:.45rem">📡 Build your workplace at /deep</a></div></div>
+    <div class="step"><div class="snum">2</div><div class="stxt"><b>Invite your crew.</b> Send the invitation below by email or text — it carries the channel, the code, and every door they need. Managers can also hand out the invite card at the Crew Builder.<br><a class="btn small ghost" href="#invite" style="margin-top:.45rem">✉️ Compose an invitation</a> <a class="btn small ghost" href="/employees" style="margin-top:.45rem">👥 The invite card at /employees</a></div></div>
+    <div class="step"><div class="snum">3</div><div class="stxt"><b>Work the system.</b> Your crew registers at the Employee Door, talks on the crew channel, takes orders at the POS — and earns INSPIRE Points for good work, where the whole crew can see them.<br><a class="btn small ghost" href="/employee" style="margin-top:.45rem">🧑‍💼 Register at /employee</a> <a class="btn small ghost" href="/walkietalkie" style="margin-top:.45rem">📻 Talk at /walkietalkie</a> <a class="btn small ghost" href="/pos" style="margin-top:.45rem">🧾 Orders at /pos</a></div></div>
+  </div>
+
+  <div class="card" id="invite">
+    <h2>✉️ Send an invitation</h2>
+    <p class="fineprint" style="margin-top:0">Fill in your workplace and who you're inviting. The invitation writes itself below — send it from your own mail or messages app, or copy it and paste it anywhere.</p>
+    <div id="pwKitWrap" style="display:none">
+      <label class="flabel" for="pwKit">Your workplace kit on this device</label>
+      <select id="pwKit" aria-label="Pick a workplace kit"></select>
+      <p class="fineprint" style="margin:.3rem 0 0">Filled in from your kit — you can still edit anything below before you send.</p>
+    </div>
+    <label class="flabel" for="pwWorkplace">Workplace name</label>
+    <input type="text" id="pwWorkplace" maxlength="60" placeholder="e.g. Delta Cafe" autocomplete="off">
+    <label class="flabel" for="pwChannel">Crew channel name</label>
+    <input type="text" id="pwChannel" maxlength="60" placeholder="e.g. Delta Crew" autocomplete="off">
+    <label class="flabel" for="pwCode">Join code</label>
+    <input type="text" id="pwCode" maxlength="24" placeholder="e.g. DLT7" autocomplete="off">
+    <label class="flabel" for="pwInviter">Your name (the inviter)</label>
+    <input type="text" id="pwInviter" maxlength="40" placeholder="e.g. Trevor" autocomplete="off">
+    <label class="flabel" for="pwContact">Invitee's email or phone number</label>
+    <input type="text" id="pwContact" maxlength="60" placeholder="name@example.com — or — 920-555-0100" autocomplete="off">
+    <label class="flabel" for="pwPreview">The invitation</label>
+    <textarea class="inviteprev" id="pwPreview" readonly></textarea>
+    <div class="btnrow">
+      <a class="btn" id="pwEmailBtn" href="mailto:">📧 Send email invitation</a>
+      <a class="btn blue" id="pwSmsBtn" href="sms:">💬 Send text invitation</a>
+      <button class="btn ghost" id="pwCopyBtn" type="button">📋 Copy invitation</button>
+    </div>
+    <div class="statusline" id="pwStatus"></div>
+    <p class="fineprint" style="margin-top:.7rem">Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send them only to your own people.</p>
+  </div>
+
+  <div class="card">
+    <h2>⚖️ The laws of the system</h2>
+    <div class="lawrow"><b>1 · Privacy is the foundation.</b> Nothing about anyone is collected, tracked, or shared. No location — ever.</div>
+    <div class="lawrow"><b>2 · We track work, never people.</b> Presence, tasks, and points — that's all. No spying: a camera opens only by its owner's tap, with the light on.</div>
+    <div class="lawrow"><b>3 · Protect the Super Humans.</b> Law and order; protect the women and children; families together on the correct path.</div>
+    <div class="lawrow"><b>4 · The Suit Rule.</b> Everyone on camera wears clothing; the POW standard is a full suit — suit coat, button shirt, and tie.</div>
+    <div class="lawrow"><b>5 · The best things in life are free.</b> POW is free to join and free to use.</div>
+    <p style="margin:.8rem 0 0">🪄 Magic hosts this network to protect the Super Humans of America. We the People are super, and we believe in law and order. Protect the women and children, and lead the families together on the correct path. Accept corrections, learn from others, work together — as We the People enjoy the media. We love America. 🇺🇸</p>
+  </div>
+
+  <footer class="foot">
+    <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
+    <span class="heart">❤️🤍💙</span><br>POW v1 · Super Intelligence Workplace System · Created by HANO<br>POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</p>
+  </footer>
+</div>
+
+<script>
+(function () {
+  'use strict';
+  var WP_KEY = 'galaWorkplacesV1';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+
+  var kits = loadKits();
+  var sel = $('pwKit');
+
+  function applyKit(i) {
+    var k = kits[i]; if (!k) return;
+    $('pwWorkplace').value = kitEst(k);
+    $('pwChannel').value = kitChannel(k);
+    $('pwCode').value = k.code || '';
+    refresh();
+  }
+
+  if (kits.length) {
+    $('pwKitWrap').style.display = '';
+    kits.forEach(function (k, i) {
+      var o = document.createElement('option');
+      o.value = String(i);
+      o.textContent = (kitEst(k) || 'Workplace') + ' — channel: ' + (kitChannel(k) || '');
+      sel.appendChild(o);
+    });
+    sel.addEventListener('change', function () { applyKit(parseInt(sel.value, 10) || 0); });
+    applyKit(0);
+  }
+
+  function inviteBody() {
+    var wp = trim($('pwWorkplace').value) || 'our workplace';
+    var ch = trim($('pwChannel').value) || '—';
+    var code = trim($('pwCode').value) || '—';
+    var inv = trim($('pwInviter').value) || 'A friend';
+    return 'Hi! ' + inv + ' invites you to join ' + wp + ' on POW — the Point of Work system by INSPIRE (Totally New Technologies). It works on your phone — no app to buy, nothing to install. 1) Register here: ' + location.origin + '/employee (channel: ' + ch + ', code: ' + code + ') 2) Join the crew channel: ' + location.origin + '/walkietalkie 3) Your pager: ' + location.origin + '/pager — See you on the crew! 🇺🇸';
+  }
+
+  function refresh() {
+    var body = inviteBody();
+    $('pwPreview').value = body;
+    var wp = trim($('pwWorkplace').value) || 'our workplace';
+    var contact = trim($('pwContact').value).replace(/\s+/g, '');
+    var subject = "You're invited to join " + wp + ' on POW';
+    $('pwEmailBtn').href = 'mailto:' + contact + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+    var sep = /iphone|ipad|ipod/i.test(navigator.userAgent || '') ? '&' : '?';
+    $('pwSmsBtn').href = 'sms:' + contact + sep + 'body=' + encodeURIComponent(body);
+  }
+
+  ['pwWorkplace', 'pwChannel', 'pwCode', 'pwInviter', 'pwContact'].forEach(function (id) {
+    $(id).addEventListener('input', refresh);
+  });
+
+  $('pwCopyBtn').addEventListener('click', function () {
+    var text = inviteBody();
+    var st = $('pwStatus');
+    function done() { st.textContent = '✅ Invitation copied — paste it anywhere.'; }
+    function fallback() {
+      var ta = $('pwPreview');
+      ta.removeAttribute('readonly');
+      ta.focus(); ta.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      ta.setAttribute('readonly', '');
+      done();
+    }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, fallback);
+    } else { fallback(); }
+  });
+
+  refresh();
+})();
+</script>
+
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+</body>
+</html>
