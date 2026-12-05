@@ -300,6 +300,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p style="margin-top:.5rem"><button class="btn ghost small" id="nfPhoneSave" type="button">💾 SAVE PHONE</button></p>
       <div class="statusline" id="nfStatus"></div>
     </div>
+    <div class="card" id="remindCard">
+      <h2>⏰ REMIND ME BEFORE MY SHIFT</h2>
+      <p class="fineprint" style="margin-top:0">Opt in and POW reminds you before each shift on your schedule — <b>you</b> pick how long before, and whether it reaches you by text, by email, or both. The reminder always lands here in POW, as a page on your pager. The text or email copy is queued in your workplace's outbox for its messaging service — POW has no mail or text server of its own, so the copy goes out when that service is connected.</p>
+      <div class="rmrow"><input type="checkbox" id="rmOn"><label for="rmOn"><b>Remind me before my shifts</b></label></div>
+      <div id="rmOpts">
+        <p class="fldlab"><b>How long before?</b></p>
+        <div class="rmrow"><input type="radio" name="rmLead" id="rmLead15" value="15"><label for="rmLead15">15 minutes before</label></div>
+        <div class="rmrow"><input type="radio" name="rmLead" id="rmLead30" value="30"><label for="rmLead30">30 minutes before</label></div>
+        <div class="rmrow"><input type="radio" name="rmLead" id="rmLead60" value="60"><label for="rmLead60">1 hour before</label></div>
+        <div class="rmrow"><input type="radio" name="rmLead" id="rmLead120" value="120"><label for="rmLead120">2 hours before</label></div>
+        <div class="rmrow"><input type="radio" name="rmLead" id="rmLeadNight" value="night"><label for="rmLeadNight">The night before — 8:00 PM</label></div>
+        <p class="fldlab"><b>How should it reach you?</b> — these are the same switches as 🔔 NOTIFY ME above; one preference, everywhere.</p>
+        <div class="rmrow"><input type="radio" name="rmCh" id="rmChEmail" value="email"><label for="rmChEmail">📧 <b>Email</b></label></div>
+        <div class="rmrow"><input type="radio" name="rmCh" id="rmChText" value="text"><label for="rmChText">📱 <b>Text</b></label></div>
+        <div class="rmrow"><input type="radio" name="rmCh" id="rmChBoth" value="both"><label for="rmChBoth">📧📱 <b>Both</b></label></div>
+        <p class="fineprint" id="rmPhoneLine" style="margin:.45rem 0 0">Reading your notification switches…</p>
+        <div class="fld" id="rmPhoneWrap" style="display:none"><label for="rmPhone"><b>My phone</b> — for text reminders</label><input type="text" id="rmPhone" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
+        <p style="margin-top:.5rem;display:none" id="rmPhoneSaveWrap"><button class="btn ghost small" id="rmPhoneSave" type="button">💾 SAVE PHONE</button></p>
+      </div>
+      <p class="shiftline" id="rmNext">Reading your schedule…</p>
+      <div class="statusline" id="rmStatus"></div>
+    </div>
+
 
     <div id="wpView">
       <div id="powPhotoSlot"></div>
@@ -1639,6 +1662,10 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
        byText OFF. Text counts only while a phone is on the record.
        The 🔔 NOTIFY ME card above writes the preference; the front
        door and /login preserve both fields on every rewrite.
+     · the ⏰ REMIND ME card below rides the same record — remind
+       {on, lead, lastShift} sits beside notify, and the parse +
+       write paths here carry it, so neither card's saves ever
+       drop the other's fields.
      · the deep link the future sender puts in the email/text is
          https://pointofwork.org/dashboard?page=latest
        — or ?page=<the pager row's id> for one specific page. With
@@ -1661,11 +1688,17 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
     if (!o || typeof o !== 'object') return null;
     return { byEmail: o.byEmail !== false, byText: o.byText === true };
   }
+  function parseRemind(o) {
+    if (!o || typeof o !== 'object') return null;
+    var lead = o.lead === 'night' ? 'night' : Number(o.lead);
+    if (lead !== 'night' && [15, 30, 60, 120].indexOf(lead) < 0) lead = 0;
+    return { on: o.on === true, lead: lead, lastShift: String(o.lastShift || '') };
+  }
   function parsePowLogin(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), tag: String(o.tag || ''), at: Number(o.at) || 0 };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), tag: String(o.tag || ''), remind: parseRemind(o.remind), at: Number(o.at) || 0 };
     } catch (e) {}
     return null;
   }
@@ -1688,6 +1721,7 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
       if (myRec.band) rec.band = myRec.band;
       if (myRec.phone) rec.phone = myRec.phone;
       if (myRec.notify) rec.notify = myRec.notify;
+      if (myRec.remind) rec.remind = myRec.remind;
       if (myRec.tag) rec.tag = myRec.tag;   /* the POW tag rides every write — it is never dropped or reassigned */
     }
     Object.keys(patch).forEach(function (k) { if (patch[k] === null) delete rec[k]; else rec[k] = patch[k]; });
@@ -1696,6 +1730,7 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
     if (rec.band) out.band = rec.band;
     if (rec.phone) out.phone = rec.phone;
     if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
+    if (rec.remind) out.remind = { on: rec.remind.on === true, lead: rec.remind.lead, lastShift: rec.remind.lastShift || '' };
     if (rec.tag) out.tag = rec.tag;
     insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) {
       if (row) myRec = rec;
@@ -1836,5 +1871,369 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
   }, 400);
 })();
 </script>
+<style id="pow-remind-style">
+#remindCard .rmrow{display:flex;gap:.6rem;align-items:flex-start;margin:.55rem 0}
+#remindCard .rmrow input{width:1.35rem;height:1.35rem;margin-top:.1rem;accent-color:#ffffff;flex:0 0 auto;cursor:pointer}
+#remindCard .rmrow label{cursor:pointer;padding-top:.15rem}
+#remindCard .fldlab{color:var(--dim);font-size:.86rem;margin:.85rem 0 .2rem}
+#remindCard .fldlab b{color:var(--ink)}
+#remindCard .fld{margin:.65rem 0}
+#remindCard .fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+#remindCard .fld label b{color:var(--ink)}
+#remindCard input[type=text]{width:100%}
+html.light #remindCard .rmrow input{accent-color:#000000}
+</style>
+<script>
+/* ===== ⏰ SHIFT REMINDERS · Dec 5, 2026 =====
+   Trevor's order: "Make it so the employee can opt to have a text or
+   email before shift, at the hour or time selected — how long before
+   shift?" The employee opts in (off until they do), picks the lead —
+   15 minutes · 30 minutes · 1 hour · 2 hours · the night before
+   (8:00 PM the evening before the shift) — and picks the channel.
+   The channel is NOT a second preference: it rides the member's
+   existing 🔔 NOTIFY ME switches (notify {byEmail, byText}) and the
+   phone on the same record. The reminder choice itself rides that
+   same powlogin: record, beside notify:
+       remind {on, lead, lastShift}
+   — one home for the preference, latest record wins, and this
+   block's write path carries every field the record already held
+   (the NOTIFY block's parse + write paths were extended the same
+   way, so neither card's saves ever drop the other's fields).
+   sched-pref: is deliberately NOT touched: it is the address the
+   MANAGER's week mail-out sends to, set on the schedule page for
+   that one job — not the member's own reach preference.
+   THE DUE CHECK runs when this dashboard loads: for the member's
+   NEXT shift at their workplace, once the reminder moment (shift
+   start − lead; night-before = 8:00 PM the evening before) has
+   arrived and the shift has not yet started, POW
+     (a) queues ONE notify: outbox record in the workplace's orders
+         room — {v:1, kind:"shift-reminder", to, email, phone, via,
+         body, link, at, by:"POW", sent:0, forShift:<sched id>} —
+         the same outbox the missed-call memos use, waiting for the
+         workplace's messaging service (POW sends nothing itself);
+     (b) drops the same memo into the member's own pager room, so
+         it pops inside POW right away.
+   The latch is remind.lastShift on the record PLUS the forShift
+   scan of the room — never twice for the same shift, on any
+   device. The pre-selected lead is REMIND_DEFAULT_LEAD below:
+   30 minutes, Trevor's ruled default (Dec 5, 2026). */
+(function () {
+  'use strict';
+  var DB_ROOM = 'pow:logins';
+  var REMIND_DEFAULT_LEAD = 30; /* minutes before the shift — Trevor's ruled default; each employee picks their own */
+  var LEAD_VALUES = [15, 30, 60, 120, 'night'];
+  var WP_KEY = 'galaWorkplacesV1';
+
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function cleanPhone(s) { return String(s == null ? '' : s).replace(/[^0-9+\- ]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 24); }
+  function maskPhone(p) {
+    var d = String(p || '').replace(/\D/g, '');
+    if (!d) return '';
+    return '••• ••• ' + d.slice(-4);
+  }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { return JSON.parse(String(body).slice(prefix.length)); } catch (e) { return null; }
+  }
+
+  /* ---------- the member's record: the notify fields + remind ---------- */
+  function parseNotify(o) {
+    if (!o || typeof o !== 'object') return null;
+    return { byEmail: o.byEmail !== false, byText: o.byText === true };
+  }
+  function parseRemind(o) {
+    if (!o || typeof o !== 'object') return null;
+    var lead = o.lead === 'night' ? 'night' : Number(o.lead);
+    if (lead !== 'night' && LEAD_VALUES.indexOf(lead) < 0) lead = 0; /* 0 = unset — the default pre-selects */
+    return { on: o.on === true, lead: lead, lastShift: String(o.lastShift || '') };
+  }
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), remind: parseRemind(o.remind), tag: String(o.tag || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+
+  var myRec = null;
+  function notifyNow() {
+    var n = myRec && myRec.notify ? myRec.notify : null;
+    return { byEmail: n ? n.byEmail !== false : true, byText: n ? n.byText === true : false };
+  }
+  function remindNow() {
+    var r = myRec && myRec.remind ? myRec.remind : null;
+    return { on: !!(r && r.on), lead: r ? r.lead : 0, lastShift: r ? (r.lastShift || '') : '' };
+  }
+  function effLead() {
+    var l = remindNow().lead;
+    return (l === 'night' || LEAD_VALUES.indexOf(l) >= 0) ? l : REMIND_DEFAULT_LEAD;
+  }
+
+  /* one write path, the NOTIFY block's own shape: a fresh powlogin:
+     row carrying everything the record already held, patch on top */
+  function writeRec(patch, after) {
+    var rec = { uid: me.id, email: (myRec && myRec.email) || me.email || '', hero: (myRec && myRec.hero) || myName, role: (myRec && myRec.role) || 'employee' };
+    if (myRec) {
+      if (myRec.entity) { rec.entity = myRec.entity; rec.entitySlug = myRec.entitySlug || ''; }
+      if (myRec.band) rec.band = myRec.band;
+      if (myRec.phone) rec.phone = myRec.phone;
+      if (myRec.notify) rec.notify = myRec.notify;
+      if (myRec.remind) rec.remind = myRec.remind;
+      if (myRec.tag) rec.tag = myRec.tag;
+    }
+    Object.keys(patch).forEach(function (k) { if (patch[k] === null) delete rec[k]; else rec[k] = patch[k]; });
+    var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
+    if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || ''; }
+    if (rec.band) out.band = rec.band;
+    if (rec.phone) out.phone = rec.phone;
+    if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
+    if (rec.remind) out.remind = { on: rec.remind.on === true, lead: rec.remind.lead, lastShift: rec.remind.lastShift || '' };
+    if (rec.tag) out.tag = rec.tag;
+    insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(out), function (row) {
+      if (row) myRec = rec;
+      if (after) after(row);
+    });
+  }
+
+  /* ---------- the workplace kit, resolved the dashboard's own way ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''); }
+  function pickKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var want = '';
+    if (myRec && myRec.entitySlug) want = myRec.entitySlug;
+    else if (myRec && myRec.entity) want = slug(myRec.entity);
+    if (!want) { try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {} }
+    if (want) { for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) return kits[i]; } }
+    var best = kits[0], bt = -1;
+    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+
+  /* ---------- shifts + the reminder math ---------- */
+  function shiftStartMs(s) {
+    var p = String(s.date || '').split('-'), t = String(s.start || '00:00').split(':');
+    if (p.length !== 3) return 0;
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), Number(t[0]) || 0, Number(t[1]) || 0, 0).getTime();
+  }
+  function momentFor(s, lead) {
+    var start = shiftStartMs(s);
+    if (!start) return 0;
+    if (lead === 'night') {
+      var p = String(s.date || '').split('-');
+      return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]) - 1, 20, 0, 0).getTime();
+    }
+    return start - (Number(lead) || REMIND_DEFAULT_LEAD) * 60000;
+  }
+  function viaFor(n, phone, email) {
+    var textOK = !!(n && n.byText) && !!trim(phone);
+    var emailOK = !!(n && n.byEmail) && !!trim(email);
+    if (textOK && emailOK) return 'both';
+    if (textOK) return 'text';
+    if (emailOK) return 'email';
+    return '';
+  }
+  function viaLabel(via) { return via === 'both' ? 'text + email' : via === 'text' ? 'text' : 'email'; }
+  /* rows arrive newest first — the first word per id is the truth,
+     exactly as the schedule page collects them */
+  function collectShifts(rows) {
+    var decided = {};
+    rows.forEach(function (r) {
+      var d = jparse(r.body, 'sched-del:');
+      if (d && d.id) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var s = jparse(r.body, 'sched:');
+      if (s && s.id && s.hero && s.date) { if (!(s.id in decided)) decided[s.id] = s; }
+    });
+    var out = [];
+    Object.keys(decided).forEach(function (id) { if (decided[id]) out.push(decided[id]); });
+    return out;
+  }
+  function collectNotified(rows) {
+    var set = {};
+    rows.forEach(function (r) {
+      var o = jparse(r.body, 'notify:');
+      if (o && o.kind === 'shift-reminder' && o.forShift) set[String(o.forShift)] = true;
+    });
+    return set;
+  }
+  function fmtDay(d) { try { return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
+  function fmtTimeMs(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtMoment(ts, shiftStart) {
+    var a = new Date(ts), b = new Date(shiftStart);
+    if (a.toDateString() === b.toDateString()) return fmtTimeMs(ts);
+    return a.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ' + fmtTimeMs(ts);
+  }
+
+  /* ---------- the card ---------- */
+  var els = null, kit = null, shifts = [], notified = {};
+  var pendingCh = ''; /* a channel picked but not yet saved — it waits on a phone (see saveChannel) */
+  var leadRadios = [], chRadios = [];
+  function setStatus(t) { if (els && els.st) els.st.textContent = t; }
+  function radioVal(list) { for (var i = 0; i < list.length; i++) if (list[i].el.checked) return list[i].val; return null; }
+  function nextShift() {
+    var now = Date.now(), best = null, bs = 0;
+    shifts.forEach(function (s) {
+      if (String(s.hero || '').toLowerCase() !== String(myName || '').toLowerCase()) return;
+      var st = shiftStartMs(s);
+      if (st > now && (!best || st < bs)) { best = s; bs = st; }
+    });
+    return best;
+  }
+  function paintNext(nx) {
+    if (!els || !els.next) return;
+    if (!kit) { els.next.textContent = 'Open your workplace on this device and your next shift will show here.'; return; }
+    if (!nx) { els.next.textContent = 'No upcoming shift on the schedule.'; return; }
+    var start = shiftStartMs(nx);
+    var line = 'Next shift: ' + fmtDay(new Date(start)) + ' · ' + fmtTimeMs(start);
+    if (!remindNow().on) { els.next.textContent = line + ' — reminders are off.'; return; }
+    var m = momentFor(nx, effLead());
+    var via = viaFor(notifyNow(), (myRec && myRec.phone) || '', (myRec && myRec.email) || me.email || '');
+    els.next.textContent = line + ' — reminder set for ' + fmtMoment(m, start) + (via ? ' by ' + viaLabel(via) : ' on your pager') + '.';
+  }
+  function paint() {
+    if (!els) return;
+    var r = remindNow(), n = notifyNow();
+    var phone = (myRec && myRec.phone) || '';
+    els.on.checked = r.on;
+    els.opts.style.display = r.on ? '' : 'none';
+    var lead = effLead();
+    leadRadios.forEach(function (rb) { rb.el.checked = String(rb.val) === String(lead); });
+    var ch = pendingCh || ((n.byEmail && n.byText) ? 'both' : (n.byText ? 'text' : 'email'));
+    chRadios.forEach(function (rb) { rb.el.checked = rb.val === ch; });
+    els.phoneLine.textContent = phone
+      ? '📱 Your phone on file: ' + maskPhone(phone) + ' — texts go there.'
+      : '📱 No phone on file — pick Text or Both and add it below, and texts can reach you.';
+    var wantPhone = (ch === 'text' || ch === 'both') && !phone;
+    els.phoneWrap.style.display = wantPhone ? '' : 'none';
+    els.phoneSaveWrap.style.display = wantPhone ? '' : 'none';
+    if (document.activeElement !== els.phone) els.phone.value = phone;
+    paintNext(nextShift());
+  }
+
+  /* ---------- saves: one record, every field carried ---------- */
+  function saveRemind() {
+    var r = remindNow();
+    var v = radioVal(leadRadios);
+    var lead = v === 'night' ? 'night' : (Number(v) || effLead());
+    setStatus('Saving…');
+    writeRec({ remind: { on: !!els.on.checked, lead: lead, lastShift: r.lastShift } }, function (row) {
+      setStatus(row ? 'Saved ✓ — your reminder choice rides on your POW login record.' : 'That did not save — check your connection and try again.');
+      paint();
+    });
+  }
+  function saveChannel() {
+    var ch = radioVal(chRadios) || 'email';
+    var phone = (myRec && myRec.phone) || '';
+    if ((ch === 'text' || ch === 'both') && !phone) {
+      pendingCh = ch;
+      paint();
+      setStatus('📱 Add your phone below and tap SAVE PHONE — then ' + (ch === 'both' ? 'text + email' : 'texts') + ' can reach you.');
+      return;
+    }
+    pendingCh = '';
+    var want = ch === 'text' ? { byEmail: false, byText: true } : ch === 'both' ? { byEmail: true, byText: true } : { byEmail: true, byText: false };
+    setStatus('Saving…');
+    writeRec({ notify: want }, function (row) {
+      setStatus(row ? 'Saved ✓ — your reminders and your pages now reach you by ' + (ch === 'both' ? 'text + email' : ch) + '.' : 'That did not save — check your connection and try again.');
+      paint();
+    });
+  }
+  function savePhone() {
+    var pv = cleanPhone(els.phone.value);
+    var patch = { phone: pv ? pv : null };
+    var ch = radioVal(chRadios) || 'email';
+    if (pv && (ch === 'text' || ch === 'both')) patch.notify = ch === 'text' ? { byEmail: false, byText: true } : { byEmail: true, byText: true };
+    if (!pv && notifyNow().byText) patch.notify = { byEmail: notifyNow().byEmail, byText: false };
+    setStatus('Saving your phone…');
+    writeRec(patch, function (row) {
+      if (row) pendingCh = '';
+      setStatus(row ? (pv ? 'Saved ✓ — texts can reach ' + maskPhone(pv) + '.' : 'Saved ✓ — phone cleared, texts are off.') : 'That did not save — check your connection and try again.');
+      paint();
+      dueCheck();
+    });
+  }
+
+  /* ---------- the due check ---------- */
+  function dueCheck() {
+    if (!kit || !myRec) return;
+    var nx = nextShift();
+    paintNext(nx);
+    var r = remindNow();
+    if (!r.on || !nx) return;
+    var now = Date.now();
+    var start = shiftStartMs(nx);
+    var m = momentFor(nx, effLead());
+    if (!(m && m <= now && now < start)) return;
+    if (r.lastShift === String(nx.id)) return;
+    if (notified[String(nx.id)]) return;
+    notified[String(nx.id)] = true; /* latched in-page at once; the two records below make it stick */
+    var phone = (myRec && myRec.phone) || '';
+    var email = (myRec && myRec.email) || me.email || '';
+    var via = viaFor(notifyNow(), phone, email);
+    var when = fmtDay(new Date(start)) + ' · ' + fmtTimeMs(start);
+    if (via) {
+      var rec = { v: 1, kind: 'shift-reminder', to: myName, email: email, phone: phone, via: via, body: '⏰ Shift reminder: your shift at ' + kitEst(kit) + ' starts ' + when + '.', link: 'https://pointofwork.org/dashboard', at: now, by: 'POW', sent: 0, forShift: String(nx.id) };
+      insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(rec), function () {});
+    }
+    insertMsg('pager:' + encodeURIComponent(myName), '⏰ SHIFT REMINDER — from POW\nYour shift at ' + kitEst(kit) + ' starts ' + when + '.', function () {});
+    writeRec({ remind: { on: true, lead: effLead(), lastShift: String(nx.id) } }, function () {});
+    setStatus('⏰ Your reminder for the ' + when + ' shift just landed on your pager' + (via ? ', and a copy is queued to go out by ' + viaLabel(via) + ' when your workplace\u2019s messaging service is connected.' : '.'));
+  }
+  function loadSchedule() {
+    kit = pickKit();
+    if (!kit) { paintNext(null); return; }
+    fetchRoom(ordersRoom(kit), 300).then(function (rows) {
+      shifts = collectShifts(rows);
+      notified = collectNotified(rows);
+      paint();
+      dueCheck();
+    });
+  }
+  function loadRecord() {
+    fetchRoom(DB_ROOM, 400).then(function (rows) {
+      var mine = null;
+      rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === me.id && !mine) mine = o; });
+      myRec = mine;
+      paint();
+      loadSchedule();
+    });
+  }
+
+  /* a small hook so the fixture harness drives the real math */
+  window.powRemind = { DEFAULT_LEAD: REMIND_DEFAULT_LEAD, momentFor: momentFor, viaFor: viaFor, shiftStartMs: shiftStartMs, collectShifts: collectShifts, collectNotified: collectNotified };
+
+  /* wait for this page's own sign-in to name me, exactly as the family does */
+  var waited = 0;
+  var iv = setInterval(function () {
+    waited += 400;
+    var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
+    if (ready) {
+      clearInterval(iv);
+      els = { on: $('rmOn'), opts: $('rmOpts'), phoneLine: $('rmPhoneLine'), phoneWrap: $('rmPhoneWrap'), phone: $('rmPhone'), phoneSaveWrap: $('rmPhoneSaveWrap'), phoneSave: $('rmPhoneSave'), next: $('rmNext'), st: $('rmStatus') };
+      leadRadios = [{ el: $('rmLead15'), val: 15 }, { el: $('rmLead30'), val: 30 }, { el: $('rmLead60'), val: 60 }, { el: $('rmLead120'), val: 120 }, { el: $('rmLeadNight'), val: 'night' }];
+      chRadios = [{ el: $('rmChEmail'), val: 'email' }, { el: $('rmChText'), val: 'text' }, { el: $('rmChBoth'), val: 'both' }];
+      if (els.on) els.on.addEventListener('change', saveRemind);
+      leadRadios.forEach(function (rb) { if (rb.el) rb.el.addEventListener('change', saveRemind); });
+      chRadios.forEach(function (rb) { if (rb.el) rb.el.addEventListener('change', saveChannel); });
+      if (els.phoneSave) els.phoneSave.addEventListener('click', savePhone);
+      loadRecord();
+      /* the kit can land a moment after sign-in (the photo card waits
+         the same way) — re-aim the schedule line until it does */
+      var kw = 0;
+      var kiv = setInterval(function () {
+        kw += 5000;
+        if (kit || kw >= 20000) { clearInterval(kiv); return; }
+        loadSchedule();
+      }, 5000);
+    } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
+})();
+</script>
+
 </body>
 </html>
