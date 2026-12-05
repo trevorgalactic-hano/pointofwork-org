@@ -113,6 +113,8 @@ table.dbtab tr:last-child td{border-bottom:none}
 .rubric b{color:#fff}
 .datepick{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end}
 .datepick .fld{flex:0 1 220px;margin:.2rem 0}
+.icnum{width:7.2em;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem;font:inherit}
+.icnum:disabled{opacity:.4}
 @media print{
   header.bar,.tabbar,.noprint{display:none!important}
   body{background:#fff;color:#000}
@@ -284,6 +286,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <div class="stat"><div class="sv" id="iCheck">—</div><div class="sl">THIS WEEK'S CHECK</div></div>
         </div>
         <div id="iCheckLine" style="margin-top:.6rem"></div>
+        <h3>🧮 Take inventory</h3>
+        <div id="iCounts"></div>
+        <div id="iTake" style="margin-top:.6rem"></div>
         <h3>🗄️ On hand</h3>
         <div id="iItems"><p class="empty">Reading the shelf…</p></div>
         <h3>🔀 Recent moves</h3>
@@ -293,7 +298,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — tasks, orders, and points, that's all.</div>
-  <p class="fineprint" style="margin-top:1.1rem">Privacy: Reports ride POW's own network and only read. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, points, and the shelf. Nothing is copied out, and this page writes nothing. The AI summary is composed on this page, from the card's own numbers — no record leaves the workplace to write it. Nothing about you is collected, tracked, or shared. Ever.</p>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: Reports ride POW's own network. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, points, and the shelf. Nothing is copied out. The one thing this page ever writes is an inventory count an owner or manager takes on the Inventory tab — written to the workplace's own records, nowhere else. The AI summary is composed on this page, from the card's own numbers — no record leaves the workplace to write it. Nothing about you is collected, tracked, or shared. Ever.</p>
   <div class="foot"><span class="heart">We like our users capped and clothed. We love you.</span><br>REPORTS 📊 · sales, report cards, and stock, inside POW · POW by Totally New Technologies<br><span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br><span class="stamp">POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO</span></div>
 </div>
 
@@ -560,6 +565,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function parseInvDel(body) { var o = jparse(body, 'inv-del:'); return (o && o.id) ? o : null; }
   function parseMove(body) { var o = jparse(body, 'inv-move:'); return (o && o.id && o.itemId && o.kind && o.delta != null) ? o : null; }
   function parseCheck(body) { var o = jparse(body, 'inv-check:'); return (o && o.week) ? o : null; }
+  function parseInvCount(body) { var o = jparse(body, 'inv-count:'); return (o && (o.kind === 'weekly' || o.kind === 'monthly') && o.period && Array.isArray(o.lines)) ? o : null; }
 
   /* ---------- state ---------- */
   var tab = 'sales';             /* 'sales' | 'emp' | 'inv' */
@@ -573,6 +579,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var allTasks = [];             /* every standing task with its done state */
   var ptsEvents = [];            /* {key, delta, day} — a point's day is its row's day */
   var invItems = [], invMoves = [], invChecks = {};
+  var invCounts = [];
   var loaded = false;
 
   function rangeFor(scope) {
@@ -715,7 +722,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       ptsEvents.push({ key: k, delta: pt.delta, day: r.created_at ? dayStr(Date.parse(r.created_at)) : '' });
     });
     /* the shelf: newest word per item id stands; a del retires it */
-    var decided = {}, mv = [], checks = {};
+    var decided = {}, mv = [], checks = {}, counts = [];
     ordRows.forEach(function (r) {
       var d = parseInvDel(r.body);
       if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
@@ -725,6 +732,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (m) { mv.push(m); return; }
       var ck = parseCheck(r.body);
       if (ck) { if (!checks[ck.week]) checks[ck.week] = ck; }
+      var cn = parseInvCount(r.body);
+      if (cn) counts.push(cn);
     });
     invItems = [];
     Object.keys(decided).forEach(function (id) { if (decided[id]) invItems.push(decided[id]); });
@@ -732,6 +741,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     invMoves = mv;
     invMoves.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
     invChecks = checks;
+    invCounts = counts;
     /* the people */
     people = []; peopleByKey = {};
     Object.keys(rosterByKey).forEach(function (k) {
@@ -899,6 +909,268 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (invMoves.length > 25) h2 += '<p class="fineprint">Showing the newest 25 of ' + invMoves.length + ' moves. The full ledger lives on the Inventory page.</p>';
       mBox.innerHTML = h2;
     }
+    renderCounts();
+  }
+
+
+  /* ---------- 🧮 TAKE INVENTORY — Trevor's order, Dec 5, 2026: "Make it
+     so they can take weekly inventory or end of month inventory with the
+     inventory on the reports."
+     A count taken here writes the family's own records, in /scan's and
+     /inventory's exact shapes, so every reader stays in agreement:
+       inv-count: {v:1, kind:"weekly"|"monthly", period, lines, by, at} —
+         the count itself, standing on this report. period is the ISO
+         week key (2026-W49) for a weekly count, the month key (2026-12)
+         for an end-of-month count, from the count's own local date. The
+         newest word per kind + period is the official count.
+       inv-move: kind:"count" for every line whose counted ≠ on hand,
+         with the standing inv: rewritten beside it — /scan's Count
+         writes the pair the same way, so the shelf truth moves once.
+       inv-check: for a weekly count, the week's closed check in
+         /inventory's shape {week: Monday's date, done: <n counted>,
+         skipped: [ids]} — the same record the Inventory page's weekly
+         walk closes, so its readers (and this page's own check stat)
+         keep working.
+     Only lead seats (owner/manager — the same standing this page's own
+     gate checks) see the counting doors. Skipped lines write no move
+     and keep their on-hand. */
+  var countRun = null;   /* {kind, period, snap:{id:{name,unit,onHand}}, entries:{id:{counted,skipped}}} */
+  var countBusy = false;
+  function icRound3(n) { var v = Number(n); return isNaN(v) ? 0 : Math.round(v * 1000) / 1000; }
+  function icNewId(p) { return p + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+  function isoWeekKey(d) {
+    var date = new Date(d.getFullYear(), d.getMonth(), d.getDate());
+    date.setDate(date.getDate() - ((date.getDay() + 6) % 7) + 3);
+    var first = new Date(date.getFullYear(), 0, 4);
+    first.setDate(first.getDate() - ((first.getDay() + 6) % 7) + 3);
+    var week = 1 + Math.round((date.getTime() - first.getTime()) / 6048e5);
+    return date.getFullYear() + '-W' + pad2(week);
+  }
+  function monthKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1); }
+  function canCount() {
+    if (sessionRole === 'owner' || sessionRole === 'manager') return true;
+    if (myHero) { var ld = leadByKey[myHero.toLowerCase()]; if (ld && !ld.left && (ld.role === 'owner' || ld.role === 'manager')) return true; }
+    return false;
+  }
+  function countBy() { return myHero || (sessionRole === 'owner' ? 'Owner' : 'Manager'); }
+  function ensureWriter() {
+    return new Promise(function (res) {
+      if (me && me.id) { res({ uid: me.id, hero: myHero || '' }); return; }
+      authHero().then(function (hero) {
+        if (hero) myHero = hero;
+        if (me && me.id) res({ uid: me.id, hero: myHero || '' }); else res(null);
+      });
+    });
+  }
+  function writeRow(room, body) {
+    return new Promise(function (res) {
+      if (!sb) { res(false); return; }
+      ensureWriter().then(function (w) {
+        if (!w) { res(false); return; }
+        sb.from('chat_messages').insert({ user_id: w.uid, hero_name: w.hero || countBy(), body: body, room: room })
+          .then(function () { res(true); }, function () { res(false); });
+      });
+    });
+  }
+  function officialCounts() {
+    var seen = {}, out = [];
+    invCounts.forEach(function (c) {
+      var k = c.kind + '|' + c.period;
+      if (seen[k]) return;
+      seen[k] = true; out.push(c);
+    });
+    return out;
+  }
+  function countTotals(c) {
+    var counted = 0, skipped = 0, variance = 0;
+    (c.lines || []).forEach(function (ln) {
+      if (ln.skipped) { skipped++; return; }
+      counted++;
+      variance += (Number(ln.counted) || 0) - (Number(ln.onHand) || 0);
+    });
+    return { counted: counted, skipped: skipped, variance: icRound3(variance) };
+  }
+  function countHeadline(c) {
+    var t = countTotals(c);
+    return '<b>' + esc(c.period) + '</b> · ' + esc(fmtWhen(c.at)) + (c.by ? ' · by <b>' + esc(c.by) + '</b>' : '') +
+      ' — <b>' + t.counted + '</b> counted' + (t.skipped ? ', <b>' + t.skipped + '</b> skipped' : '') +
+      ' · variance <b>' + (t.variance > 0 ? '+' : '') + esc(fmtQty(t.variance)) + '</b> units';
+  }
+  function renderCounts() {
+    var cBox = $('iCounts'), tBox = $('iTake');
+    if (!cBox || !tBox) return;
+    var officials = officialCounts();
+    var latestW = null, latestM = null;
+    officials.forEach(function (c) {
+      if (c.kind === 'weekly' && !latestW) latestW = c;
+      if (c.kind === 'monthly' && !latestM) latestM = c;
+    });
+    var h = '';
+    if (!officials.length) {
+      h = '<p class="fineprint" style="margin:0">No inventory counts taken yet. A count taken here stands on this report — and the shelf is set true as it is counted.</p>';
+    } else {
+      if (latestW) h += '<p class="fineprint" style="margin:0">🧮 <b>Latest weekly count</b> — ' + countHeadline(latestW) + '.</p>';
+      if (latestM) h += '<p class="fineprint" style="margin:.25rem 0 0">🧮 <b>Latest end-of-month count</b> — ' + countHeadline(latestM) + '.</p>';
+      h += '<table class="dbtab"><tr><th>Count</th><th>Period</th><th>When</th><th>By</th><th>Counted</th><th>Skipped</th><th>Variance</th></tr>';
+      officials.slice(0, 8).forEach(function (c) {
+        var t = countTotals(c);
+        h += '<tr><td>' + (c.kind === 'weekly' ? '📅 Weekly' : '🗓️ End of month') + '</td><td>' + esc(c.period) + '</td><td>' + esc(fmtWhen(c.at)) + '</td><td>' + esc(c.by || '—') + '</td><td>' + t.counted + '</td><td>' + t.skipped + '</td><td>' + (t.variance > 0 ? '+' : '') + esc(fmtQty(t.variance)) + '</td></tr>';
+      });
+      h += '</table>';
+      if (officials.length > 8) h += '<p class="fineprint">Showing the newest 8 counts. A period counted twice stands by its newest count.</p>';
+    }
+    cBox.innerHTML = h;
+    renderTake();
+  }
+  function varianceText(s, e) {
+    if (e.skipped) return '<span class="mono">skipped</span>';
+    var v = Number(e.counted);
+    if (e.counted === '' || isNaN(v)) return '<span class="mono">—</span>';
+    var d = icRound3(v - s.onHand);
+    return (d > 0 ? '+' : '') + fmtQty(d);
+  }
+  function syncEntry(id) {
+    if (!countRun) return;
+    var e = countRun.entries[id];
+    if (!e) return;
+    var inp = $('icIn-' + id), sk = $('icSkip-' + id);
+    if (inp) e.counted = inp.value;
+    if (sk) e.skipped = !!sk.checked;
+    var cell = $('icVar-' + id);
+    if (cell) cell.innerHTML = varianceText(countRun.snap[id], e);
+  }
+  function renderTake() {
+    var tBox = $('iTake');
+    if (!tBox) return;
+    if (!canCount()) { tBox.innerHTML = ''; return; }
+    if (!invItems.length) {
+      countRun = null;
+      tBox.innerHTML = '<p class="empty">No inventory items yet — add items in the Scanner\'s inventory mode first.</p>';
+      return;
+    }
+    if (!countRun) {
+      tBox.innerHTML = '<div class="btnrow" style="margin-top:.2rem">' +
+        '<button class="btn" id="icWeeklyBtn" type="button">📅 Take Weekly Inventory</button>' +
+        '<button class="btn blue" id="icMonthlyBtn" type="button">🗓️ Take End-of-Month Inventory</button></div>' +
+        '<p class="fineprint">Count the shelf as it stands. Finishing a count sets the shelf true: every line that moved writes a count move, and the count itself stands above.</p>' +
+        '<div class="statusline" id="icMsg"></div>';
+      $('icWeeklyBtn').addEventListener('click', function () { openCount('weekly'); });
+      $('icMonthlyBtn').addEventListener('click', function () { openCount('monthly'); });
+      return;
+    }
+    var kind = countRun.kind;
+    var h = '<p style="margin:.1rem 0"><b>' + (kind === 'weekly' ? '📅 Weekly count' : '🗓️ End-of-month count') + '</b> — period <b>' + esc(countRun.period) + '</b>. Counted starts at on hand; change what the shelf truly holds, or skip what can\'t be counted.</p>';
+    h += '<table class="dbtab"><tr><th>Item</th><th>On hand</th><th>Counted</th><th>Variance</th><th>Skip</th></tr>';
+    invItems.forEach(function (it) {
+      var s = countRun.snap[it.id]; if (!s) return;
+      var e = countRun.entries[it.id];
+      h += '<tr><td>' + esc(s.name) + (s.unit ? ' <span class="mono">' + esc(s.unit) + '</span>' : '') + '</td>' +
+        '<td><b>' + esc(fmtQty(s.onHand)) + '</b></td>' +
+        '<td><input class="icnum" type="number" min="0" step="any" inputmode="decimal" id="icIn-' + esc(it.id) + '" value="' + esc(e.counted) + '"' + (e.skipped ? ' disabled' : '') + '></td>' +
+        '<td id="icVar-' + esc(it.id) + '">' + varianceText(s, e) + '</td>' +
+        '<td><input type="checkbox" id="icSkip-' + esc(it.id) + '"' + (e.skipped ? ' checked' : '') + ' aria-label="Skip ' + esc(s.name) + '"></td></tr>';
+    });
+    h += '</table>';
+    h += '<div class="btnrow"><button class="btn" id="icFinishBtn" type="button">✓ Finish this count</button>' +
+      '<button class="btn ghost" id="icCancelBtn" type="button">✕ Close without finishing</button></div>' +
+      '<div class="statusline" id="icMsg"></div>';
+    tBox.innerHTML = h;
+    invItems.forEach(function (it) {
+      if (!countRun.snap[it.id]) return;
+      var inp = $('icIn-' + it.id), sk = $('icSkip-' + it.id);
+      if (inp) inp.addEventListener('input', function () { syncEntry(it.id); });
+      if (sk) sk.addEventListener('change', function () { syncEntry(it.id); renderTake(); });
+    });
+    var fin = $('icFinishBtn'); if (fin) fin.addEventListener('click', finishCount);
+    var can = $('icCancelBtn'); if (can) can.addEventListener('click', function () { countRun = null; renderTake(); });
+  }
+  function openCount(kind) {
+    if (!canCount() || !invItems.length) return;
+    var now = new Date();
+    countRun = { kind: kind, period: kind === 'weekly' ? isoWeekKey(now) : monthKey(now), snap: {}, entries: {} };
+    invItems.forEach(function (it) {
+      countRun.snap[it.id] = { name: it.name, unit: it.unit || '', onHand: icRound3(Number(it.qty) || 0) };
+      countRun.entries[it.id] = { counted: String(icRound3(Number(it.qty) || 0)), skipped: false };
+    });
+    renderTake();
+  }
+  function finishCount() {
+    if (!countRun || countBusy || !cur) return;
+    invItems.forEach(function (it) { syncEntry(it.id); });
+    var lines = [], bad = '';
+    invItems.forEach(function (it) {
+      var s = countRun.snap[it.id]; if (!s) return;
+      var e = countRun.entries[it.id];
+      if (e.skipped) { lines.push({ item: it, snap: s, counted: null, skipped: true }); return; }
+      var v = Number(e.counted);
+      if (e.counted === '' || isNaN(v) || v < 0) { if (!bad) bad = s.name; return; }
+      lines.push({ item: it, snap: s, counted: icRound3(v), skipped: false });
+    });
+    var msg = $('icMsg');
+    if (bad) { if (msg) msg.textContent = '“' + bad + '” needs its count — a number, zero or more — or mark it Skip.'; return; }
+    countBusy = true;
+    var fin = $('icFinishBtn'); if (fin) fin.disabled = true;
+    if (msg) msg.textContent = 'Writing the count to ' + kitEst(cur) + "'s records…";
+    var kind = countRun.kind, period = countRun.period;
+    ensureWriter().then(function (w) {
+      var by = (w && w.hero) || countBy();
+      var at = new Date().toISOString();
+      var room = ordersRoom(cur);
+      var rec = {
+        v: 1, kind: kind, period: period,
+        lines: lines.map(function (ln) {
+          return { itemId: ln.item.id, name: ln.snap.name, unit: ln.snap.unit, onHand: ln.snap.onHand, counted: ln.skipped ? null : ln.counted, skipped: !!ln.skipped };
+        }),
+        by: by, at: at
+      };
+      var jobs = [writeRow(room, 'inv-count:' + JSON.stringify(rec))];
+      var newMoves = [], newStand = {};
+      lines.forEach(function (ln) {
+        if (ln.skipped || ln.counted === ln.snap.onHand) return;
+        var it = ln.item;
+        var mv = { v: 1, id: icNewId('mv'), itemId: it.id, kind: 'count', delta: icRound3(ln.counted - ln.snap.onHand), to: '', qtyAfter: ln.counted, by: by, at: at };
+        var upd = { v: 1, id: it.id, name: it.name, unit: it.unit, qty: ln.counted, by: by, at: at };
+        if (it.cost != null) upd.cost = it.cost;
+        if (it.lowAt != null) upd.lowAt = it.lowAt;
+        if (it.menuName) upd.menuName = it.menuName;
+        if (it.code != null && String(it.code) !== '') upd.code = String(it.code);
+        jobs.push(writeRow(room, 'inv-move:' + JSON.stringify(mv)));
+        jobs.push(writeRow(room, 'inv:' + JSON.stringify(upd)));
+        newMoves.push(mv); newStand[it.id] = upd;
+      });
+      var checkRec = null;
+      if (kind === 'weekly') {
+        checkRec = {
+          v: 1, week: mondayStr(),
+          done: lines.filter(function (ln) { return !ln.skipped; }).length,
+          skipped: lines.filter(function (ln) { return ln.skipped; }).map(function (ln) { return ln.item.id; }),
+          by: by, at: at
+        };
+        jobs.push(writeRow(room, 'inv-check:' + JSON.stringify(checkRec)));
+      }
+      Promise.all(jobs).then(function (results) {
+        countBusy = false;
+        var failed = results.some(function (r) { return !r; });
+        if (failed) {
+          var m1 = $('icMsg');
+          if (m1) m1.textContent = 'Some of the count could not be written — check the connection, then finish again.';
+          var f2 = $('icFinishBtn'); if (f2) f2.disabled = false;
+          return;
+        }
+        /* stand the page on the new truth at once */
+        invCounts.unshift(rec);
+        newMoves.forEach(function (m) { invMoves.unshift(m); });
+        invMoves.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+        Object.keys(newStand).forEach(function (id) {
+          for (var i = 0; i < invItems.length; i++) if (invItems[i].id === id) invItems[i] = newStand[id];
+        });
+        if (checkRec) invChecks[checkRec.week] = checkRec;
+        countRun = null;
+        renderInv();
+        var t = countTotals(rec), m2 = $('icMsg');
+        if (m2) m2.textContent = '✓ ' + (kind === 'weekly' ? 'Weekly' : 'End-of-month') + ' count for ' + period + ' recorded — ' + t.counted + ' counted' + (t.skipped ? ', ' + t.skipped + ' skipped' : '') + '. The shelf now stands as counted.';
+      });
+    });
   }
 
   /* ---------- 👥 EMPLOYEES — figures, grade, summary ---------- */
