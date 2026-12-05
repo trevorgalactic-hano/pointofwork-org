@@ -1012,7 +1012,7 @@ function fetchRoom(room, limit) {
            Invite mode keeps the invite's own kit + code, untouched. */
         var isNewEntity = !INVITE && !entityKnown(ent.slug);
         var body = 'entity:' + JSON.stringify({ v: 1, name: ent.name, slug: ent.slug, ownerHero: name, ownerUid: user.id, at: Date.now() });
-        insertMsg(ENT_ROOM, body, function () { if (isNewEntity) writeOwnerEstablishKit(ent); writeLogin(); });
+        insertMsg(ENT_ROOM, body, function () { if (isNewEntity) writeOwnerEstablishKit(ent); if (window.__powTierStamp) window.__powTierStamp(ent, { hero: name, email: email }); writeLogin(); });
       } else {
         writeLogin();
       }
@@ -1131,6 +1131,68 @@ if ("serviceWorker" in navigator) {
     navigator.serviceWorker.register("/sw.js").catch(function () {});
   });
 }
+</script>
+<script>
+/* ===== POWTIER — a paid tier rides the sign-up (Dec 5, 2026) ============
+   Trevor's journey: "that's how they make their owner login once they
+   make a payment." /pricing's Subscribe buttons are Stripe subscription
+   links; Stripe returns the owner to /pricing?welcome=<tier>, and a
+   paid owner with no login yet is sent HERE with the tier in hand:
+   /?auth=signup&tier=<tier>. This block reads that one parameter — the
+   same way the INVITE block reads wp/ch/code/as — and, when an OWNER
+   sign-up completes (the call rides fdSignup's owner branch, beside
+   writeOwnerEstablishKit), stamps the tier onto the new workplace:
+     sub:    {v:1, tier, grace, by, at}  → the workplace's orders room,
+             once its kit stands on this device (the sign-up minter
+             just made it, or it already stood);
+     member: {v:1, entity, entitySlug, ownerHero, ownerEmail, tier,
+             price (CENTS), grace, at}   → pow:members, Trevor's book.
+   The grace pick rides sessionStorage powGraceV1 (set on /pricing;
+   14 days when never picked). No tier in the URL → this block is inert:
+   no stamp, no member record, nothing changes for a free sign-up.
+   A kit that isn't on this device yet can't be stamped here — the
+   owner's first signed-in visit to /pricing finishes the opening
+   from its own stamp instead (powPaidTierV1). Role routing is the
+   door's own and untouched: the new owner lands in POW OS as built. */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug2(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  var TIER_CENTS = { starter: 2900, business: 7900, enterprise: 19900 };
+  var PAID_TIER = null;
+  try {
+    var t = trim(new URLSearchParams(location.search).get('tier') || '').toLowerCase();
+    if (TIER_CENTS[t]) PAID_TIER = t;
+  } catch (e) {}
+  function tierGrace() {
+    try { var g = parseInt(sessionStorage.getItem('powGraceV1') || '', 10); if ([7, 14, 30].indexOf(g) >= 0) return g; } catch (e) {}
+    return 14;
+  }
+  function kitFor(s) {
+    try {
+      var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+      if (!Array.isArray(kits)) return null;
+      for (var i = 0; i < kits.length; i++) {
+        var k = kits[i];
+        if (k && (slug2(k.est || '') === s || slug2(k.channel || '') === s)) return k;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function stampPaidTier(ent, who) {
+    if (!PAID_TIER || !ent || !ent.slug) return false;
+    var kit = kitFor(ent.slug);
+    if (!kit) return false; /* no kit on this device — /pricing's stamp is the fallback */
+    var grace = tierGrace();
+    var room = 'orders:' + slug2(kit.channel || kit.est || '') + ':' + trim(kit.code);
+    insertMsg(room, 'sub:' + JSON.stringify({ v: 1, tier: PAID_TIER, grace: grace, by: who.hero, at: new Date().toISOString() }), function () {});
+    insertMsg('pow:members', 'member:' + JSON.stringify({ v: 1, entity: ent.name, entitySlug: ent.slug, ownerHero: who.hero, ownerEmail: who.email, tier: PAID_TIER, price: TIER_CENTS[PAID_TIER], grace: grace, at: Date.now() }), function () {});
+    return true;
+  }
+  window.__powTier = PAID_TIER;
+  window.__powTierStamp = stampPaidTier;
+  window.__powTierKit = { slug: slug2, kitFor: kitFor, grace: tierGrace, cents: TIER_CENTS };
+})();
 </script>
 </body>
 </html>

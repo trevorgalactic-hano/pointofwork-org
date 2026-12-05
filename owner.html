@@ -341,6 +341,60 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
     <!-- POWPAY-END -->
 
+    <!-- POWMEMBER-START — the owner's POW Membership door: the tier that
+         opens this business's Point of Work system. The line reads the
+         workplace's latest sub: record (POWMEMBER script, end of page):
+         no tier → the door leads to /pricing; a tier standing → the
+         system is open and the door leads into POW OS. The card also
+         carries the behind-on-payment ask (the standing: record) — POW
+         asks, it never just cuts a business off. THE HOUSE (Trevor,
+         trevorgalactic@gmail.com) is exempt: no payment, no standing —
+         the script renders that state and hides this whole section. -->
+    <div class="card" id="owMemberCard">
+      <a id="owMemberDoor" href="/pricing" style="display:block;text-decoration:none;color:inherit">
+        <h2 style="margin:.1em 0 .3em">💳 POW MEMBERSHIP</h2>
+        <p class="fineprint" id="owMemberLine" style="margin:0;font-size:.95rem">No membership yet — your system opens when you pick your tier.</p>
+        <span class="btn" id="owMemberBtn" style="margin-top:.75rem">💳 See the tiers →</span>
+      </a>
+      <p class="fineprint" style="margin:.7rem 0 0;font-size:.95rem">Your managers and employees join free. The membership is yours; their accounts cost nothing.</p>
+      <p id="owCrewLine" style="margin:.7rem 0 0;font-size:.95rem"></p>
+      <p id="owFitLine" style="margin:.35rem 0 0;font-size:.95rem;display:none"></p>
+      <div id="owStandingBox" style="margin-top:1rem;border-top:1px solid var(--line);padding-top:.9rem">
+        <h3 style="margin:.1em 0 .35em;color:#fff">🕊️ IF A PAYMENT RUNS LATE</h3>
+        <p class="fineprint" style="margin:0;font-size:.95rem">POW never cuts a business off without asking. Inside your grace, everything keeps running. If we don't hear and the grace runs out, services pause until the owner decides.</p>
+        <p id="owStandingLine" style="margin:.6rem 0 0;font-size:.95rem"></p>
+        <p class="fineprint" style="margin:.7rem 0 .3rem">We're behind on our payment:</p>
+        <div class="btnrow">
+          <button class="btn" id="owStandContinueBtn" type="button">▶️ Keep our services running</button>
+          <button class="btn ghost" id="owStandStopBtn" type="button">⏹️ Stop our services</button>
+        </div>
+        <div class="statusline" id="owStandStatus"></div>
+      </div>
+    </div>
+    <!-- POWMEMBER-END -->
+
+    <!-- POWADDOWNER-START — add an owner to a business that has its tier.
+         Paid owners only (the POWMEMBER script gates it on the standing
+         sub: record; the house is always eligible): pick one of the
+         business's own members and promote them — a fresh powlogin:
+         record with role "owner" (their tag never changes, the
+         position-change write) + their lead: owner seat in the crew
+         room. No tier → the plain line, and a forced call writes
+         nothing. -->
+    <div class="card" id="owAddOwnerCard">
+      <h2 style="margin:.1em 0 .3em">👑 ADD AN OWNER — owners join a business that has its tier</h2>
+      <div id="owAddOwnerNoTier">
+        <p class="fineprint" style="margin:0;font-size:.95rem">Owners can be added once your business has its membership — <a href="/pricing">pick your tier → /pricing</a></p>
+      </div>
+      <div id="owAddOwnerMain" style="display:none">
+        <p class="fineprint" style="margin:0 0 .6rem;font-size:.95rem">Pick one of this business's members and make them an owner of it. They keep their tag and their account — it gains the owner seat, and takes hold at their next sign-in.</p>
+        <select id="owAddOwnerSel" style="width:100%;max-width:520px"></select>
+        <div class="btnrow"><button class="btn" id="owAddOwnerBtn" type="button">👑 Make them an owner</button></div>
+        <div class="statusline" id="owAddOwnerStatus"></div>
+      </div>
+    </div>
+    <!-- POWADDOWNER-END -->
+
     <!-- POWMANUAL-START — the owner's Setup Manual door -->
     <div class="card">
       <a id="owManualDoor" href="/manual" style="display:block;text-decoration:none;color:inherit">
@@ -2196,6 +2250,284 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
     var a = document.querySelector('#gateView a[href="/signup"]');
     if (a) a.setAttribute('href', '/signup' + location.search);
   } catch (e) {}
+})();
+</script>
+<script>
+/* ===== POWMEMBER — POW MEMBERSHIP + standing + add-an-owner =============
+   Trevor's orders (Dec 5, 2026): the price tiers (Starter $29/mo ·
+   Business $79/mo · Enterprise $199/mo, a recurring Stripe membership)
+   are the owner's key — "it opens up the owner's point of work system
+   once they make a payment and select their price tier." Only the owner
+   pays: "only free accounts for the managers and employees of the
+   owners." And a paid owner "can add other owners once they make their
+   payment." Plus the grace law: POW must see when a business is behind,
+   and a business that's behind gets ASKED — continue, or stop.
+   Records (all latest-wins, the family's way):
+     sub:      {v:1, tier, grace, by, at}            — the workplace's
+               orders room; written on /pricing when the owner returns
+               from Stripe (or by the front door at a paid sign-up).
+     standing: {v:1, want:"continue"|"stop", grace, by, at} — the same
+               room: the owner's answer when they're behind.
+     member-standing: {v:1, entitySlug, want, grace, by, at} — the
+               mirror in pow:members, so Trevor's /ownership ledger
+               reads the same standing.
+   Stripe holds the billing record; this card only reads the stamps.
+   It follows the desk's picked workplace (the switcher above): no tier
+   → the door leads to /pricing; a tier standing → "✓ <Tier> — your
+   system is open" and the door leads into POW OS.
+   THE HOUSE EXEMPTION (Trevor, Dec 5, 2026): "put me straight through
+   as the only one that doesn't have to make payments monthly." The
+   signed-in owner trevorgalactic@gmail.com IS Point of Work — the card
+   reads as the house, with no subscribe ask and no standing section,
+   and Add-an-Owner is always eligible for the house. No sub: or
+   member: record is ever required or written for the house.
+   Self-contained: it reads through the desk's own signed-in client
+   (the global sb/me bootCore leaves behind) and touches nothing else. */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  var HOUSE_EMAIL = 'trevorgalactic@gmail.com';
+  function isHouse() { try { return !!me && String(me.email || '').toLowerCase() === HOUSE_EMAIL; } catch (e) { return false; } }
+  var MEM_TIERS = { starter: 'Starter', business: 'Business', enterprise: 'Enterprise' };
+  function memTierName(key) { return MEM_TIERS[String(key || '').toLowerCase()] || ''; }
+  function memParseSub(body) {
+    if (String(body || '').indexOf('sub:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && typeof o === 'object' && MEM_TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, by: typeof o.by === 'string' ? o.by : '', at: typeof o.at === 'string' ? o.at : '' }; } catch (e) {}
+    return null;
+  }
+  /* rows arrive newest-first: the first matching record stands (latest wins) */
+  function memPickSub(rows) { for (var i = 0; i < rows.length; i++) { var m = memParseSub(rows[i].body); if (m) return m; } return null; }
+  function memParseStanding(body) {
+    if (String(body || '').indexOf('standing:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && (o.want === 'continue' || o.want === 'stop')) return { want: o.want, grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, by: typeof o.by === 'string' ? o.by : '', at: typeof o.at === 'string' ? o.at : '' }; } catch (e) {}
+    return null;
+  }
+  function memPickStanding(rows) { for (var i = 0; i < rows.length; i++) { var m = memParseStanding(rows[i].body); if (m) return m; } return null; }
+  function memOrdersRoom(k) { return 'orders:' + slug(k.channel || k.name || k.est || '') + ':' + trim(k.code); }
+  function memCrewRooms(k) { var out = [], a = 'crew:' + slug(k.channel || k.name || k.est || ''), b = 'crew:' + slug(k.est || ''); out.push(a); if (b !== a) out.push(b); return out; }
+  function memParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return o; } catch (e) {}
+    return null;
+  }
+  /* latest record per uid wins (rows arrive newest-first) */
+  function memLatestLogins(rows) {
+    var seen = {}, out = [];
+    rows.forEach(function (r) { var o = memParseLogin(r.body); if (o && !seen[o.uid]) { seen[o.uid] = true; out.push(o); } });
+    return out;
+  }
+  /* The promotion write, the position-change flow's own shape: the
+     member's whole record, role + at changed, everything else — their
+     tag above all — carried word for word. */
+  function memBuildPromotion(rec) {
+    var out = {};
+    Object.keys(rec).forEach(function (k) { out[k] = rec[k]; });
+    out.role = 'owner'; out.at = Date.now();
+    return out;
+  }
+  /* THE BANDS (Trevor, Dec 5, 2026): "Have the different price tiers be
+     per amount of employees of the organizations." The tier an
+     organization belongs to is its headcount — everyone who signs in
+     counts (owner + managers + employees + IT): Starter 1–10 ·
+     Business 11–50 · Enterprise 51+. The stamped tier is what the
+     business pays on; the band is what its crew says — when the crew
+     outgrows the stamp, the card below says so plainly and asks.
+     A notice only, never a lockout: POW asks first, the same law as
+     the pay-late grace. */
+  var TIER_RANK = { starter: 1, business: 2, enterprise: 3 };
+  function bandFor(n) { n = +n || 0; return n <= 10 ? 'starter' : (n <= 50 ? 'business' : 'enterprise'); }
+  function fitState(count, sub) {
+    var band = bandFor(count);
+    if (!sub) return { band: band, state: 'none' };
+    return { band: band, state: TIER_RANK[band] > TIER_RANK[sub.tier] ? 'outgrow' : 'fits' };
+  }
+  window.__powMembership = { parseSub: memParseSub, pickSub: memPickSub, parseStanding: memParseStanding, pickStanding: memPickStanding, tierName: memTierName, ordersRoom: memOrdersRoom, crewRooms: memCrewRooms, latestLogins: memLatestLogins, buildPromotion: memBuildPromotion, isHouse: isHouse, HOUSE_EMAIL: HOUSE_EMAIL, bandFor: bandFor, fitState: fitState };
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function ready() { return typeof sb !== 'undefined' && !!sb && typeof me !== 'undefined' && !!me; }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function activeKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var sel = $('owSelect'), room = sel ? String(sel.value || '') : '', found = null;
+    if (room) kits.forEach(function (k) { if (k.room === room) found = k; });
+    if (found) return found;
+    var want = '';
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
+    if (want) for (var i = 0; i < kits.length; i++) { if (slug(kits[i].est) === want || slug(kits[i].channel) === want) return kits[i]; }
+    return kits[0];
+  }
+  function fetchOrders(kit) {
+    return sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', memOrdersRoom(kit)).order('created_at', { ascending: false }).limit(200)
+      .then(function (r) { return (r && r.data) || []; }, function () { return []; });
+  }
+  var curSub = null, curStanding = null, curKit = null, members = [];
+
+  function render(sub) {
+    var line = $('owMemberLine'), door = $('owMemberDoor'), btn = $('owMemberBtn');
+    if (!line || !door) return;
+    if (isHouse()) {
+      line.textContent = '🏠 Point of Work Systems — the house. No membership payment — you built the place.';
+      door.setAttribute('href', '/POW/OS');
+      if (btn) btn.textContent = '⌂ Open POW OS →';
+      var sbx = $('owStandingBox'); if (sbx) sbx.style.display = 'none';
+      return;
+    }
+    var sbx2 = $('owStandingBox'); if (sbx2) sbx2.style.display = 'block';
+    if (sub) {
+      line.innerHTML = '✓ <b>' + memTierName(sub.tier) + '</b> — your system is open.';
+      door.setAttribute('href', '/POW/OS');
+      if (btn) btn.textContent = '⌂ Open POW OS →';
+    } else {
+      line.textContent = 'No membership yet — your system opens when you pick your tier.';
+      door.setAttribute('href', '/pricing');
+      if (btn) btn.textContent = '💳 See the tiers →';
+    }
+  }
+  function fmtDay(iso) { try { return iso ? new Date(iso).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } }
+  function renderCrew(count) {
+    var cl = $('owCrewLine'), fl = $('owFitLine');
+    if (!cl || !fl) return;
+    if (isHouse() || !curKit) { cl.textContent = ''; fl.style.display = 'none'; return; }
+    var fs = fitState(count, curSub);
+    cl.textContent = 'Your crew: ' + count + (count === 1 ? ' person' : ' people') + ' → your tier: ' + memTierName(fs.band) + '.';
+    if (fs.state === 'outgrow') {
+      fl.innerHTML = 'Your crew has outgrown ' + memTierName(curSub.tier) + ' (' + count + ' people) — step up to ' + memTierName(fs.band) + ' when you\'re ready → <a href="/pricing">/pricing</a>';
+      fl.style.display = 'block';
+    } else if (fs.state === 'fits') {
+      fl.textContent = '✓ ' + memTierName(curSub.tier) + ' fits your crew of ' + count + '.';
+      fl.style.display = 'block';
+    } else fl.style.display = 'none';
+  }
+  function renderStanding(standing, sub) {
+    var line = $('owStandingLine'), cb = $('owStandContinueBtn');
+    if (!line) return;
+    var grace = sub ? sub.grace : (standing ? standing.grace : 14);
+    if (cb) cb.textContent = '▶️ Keep our services running (inside our ' + grace + '-day grace)';
+    if (!standing) { line.textContent = 'Your standing: current — no behind notice on file.'; return; }
+    if (standing.want === 'continue') line.textContent = 'Your standing: behind — continuing inside your ' + standing.grace + '-day grace · since ' + fmtDay(standing.at) + '.';
+    else line.textContent = 'Your standing: behind — services stopped by your choice · ' + fmtDay(standing.at) + '.';
+  }
+  function renderAddOwner(sub) {
+    var noTier = $('owAddOwnerNoTier'), main = $('owAddOwnerMain');
+    if (!noTier || !main) return;
+    if (!isHouse() && !sub) { noTier.style.display = 'block'; main.style.display = 'none'; return; }
+    noTier.style.display = 'none'; main.style.display = 'block';
+    var sel = $('owAddOwnerSel');
+    sel.innerHTML = '';
+    var list = members.filter(function (m) { return String(m.role || '') !== 'owner'; });
+    if (!list.length) {
+      var o = document.createElement('option'); o.value = ''; o.textContent = 'No other members yet — your crew joins free'; sel.appendChild(o);
+      return;
+    }
+    list.forEach(function (m) {
+      var o = document.createElement('option');
+      o.value = String(m.uid);
+      o.textContent = (m.hero || m.email || 'Member') + ' — ' + (m.role || 'employee') + (m.tag ? ' · ' + m.tag : '');
+      sel.appendChild(o);
+    });
+  }
+  function loadMembers(kit, done) {
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800)
+      .then(function (r) {
+        var es = slug(kitEst(kit));
+        members = memLatestLogins((r && r.data) || []).filter(function (m) { return String(m.entitySlug || '') === es; });
+        if (done) done();
+      }, function () { members = []; if (done) done(); });
+  }
+  function refresh() {
+    if (!ready()) return;
+    var kit = activeKit();
+    curKit = kit;
+    if (isHouse()) {
+      render(null); /* the house reads its own line, tier or no tier */
+      renderCrew(0); /* no crew math on the house card either */
+      if (kit) loadMembers(kit, function () { renderAddOwner(null); });
+      else renderAddOwner(null);
+      return;
+    }
+    if (!kit) { render(null); renderStanding(null, null); renderAddOwner(null); renderCrew(0); return; }
+    fetchOrders(kit).then(function (rows) {
+      curSub = memPickSub(rows);
+      curStanding = memPickStanding(rows);
+      render(curSub);
+      renderStanding(curStanding, curSub);
+      loadMembers(kit, function () { renderCrew(members.length); renderAddOwner(curSub); });
+    });
+  }
+  window.__powMembership.refresh = refresh;
+
+  function writeStanding(want) {
+    var st = $('owStandStatus');
+    if (isHouse()) { if (st) st.textContent = 'The house has no payment to be behind on.'; return; }
+    if (!curKit) { if (st) st.textContent = 'Pick your workplace first.'; return; }
+    var grace = curSub ? curSub.grace : (curStanding ? curStanding.grace : 14);
+    var out = { v: 1, want: want, grace: grace, by: myName, at: new Date().toISOString() };
+    if (st) st.textContent = 'Writing your answer…';
+    insertMsg(memOrdersRoom(curKit), 'standing:' + JSON.stringify(out), function (row) {
+      if (!row) { if (st) st.textContent = 'The answer did not land — check your connection and try again.'; return; }
+      var mirror = { v: 1, entitySlug: slug(kitEst(curKit)), want: want, grace: grace, by: myName, at: out.at };
+      insertMsg('pow:members', 'member-standing:' + JSON.stringify(mirror), function () {});
+      curStanding = out;
+      renderStanding(curStanding, curSub);
+      if (st) st.textContent = want === 'continue' ? '▶️ Standing written — your services keep running inside your ' + grace + '-day grace.' : '⏹️ Standing written — your services stop, by your choice.';
+    });
+  }
+  function promoteOwner() {
+    var st = $('owAddOwnerStatus');
+    var sel = $('owAddOwnerSel');
+    var uid = sel ? String(sel.value || '') : '';
+    if (!curKit || !uid) { if (st) st.textContent = 'Pick a member first.'; return; }
+    var finish = function (sub) {
+      /* THE GATE, re-checked fresh at the write: no standing tier (and
+         not the house) → nothing is written, ever. */
+      if (!isHouse() && !sub) { if (st) st.textContent = 'Owners can be added once your business has its membership — nothing was written.'; renderAddOwner(null); return; }
+      var rec = null;
+      members.forEach(function (m) { if (String(m.uid) === uid) rec = m; });
+      if (!rec) { if (st) st.textContent = 'That member is no longer on the books — refresh and try again.'; return; }
+      if (String(rec.role || '') === 'owner') { if (st) st.textContent = (rec.hero || 'That member') + ' is already an owner.'; return; }
+      if (st) st.textContent = 'Writing the owner seat…';
+      var out = memBuildPromotion(rec);
+      insertMsg('pow:logins', 'powlogin:' + JSON.stringify(out), function (row) {
+        if (!row) { if (st) st.textContent = 'The change could not be written — check your connection and try again.'; return; }
+        var lead = { v: 1, role: 'owner', hero: rec.hero || '', display: rec.hero || '', at: Date.now() };
+        insertMsg(memCrewRooms(curKit)[0], 'lead:' + JSON.stringify(lead), function () {
+          if (st) st.textContent = '👑 ' + (rec.hero || 'That member') + ' is now an owner of ' + kitEst(curKit) + ' — it takes hold at their next sign-in.';
+          loadMembers(curKit, function () { renderAddOwner(curSub); });
+        });
+      });
+    };
+    if (isHouse()) { finish(curSub); return; }
+    fetchOrders(curKit).then(function (rows) { curSub = memPickSub(rows); finish(curSub); });
+  }
+  window.__powMembership.writeStanding = writeStanding;
+  window.__powMembership.promoteOwner = promoteOwner;
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var cb = $('owStandContinueBtn'); if (cb) cb.addEventListener('click', function () { writeStanding('continue'); });
+    var sb2 = $('owStandStopBtn'); if (sb2) sb2.addEventListener('click', function () { writeStanding('stop'); });
+    var ab = $('owAddOwnerBtn'); if (ab) ab.addEventListener('click', promoteOwner);
+  });
+  /* The driver: wait for the desk's own sign-in, then read — and keep
+     following the workplace switcher (the leads watcher's 900ms beat). */
+  var waited = 0, lastRoom = '__none__';
+  var iv = setInterval(function () {
+    waited += 400;
+    if (ready()) {
+      refresh();
+      var kit = activeKit();
+      lastRoom = kit ? memOrdersRoom(kit) : '__none__';
+      clearInterval(iv);
+      setInterval(function () {
+        if (!ready()) return;
+        var k2 = activeKit(), rk = k2 ? memOrdersRoom(k2) : '__none__';
+        if (rk !== lastRoom) { lastRoom = rk; refresh(); }
+      }, 900);
+    } else if (waited >= 20000) clearInterval(iv);
+  }, 400);
 })();
 </script>
 </body>
