@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>SCHEDULE 📅 · POW — the Point of Work System</title>
-<meta name="description" content="Schedule — the week board of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Managers build the week, the crew reads their shifts, trades change hands only on a manager's approval, and the week goes out the way each person asked for it.">
+<meta name="description" content="Schedule — the week board of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Managers build the week, the crew reads their shifts, trades change hands only on an owner or manager's approval, and the week goes out the way each person asked for it.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
 /* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
@@ -239,6 +239,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="card" id="scMineCard">
       <h2 id="scMineHead">🙋 MY SHIFTS</h2>
       <div id="scMine"><p class="empty">Reading the schedule…</p></div>
+      <div id="scMyReqs"></div>
       <h3>📬 Get my schedule by…</h3>
       <p class="fineprint" id="scPrefNow" style="margin-top:0">Your own choice: how the weekly schedule reaches you. Only you set yours — a manager can see that you set one, never change it.</p>
       <div class="prefrow">
@@ -289,8 +290,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card">
       <h2>🔄 SHIFT TRADES</h2>
-      <p class="fineprint" style="margin-top:0">A trade takes three steps: a crew member offers a shift, a coworker accepts, and <b>a manager approves</b> — the shift changes hands only on approval, never before. Every step pages the other side.</p>
+      <p class="fineprint" style="margin-top:0">A trade takes three steps: a crew member offers a shift, a coworker accepts, and <b>an owner or manager approves</b> — the shift changes hands only on approval, never before. Every step pages the other side.</p>
       <div id="scTrades"><p class="empty">Reading the trades…</p></div>
+    </div>
+
+    <div class="card" id="scReqCard" style="display:none">
+      <h2>⏳ SHIFT CHANGE REQUESTS</h2>
+      <p class="fineprint" style="margin-top:0">Crew ask; an owner or manager decides. A retime or a drop is only an ask until it is approved here — <b>the board does not move before your decision</b>, and nobody decides their own ask.</p>
+      <div id="scReqList"><p class="empty">Reading the requests…</p></div>
     </div>
 
     <div class="card" id="scMailCard" style="display:none">
@@ -363,6 +370,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      sched-trade: {v:1, id, shiftId, from, to ("" = open), status:
                    "open"|"accepted"|"approved"|"declined"|"cancelled",
                    by, at} — each step a newer record, latest wins.
+     sched-change:{v:1, id, shiftId, hero, kind:"retime"|"drop",
+                   want:{start,end} (retime only), reason?, status:
+                   "pending"|"approved"|"denied", decidedBy?, by, at} —
+                   an employee ASKS from their own shift (Trevor's order,
+                   Dec 5, 2026: employees need an owner or manager to
+                   approve a shift change). Asking writes ONLY this
+                   record; the board does not move until a lead seat
+                   decides, and the decision is a newer record, latest
+                   wins. On approval a retime rewrites the sched: (same
+                   id, new times, by = the decider) and a drop writes
+                   the sched-del: tombstone.
      sched-mail:  {v:1, emails:[], by, at} — the manager-kept crew email
                    list for the whole-week mail-out. Latest wins.
      sched-pref:  {v:1, hero, way:"email"|"text", contact, by, at} — how
@@ -478,6 +496,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function parseSched(body) { var o = jparse(body, 'sched:'); return (o && o.id && o.hero && o.date) ? o : null; }
   function parseSchedDel(body) { var o = jparse(body, 'sched-del:'); return (o && o.id) ? o : null; }
   function parseTrade(body) { var o = jparse(body, 'sched-trade:'); return (o && o.id && o.shiftId && o.status) ? o : null; }
+  function parseChange(body) { var o = jparse(body, 'sched-change:'); return (o && o.id && o.shiftId && o.hero && (o.kind === 'retime' || o.kind === 'drop') && o.status) ? o : null; }
   function parsePref(body) { var o = jparse(body, 'sched-pref:'); return (o && o.hero && (o.way === 'email' || o.way === 'text')) ? o : null; }
   function parseMail(body) { var o = jparse(body, 'sched-mail:'); return (o && Array.isArray(o.emails)) ? o : null; }
   function parseSent(body) { var o = jparse(body, 'sched-sent:'); return (o && o.week) ? o : null; }
@@ -515,6 +534,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var loaded = false;
   var shiftsById = {};        /* id -> live sched record */
   var tradesById = {};        /* id -> latest sched-trade record */
+  var changesById = {};       /* id -> latest sched-change record */
   var prefsByHero = {};       /* lower hero -> latest sched-pref record */
   var mailEmails = [];        /* the manager-kept crew email list */
   var sentRows = [];          /* sched-sent records, newest first */
@@ -524,6 +544,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var editingId = null;
   var offerFor = null;        /* shift id whose trade-offer form stands open */
   var offerTarget = '';       /* its picked target ('' = open) */
+  var reqFor = null;          /* shift id whose change-request form stands open */
+  var reqKind = '';           /* 'retime' | 'drop' — the open form's kind */
   var prefWay = 'email';
   var prefSeededFor = '';     /* workplace+hero the pref form was filled for */
   var mailSeededFor = '';     /* workplace the mail list was filled for */
@@ -553,6 +575,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     Object.keys(tradesById).forEach(function (id) {
       var t = tradesById[id];
       if (t.shiftId === shiftId && (t.status === 'open' || t.status === 'accepted')) found = t;
+    });
+    return found;
+  }
+  function pendingChangeFor(shiftId) {
+    var found = null;
+    Object.keys(changesById).forEach(function (id) {
+      var c = changesById[id];
+      if (c.shiftId === shiftId && c.status === 'pending') found = c;
     });
     return found;
   }
@@ -587,7 +617,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   function collect(ordersRows, crewRows) {
     /* orders room: newest first — the first word per id is the truth */
-    var decided = {}, trades = {}, prefs = {}, empHeroes = {}, mail = null, sent = [];
+    var decided = {}, trades = {}, changes = {}, prefs = {}, empHeroes = {}, mail = null, sent = [];
     ordersRows.forEach(function (r) {
       var d = parseSchedDel(r.body);
       if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
@@ -595,6 +625,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (s) { if (!(s.id in decided)) decided[s.id] = s; return; }
       var t = parseTrade(r.body);
       if (t) { if (!trades[t.id]) trades[t.id] = t; return; }
+      var cg = parseChange(r.body);
+      if (cg) { if (!changes[cg.id]) changes[cg.id] = cg; return; }
       var p = parsePref(r.body);
       if (p) { var k = String(p.hero).toLowerCase(); if (!prefs[k]) prefs[k] = p; return; }
       if (!mail) { var m = parseMail(r.body); if (m) mail = m; }
@@ -606,6 +638,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     shiftsById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) shiftsById[id] = decided[id]; });
     tradesById = trades;
+    changesById = changes;
     prefsByHero = prefs;
     mailEmails = mail ? mail.emails.slice() : [];
     sentRows = sent;
@@ -703,7 +736,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   $('scSelect').addEventListener('change', function () {
     var v = $('scSelect').value;
     for (var i = 0; i < kits.length; i++) { if (ordersRoom(kits[i]) === v) { cur = kits[i]; break; } }
-    loaded = false; editingId = null; offerFor = null; prefSeededFor = ''; mailSeededFor = '';
+    loaded = false; editingId = null; offerFor = null; reqFor = null; reqKind = ''; prefSeededFor = ''; mailSeededFor = '';
     render(); subscribe(); loadAll();
   });
   $('scOther').addEventListener('click', function () { $('scNoKit').style.display = ''; $('scKitBox').style.display = 'none'; });
@@ -717,7 +750,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       kits.push(k); saveKits();
     }
     cur = k;
-    loaded = false; editingId = null; offerFor = null; prefSeededFor = ''; mailSeededFor = '';
+    loaded = false; editingId = null; offerFor = null; reqFor = null; reqKind = ''; prefSeededFor = ''; mailSeededFor = '';
     $('scJoinStatus').textContent = '';
     render(); subscribe(); loadAll();
   });
@@ -729,14 +762,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   function shiftRowHTML(s, mine) {
     var t = standingTradeFor(s.id);
+    var pc = mine ? pendingChangeFor(s.id) : null;
     var h = '<div class="srow">' +
       '<span class="shero">' + esc(s.hero) + '</span>' +
       '<span class="stimes">' + esc(fmt12(s.start)) + '–' + esc(fmt12(s.end)) + '</span>' +
       '<span class="shours">' + esc(fmtHours(shiftMinutes(s))) + '</span>' +
       (s.note ? '<span class="snote">(' + esc(s.note) + ')</span>' : '') +
-      (t ? '<span class="chip trade">🔄 TRADE ' + (t.status === 'accepted' ? 'ACCEPTED' : 'OPEN') + '</span>' : '');
+      (t ? '<span class="chip trade">🔄 TRADE ' + (t.status === 'accepted' ? 'ACCEPTED' : 'OPEN') + '</span>' : '') +
+      (pc ? '<span class="chip trade">⏳ CHANGE ASKED — ' + (pc.kind === 'retime' ? 'RETIME' : 'DROP') + '</span>' : '');
     var acts = '';
     if (mine && !t) acts += '<button type="button" class="btn small blue" data-act="offer" data-id="' + esc(s.id) + '">🔄 Offer for trade</button>';
+    if (mine && !myLeadRole && !pc) {
+      acts += '<button type="button" class="btn small ghost" data-act="retime" data-id="' + esc(s.id) + '">🕐 Ask to retime</button>';
+      acts += '<button type="button" class="btn small ghost" data-act="drop" data-id="' + esc(s.id) + '">🙅 Ask to drop</button>';
+    }
     if (myLeadRole) {
       acts += '<button type="button" class="btn small ghost" data-act="edit" data-id="' + esc(s.id) + '">Edit</button>';
       acts += '<button type="button" class="btn small ghost" data-act="del" data-id="' + esc(s.id) + '">✕ Remove</button>';
@@ -751,10 +790,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         h += '<option value="' + esc(r.name) + '"' + (offerTarget === r.name ? ' selected' : '') + '>' + esc(r.name) + '</option>';
       });
       h += '</select></div>' +
-        '<p class="fineprint" style="margin:.2rem 0 .6rem">A coworker accepts, then a manager approves — the shift is yours until the approval lands.</p>' +
+        '<p class="fineprint" style="margin:.2rem 0 .6rem">A coworker accepts, then an owner or manager approves — the shift is yours until the approval lands.</p>' +
         '<div class="btnrow" style="margin-top:0"><button type="button" class="btn small" data-act="offergo" data-id="' + esc(s.id) + '">🔄 Put it up for trade</button>' +
         '<button type="button" class="btn small ghost" data-act="offercancel">Never mind</button></div>' +
         '<div class="statusline" id="scOfferStatus"></div></div>';
+    }
+    if (mine && reqFor === s.id) {
+      h += '<div class="offerbox">';
+      if (reqKind === 'retime') {
+        h += '<div class="fld" style="margin-top:0"><label for="scReqStart"><b>New start</b> — the time you are asking for</label>' +
+          '<input type="time" id="scReqStart" value="' + esc(s.start) + '"></div>' +
+          '<div class="fld"><label for="scReqEnd"><b>New end</b></label>' +
+          '<input type="time" id="scReqEnd" value="' + esc(s.end) + '"></div>';
+      }
+      h += '<div class="fld"' + (reqKind === 'retime' ? '' : ' style="margin-top:0"') + '><label for="scReqReason"><b>Why</b> — optional; your owner or manager reads it</label>' +
+        '<input type="text" id="scReqReason" maxlength="80" placeholder="e.g. Class that morning" autocomplete="off"></div>' +
+        '<p class="fineprint" style="margin:.2rem 0 .6rem">Asking changes nothing yet — an owner or manager approves, and only then does the board move.</p>' +
+        '<div class="btnrow" style="margin-top:0"><button type="button" class="btn small" data-act="reqgo" data-id="' + esc(s.id) + '">' + (reqKind === 'retime' ? '🕐 Send the retime ask' : '🙅 Send the drop ask') + '</button>' +
+        '<button type="button" class="btn small ghost" data-act="reqcancel">Never mind</button></div>' +
+        '<div class="statusline" id="scReqStatus"></div></div>';
     }
     return h;
   }
@@ -803,9 +857,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     for (var i = 0; i < btns.length; i++) {
       btns[i].addEventListener('click', function () {
         var act = this.getAttribute('data-act'), id = this.getAttribute('data-id');
-        if (act === 'offer') { offerFor = id; offerTarget = ''; render(); }
+        if (act === 'offer') { offerFor = id; offerTarget = ''; reqFor = null; reqKind = ''; render(); }
         else if (act === 'offercancel') { offerFor = null; render(); }
         else if (act === 'offergo') { doOffer(id); }
+        else if (act === 'retime') { reqFor = id; reqKind = 'retime'; offerFor = null; offerTarget = ''; render(); }
+        else if (act === 'drop') { reqFor = id; reqKind = 'drop'; offerFor = null; offerTarget = ''; render(); }
+        else if (act === 'reqcancel') { reqFor = null; reqKind = ''; render(); }
+        else if (act === 'reqgo') { doRequest(id); }
         else if (act === 'edit') { startEdit(id); }
         else if (act === 'del') { doDelete(id); }
       });
@@ -888,6 +946,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!trim($('scDate').value)) $('scDate').value = weekKey();
   }
   function startEdit(id) {
+    if (!myLeadRole) return;
     var s = shiftsById[id];
     if (!s) return;
     editingId = id;
@@ -949,7 +1008,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     writeRec('sched-trade:', rec, function (row) {
       if (!row) { if (st) st.textContent = 'It could not be written — check your connection and try again.'; return; }
       var desc = shiftDesc(s), wp = kitEst(cur);
-      if (target) pageTo(target, '🔄 SCHEDULE — ' + myName + ' offered you a shift at ' + wp + ': ' + desc + '. Open /schedule to accept — a manager approves every trade.');
+      if (target) pageTo(target, '🔄 SCHEDULE — ' + myName + ' offered you a shift at ' + wp + ': ' + desc + '. Open /schedule to accept — an owner or manager approves every trade.');
       else pageManagers('🔄 SCHEDULE — ' + myName + ' put a shift up for trade at ' + wp + ': ' + desc + '. It stands open on /schedule.');
       offerFor = null; offerTarget = '';
       loadAll();
@@ -967,11 +1026,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var s = shiftsById[t.shiftId];
     var desc = shiftDesc(s), wp = kitEst(cur);
     tradeStep(t, { to: myName, status: 'accepted' }, [
-      [t.from, '🔄 SCHEDULE — ' + myName + ' accepted your shift offer at ' + wp + ': ' + desc + '. A manager\'s approval is the last step.']
+      [t.from, '🔄 SCHEDULE — ' + myName + ' accepted your shift offer at ' + wp + ': ' + desc + '. An owner or manager\'s approval is the last step.']
     ]);
-    pageManagers('🔄 SCHEDULE — ' + t.from + '\'s shift at ' + wp + ' (' + desc + ') was accepted by ' + myName + ' — it waits on a manager\'s approval at /schedule.');
+    pageManagers('🔄 SCHEDULE — ' + t.from + '\'s shift at ' + wp + ' (' + desc + ') was accepted by ' + myName + ' — it waits on an owner or manager\'s approval at /schedule.');
   }
   function doApprove(t) {
+    if (!myLeadRole) return;   /* trades complete only on an owner's or a manager's approval */
     var s = shiftsById[t.shiftId];
     if (!s) return;
     var desc = shiftDesc(s), wp = kitEst(cur);
@@ -985,6 +1045,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     });
   }
   function doDecline(t) {
+    if (!myLeadRole) return;
     var s = shiftsById[t.shiftId];
     var desc = shiftDesc(s), wp = kitEst(cur);
     tradeStep(t, { status: 'declined' }, [
@@ -1016,7 +1077,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var meta = '<b>' + esc(t.from) + '</b> offers this shift' +
         (t.status === 'open'
           ? (t.to ? ' to <b>' + esc(t.to) + '</b> — waiting for them to accept.' : ' — open to the whole crew.')
-          : ' — <b>' + esc(t.to) + '</b> accepted. Waiting on a manager\'s approval.') +
+          : ' — <b>' + esc(t.to) + '</b> accepted. Waiting on an owner or manager\'s approval.') +
         (s ? '' : ' The shift itself is gone, so this trade can only be closed by its owner.');
       d.innerHTML = '<div class="ttitle">🔄 ' + esc(title) + '</div><div class="tmeta">' + meta + '</div>';
       var acts = document.createElement('div');
@@ -1040,6 +1101,147 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (acts.children.length) d.appendChild(acts);
       box.appendChild(d);
     });
+  }
+
+  /* ---------- shift change requests: employees ask, leads decide ----------
+     Trevor's order (Dec 5, 2026): an employee never edits the board. From
+     their own shift they ASK — retime or drop — and the ask is only a
+     sched-change: record standing at "pending". An owner or manager
+     approves or denies; the board moves at the approval, never before,
+     and nobody decides their own ask. */
+  function doRequest(shiftId) {
+    var st = $('scReqStatus');
+    var s = shiftsById[shiftId];
+    if (!s || !sameName(s.hero, myName)) { if (st) st.textContent = 'That shift isn\'t yours to ask about.'; return; }
+    if (myLeadRole) { if (st) st.textContent = 'You hold a lead seat — edit the shift directly in Build the week.'; return; }
+    if (pendingChangeFor(shiftId)) { if (st) st.textContent = 'An ask for this shift is already waiting on a decision.'; return; }
+    var rec = { v: 1, id: newId('sg'), shiftId: shiftId, hero: s.hero, kind: reqKind === 'retime' ? 'retime' : 'drop', status: 'pending', by: myName, at: Date.now() };
+    if (rec.kind === 'retime') {
+      var ns = trim($('scReqStart') ? $('scReqStart').value : ''), ne = trim($('scReqEnd') ? $('scReqEnd').value : '');
+      if (!ns || !ne) { if (st) st.textContent = 'A retime ask needs the new start and the new end.'; return; }
+      if (ns === s.start && ne === s.end) { if (st) st.textContent = 'Those are the times already on the board — pick the new ones.'; return; }
+      rec.want = { start: ns, end: ne };
+    }
+    var reason = trim($('scReqReason') ? $('scReqReason').value : '');
+    if (reason) rec.reason = reason;
+    if (st) st.textContent = 'Sending the ask…';
+    writeRec('sched-change:', rec, function (row) {
+      if (!row) { if (st) st.textContent = 'It could not be written — check your connection and try again.'; return; }
+      pageManagers('🕐 SCHEDULE — ' + myName + ' asked to ' + (rec.kind === 'retime' ? 'retime' : 'drop') + ' a shift at ' + kitEst(cur) + ': ' + shiftDesc(s) + (rec.kind === 'retime' ? ' → asked for ' + fmt12(rec.want.start) + '–' + fmt12(rec.want.end) : '') + '. It waits on an owner or manager at /schedule.');
+      reqFor = null; reqKind = '';
+      loadAll();
+    });
+  }
+  function changeStep(c, status) {
+    var rec = { v: 1, id: c.id, shiftId: c.shiftId, hero: c.hero, kind: c.kind, status: status, decidedBy: myName, by: myName, at: Date.now() };
+    if (c.want) rec.want = c.want;
+    if (c.reason) rec.reason = c.reason;
+    return rec;
+  }
+  function doDecide(c, approve) {
+    if (!myLeadRole) return;                    /* only an owner or a manager decides */
+    if (sameName(c.hero, myName)) return;       /* nobody decides their own ask */
+    if (c.status !== 'pending') return;
+    var s = shiftsById[c.shiftId];
+    var wp = kitEst(cur);
+    if (!approve) {
+      writeRec('sched-change:', changeStep(c, 'denied'), function (row) {
+        if (!row) return;
+        pageTo(c.hero, '🕐 SCHEDULE — Your ' + (c.kind === 'retime' ? 'retime' : 'drop') + ' ask at ' + wp + ' was not approved' + (s ? ' — your shift stands: ' + shiftDesc(s) : '') + '.');
+        loadAll();
+      });
+      return;
+    }
+    if (c.kind === 'drop') {
+      var finishDrop = function () {
+        writeRec('sched-change:', changeStep(c, 'approved'), function (row) {
+          if (!row) return;
+          pageTo(c.hero, '🕐 SCHEDULE — Your drop ask at ' + wp + ' was approved — the shift is off the board.');
+          loadAll();
+        });
+      };
+      if (s) writeRec('sched-del:', { v: 1, id: c.shiftId, by: myName, at: Date.now() }, function (row) { if (row) finishDrop(); });
+      else finishDrop();
+      return;
+    }
+    /* an approved retime rewrites the shift itself, same id, decider's name */
+    if (!s || !c.want) return;
+    var moved = { v: 1, id: s.id, hero: s.hero, date: s.date, start: c.want.start, end: c.want.end, note: s.note || '', by: myName, at: Date.now() };
+    writeRec('sched:', moved, function (row) {
+      if (!row) return;
+      writeRec('sched-change:', changeStep(c, 'approved'), function (r2) {
+        if (!r2) return;
+        pageTo(c.hero, '🕐 SCHEDULE — Your retime at ' + wp + ' was approved: you now work ' + shiftDesc(moved) + '.');
+        loadAll();
+      });
+    });
+  }
+  function renderRequests() {
+    var card = $('scReqCard');
+    if (!cur || !myLeadRole) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    var box = $('scReqList');
+    if (!loaded) { box.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
+    var pending = Object.keys(changesById).map(function (id) { return changesById[id]; })
+      .filter(function (c) { return c.status === 'pending'; })
+      .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+    if (!pending.length) { box.innerHTML = '<p class="empty">No asks waiting. When a crew member asks to retime or drop a shift, it stands here for your decision.</p>'; return; }
+    box.innerHTML = '';
+    pending.forEach(function (c) {
+      var s = shiftsById[c.shiftId];
+      var d = document.createElement('div');
+      d.className = 'trow2';
+      var title = (c.kind === 'retime' ? '🕐 Retime' : '🙅 Drop') + ' — ' + c.hero;
+      var meta = '';
+      if (s) meta += 'Shift: <b>' + esc(shiftDesc(s)) + '</b>';
+      else meta += 'The shift itself has left the board.';
+      if (c.kind === 'retime' && c.want) meta += '<br>Asked times: <b>' + esc(fmt12(c.want.start)) + '–' + esc(fmt12(c.want.end)) + '</b>' + (s ? ' (on the board now: ' + esc(fmt12(s.start)) + '–' + esc(fmt12(s.end)) + ')' : '');
+      if (c.reason) meta += '<br>“' + esc(c.reason) + '”';
+      meta += '<br>Asked ' + esc(fmtWhen(c.at)) + '.';
+      d.innerHTML = '<div class="ttitle">' + esc(title) + '</div><div class="tmeta">' + meta + '</div>';
+      var acts = document.createElement('div');
+      acts.className = 'tacts';
+      function addBtn(label, cls, fn) {
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ' + cls; b.textContent = label;
+        b.addEventListener('click', fn);
+        acts.appendChild(b);
+      }
+      if (sameName(c.hero, myName)) {
+        var note = document.createElement('span');
+        note.className = 'tmeta';
+        note.textContent = 'Your own ask — another owner or manager decides it.';
+        acts.appendChild(note);
+      } else {
+        if (c.kind === 'drop' || s) addBtn(c.kind === 'retime' ? '✅ Approve — move the shift' : '✅ Approve — drop the shift', '', function () { doDecide(c, true); });
+        addBtn('Deny', 'ghost', function () { doDecide(c, false); });
+      }
+      if (acts.children.length) d.appendChild(acts);
+      box.appendChild(d);
+    });
+  }
+  function renderMyReqs() {
+    var box = $('scMyReqs');
+    if (!box) return;
+    if (!cur || !loaded || !myName) { box.innerHTML = ''; return; }
+    var mine = Object.keys(changesById).map(function (id) { return changesById[id]; })
+      .filter(function (c) { return sameName(c.hero, myName); })
+      .sort(function (a, b) { return (b.at || 0) - (a.at || 0); })
+      .slice(0, 10);
+    if (!mine.length) { box.innerHTML = ''; return; }
+    var h = '<h3>⏳ My change asks</h3>';
+    mine.forEach(function (c) {
+      var s = shiftsById[c.shiftId];
+      var what = c.kind === 'retime' ? '🕐 Retime' : '🙅 Drop';
+      var detail = '';
+      if (s) detail = shiftDesc(s);
+      else if (c.kind === 'retime' && c.want) detail = 'asked for ' + fmt12(c.want.start) + '–' + fmt12(c.want.end);
+      var state = c.status === 'pending' ? '⏳ waiting on an owner or manager'
+        : c.status === 'approved' ? '✅ approved' + (c.decidedBy ? ' by ' + c.decidedBy : '')
+        : '✕ not approved' + (c.decidedBy ? ' by ' + c.decidedBy : '');
+      h += '<div class="logline">' + what + (detail ? ' — ' + esc(detail) : '') + ' · ' + esc(state) + ' · asked ' + esc(fmtWhen(c.at)) + '</div>';
+    });
+    box.innerHTML = h;
   }
 
   /* ---------- the whole-week mail-out ---------- */
@@ -1190,9 +1392,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (cur) $('scPurpose').textContent = '📅 SCHEDULE — the week at ' + kitEst(cur) + ', on one board.';
     renderBoard();
     renderMine();
+    renderMyReqs();
     renderPref();
     renderEditor();
     renderTrades();
+    renderRequests();
     renderMail();
     renderSend();
   }
