@@ -554,6 +554,26 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var est = trim($('powCompany').value);
     var owner = trim($('powOwner').value);
     if (!est) { status('Name your company first — whose POW is this?'); $('powCompany').focus(); return; }
+    /* QUIRK FIX (Dec 5, 2026): one business, one kit. The front door's
+       sign-up minter already makes this business's kit on this device —
+       Establish must not mint a second one with a different code (the
+       Test Bistro split: test194 vs test227, pages picking different
+       kits). The same slug check the door's minter runs: a kit whose
+       establishment or channel slugs to this business IS this business's
+       kit — stand on it and offer its invite links instead. A same-named
+       kit scoped to another member's business is never adopted. */
+    var es = slug(est);
+    for (var qi = 0; qi < kits.length; qi++) {
+      var qk = kits[qi];
+      if (!qk || (slug(qk.est || '') !== es && slug(qk.channel || '') !== es)) continue;
+      if (mySlugs && !kitIsMine(qk)) continue;
+      var vv = viewKits(), vi = vv.indexOf(qk);
+      if (vi >= 0) activeIdx = vi;
+      renderEstablished();
+      status('✓ Already established — ' + qk.est + ' · channel ' + qk.channel + ' · code ' + qk.code + ' — no second kit was made; its invite links are above.');
+      $('powCompany').value = ''; $('powOwner').value = '';
+      return;
+    }
     var ch = est; /* the channel carries the company name, the way /pow defaults it */
     var code = genCode(est), room = wpRoom(ch, code), tries = 0;
     while (kits.some(function (k) { return k.room === room; }) && tries < 60) { code = genCode(est); room = wpRoom(ch, code); tries++; }
@@ -790,6 +810,17 @@ label();
 
   /* ---------- live state ---------- */
   var sb = null, me = null, myName = '';
+  /* Canonical identity (QUIRK FIX, Dec 5, 2026): myEmail is my account
+     email — the legacy alias tasks were once keyed by — and loginCanon
+     maps this business's members' emails (and heroes) to their
+     canonical hero, the hero on their powlogin: record. Built by
+     resolveHero from the same pow:logins read that names me. */
+  var myEmail = '';
+  var loginCanon = {};
+  function canonOf(key) {
+    var k = String(key || '').toLowerCase();
+    return (k && loginCanon[k]) ? loginCanon[k] : '';
+  }
   var cur = null, room = '';
   var loaded = false, loadFailed = false;
   var tasksById = {};   /* id -> live task record */
@@ -829,7 +860,20 @@ label();
     Object.keys(extras).sort().forEach(function (n) { out.push(n); });
     return out;
   }
-  function canCheck(t) { return !!myLeadRole || sameName(t.hero, myName); }
+  function canCheck(t) { return !!myLeadRole || sameName(t.hero, myName) || (myEmail && sameName(t.hero, myEmail)); }
+  function tasksForMine(day) {
+    var out = tasksFor(myName, day), seen = {};
+    out.forEach(function (t) { seen[t.id] = 1; });
+    if (myEmail && !sameName(myEmail, myName)) {
+      tasksFor(myEmail, day).forEach(function (t) { if (!seen[t.id]) { seen[t.id] = 1; out.push(t); } });
+      out.sort(function (a, b) {
+        var d = (a.at || 0) - (b.at || 0);
+        if (d) return d;
+        return String(a.id) < String(b.id) ? -1 : 1;
+      });
+    }
+    return out;
+  }
 
   /* ---------- the wire (the family's own calls) ---------- */
   function fetchRoom(r, limit) {
@@ -865,6 +909,14 @@ label();
     Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
     doneById = dones;
     signById = signs;
+    /* canonical identity: a task keyed by a member's account email (the
+       legacy alias) stands under their canonical hero, so the bar, the
+       dashboard groups and the sign-off checks agree on one name */
+    Object.keys(tasksById).forEach(function (id) {
+      var t = tasksById[id];
+      var c = canonOf(t.hero);
+      if (c && !sameName(c, t.hero)) t.hero = c;
+    });
 
     /* crew rooms: the roster + the leadership seats (the family's read) */
     var leadByName = {}, leadSeen = {}, crewByName = {};
@@ -1000,7 +1052,7 @@ label();
       listEl.innerHTML = '<p class="fineprint" style="margin:.35rem 0 0">' + (loadFailed ? 'The task list could not be reached — check your connection.' : 'Reading your tasks…') + '</p>';
       return;
     }
-    var mine = tasksFor(myName, todayKey());
+    var mine = tasksForMine(todayKey());
     countEl.textContent = countsLine(mine);
     if (!mine.length) { listEl.innerHTML = '<p class="fineprint" style="margin:.35rem 0 0">No tasks assigned today.</p>'; return; }
     listEl.innerHTML = mine.map(function (t) { return rowHTML(t, false); }).join('');
@@ -1013,7 +1065,7 @@ label();
     if (!loaded) { body.innerHTML = '<p class="fineprint">' + (loadFailed ? 'The task list could not be reached — check your connection.' : 'Reading the day\u2019s tasks…') + '</p>'; return; }
     var day = todayKey();
     var h = '';
-    var mine = tasksFor(myName, day);
+    var mine = tasksForMine(day);
     h += '<div class="ptgrp"><div class="ptgrp-head"><span>🙋 MY TASKS' + (myName ? ' — ' + esc(myName) : '') + '</span><span class="ptgrp-count">' + countsLine(mine) + '</span></div>';
     h += mine.length ? mine.map(function (t) { return rowHTML(t, true); }).join('') : '<p class="fineprint" style="margin:.4rem 0 0">No tasks assigned today.</p>';
     h += '</div>';
@@ -1142,7 +1194,18 @@ label();
       ((r && r.data) || []).forEach(function (row) {
         var b = String(row.body || '');
         if (b.indexOf('powlogin:') !== 0) return;
-        try { var o = JSON.parse(b.slice(9)); if (o && o.uid === me.id && o.hero) hero = String(o.hero); } catch (e) {}
+        try {
+          var o = JSON.parse(b.slice(9));
+          if (!o || !o.hero) return;
+          if (o.uid === me.id) { hero = String(o.hero); if (o.email) myEmail = String(o.email); }
+          /* the identity map: this business's members only (an unstamped
+             record, or my own, always counts) — email and hero keys both
+             resolve to the canonical hero */
+          if (!o.entitySlug || !mySlug || o.entitySlug === mySlug || o.uid === me.id) {
+            loginCanon[String(o.hero).toLowerCase()] = String(o.hero);
+            if (o.email) loginCanon[String(o.email).toLowerCase()] = String(o.hero);
+          }
+        } catch (e) {}
       });
       if (hero) return hero;
       return sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
