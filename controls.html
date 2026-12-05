@@ -307,6 +307,19 @@ header.top{padding-top:.8rem}
 </style>
 </head>
 <body>
+<script>
+/* POW LOGIN WALL: members only past this door. Front-door lock, fail-open by design. */
+(function(){try{
+var ok=false,raw=localStorage.getItem('powSessionV1');
+if(raw){ok=true;var t=0;
+try{var o=JSON.parse(raw);if(o&&typeof o==='object')t=+(o.ts||o.at||o.time||o.loginAt||0);else if(+o>1e12)t=+o;}
+catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
+if(t&&Date.now()-t>6048e5)ok=false;}
+if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
+if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
+}catch(e){}})();
+</script>
 <div class="wrap">
 <!-- POWOSD-START · POW OS design — the OS top bar: ⌂ OS door + live clock · POINT OF WORK · the POW mark, one mark, in the bar (POW OS design pass, Dec 4 2026) -->
 <header class="bar osd-bar">
@@ -368,6 +381,7 @@ header.top{padding-top:.8rem}
       </div>
       <div class="tblwrap" id="ctDb"><p class="empty">Reading the database…</p></div>
       <p class="fineprint" id="ctDbCount" style="margin:.6rem 0 0"></p>
+      <div class="statusline" id="ctRemoveStatus"></div>
       <div id="ctClockBox" style="margin-top:1rem;border-top:1px solid var(--line);padding-top:.85rem">
         <h3 style="margin-top:0">⏱ ON THE CLOCK NOW</h3>
         <p class="fineprint" style="margin-top:0">The clock starts when you log in for work and stops when you clock out — it records your shift, never your location.</p>
@@ -518,7 +532,9 @@ function fetchRoom(room, limit) {
                   and the wtchan: department registrations.
    Controls keeps the records of the work — who did what work, and how it
    came out. We track work, never people: no location, no cameras, no watching.
-   This page writes nothing and keeps no keys of its own. ===== */
+   This page keeps no keys of its own. Its one write is a removal: the
+   roster tombstone (and a seat's leaving note) posted to the crew room —
+   records are never edited or erased. ===== */
 (function () {
   'use strict';
   function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
@@ -762,7 +778,7 @@ function fetchRoom(room, limit) {
     return w === String(cur.est || '').toLowerCase() || w === String(cur.channel || '').toLowerCase();
   }
   function person(key, name) {
-    if (!peopleByKey[key]) peopleByKey[key] = { key: key, name: name, display: '', role: 'Crew', joined: '', firstSeen: '', status: 'Active' };
+    if (!peopleByKey[key]) peopleByKey[key] = { key: key, name: name, display: '', role: 'Crew', joined: '', firstSeen: '', status: 'Active', onRoster: false };
     return peopleByKey[key];
   }
   function earlier(p, iso) { if (iso && (!p.firstSeen || Date.parse(iso) < Date.parse(p.firstSeen))) p.firstSeen = iso; }
@@ -788,6 +804,7 @@ function fetchRoom(room, limit) {
     });
     Object.keys(latest).forEach(function (key) {
       var p = peopleByKey[key], e = latest[key];
+      p.onRoster = true;
       p.status = e.left ? 'Left' : 'Active';
       var src = joinedSrc[key] || e;
       p.joined = (src && src.by === 'manager') ? 'Added by a manager' : 'Signed up themselves';
@@ -838,6 +855,55 @@ function fetchRoom(room, limit) {
       if (rank[a.role] !== rank[b.role]) return rank[a.role] - rank[b.role];
       if (a.status !== b.status) return a.status === 'Active' ? -1 : 1;
       return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+  }
+
+  /* ---------- remove a person (Delete Employee patch · Dec 5, 2026) ----------
+     Trevor's rule, the same as /employees: an owner or a manager can remove
+     an employee; a manager can NOT remove another manager — only the owner
+     can; the owner is never removed, and nobody removes themselves.
+     Standing comes from the lead: seats this desk already reads into the
+     people's roles (fail closed: no seat of your own, no controls).
+     Removal writes the roster tombstone — a NEW crew-room entry for that
+     hero carrying "left":1 — and, for a manager, the seat's own leaving
+     note (the leadStepDown shape, so the seat's readers retire it).
+     Records are never edited or erased: on this desk the line stays,
+     marked Left, with its history intact. */
+  function myStanding() {
+    if (!myName) return '';
+    var p = peopleByKey[myName.toLowerCase()];
+    if (!p) return '';
+    return p.role === 'Owner' ? 'owner' : (p.role === 'Manager' ? 'manager' : '');
+  }
+  function canRemovePerson(p) {
+    var role = myStanding();
+    if (role !== 'owner' && role !== 'manager') return false;
+    if (!p || !p.name) return false;
+    if (myName && p.name.toLowerCase() === myName.toLowerCase()) return false;
+    if (p.role === 'Owner') return false;
+    if (p.role === 'Manager') return role === 'owner';
+    if (!p.onRoster) return false; /* a name the work records only mention holds no seat to remove */
+    if (p.status === 'Left') return false;
+    return true;
+  }
+  function removePerson(name) {
+    var st = $('ctRemoveStatus');
+    var p = peopleByKey[String(name || '').toLowerCase()];
+    if (!cur || !p || !canRemovePerson(p)) return;
+    var shown = p.display || p.name, role = myStanding();
+    if (!window.confirm('Remove ' + shown + ' from ' + cur.est + '? They will lose their seat. Their past records (orders, clock history) stay.')) return;
+    if (st) st.textContent = 'Removing…';
+    var room = crewRooms(cur)[0];
+    var entry = JSON.stringify({ hero: p.name, display: p.display || '', workplace: cur.est, left: 1, by: role, via: 'controls' });
+    insertMsg(room, entry, function (row) {
+      if (!row) { if (st) st.textContent = 'The removal could not be written — check your connection and try again.'; return; }
+      function done() {
+        if (st) st.textContent = '✕ ' + shown + ' was removed from ' + cur.est + '. Their past records stay.';
+        loadAll();
+      }
+      if (p.role === 'Manager') {
+        insertMsg(room, 'lead:' + JSON.stringify({ v: 1, role: 'manager', display: p.name, left: 1, at: Date.now() }), function () { done(); });
+      } else done();
     });
   }
 
@@ -976,7 +1042,8 @@ function fetchRoom(room, limit) {
       var shownName = (p.display && p.display.toLowerCase() !== p.name.toLowerCase()) ? p.display + ' <span style="color:var(--dim)">(' + esc(p.name) + ')</span>' : esc(p.name);
       var chip = p.role === 'Owner' ? '<span class="rolechip owner">👑 Owner</span>' : (p.role === 'Manager' ? '<span class="rolechip manager">🗂️ Manager</span>' : '<span class="rolechip">Crew</span>');
       h += '<tr><td><b style="color:#fff">' + shownName + '</b> ' + empNoChip(p.name) + '</td><td>' + chip + '</td><td>' + esc(p.joined) + '</td><td>' + esc(p.firstSeen ? fmtDate(p.firstSeen) : '—') + '</td><td>' +
-        (p.status === 'Left' ? '<span class="statusleft">Left</span>' : '<span class="statusactive">Active</span>') + '</td></tr>';
+        (p.status === 'Left' ? '<span class="statusleft">Left</span>' : '<span class="statusactive">Active</span>') +
+        (canRemovePerson(p) ? ' <button type="button" class="btn ghost small" data-remove="' + esc(p.name) + '">✕ Remove</button>' : '') + '</td></tr>';
     });
     h += '</tbody></table>';
     box.innerHTML = h;
@@ -1243,11 +1310,16 @@ function fetchRoom(room, limit) {
     if (!cur) return;
     $('ctSelect').value = cur.room;
     $('ctKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
-      'Records: <span class="mono">' + esc(crewRooms(cur)[0]) + '</span> · <span class="mono">' + esc(ordersRoom(cur)) + '</span> · <span class="mono">' + esc(pointsRoom(cur)) + '</span> — this office only reads them.';
+      'Records: <span class="mono">' + esc(crewRooms(cur)[0]) + '</span> · <span class="mono">' + esc(ordersRoom(cur)) + '</span> · <span class="mono">' + esc(pointsRoom(cur)) + '</span> — this office counts them.';
     subscribeAll();
     loadAll();
   }
   $('ctSelect').addEventListener('change', function () { pick(this.value); });
+  $('ctDb').addEventListener('click', function (ev) {
+    var t = ev.target;
+    var name = t && t.getAttribute ? t.getAttribute('data-remove') : null;
+    if (name) removePerson(name);
+  });
   $('ctDbSearch').addEventListener('input', renderDb);
   $('ctDbSort').addEventListener('change', function () { dbSort = this.value; renderDb(); });
   $('ctEmpSel').addEventListener('change', function () { selEmp = this.value; renderCard(); });
