@@ -162,6 +162,26 @@ html.light.pow-fs body{background:#ffffff}
       <div id="cuReceipts"><p class="empty">Reading your receipts…</p></div>
     </div>
 
+    <div class="card" id="cuEseCard">
+      <h2>👛 MY WALLET</h2>
+      <p class="fineprint" style="margin-top:0">Everything money-shaped you own at Point of Work, in one wallet.</p>
+      <div class="balancelab">🪙 ESE BALANCE</div>
+      <div id="eseBalance" style="font-size:2rem;font-weight:800;color:#fff;line-height:1.15">… ESE</div>
+      <p class="fineprint" id="eseBalanceSub" style="margin:.15rem 0 0">Minted by PointOfWork.org</p>
+      <div class="balancelab" style="margin-top:1.1rem">🎁 GIFT CARDS</div>
+      <div class="fld" style="margin-top:.4rem"><label for="eseBizSel"><b>Turn ESE into a gift card</b> — pick the business</label><select id="eseBizSel"></select></div>
+      <p class="fineprint" id="eseBizNote" style="margin:.1rem 0 0"></p>
+      <div class="fld"><label for="eseUsdAmt"><b>Gift card amount (USD)</b> — whole dollars, $10 and up · 1 ESE = $100 of gift-card value</label><input type="number" id="eseUsdAmt" min="10" step="1" inputmode="numeric" placeholder="25"></div>
+      <p class="fineprint" id="eseCostLine" style="margin:.1rem 0 .4rem"></p>
+      <button class="btn" id="eseGiftBtn" type="button">🎁 MAKE MY GIFT CARD</button>
+      <div class="statusline" id="eseGiftStatus"></div>
+      <div id="eseGiftResult"></div>
+      <div id="eseMyGifts"></div>
+      <div class="balancelab" style="margin-top:1.1rem">🎟️ OFFERS YOU CAN GET WITH ESE</div>
+      <div id="eseOffers"></div>
+      <p class="fineprint" style="margin:.9rem 0 0">ESE Coins are rewards inside Point of Work — not money, not tradable, never sold.</p>
+    </div>
+
     <div class="card" id="cuRewardsCard">
       <h2>🎁 REWARDS &amp; OFFERS</h2>
       <p class="fineprint" style="margin-top:0">Your gift cards, your points, and the current offers at the places you've visited.</p>
@@ -238,6 +258,8 @@ html.light.pow-fs body{background:#ffffff}
   function parseGift(body) { var o = jparse(body, 'gift:'); return (o && o.code) ? o : null; }
   function parseCoupon(body) { var o = jparse(body, 'coupon:'); return (o && o.code) ? o : null; }
   function parseCustRec(body) { var o = jparse(body, 'cust:'); return (o && (o.email || o.phone)) ? o : null; }
+  function parseSettings(body) { return jparse(body, 'settings:'); }
+  function parseEse(body) { var o = jparse(body, 'ese:'); return (o && o.email && typeof o.delta === 'number') ? o : null; }
 
   /* the order's guest contact, the register's own reading */
   function custFromOrder(o) {
@@ -392,7 +414,16 @@ html.light.pow-fs body{background:#ffffff}
         break;
       }
     }
-    return { place: place, receipts: receipts, gifts: gifts, coupons: coupons, points: points, member: member };
+    /* 🪙 ESE — is this workplace ESE-enabled? (its standing settings: record carries ese:1) */
+    var eseEnabled = false;
+    for (var si = 0; si < (rows || []).length; si++) { var st = parseSettings(rows[si].body); if (st) { eseEnabled = (st.ese === 1 || st.ese === true); break; } }
+    /* 🪙 my ESE-bought gift cards here — the newest record per code stands */
+    var eseGifts = [], eseSeen = {};
+    (rows || []).forEach(function (r) {
+      var g = parseGift(r.body);
+      if (g && typeof g.ese === 'number' && myEmail && String(g.email || '').toLowerCase() === myEmail && !eseSeen[g.code]) { eseSeen[g.code] = 1; eseGifts.push(g); }
+    });
+    return { place: place, receipts: receipts, gifts: gifts, coupons: coupons, points: points, member: member, eseEnabled: eseEnabled, eseGifts: eseGifts };
   }
 
   /* ---------- rendering ---------- */
@@ -471,6 +502,198 @@ html.light.pow-fs body{background:#ffffff}
     if (!anyReward) wBox.innerHTML = '<p class="empty">No rewards or offers yet — gift cards, points, and offers from the places you visit will gather here.</p>';
   }
 
+  /* ---------- 🪙 ESE COINS (POW-ESECOIN, Dec 5, 2026) ----------
+     ESE Coin 🪙 — rewards inside POW, issued by PointOfWork.org under
+     ExploreShopEat: on-site only, not tradable, never sold, never
+     cash-redeemable. Trevor's price: 1 ESE = $100 of gift-card value.
+     The balance is recomputed from the ese: ledger in pow:customers —
+     every earn and spend is a ledger line, so the number is always
+     auditable — and the standing customer: record's ese field is kept
+     at the same sum as the cache other doors read. Spending is
+     USD-first: the guest sets the gift card's dollar amount and picks
+     the business; the ESE cost derives at $100/ESE (a $25 card costs
+     0.250 ESE; the minimum redemption is 0.1 ESE = a $10 card). Only
+     ESE-enabled businesses (their settings: record carries ese:1)
+     take part, and the exchange lists only enabled businesses from
+     my own receipts history. Offers a business priced in ESE
+     (coupon: esePrice) claim here the same way. POW-ESECOIN-START */
+  var ESE_USD_VALUE = 100;        /* Trevor's price: 1 ESE = $100 of gift-card value */
+  var ESE_GIFT_MIN_USD = 10;      /* the minimum redemption: 0.1 ESE = a $10 gift card */
+  var ESE_GIFT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   /* the register's own gift alphabet — no 0/O/1/I */
+  var eseRows = [];               /* pow:customers rows, newest-first */
+  var eseBuilt = [];              /* the last built places, for the gift + offer lists */
+  var eseOfferShown = {};         /* coupon code -> claimed on this device, so the code survives re-renders */
+  function eseRound3(n) { return Math.round((Number(n) || 0) * 1000) / 1000; }
+  function eseFmt(n) { return eseRound3(n).toFixed(3); }
+  function eseProfile(rows) {
+    var list = rows || eseRows, byEmail = null;
+    for (var i = 0; i < list.length; i++) {
+      var c = parseCustomer(list[i].body);
+      if (!c) continue;
+      if (me && c.uid === me.id) return c;
+      if (!byEmail && myEmail && String(c.email || '').toLowerCase() === myEmail) byEmail = c;
+    }
+    return byEmail;
+  }
+  function eseBalance() {
+    var sum = 0, any = false;
+    (eseRows || []).forEach(function (r) {
+      var L = parseEse(r.body);
+      if (L && String(L.email).toLowerCase() === myEmail) { sum += Number(L.delta) || 0; any = true; }
+    });
+    if (any) return eseRound3(sum);
+    var p = eseProfile(eseRows);
+    return (p && typeof p.ese === 'number') ? eseRound3(p.ese) : 0;
+  }
+  function eseWriteProfileEse(newBal, after) {
+    var p = eseProfile(eseRows);
+    if (!p) { if (after) after(); return; }
+    var upd = {}; for (var k in p) upd[k] = p[k];
+    upd.ese = eseRound3(newBal); upd.at = new Date().toISOString();
+    insertMsg(CUSTOMERS_ROOM, 'customer:' + JSON.stringify(upd), function () { if (after) after(); });
+  }
+  function eseGiftCode(taken) {
+    for (var t = 0; t < 40; t++) {
+      var c = '';
+      for (var i = 0; i < 6; i++) c += ESE_GIFT_ALPHABET.charAt(Math.floor(Math.random() * ESE_GIFT_ALPHABET.length));
+      var code = 'ESE-' + c;
+      if (!taken[code]) return code;
+    }
+    return null;
+  }
+  function eseBizList() {   /* ESE-enabled businesses from my receipts history — the only ones the exchange offers */
+    return (eseBuilt || []).filter(function (b) { return b && b.eseEnabled && b.receipts && b.receipts.length; });
+  }
+  function eseSetStatus(msg) { var el = $('eseGiftStatus'); if (el) el.textContent = msg || ''; }
+  function eseCostPreview() {
+    var inp = $('eseUsdAmt'), line = $('eseCostLine');
+    if (!line) return;
+    var usd = Math.floor(Number(inp ? inp.value : 0) || 0);
+    if (usd >= 1) line.textContent = 'Costs ' + eseFmt(usd / ESE_USD_VALUE) + ' ESE · your balance: ' + eseFmt(eseBalance()) + ' ESE';
+    else line.textContent = 'Your balance: ' + eseFmt(eseBalance()) + ' ESE';
+  }
+  function renderEse(built) {
+    if (built) eseBuilt = built;
+    var bal = eseBalance();
+    var bEl = $('eseBalance'); if (bEl) bEl.textContent = eseFmt(bal) + ' ESE';
+    var sub = $('eseBalanceSub'); if (sub) sub.textContent = 'Gift-card value ' + money(eseRound3(bal * ESE_USD_VALUE)) + ' · 1 ESE = $100 of gift-card value · Minted by PointOfWork.org';
+    var biz = eseBizList();
+    var sel = $('eseBizSel');
+    if (sel) {
+      var keep = sel.value;
+      sel.innerHTML = '';
+      biz.forEach(function (b) { var op = document.createElement('option'); op.value = b.place.room; op.textContent = b.place.est; sel.appendChild(op); });
+      if (keep) sel.value = keep;
+      sel.disabled = !biz.length;
+    }
+    var note = $('eseBizNote');
+    if (note) note.textContent = biz.length ? '' : 'No ESE-enabled business in your receipts yet — when a business you visit joins ESE, its gift cards open here.';
+    var btn = $('eseGiftBtn'); if (btn) btn.disabled = !biz.length;
+    var mg = $('eseMyGifts');
+    if (mg) {
+      mg.innerHTML = '';
+      /* the wallet's gift cards: every card I hold — the ones minted
+         against my orders (remainder cards included) plus the ones I
+         bought with ESE — deduped by code */
+      var seenCode = {}, walletGifts = [];
+      (eseBuilt || []).forEach(function (b) {
+        (b.gifts || []).forEach(function (g) { if (g && g.code && !seenCode[g.code]) { seenCode[g.code] = 1; walletGifts.push({ g: g, est: b.place.est }); } });
+        (b.eseGifts || []).forEach(function (g) { if (g && g.code && !seenCode[g.code]) { seenCode[g.code] = 1; walletGifts.push({ g: g, est: b.place.est }); } });
+      });
+      if (!walletGifts.length) mg.innerHTML = '<p class="empty">No gift cards in your wallet yet.</p>';
+      walletGifts.forEach(function (wG) {
+        var g = wG.g, bought = (typeof g.ese === 'number');
+        var d = document.createElement('div'); d.className = 'giftrow' + (g.redeemed ? ' used' : '');
+        if (g.redeemed) d.innerHTML = '<b>🎁 ' + money(g.amt) + ' gift card</b> — <span class="chip">USED</span><br><span class="fineprint">Redeemable at ' + esc(wG.est) + ' — ' + money(g.amt) + (bought ? ' · bought with ' + eseFmt(g.ese) + ' ESE' : '') + '</span>';
+        else d.innerHTML = '<b>🎁 ' + money(g.amt) + ' gift card</b> — Redeemable at ' + esc(wG.est) + ' — ' + money(g.amt) + '<div class="codebig">' + esc(g.code) + '</div><span class="fineprint">' + (bought ? 'Bought with ' + eseFmt(g.ese) + ' ESE · Minted by PointOfWork.org' : 'In your wallet — show the code when you order.') + '</span>';
+        mg.appendChild(d);
+      });
+    }
+    var of = $('eseOffers');
+    if (of) {
+      of.innerHTML = '';
+      var anyO = false;
+      (eseBuilt || []).forEach(function (b) {
+        (b.coupons || []).forEach(function (c) {
+          if (!(typeof c.esePrice === 'number' && c.esePrice > 0)) return;
+          anyO = true;
+          var d = document.createElement('div'); d.className = 'offrow';
+          d.innerHTML = '<b>🎟️ ' + esc(c.name || 'Offer') + '</b> — <b>' + eseFmt(c.esePrice) + ' ESE</b>' + (c.terms ? '<br>' + esc(c.terms) : '') + '<br><span class="fineprint">at ' + esc(b.place.est) + '</span>';
+          var gb = document.createElement('button'); gb.type = 'button'; gb.className = 'btn small'; gb.style.marginTop = '.45rem'; gb.textContent = 'Get with ' + eseFmt(c.esePrice) + ' ESE';
+          (function (place, coupon, button) { gb.addEventListener('click', function () { eseRedeemOffer(place, coupon, button); }); })(b.place, c, gb);
+          d.appendChild(gb);
+          var cd = document.createElement('div'); cd.className = 'fineprint'; cd.id = 'eseOfferCode-' + String(c.code).replace(/[^a-zA-Z0-9]/g, '');
+          if (eseOfferShown[c.code]) cd.innerHTML = 'Your code: <span class="mono"><b>' + esc(c.code) + '</b></span> — show it at ' + esc(b.place.est) + '.';
+          d.appendChild(cd);
+          of.appendChild(d);
+        });
+      });
+      if (anyO) { var h2 = document.createElement('div'); h2.className = 'bizhead'; h2.textContent = '🎟️ OFFERS PRICED IN ESE'; of.insertBefore(h2, of.firstChild); }
+    }
+    eseCostPreview();
+  }
+  function eseRefresh(after) {
+    fetchRoom(CUSTOMERS_ROOM, 500).then(function (rows) { eseRows = rows || []; renderEse(null); if (after) after(); });
+  }
+  function eseBuyGift() {
+    var sel = $('eseBizSel'), amtInp = $('eseUsdAmt');
+    var room = sel ? sel.value : '';
+    var biz = null;
+    eseBizList().forEach(function (b) { if (b.place.room === room) biz = b; });
+    if (!biz) { eseSetStatus('Pick an ESE-enabled business from your receipts first.'); return; }
+    var usd = Math.floor(Number(amtInp ? amtInp.value : 0) || 0);
+    if (!(usd >= ESE_GIFT_MIN_USD)) { eseSetStatus('Gift cards start at ' + money(ESE_GIFT_MIN_USD) + ' — that is 0.100 ESE.'); return; }
+    var cost = eseRound3(usd / ESE_USD_VALUE);
+    var bal = eseBalance();
+    if (cost > bal) { eseSetStatus('Not enough ESE — a ' + money(usd) + ' card costs ' + eseFmt(cost) + ' ESE and your balance is ' + eseFmt(bal) + ' ESE.'); return; }
+    var btn = $('eseGiftBtn'); if (btn) btn.disabled = true;
+    eseSetStatus('Making your gift card…');
+    var place = biz.place;
+    fetchRoom(place.room, 800).then(function (rows) {
+      var taken = {};
+      (rows || []).forEach(function (r) { var g = parseGift(r.body); if (g) taken[g.code] = 1; });
+      var code = eseGiftCode(taken);
+      if (!code) { if (btn) btn.disabled = false; eseSetStatus('Could not mint a fresh code — try once more.'); return; }
+      var rec = { v: 1, code: code, amt: usd, usd: usd, biz: place.est, wp: slug(place.channel), ese: cost, email: myEmail, by: myEmail, reason: 'ESE Coins gift card', at: new Date().toISOString(), redeemed: 0 };
+      insertMsg(place.room, 'gift:' + JSON.stringify(rec), function (row) {
+        if (!row) { if (btn) btn.disabled = false; eseSetStatus('The gift card could not be written — check your connection and try again.'); return; }
+        var led = { email: myEmail, delta: eseRound3(-cost), why: 'gift', wp: slug(place.channel), code: code, at: new Date().toISOString() };
+        insertMsg(CUSTOMERS_ROOM, 'ese:' + JSON.stringify(led), function () {
+          eseWriteProfileEse(eseRound3(bal - cost), function () {
+            var res = $('eseGiftResult');
+            if (res) res.innerHTML = '<div class="codebig">' + esc(code) + '</div><p style="text-align:center;margin:.2rem 0 0"><b>Redeemable at ' + esc(place.est) + ' — ' + money(usd) + '</b></p><p class="fineprint" style="text-align:center;margin:.15rem 0 0">Bought with ' + eseFmt(cost) + ' ESE · Minted by PointOfWork.org</p>';
+            eseSetStatus('');
+            if (btn) btn.disabled = false;
+            eseRefresh(null);
+            fetchRoom(place.room, 500).then(function (r2) {
+              for (var i = 0; i < eseBuilt.length; i++) if (eseBuilt[i].place.room === place.room) eseBuilt[i] = buildPlace(place, r2 || []);
+              renderEse(null);
+            });
+          });
+        });
+      });
+    }, function () { if (btn) btn.disabled = false; eseSetStatus('The business could not be read — check your connection and try again.'); });
+  }
+  function eseRedeemOffer(place, coupon, btn) {
+    var price = eseRound3(Number(coupon.esePrice) || 0);
+    if (!(price > 0)) return;
+    var bal = eseBalance();
+    var slot = $('eseOfferCode-' + String(coupon.code).replace(/[^a-zA-Z0-9]/g, ''));
+    if (price > bal) { if (slot) slot.textContent = 'Not enough ESE — this offer is ' + eseFmt(price) + ' ESE and your balance is ' + eseFmt(bal) + ' ESE.'; return; }
+    if (btn) btn.disabled = true;
+    var led = { email: myEmail, delta: eseRound3(-price), why: 'offer', wp: slug(place.channel), code: coupon.code, at: new Date().toISOString() };
+    insertMsg(CUSTOMERS_ROOM, 'ese:' + JSON.stringify(led), function (row) {
+      if (!row) { if (btn) btn.disabled = false; if (slot) slot.textContent = 'That did not go through — try once more.'; return; }
+      eseWriteProfileEse(eseRound3(bal - price), function () {
+        eseOfferShown[coupon.code] = 1;
+        if (slot) slot.innerHTML = 'Your code: <span class="mono"><b>' + esc(coupon.code) + '</b></span> — show it at ' + esc(place.est) + '.';
+        eseRefresh(null);
+      });
+    });
+  }
+  window.__powEse = { balance: eseBalance, buyGift: eseBuyGift, redeemOffer: eseRedeemOffer, render: renderEse, refresh: eseRefresh, bizList: eseBizList, profile: eseProfile, fmt: eseFmt, USD_VALUE: ESE_USD_VALUE, setRows: function (r) { eseRows = r || []; }, getRows: function () { return eseRows; } };
+  /* POW-ESECOIN-END */
+
   /* ---------- the profile record — written once, on first sign-in ---------- */
   function ensureProfile(phoneArg, after) {
     if (!me) { if (after) after(); return; }
@@ -493,13 +716,14 @@ html.light.pow-fs body{background:#ffffff}
     $('cuHome').style.display = 'block';
     $('cuWho').textContent = user.email || '';
     ensureProfile(phoneArg, function () {
+      fetchRoom(CUSTOMERS_ROOM, 500).then(function (rows) { eseRows = rows || []; renderEse(null); });   /* POW-ESECOIN: my ledger */
       var places = loadPlaces();
-      if (!places.length) { renderHome([]); return; }
+      if (!places.length) { renderHome([]); renderEse([]); return; }
       var built = [], left = places.length;
       places.forEach(function (p, idx) {
         fetchRoom(p.room, 500).then(function (rows) {
           built[idx] = buildPlace(p, rows);
-          if (--left === 0) renderHome(built.filter(Boolean));
+          if (--left === 0) { var bb = built.filter(Boolean); renderHome(bb); renderEse(bb); }
         });
       });
     });
@@ -507,7 +731,7 @@ html.light.pow-fs body{background:#ffffff}
   function leaveHome() {
     me = null; myEmail = ''; myPhone = '';
     $('cuHome').style.display = 'none';
-    $('cuReceipts').innerHTML = ''; $('cuRewards').innerHTML = '';
+    $('cuReceipts').innerHTML = ''; $('cuRewards').innerHTML = ''; var eg = $('eseGiftResult'); if (eg) eg.innerHTML = ''; eseRows = []; eseBuilt = [];
     $('cuGate').style.display = 'block';
   }
 
@@ -580,6 +804,8 @@ html.light.pow-fs body{background:#ffffff}
       setStatus('cuLoginStatus', (res && res.error) ? (res.error.message || 'The reset email did not go out — try once more.') : '✓ A password-reset email is on its way to ' + email + '.');
     }, function () { setStatus('cuLoginStatus', 'The reset email did not go out — check your connection and try once more.'); });
   });
+  $('eseGiftBtn').addEventListener('click', eseBuyGift);
+  $('eseUsdAmt').addEventListener('input', eseCostPreview);
   $('cuSignOut').addEventListener('click', function () {
     if (sb) sb.auth.signOut().then(function () { leaveHome(); }, function () { leaveHome(); });
     else leaveHome();
