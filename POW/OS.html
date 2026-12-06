@@ -176,6 +176,18 @@ html.light .ptrow input[type=checkbox]{accent-color:#000}
 .pttext{line-height:1.45}
 .ptrow.done .pttext{color:var(--dim);text-decoration:line-through}
 .ptrow.signed .pttext{color:var(--dim)}
+.ptmain{cursor:pointer}
+#powTaskWin{position:fixed;inset:0;z-index:5000;background:rgba(0,0,0,.55);display:none;align-items:flex-start;justify-content:center;padding:6vh 14px 14px}
+#powTaskWin.open{display:flex}
+.ptwin-card{background:var(--panel);color:var(--ink);border:1px solid var(--line2);border-radius:16px;width:100%;max-width:540px;max-height:84vh;overflow:auto;padding:1.1rem 1.15rem;box-shadow:0 10px 34px rgba(0,0,0,.55)}
+.ptwin-head{display:flex;align-items:center;justify-content:space-between;gap:.6rem;font-weight:900;letter-spacing:.04em;margin-bottom:.55rem}
+.ptwin-text{font-size:1.05rem;line-height:1.5;white-space:pre-wrap;word-wrap:break-word}
+.ptwin-notes{margin-top:.7rem;border:1px solid var(--line);border-radius:10px;padding:.6rem .7rem;background:var(--panel2)}
+.ptwin-lab{font-weight:900;font-size:.85rem;letter-spacing:.03em;margin-bottom:.25rem}
+.ptwin-body{white-space:pre-wrap;word-wrap:break-word;line-height:1.5}
+.ptwin-line{margin-top:.45rem;color:var(--dim)}
+.ptwin-line b{color:var(--ink)}
+.ptwin-acts{display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.9rem;align-items:center}
 .ptmeta{margin-top:.15rem;display:flex;flex-wrap:wrap;gap:.4rem;align-items:center}
 .ptchip{display:inline-block;border:1px solid var(--line2);border-radius:999px;padding:.08rem .55rem;font-size:.76rem;font-weight:700;letter-spacing:.04em;white-space:nowrap}
 .ptchip.done{border-color:var(--ink)}
@@ -214,7 +226,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </header>
 
   <h1>POW OS</h1>
-  <p class="sub">The minimal operating system of the Point of Work system — one desktop, every app your workplace runs on. For corporations and small businesses.</p>
 
   <!-- Established state: stands first when a kit is on this device -->
   <div class="card" id="powEstCard" style="display:none">
@@ -500,6 +511,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </select>
     <label class="flabel" for="powAssignText"><b>The task</b> — in plain words, the way you'd say it across the counter</label>
     <input type="text" id="powAssignText" maxlength="140" placeholder="e.g. Restock the rail before the rush" autocomplete="off">
+    <label class="flabel" for="powAssignNotes"><b>Instructions</b> — describe the task (optional)</label>
+    <textarea id="powAssignNotes" rows="3" placeholder="e.g. Gloves are in the back room — grab a pair first, and wipe the rail down when you finish." style="font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%"></textarea>
     <label class="flabel" for="powAssignDay"><b>Day</b> — the shift's day</label>
     <input type="date" id="powAssignDay" style="font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%">
     <div class="btnrow">
@@ -952,6 +965,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     function doAssignNow() {
       if (assigning) return;
       var sel = $('powAssignWho'), dayEl = $('powAssignDay'), textEl = $('powAssignText');
+      var notesEl = $('powAssignNotes');
+      var notes = notesEl ? trim(notesEl.value) : '';
       var who = sel ? sel.value : '__crew__';
       var day = dayEl ? trim(dayEl.value) : '';
       var text = textEl ? trim(textEl.value) : '';
@@ -974,15 +989,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         }
         if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { assigning = false; setStatus('Pick the shift\'s day first.'); return; }
         if (!text) { assigning = false; setStatus('Write the task first — plain words, the way you\'d say it.'); if (textEl) textEl.focus(); return; }
-        writeAssign(targets, day, text, who === '__crew__');
+        writeAssign(targets, day, text, who === '__crew__', notes);
       });
     }
-    function writeAssign(targets, day, text, wholeCrew) {
+    function writeAssign(targets, day, text, wholeCrew, notes) {
       setStatus('Saving — and sending\u2026');
       var pending = targets.length, failed = 0, written = [];
       targets.forEach(function (r, i) {
         var hero = canonOf(r.name) || r.name;
         var rec = { v: 1, id: newId('tk'), hero: hero, text: text, day: day, by: myName, at: Date.now() + i };
+        if (notes) rec.instructions = notes;
         writeRec('task:', rec, function (row) {
           if (!row) failed++; else written.push(hero);
           pending--;
@@ -993,6 +1009,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           } else {
             written.forEach(function (h) { pageTasksReady(h, day, tasksFor(h, day).length + 1); });
             var ti = $('powAssignText'); if (ti) { ti.value = ''; ti.focus(); }
+            var ni = $('powAssignNotes'); if (ni) ni.value = '';
             setConfirm(wholeCrew ? ('✅ Assigned to the whole crew (' + written.length + ' people) — ready for the next task') : ('✅ Assigned to ' + written[0] + ' — ready for the next task'));
           }
           loadAll();
@@ -1894,10 +1911,11 @@ label();
     var tm = timingFor(t);
     var h = '<div class="ptrow ' + st.k + '">' +
       '<input type="checkbox" data-tk="' + esc(t.id) + '"' + ((st.k !== 'open') ? ' checked' : '') + (checkable ? '' : ' disabled') + ' aria-label="Done: ' + esc(t.text) + '">' +
-      '<div class="ptmain"><div class="pttext">' + esc(t.text) + '</div>' +
+      '<div class="ptmain" data-tkopen="' + esc(t.id) + '"><div class="pttext">' + esc(t.text) + '</div>' +
       '<div class="ptmeta">' + chipHTML(t) +
       (t.station ? '<span class="ptchip">' + esc(t.station) + '</span>' : '') +
-      (t.by ? '<span class="ptby">from ' + esc(t.by) + '</span>' : '');
+      (t.by ? '<span class="ptby">from ' + esc(t.by) + '</span>' : '') +
+      (t.instructions ? '<span class="ptby">📝</span>' : '');
     if (st.k === 'open' && tm.running) h += '<span class="ptby">⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + fmtTick(tm.total + (Date.now() - tm.since)) + '</span> on the clock</span>';
     if (st.k === 'open' && !tm.running && tm.total > 0) h += '<span class="ptby">⏱ ' + fmtDur(tm.total) + ' banked</span>';
     if (st.k !== 'open' && tm.total > 0) h += '<span class="ptby">⏱ took ' + fmtDur(tm.total) + '</span>';
@@ -1967,7 +1985,7 @@ label();
     }
     body.innerHTML = h;
   }
-  function render() { renderBar(); renderDash(); }
+  function render() { renderBar(); renderDash(); winSync(); }
 
   /* ---------- the acts ---------- */
   function toggleDone(id, done) {
@@ -2004,6 +2022,81 @@ label();
     });
   }
 
+  /* ---------- the task window (Dec 6, 2026): click a task, the window
+     opens — the task's full truth (for, set by, the day, the station,
+     the instructions in full, the state, the clock's whole story, the
+     sign-off state), with the acts riding the same writers the rows
+     use: toggleDone / startTask / signOff, the same records. render()
+     ends in winSync(), so a tap inside the window lands on the bar and
+     the dashboard too, with no reload. ---------- */
+  var winId = '';
+  var winEl = null, winBody = null;
+  function winTime(ms) { try { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function winEnsure() {
+    if (winEl) return;
+    winEl = document.createElement('div');
+    winEl.id = 'powTaskWin';
+    winEl.innerHTML = '<div class="ptwin-card"><div class="ptwin-head"><span>✅ TASK</span><button type="button" class="btn small ghost" id="powTaskWinClose">✕ Close</button></div><div id="powTaskWinBody"></div></div>';
+    document.body.appendChild(winEl);
+    winBody = $('powTaskWinBody');
+    $('powTaskWinClose').addEventListener('click', winClose);
+    winEl.addEventListener('click', function (ev) {
+      if (ev.target === winEl) { winClose(); return; }
+      var el = ev.target;
+      if (!el || !el.closest) return;
+      var s = el.closest('[data-wstart]'); if (s) { startTask(s.getAttribute('data-wstart'), false); return; }
+      var g = el.closest('[data-wsign]'); if (g) { signOff(g.getAttribute('data-wsign')); return; }
+      var tg = el.closest('[data-wtoggle]');
+      if (tg) toggleDone(tg.getAttribute('data-wtoggle'), tg.getAttribute('data-wdone') === '1');
+    });
+  }
+  function winRender() {
+    if (!winEl || !winId) return;
+    var t = tasksById[winId];
+    if (!t) { winClose(); return; }
+    var st = stateOf(t), tm = timingFor(t);
+    var checkable = st.k !== 'signed' && canCheck(t);
+    var h = '<div class="ptwin-text">' + esc(t.text) + '</div>';
+    if (t.instructions) h += '<div class="ptwin-notes"><div class="ptwin-lab">📝 Instructions</div><div class="ptwin-body">' + esc(t.instructions) + '</div></div>';
+    h += '<div class="ptwin-line">👤 For <b>' + esc(t.hero) + '</b></div>';
+    if (t.by) h += '<div class="ptwin-line">🖊 Set by ' + esc(t.by) + '</div>';
+    h += '<div class="ptwin-line">📅 ' + esc(t.day) + (t.day === todayKey() ? ' · TODAY' : '') + '</div>';
+    if (t.station) h += '<div class="ptwin-line">📍 ' + esc(t.station) + '</div>';
+    h += '<div class="ptwin-line">' + chipHTML(t) + '</div>';
+    var runs = (startsById[t.id] || []).length;
+    if (!runs) h += '<div class="ptwin-line">⏱ The clock has not run on this one yet.</div>';
+    else if (tm.running) {
+      h += '<div class="ptwin-line">⏱ On the clock — running since ' + winTime(tm.since) + '</div>';
+      h += '<div class="ptwin-line">⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + fmtTick(tm.total + (Date.now() - tm.since)) + '</span>' + (tm.total > 0 ? ' — ' + fmtDur(tm.total) + ' banked before this run' : '') + '</div>';
+    } else if (st.k === 'open') {
+      h += '<div class="ptwin-line">⏱ ' + fmtDur(tm.total) + ' banked over ' + runs + (runs === 1 ? ' run' : ' runs') + '</div>';
+    } else {
+      h += '<div class="ptwin-line">⏱ Took ' + fmtDur(tm.total) + (runs > 1 ? ' over ' + runs + ' runs' : '') + '</div>';
+    }
+    h += '<div class="ptwin-acts">';
+    if (st.k === 'open' && !tm.running && canCheck(t)) h += '<button type="button" class="btn small" data-wstart="' + esc(t.id) + '">▶ ' + (tm.total > 0 ? 'Resume' : 'Start') + '</button>';
+    if (st.k === 'open' && tm.running) h += '<span class="ptby">⏱ clock running</span>';
+    if (checkable && st.k === 'open') h += '<button type="button" class="btn small" data-wtoggle="' + esc(t.id) + '" data-wdone="1">✓ Check off</button>';
+    if (checkable && st.k === 'done') h += '<button type="button" class="btn small" data-wtoggle="' + esc(t.id) + '" data-wdone="0">↩️ Reopen</button>';
+    if (myLeadRole && st.k === 'done') {
+      if (sameName(t.hero, myName)) h += '<span class="ptby">Your own task — your assigner signs it off.</span>';
+      else h += '<button type="button" class="btn small" data-wsign="' + esc(t.id) + '">✍️ SIGN OFF</button>';
+    }
+    h += '</div>';
+    if (st.k === 'signed') h += '<div class="ptwin-line">Signed off — this one is locked.</div>';
+    winBody.innerHTML = h;
+  }
+  function winOpen(id) { if (!tasksById[id]) return; winId = id; winEnsure(); winEl.className = 'open'; winRender(); }
+  function winClose() { winId = ''; if (winEl) winEl.className = ''; }
+  function winSync() { if (winId) winRender(); }
+  function onRowOpen(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return;
+    if (el.closest('button') || el.closest('input') || el.closest('a')) return;
+    var open = el.closest('[data-tkopen]');
+    if (open) winOpen(open.getAttribute('data-tkopen'));
+  }
+
   /* ---------- events (delegated — the rows re-render, the ears stay) ---------- */
   function onChange(ev) {
     var el = ev && ev.target;
@@ -2022,6 +2115,8 @@ label();
   var barList = $('powTaskBarList'), dashBody = $('powTaskDashBody');
   if (barList) { barList.addEventListener('change', onChange); barList.addEventListener('click', onClick); }
   if (dashBody) { dashBody.addEventListener('change', onChange); dashBody.addEventListener('click', onClick); }
+  if (barList) barList.addEventListener('click', onRowOpen);
+  if (dashBody) dashBody.addEventListener('click', onRowOpen);
   var tile = $('tile-taskdash'), panel = $('powTaskDash');
   if (tile && panel) {
     tile.addEventListener('click', function (ev) {
@@ -3021,6 +3116,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 .powcTkMeta{font-size:12px;opacity:.8;margin-top:1px}
 .powcTkBtn{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:3px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;margin-top:3px}
 .powcTkEmpty{font-size:12.5px;opacity:.8;margin:4px 0 2px}
+.powcTkText{cursor:pointer}
+#powcTkWin{z-index:2147483003}
+.powcTkWinLine{margin:3px 0;font-size:13px}
+.powcTkWinNotes{margin-top:8px;border:1px solid rgba(127,127,127,.5);border-radius:8px;padding:7px 8px}
+.powcTkWinLab{font-weight:900;font-size:12px;letter-spacing:.03em;margin-bottom:2px}
+.powcTkWinTxt{white-space:pre-wrap;word-wrap:break-word;font-size:13px}
+.powcTkWinActs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.powcTkWinActs .powcTkBtn{margin-top:0}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -3264,6 +3367,13 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       '<div class="powcNote" id="powcNote"></div>' +
       '<div class="powcTasks" id="powcTasks"><div class="powcTasksHead"><span>✅ MY TASKS — TODAY</span><span class="powcTkCount" id="powcTkCount"></span></div><div id="powcTkList"><div class="powcTkEmpty">Reading your tasks…</div></div><div class="powcNote" id="powcTkNote"></div></div>';
     document.body.appendChild(bub);
+    var tkwin = document.createElement('div');
+    tkwin.className = 'powcCard'; tkwin.id = 'powcTkWin'; tkwin.style.display = 'none';
+    tkwin.innerHTML = '<div class="powcHead"><span class="powcChan">✅ TASK</span><button type="button" class="powcSwitch" id="powcTkWinClose">✕ Close</button></div><div id="powcTkWinBody"></div>';
+    document.body.appendChild(tkwin);
+    $('powcTkWinClose').addEventListener('click', tkWinClose);
+    tkwin.addEventListener('click', tkWinOnAct);
+    $('powcTkList').addEventListener('click', tkWinOnClick);
     $('powcSwitch').addEventListener('click', function () { setOn(!station.on); });
     $('powcReplay').addEventListener('click', function () { armAudio(); if (playing && playing.audioSrc) playSrc(playing.audioSrc); });
     $('powcChanSel').addEventListener('change', function () { switchStation(this.value); });
@@ -4039,13 +4149,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var tm = tkTiming(t, list);
     var h = '<div class="powcTkRow">' +
       '<input type="checkbox" data-tk="' + esc(t.id) + '"' + (st.k !== 'open' ? ' checked' : '') + (st.k === 'signed' ? ' disabled' : '') + ' aria-label="Done: ' + esc(t.text) + '">' +
-      '<div class="powcTkMain"><div class="powcTkText' + (st.k !== 'open' ? ' done' : '') + '">' + esc(t.text) + '</div>' +
+      '<div class="powcTkMain" data-tkopen="' + esc(t.id) + '"><div class="powcTkText' + (st.k !== 'open' ? ' done' : '') + '">' + esc(t.text) + '</div>' +
       '<div class="powcTkMeta">';
     if (st.k === 'signed') h += '✔ SIGNED OFF by ' + esc(st.by);
     else if (st.k === 'done') h += '✓ DONE — AWAITING SIGN-OFF';
     else h += '⏳ OPEN';
     if (t.station) h += ' · ' + esc(t.station);
     if (t.by) h += ' · from ' + esc(t.by);
+    if (t.instructions) h += ' · 📝';
     if (st.k === 'done' && tm.total > 0) h += ' · ⏱ took ' + tkFmtDur(tm.total);
     if (st.k === 'open' && tm.running) h += ' · ⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + tkFmtTick(tm.total + (Date.now() - tm.since)) + '</span>';
     else if (st.k === 'open' && tm.total > 0) h += ' · ⏱ ' + tkFmtDur(tm.total) + ' banked';
@@ -4056,6 +4167,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     return h;
   }
   function tkRender() {
+    tkWinSync();
     var list = $('powcTkList'), count = $('powcTkCount');
     if (!list) return;
     if (!tkKit) { if (count) count.textContent = ''; list.innerHTML = '<div class="powcTkEmpty">No workplace on this device yet — your tasks land here once your workplace is set up.</div>'; return; }
@@ -4118,12 +4230,92 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   }
   setInterval(function () {
     var box = $('powcTkList'); if (!box) return;
-    var els = box.querySelectorAll('[data-tk-live]');
+    var els = [].slice.call(box.querySelectorAll('[data-tk-live]'));
+    var wEl = $('powcTkWin');
+    if (wEl) els = els.concat([].slice.call(wEl.querySelectorAll('[data-tk-live]')));
     for (var i = 0; i < els.length; i++) {
       var banked = Number(els[i].getAttribute('data-banked') || 0), since = Number(els[i].getAttribute('data-since') || 0);
       if (since) els[i].textContent = tkFmtTick(banked + (Date.now() - since));
     }
   }, 1000);
+
+  /* ----- the task window (Dec 6, 2026): click a task, the window opens.
+     The task's full truth, full size: who it is for, who set it, the day,
+     the station, the instructions in full, the state, the clock's whole
+     story — and the acts ride the same writers the list uses (tkToggle /
+     tkStart, the same records). Sign-off is NOT an act here: this list
+     only ever holds the member's own tasks, and nobody signs off their
+     own task — the window shows the sign-off state, and the signing
+     itself lives where a lead reads other people's lists (the OS desk
+     and /tasks). The window re-renders with the list (tkRender calls
+     tkWinSync), so a tap inside it lands on the row outside it too,
+     with no reload. ----- */
+  var tkWinId = '';
+  function tkWinRender() {
+    var body = $('powcTkWinBody'); if (!body) return;
+    var t = tkTasks[tkWinId]; if (!t) { tkWinClose(); return; }
+    var st = tkState(t);
+    var list = tkListFor(tkHero, tkEmail, t.day);
+    var tm = tkTiming(t, list);
+    var h = '<div class="powcTxt" style="font-weight:700;font-size:15px">' + esc(t.text) + '</div>';
+    if (t.instructions) h += '<div class="powcTkWinNotes"><div class="powcTkWinLab">📝 Instructions</div><div class="powcTkWinTxt">' + esc(t.instructions) + '</div></div>';
+    h += '<div class="powcTkWinLine">👤 For <b>' + esc(t.hero) + '</b></div>';
+    if (t.by) h += '<div class="powcTkWinLine">🖊 Set by ' + esc(t.by) + '</div>';
+    h += '<div class="powcTkWinLine">📅 ' + esc(t.day) + (t.day === tkToday() ? ' · TODAY' : '') + '</div>';
+    if (t.station) h += '<div class="powcTkWinLine">📍 ' + esc(t.station) + '</div>';
+    if (st.k === 'signed') h += '<div class="powcTkWinLine">✔ SIGNED OFF by ' + esc(st.by) + '</div>';
+    else if (st.k === 'done') h += '<div class="powcTkWinLine">✓ DONE — AWAITING SIGN-OFF</div>';
+    else h += '<div class="powcTkWinLine">⏳ OPEN</div>';
+    var runs = (tkStarts[t.id] || []).length;
+    if (!runs) h += '<div class="powcTkWinLine">⏱ The clock has not run on this one yet.</div>';
+    else if (tm.running) {
+      h += '<div class="powcTkWinLine">⏱ On the clock — running since ' + fmtTime(new Date(tm.since).toISOString()) + '</div>';
+      h += '<div class="powcTkWinLine">⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + tkFmtTick(tm.total + (Date.now() - tm.since)) + '</span>' + (tm.total > 0 ? ' — ' + tkFmtDur(tm.total) + ' banked before this run' : '') + '</div>';
+    } else if (st.k === 'open') {
+      h += '<div class="powcTkWinLine">⏱ ' + tkFmtDur(tm.total) + ' banked over ' + runs + (runs === 1 ? ' run' : ' runs') + '</div>';
+    } else {
+      h += '<div class="powcTkWinLine">⏱ Took ' + tkFmtDur(tm.total) + (runs > 1 ? ' over ' + runs + ' runs' : '') + '</div>';
+    }
+    h += '<div class="powcTkWinActs">';
+    if (st.k === 'open' && !tm.running) h += '<button type="button" class="powcTkBtn" data-wstart="' + esc(t.id) + '">▶ ' + (tm.total > 0 ? 'Resume' : 'Start') + '</button>';
+    if (st.k === 'open' && tm.running) h += '<span class="powcTkMeta">⏱ clock running</span>';
+    if (st.k === 'open') h += '<button type="button" class="powcTkBtn" data-wtoggle="1">✓ Check off</button>';
+    if (st.k === 'done') h += '<button type="button" class="powcTkBtn" data-wtoggle="0">↩️ Reopen</button>';
+    h += '</div>';
+    if (st.k === 'signed') h += '<div class="powcTkWinLine">✔ Signed off — this one is locked.</div>';
+    body.innerHTML = h;
+  }
+  function tkWinOpen(id) {
+    var w = $('powcTkWin'); if (!w || !tkTasks[id]) return;
+    tkWinId = id; w.style.display = ''; tkWinRender();
+  }
+  function tkWinClose() { var w = $('powcTkWin'); if (w) w.style.display = 'none'; tkWinId = ''; }
+  function tkWinSync() {
+    var w = $('powcTkWin'); if (!w || w.style.display === 'none' || !tkWinId) return;
+    if (!tkTasks[tkWinId]) { tkWinClose(); return; }
+    tkWinRender();
+  }
+  function tkWinOnClick(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return;
+    if (el.closest('button') || el.closest('input')) return;
+    var open = el.closest('[data-tkopen]');
+    if (open) tkWinOpen(open.getAttribute('data-tkopen'));
+  }
+  function tkWinOnAct(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var sid = el.getAttribute('data-wstart');
+    if (sid) {
+      tkStart(sid, false).then(function (row) {
+        if (row) { tkNote('⏱ Clock started.'); tkLoad(true); }
+        else tkNote('It could not be written — check your connection and try again.');
+      });
+      return;
+    }
+    var tg = el.getAttribute('data-wtoggle');
+    if (tg) tkToggle(tkWinId, tg === '1');
+  }
 
   /* ================= /walkietalkie: sync-only — mirror its station, never double up ================= */
   function wtSyncBoot() {
