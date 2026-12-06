@@ -1407,17 +1407,37 @@ function insertMsg(room, body, after) {
      through every other write untouched. These are PUBLIC identifiers:
      POW never holds a Square access token or secret — those never
      belong in a web page. The register (/pos) reads them to hand card
-     payments to Square's own app; Square takes every card. */
+     payments to Square's own app; Square takes every card.
+     Payments by provider (Pay-integrate · Dec 5, 2026): the record
+     also carries an OPTIONAL provider field — "square" | "stripe" |
+     "paypal" | "other" — naming the ONE payment system the owner
+     connected from the Payments card below. sqLink stays the single
+     link field for every provider (the guest tab and /pay read it
+     provider-neutrally); sqApp/sqLoc stand only for Square's app
+     handoff. Records from the Square-only era carry no provider: the
+     parse reads them as Square when any Square field stands.
+     Additive only — every older reader keeps working untouched. */
   var STG_RADIO = [['duck', '🦆 Duck — dip under pages'], ['pause', '⏸ Pause for pages'], ['off', '🔇 Off — pages stay silent']];
   var STG_MARKETS = [['', '🏠 No home market'], ['greenbay', '📻 Green Bay'], ['milwaukee', '📻 Milwaukee'], ['madison', '📻 Madison'], ['chicago', '📻 Chicago'], ['twincities', '📻 Minneapolis–St. Paul']];
   function stgMarketOk(v) { for (var i = 0; i < STG_MARKETS.length; i++) if (STG_MARKETS[i][0] === v) return true; return false; }
   function stgMarketLabel(v) { for (var i = 0; i < STG_MARKETS.length; i++) if (STG_MARKETS[i][0] === v) return STG_MARKETS[i][1]; return '🏠 No home market'; }
+  /* 💳 Payments by provider (Pay-integrate · Dec 5, 2026): the settings
+     record's provider field — "square" | "stripe" | "paypal" | "other"
+     — names the ONE payment system the owner connected. sqLink is the
+     single link field for every provider; sqApp/sqLoc are Square's. */
+  var STG_PROVIDERS = [['square', '💳 Square'], ['stripe', '💳 Stripe'], ['paypal', '💳 PayPal'], ['other', '🔗 Other payment link']];
+  function stgProviderOk(v) { for (var i = 0; i < STG_PROVIDERS.length; i++) if (STG_PROVIDERS[i][0] === v) return true; return false; }
+  function stgProviderLabel(v) { for (var i = 0; i < STG_PROVIDERS.length; i++) if (STG_PROVIDERS[i][0] === v) return STG_PROVIDERS[i][1]; return ''; }
+  function stgProviderPlain(v) { return v === 'square' ? 'Square' : v === 'stripe' ? 'Stripe' : v === 'paypal' ? 'PayPal' : 'Other payment link'; }
+  function stgProviderName(v) { return v === 'square' ? 'Square' : v === 'stripe' ? 'Stripe' : v === 'paypal' ? 'PayPal' : 'provider'; }
+  function stgShortLink(u) { var t = String(u || '').replace(/^https?:\/\//i, ''); return t.length > 36 ? t.slice(0, 36) + '…' : t; }
+  var stgPayPick = null;   /* the Payments card's unsaved provider pick — follows the saved record when null */
   var stg = null;          /* { settings, mySeat, reqs } */
   var stgPick = { theme: null, radio: null };
   var stgOpenFlag = false;
 
   function stgOrdersRoom() { return 'orders:' + slug(cur.channel) + ':' + trim(cur.code); }
-  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', guestPay: 'after', market: '', bizIcon: '', by: '', at: 0 }; }
+  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', bizIcon: '', by: '', at: 0 }; }
   function stgParseSettings(rows) {
     var s = stgDefaults();
     for (var i = 0; i < rows.length; i++) {
@@ -1433,6 +1453,8 @@ function insertMsg(room, body, after) {
           if (typeof j.sqApp === 'string') s.sqApp = j.sqApp.replace(/^\s+|\s+$/g, '');
           if (typeof j.sqLoc === 'string') s.sqLoc = j.sqLoc.replace(/^\s+|\s+$/g, '');
           if (typeof j.sqLink === 'string') s.sqLink = j.sqLink.replace(/^\s+|\s+$/g, '');
+          if (typeof j.provider === 'string' && stgProviderOk(j.provider)) s.provider = j.provider;
+          if (!s.provider && (s.sqApp || s.sqLoc || s.sqLink)) s.provider = 'square'; /* a record from the Square-only era */
           if (j.guestPay === 'first' || j.guestPay === 'after') s.guestPay = j.guestPay;
           if (typeof j.bizIcon === 'string' && j.bizIcon.indexOf('data:image/') === 0 && j.bizIcon.length <= 300000) s.bizIcon = j.bizIcon;
           s.by = j.by || rows[i].hero_name || ''; s.at = j.at || 0;
@@ -1511,7 +1533,7 @@ function insertMsg(room, body, after) {
   }
   function stgWriteSettings(patch, after) {
     var s = stg ? stg.settings : stgDefaults();
-    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', guestPay: s.guestPay === 'first' ? 'first' : 'after', market: s.market || '', by: myName, at: Date.now() };
+    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', provider: s.provider || '', guestPay: s.guestPay === 'first' ? 'first' : 'after', market: s.market || '', by: myName, at: Date.now() };
     if (patch.themeDefault) next.themeDefault = patch.themeDefault;
     if (patch.radioStyle) next.radioStyle = patch.radioStyle;
     if (patch.market != null && stgMarketOk(patch.market)) next.market = patch.market;
@@ -1519,12 +1541,13 @@ function insertMsg(room, body, after) {
     if (patch.sqApp != null) next.sqApp = String(patch.sqApp).replace(/^\s+|\s+$/g, '');
     if (patch.sqLoc != null) next.sqLoc = String(patch.sqLoc).replace(/^\s+|\s+$/g, '');
     if (patch.sqLink != null) next.sqLink = String(patch.sqLink).replace(/^\s+|\s+$/g, '');
+    if (patch.provider != null && (patch.provider === '' || stgProviderOk(patch.provider))) next.provider = patch.provider;
     if (patch.guestPay === 'first' || patch.guestPay === 'after') next.guestPay = patch.guestPay;
     if (s.bizIcon) next.bizIcon = s.bizIcon;
     if (patch.bizIcon != null) { if (patch.bizIcon) next.bizIcon = patch.bizIcon; else delete next.bizIcon; }
     insertMsg(stgOrdersRoom(), 'settings:' + JSON.stringify(next), function (row) {
       if (row) {
-        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
+        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
         window.__powThemeDefault = next.themeDefault;
         window.__powRadioDefault = next.radioStyle;
         window.__powMarketDefault = next.market || '';
@@ -1643,18 +1666,43 @@ function insertMsg(room, body, after) {
     sec.setAttribute('data-pow-payments', '1');
     sec.appendChild(stgEl('h4', '', '💳 PAYMENTS — ADD YOUR PAYMENT SYSTEM'));
     sec.appendChild(stgEl('p', 'powst-note', 'Each organization adds its own payment system under its own entity. POW never holds card numbers or payment secrets — you connect your own provider IDs and links.'));
-    sec.appendChild(stgEl('p', 'powst-note', 'Link this workplace’s Square account so the register can take cards. POW never holds your Square access token or secret — those never belong in a web page. These IDs are public identifiers; Square’s own app takes every card.'));
-    sec.appendChild(stgEl('p', 'powst-note', 'The Application ID and Location ID stand in your Square Developer Console. The payment link is optional — it lets a desktop computer open your Square payment page.'));
-    var payLinks = stgEl('div', 'powst-seg');
-    [['#powPaySqApp', 'Square App ID'], ['#powPaySqLoc', 'Square Location ID'], ['#powPaySqLink', 'Square Payment Link'], ['#powPayGuestOrder', 'Guest pay order']].forEach(function (f) {
-      var a = stgEl('a', 'powst-mini', f[1]);
-      a.href = f[0];
-      a.style.textDecoration = 'none';
-      a.setAttribute('data-pow-pay-link', f[0]);
-      payLinks.appendChild(a);
-    });
-    sec.appendChild(payLinks);
-    var sqInputs = {};
+    /* 💳 Payments by provider (Pay-integrate · Dec 5, 2026): ONE payment
+       system per workplace. Square keeps its app IDs + optional link;
+       Stripe, PayPal and Other connect by their payment link alone —
+       the link rides the same sqLink field every reader already reads
+       provider-neutrally, and the record's provider field names whose
+       it is. Saving a link provider clears the Square IDs, so no reader
+       can mistake whose link stands. */
+    var payPick = stgPayPick || s.provider || 'square';
+    var paySaved = s.provider || '';
+    var payConn = paySaved === 'square' ? (!!(s.sqApp && s.sqLoc) || !!s.sqLink) : (paySaved !== '' && !!s.sqLink);
+    var payStatus = stgEl('p', 'powst-note', '');
+    payStatus.id = 'powPayStatus';
+    if (payConn) {
+      payStatus.textContent = '✓ Connected: ' + stgProviderPlain(paySaved) + (s.sqLink ? ' · ' + stgShortLink(s.sqLink) : ' · Square app IDs saved — the register hands cards to the Square app.');
+    } else {
+      payStatus.textContent = 'Not connected yet — pick your payment system below, and this workplace can take card payments.';
+    }
+    sec.appendChild(payStatus);
+    sec.appendChild(stgEl('p', 'powst-note', 'Payments go straight to your own ' + stgProviderName(payPick) + ' account. POW never sees card numbers and never holds your money.'));
+    sec.appendChild(stgEl('p', 'powst-note', 'Pick your payment system — one at a time. Saving a new one replaces the one saved before, and nothing is saved until you press Save.'));
+    sec.appendChild(stgSeg(STG_PROVIDERS, payPick, function (v) {
+      if (v === payPick) return;
+      stgPayPick = v;
+      stgRender();
+    }));
+    if (payPick === 'square') {
+      var payLinks = stgEl('div', 'powst-seg');
+      [['#powPaySqApp', 'Square App ID'], ['#powPaySqLoc', 'Square Location ID'], ['#powPaySqLink', 'Square Payment Link'], ['#powPayGuestOrder', 'Guest pay order']].forEach(function (f) {
+        var a = stgEl('a', 'powst-mini', f[1]);
+        a.href = f[0];
+        a.style.textDecoration = 'none';
+        a.setAttribute('data-pow-pay-link', f[0]);
+        payLinks.appendChild(a);
+      });
+      sec.appendChild(payLinks);
+    }
+    var sqInputs = {}, sqLabels = {};
     [['sqApp', 'Square Application ID', 'sq0idp-…', 'powPaySqApp'], ['sqLoc', 'Square Location ID', 'L…', 'powPaySqLoc'], ['sqLink', 'Square Payment Link URL (optional)', 'https://square.link/…', 'powPaySqLink']].forEach(function (f) {
       var lab = stgEl('label', 'powst-lab', f[1]);
       var inp = document.createElement('input');
@@ -1670,16 +1718,52 @@ function insertMsg(room, body, after) {
       lab.appendChild(inp);
       sec.appendChild(lab);
       sqInputs[f[0]] = inp;
+      sqLabels[f[0]] = lab;
     });
-    var sqSaveBtn = stgEl('button', 'powst-mini ok', '💾 Save Square link');
+    var payHelp = stgEl('p', 'powst-note', '');
+    payHelp.id = 'powPayHelp';
+    if (payPick === 'square') {
+      payHelp.textContent = 'Link this workplace’s Square account so the register can take cards. The Application ID and Location ID stand in your Square Developer Console. POW never holds your Square access token or secret — those never belong in a web page; these IDs are public identifiers, and Square’s own app takes every card. The payment link is optional — it lets a desktop computer, and your guests’ tabs, open your Square payment page.';
+    } else {
+      sqLabels.sqApp.style.display = 'none';
+      sqLabels.sqLoc.style.display = 'none';
+      sqLabels.sqLink.firstChild.nodeValue = payPick === 'stripe' ? 'Stripe Payment Link' : (payPick === 'paypal' ? 'PayPal payment link' : 'Payment link');
+      sqInputs.sqLink.placeholder = payPick === 'stripe' ? 'https://buy.stripe.com/…' : (payPick === 'paypal' ? 'https://www.paypal.com/…' : 'https://…');
+      payHelp.textContent = payPick === 'stripe' ? 'In Stripe: open Payment Links, choose your link, and copy its address here — it starts with buy.stripe.com.' : (payPick === 'paypal' ? 'In PayPal: open Send & Request → Pay Links, create your link, and copy its address here.' : 'Any hosted checkout page your provider gives you — copy its address here.');
+    }
+    sec.appendChild(payHelp);
+    var payTestBtn = stgEl('button', 'powst-mini', '🧪 Test my link');
+    payTestBtn.type = 'button';
+    payTestBtn.id = 'powPayTestBtn';
+    payTestBtn.addEventListener('click', function () {
+      var link = sqInputs.sqLink.value.replace(/^\s+|\s+$/g, '') || s.sqLink || '';
+      if (!/^https:\/\//i.test(link)) { stgStatus('Add your payment link first — then Test opens it, so you can see your own checkout page.'); return; }
+      try { window.open(link, '_blank'); } catch (e) {}
+      stgStatus('🧪 Opened your payment link in a new tab — that is the checkout page your guests will see.');
+    });
+    sec.appendChild(payTestBtn);
+    sec.appendChild(document.createTextNode(' '));
+    var sqSaveBtn = stgEl('button', 'powst-mini ok', payPick === 'square' ? '💾 Save Square link' : '💾 Save payment link');
     sqSaveBtn.type = 'button';
     sqSaveBtn.setAttribute('data-stg-sq-save', '1');
     sqSaveBtn.addEventListener('click', function () {
       var link = sqInputs.sqLink.value.replace(/^\s+|\s+$/g, '');
-      if (link && !/^https:\/\//i.test(link)) { stgStatus('The payment link must start with https:// — or leave it blank.'); return; }
+      if (payPick === 'square') {
+        if (link && !/^https:\/\//i.test(link)) { stgStatus('The payment link must start with https:// — or leave it blank.'); return; }
+        stgStatus('Saving…');
+        stgWriteSettings({ provider: 'square', sqApp: sqInputs.sqApp.value, sqLoc: sqInputs.sqLoc.value, sqLink: link }, function (row) {
+          stgPayPick = null;
+          stgStatus(row ? '✓ Saved for ' + (cur ? cur.est : 'this workplace') + (cur ? ' · ' + trim(cur.code) : '') + ' — Square linked. Your guests can pay from their tab now.' : 'That could not be saved — check your connection and try again.');
+          stgRender();
+        });
+        return;
+      }
+      if (!link) { stgStatus('Paste your ' + stgProviderPlain(payPick) + ' payment link first — then Save.'); return; }
+      if (!/^https:\/\//i.test(link)) { stgStatus('The payment link must start with https://'); return; }
       stgStatus('Saving…');
-      stgWriteSettings({ sqApp: sqInputs.sqApp.value, sqLoc: sqInputs.sqLoc.value, sqLink: link }, function (row) {
-        stgStatus(row ? '✓ Square linked — the register can take cards now.' : 'That could not be saved — check your connection and try again.');
+      stgWriteSettings({ provider: payPick, sqApp: '', sqLoc: '', sqLink: link }, function (row) {
+        stgPayPick = null;
+        stgStatus(row ? '✓ Saved for ' + (cur ? cur.est : 'this workplace') + (cur ? ' · ' + trim(cur.code) : '') + ' — ' + stgProviderPlain(payPick) + ' connected. Your guests can pay from their tab now.' : 'That could not be saved — check your connection and try again.');
         stgRender();
       });
     });
