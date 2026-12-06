@@ -186,7 +186,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     <p id="prTierLine" style="font-size:1.02rem"></p>
   </div>
 
-  <div class="card">
+  <div class="card" id="prFreeCard" style="display:none">
     <h2>🎁 YOUR FIRST MONTH IS FREE</h2>
     <p>Your first month is free. Sign up, pick your tier, and your system opens today — <b>the membership starts billing after your trial.</b> The trial runs 30 days and asks for no card. When it ends, start your membership from your owner desk and everything keeps standing — your workplace, your crew, your records. <b>We'll always ask before anything stops.</b></p>
     <p class="fineprint">Already signed up without a tier? Your owner desk and this page carry your standing — pick a tier and the trial starts with your stamp.</p>
@@ -505,7 +505,7 @@ function fetchRoom(room, limit) {
       var out = { v: 1, tier: welcomeTier, grace: grace, by: myName, at: new Date().toISOString() };
       insertMsg(ordersRoom(kit), 'sub:' + JSON.stringify(out), function (row) {
         if (!row) { done(false); return; }
-        subRec = out; stamped = true;
+        subRec = out; stamped = true; welcomeDone = true;
         try { sessionStorage.removeItem('powPaidTierV1'); } catch (e) {}
         try { sessionStorage.removeItem('powPendingBizV1'); } catch (e) {}
         insertMsg('pow:members', 'member:' + JSON.stringify(buildMember(welcomeTier, grace, kit, myName, me && me.email)), function () {});
@@ -527,6 +527,7 @@ function fetchRoom(room, limit) {
   var welcomeTier = parseWelcome(typeof location !== 'undefined' ? location.search : '');
   var kits = [], kit = null, myRole = '', subRec = null;
   var welcomeHandled = false, stamping = false, stamped = false, forwardTimer = null;
+  var welcomeDone = false, subLoaded = false;
   var myLogin = null, pendingChecked = false, pendingBiz = null;
 
   function show(id) { var el = $(id); if (el) el.style.display = 'block'; }
@@ -620,17 +621,36 @@ function fetchRoom(room, limit) {
   window.__powPricing.trialEnd = { parseNotify: teParseNotify, hasTrialEnd: teHasTrialEnd, buildNotify: teBuildNotify, endedTrialSub: teEndedTrialSub, isOwnerForKit: teIsOwnerForKit, maybeQueue: teMaybeQueue, latch: teLatch, MSG: TE_MSG, LINK: TE_LINK };
 /* POW-TRIALEND-END */
   function fmtDayMs(ms) { try { return new Date(ms).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } }
+  /* THE PAID GATE (Dec 5, 2026 — live Business-tier test finding): a
+     business that has PAID must never see trial furniture — not the
+     generic first-month-free card, not a FREE TRIAL membership block —
+     on ANY paint. Both blocks render only once membership resolution
+     has SETTLED: the standing sub: is loaded (subLoaded), and a
+     ?welcome= return in flight has finished its stamp decision
+     (welcomeDone). Until then both stay hidden — the paid state wins
+     from the first paint, never after a flash. A business genuinely
+     on trial, and a signed-out visitor, get the trial furniture
+     exactly as before, the moment their state settles. */
+  function renderFreeCard() {
+    if (!$('prFreeCard')) return;
+    var paid = !!(subRec && !subRec.trial);
+    var inflight = !!(me && welcomeTier && !welcomeDone);
+    if (paid || inflight) hide('prFreeCard'); else show('prFreeCard');
+  }
   function renderTier() {
+    if (me && welcomeTier && !welcomeDone) { hide('prTierCard'); renderFreeCard(); return; }
     if (kit && subRec) {
       var ts = trialStateOf(subRec);
       if (ts && ts.active) {
         $('prTierLine').innerHTML = '🎁 <b>FREE TRIAL</b> — <b>' + esc(tierName(subRec.tier)) + '</b> · ' + ts.daysLeft + (ts.daysLeft === 1 ? ' day' : ' days') + ' left (ends ' + esc(fmtDayMs(ts.ends)) + ') — for ' + esc(kitEst(kit)) + '. Start your membership any time — the Subscribe buttons are below.';
         show('prTierCard');
+        renderFreeCard();
         return;
       }
       if (ts) {
         $('prTierLine').innerHTML = '🎁 Your free trial of <b>' + esc(tierName(subRec.tier)) + '</b> ended ' + esc(fmtDayMs(ts.ends)) + ' — for ' + esc(kitEst(kit)) + '. Start your membership to keep your system official — the Subscribe buttons are below. Nothing is locked.';
         show('prTierCard');
+        renderFreeCard();
         return;
       }
       var when = '';
@@ -638,6 +658,7 @@ function fetchRoom(room, limit) {
       $('prTierLine').innerHTML = '✓ Current tier: <b>' + esc(tierName(subRec.tier)) + '</b> — for ' + esc(kitEst(kit)) + (subRec.by ? ' · stamped by ' + esc(subRec.by) : '') + (when ? ' · ' + esc(when) : '') + '.';
       show('prTierCard');
     } else hide('prTierCard');
+    renderFreeCard();
   }
 
   /* Fresh standing read — used at load AND re-run inside the stamp, so a
@@ -665,19 +686,19 @@ function fetchRoom(room, limit) {
     if (!kit || !welcomeTier || stamping || stamped) { if (done) done(false); return; }
     stamping = true;
     refreshRole(function (role) {
-      if (role !== 'owner') { stamping = false; if (done) done(false); return; }
+      if (role !== 'owner') { stamping = false; welcomeDone = true; if (done) done(false); return; }
       var grace = graceChoice();
       var out = { v: 1, tier: welcomeTier, grace: grace, by: myName, at: new Date().toISOString() };
       insertMsg(ordersRoom(kit), 'sub:' + JSON.stringify(out), function (row) {
         stamping = false;
         if (row) {
-          stamped = true; subRec = out; renderTier();
+          stamped = true; subRec = out; welcomeDone = true; renderTier();
           try { sessionStorage.removeItem('powPaidTierV1'); } catch (e) {}
           /* Trevor's book: the same stamp lands in pow:members. */
           insertMsg('pow:members', 'member:' + JSON.stringify(buildMember(welcomeTier, grace, kit, myName, me && me.email)), function () {});
           if (done) done(true);
         }
-        else if (done) done(false);
+        else { welcomeDone = true; if (done) done(false); }
       });
     });
   }
@@ -703,14 +724,14 @@ function fetchRoom(room, limit) {
   function welcomeFlow() {
     if (!welcomeTier || welcomeHandled || !kit) return;
     welcomeHandled = true;
-    if (myRole !== 'owner') { show('prNotOwnerLine'); return; }
-    if (subRec && !subRec.trial && subRec.tier === welcomeTier) { openSequence(true); return; }
+    if (myRole !== 'owner') { welcomeDone = true; if (subLoaded) renderTier(); show('prNotOwnerLine'); return; }
+    if (subRec && !subRec.trial && subRec.tier === welcomeTier) { welcomeDone = true; if (subLoaded) renderTier(); openSequence(true); return; }
     doStamp(function (ok) { if (ok) openSequence(true); else showManual(); });
   }
 
   function loadAll() {
     if (!kit) return;
-    fetchRoom(ordersRoom(kit), 200).then(function (rows) { subRec = pickSub(rows); renderTier(); });
+    fetchRoom(ordersRoom(kit), 200).then(function (rows) { subRec = pickSub(rows); subLoaded = true; renderTier(); });
     refreshRole(function () { welcomeFlow(); teMaybeQueue(); });
   }
 
@@ -736,7 +757,7 @@ function fetchRoom(room, limit) {
       return;
     }
     kits = loadKits();
-    if (!kits.length) { kit = null; if (welcomeTier) { hide('prSigninBox'); show('prNoKitBox'); } return; }
+    if (!kits.length) { kit = null; if (welcomeTier) { hide('prSigninBox'); show('prNoKitBox'); } renderFreeCard(); return; }
     var want = '';
     try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
     kit = null;
@@ -779,7 +800,7 @@ function fetchRoom(room, limit) {
         $('prWpLine').textContent = '🏢 ' + kitEst(kit) + ' — this membership belongs to this workplace only.';
         var ns = document.querySelectorAll('.prWpName');
         for (var m = 0; m < ns.length; m++) ns[m].textContent = kitEst(kit);
-        subRec = null; myRole = ''; welcomeHandled = false; stamped = false;
+        subRec = null; myRole = ''; welcomeHandled = false; stamped = false; welcomeDone = false; subLoaded = false;
         hide('prManualBox'); hide('prActiveBox'); hide('prNotOwnerLine');
         loadAll();
       };
@@ -845,6 +866,7 @@ function fetchRoom(room, limit) {
     }
     if (!window.supabase || !window.supabase.createClient) {
       if (welcomeTier) showPaidPanel();
+      renderFreeCard();
       return;
     }
     sb = window.supabase.createClient(SB_URL, SB_KEY);
@@ -852,12 +874,14 @@ function fetchRoom(room, limit) {
       var sess = r && r.data ? r.data.session : null;
       if (!sess || !sess.user) {
         if (welcomeTier) showPaidPanel();
+        renderFreeCard();
         return;
       }
       me = sess.user;
       resolveName(pickKit);
     }, function () {
       if (welcomeTier) showPaidPanel();
+      renderFreeCard();
     });
   }
   window.__powPricing.boot = bootPricing;
