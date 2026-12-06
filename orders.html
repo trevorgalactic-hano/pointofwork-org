@@ -1312,15 +1312,37 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       holding = true;
       startCapture(bar);
     });
-    function end(ev) {
-      if (ev) ev.preventDefault();
+    /* THE RELEASE NET — Trevor's law (Dec 6, 2026): the moment the finger
+       comes off the bar, the burst sends. A release is honored on EVERY
+       path, never just a tidy pointerup on the bar itself: pointer capture
+       lost or cancelled, a touchend where pointer events never fired, a
+       mouseup anywhere in the window after a slide-off, the window losing
+       focus, the page hiding mid-press. Every path funnels into endPress(),
+       which runs once per press. It also closes the start race: if the
+       finger lifts while the microphone ask is still out, the ask is
+       stamped stale (capGen++), so when the stream finally lands it is
+       closed on arrival and never records — before this net, that release
+       was swallowed whole (stopCapture had nothing to stop yet) and the
+       late start recorded unattended, words and all, until the timer. */
+    function endPress() {
       if (!holding) return;
       holding = false;
-      stopCapture();
+      capGen++;
+      if (capCtx) stopCapture();
     }
-    bar.addEventListener('pointerup', end);
-    bar.addEventListener('pointerleave', end);
-    bar.addEventListener('pointercancel', end);
+    function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); endPress(); }
+    bar.addEventListener('pointerup', endEv);
+    bar.addEventListener('pointercancel', endEv);
+    bar.addEventListener('lostpointercapture', endPress);
+    bar.addEventListener('pointerleave', endPress);
+    bar.addEventListener('touchend', endEv);
+    bar.addEventListener('mouseup', endEv);
+    window.addEventListener('pointerup', endPress);
+    window.addEventListener('mouseup', endPress);
+    window.addEventListener('touchend', endPress);
+    window.addEventListener('blur', endPress);
+    window.addEventListener('pagehide', endPress);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) endPress(); });
   }
   function startCapture(bar) {
     if (!station || !station.on) { note('WT is off — turn it on to talk.'); return; }
@@ -1357,7 +1379,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       $('powcWhen').textContent = '';
       $('powcTxt').textContent = '🎙️ Listening…';
       srStart();
-      ctx.timer = setTimeout(function () { if (capCtx === ctx) stopCapture(); }, 30000);
+      ctx.timer = setTimeout(function () { if (capCtx === ctx) stopCapture(); }, 60000);
     }, function () {
       if (gen !== capGen) return;
       note('🎙️ Your browser did not allow the microphone — the walkie-talkie page has a keyboard road.');
@@ -1389,7 +1411,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE);
       if (audio.length > WT_MAX_BODY) audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE_LOW);
     } catch (e) { note('That burst couldn\'t be saved — try again.'); return; }
-    if (audio.length > WT_MAX_BODY) { note('That burst ran too long to send — keep it under 30 seconds.'); return; }
+    if (audio.length > WT_MAX_BODY) { note('That burst ran too long to send — keep it under 60 seconds.'); return; }
     var body = audio;
     var words = trimS(srWords);
     if (words) body += '#txt:' + encodeURIComponent(words.slice(0, 1000));
