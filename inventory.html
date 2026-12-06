@@ -277,13 +277,48 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="invRqPanel" style="display:none">
         <div id="invRqList"></div>
+        <div class="statusline" id="invRqSummary"></div>
         <div class="fld">
           <label for="invRqName"><b>Item</b> — the shelf offers its names; anything else can be asked for too</label>
           <input type="text" id="invRqName" list="invTkNames" maxlength="60" placeholder="e.g. Coca Cola" autocomplete="off">
         </div>
         <div class="fld">
-          <label for="invRqQty"><b>Quantity</b></label>
+          <label><b>Pallet, case, or single item</b> — ask by the pallet, by the case, or as single items</label>
+          <div class="tkkind" role="radiogroup" aria-label="Pallet, case, or single item">
+            <label><input type="radio" name="rqunitmode" id="invRqModeSingle" value="single" checked> Single item</label>
+            <label><input type="radio" name="rqunitmode" id="invRqModeCase" value="case"> 📦 Case</label>
+            <label><input type="radio" name="rqunitmode" id="invRqModePallet" value="pallet"> Pallet</label>
+          </div>
+        </div>
+        <div class="fld" id="invRqQtyFld">
+          <label for="invRqQty"><b>Quantity</b> — single items</label>
           <input type="number" id="invRqQty" min="0" step="any" inputmode="decimal" placeholder="0">
+        </div>
+        <div id="invRqCaseFld" style="display:none">
+          <div class="fld">
+            <label for="invRqCases"><b>Cases</b> — how many cases</label>
+            <input type="number" id="invRqCases" min="1" step="1" inputmode="numeric" placeholder="0">
+          </div>
+          <div class="fld">
+            <label for="invRqPerCase"><b>In a case</b> — how many items in each case</label>
+            <input type="number" id="invRqPerCase" min="1" step="1" inputmode="numeric" placeholder="0">
+          </div>
+          <div class="statusline" id="invRqCaseTotal"></div>
+        </div>
+        <div id="invRqPalletFld" style="display:none">
+          <div class="fld">
+            <label for="invRqPallets"><b>Pallets</b> — how many pallets</label>
+            <input type="number" id="invRqPallets" min="1" step="1" inputmode="numeric" placeholder="0">
+          </div>
+          <div class="fld">
+            <label for="invRqCasesPerPallet"><b>Cases in a pallet</b> — how many cases in each pallet</label>
+            <input type="number" id="invRqCasesPerPallet" min="1" step="1" inputmode="numeric" placeholder="0">
+          </div>
+          <div class="fld">
+            <label for="invRqPalletPerCase"><b>In a case</b> — how many items in each case</label>
+            <input type="number" id="invRqPalletPerCase" min="1" step="1" inputmode="numeric" placeholder="0">
+          </div>
+          <div class="statusline" id="invRqPalletTotal"></div>
         </div>
         <div class="btnrow">
           <button class="btn small" id="invRqAdd" type="button">➕ ADD TO THE REQUEST</button>
@@ -1483,7 +1518,42 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      invdrop-confirm: {v:1, req, by, at}. Dropped AND confirmed
      closes a drop — the tasks law's two words (task-done +
      task-sign) in inventory's shape. Nothing auto-confirms, and a
-     self-fill still pages no one and still needs its confirmation. */
+     self-fill still pages no one and still needs its confirmation.
+
+     PICKED QUANTITIES + CASES (Dec 6, 2026 — Trevor's build): the
+     request form asks each line as a CASE or a SINGLE item. A case
+     line rides the invreq: item additively — {name, qty:<total
+     units>, mode:'case', cases, perCase} — and a single rides
+     {name, qty, mode:'single'}; a line with no mode is an older
+     request and renders exactly as it always did. Every quantity
+     explains itself in plain words (reqExplain): "2 cases (24 per
+     case = 48 total)", "3 singles", and the form's own summary —
+     "You are requesting: …". The fill is a PICK: whole numbers,
+     prefilled at the ask, capped by the shelf (never by the ask —
+     an over-pick rides flagged, a short pick never blocks). The
+     distribute writes move the PICKED count, and the invreq-done:
+     lines now carry both numbers per item — {name, qty, picked,
+     want, mode?, cases?, perCase?} — so the requester's page, the
+     request board and the 📥 Drops sheet all read "picked X of Y"
+     with the shortfall named ("short N (out of stock)"), and the
+     lead's CONFIRM DROP confirms the picked amounts standing on
+     the sheet.
+
+     PALLETS (Dec 6, 2026 — Trevor's add): the request form's mode
+     choice is three ways now — PALLET / CASE / SINGLE. A pallet
+     line rides the invreq: item additively — {name, qty:<total
+     units>, mode:'pallet', pallets, casesPerPallet, perCase} —
+     qty still the total units, so every reader keeps working. The
+     pallet math explains itself at every level (reqExplain):
+     "2 pallets (40 cases per pallet · 24 per case = 1,920
+     total)", and the invreq-done: lines carry the same three
+     fields on pallet lines, so a short pick reads "picked 900 of
+     1,920 · short 1,020 (out of stock) · 2 pallets (40 cases per
+     pallet · 24 per case = 1,920 total)". Picks stay in units —
+     the pallet math stands beside picked/want, exactly like
+     cases. Pallet-sized numbers read with their thousands commas
+     (fmtBig, pallet lines only — case, single and older lines
+     keep the plain fmtQty they always had). */
 
   var TK_KINDS = { bow: '🌅 Beginning of Week', eow: '🌇 End of Week', monthly: '🗓️ Monthly' };
   function parseInvReq(body) { var o = jparse(body, 'invreq:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
@@ -1697,8 +1767,76 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!m) return String(k || '');
     try { return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return String(k); }
   }
+  /* plain-words quantity explanations: every quantity an employee
+     reads explains itself — no bare numbers to decode. A pallet
+     line reads "2 pallets (40 cases per pallet · 24 per case =
+     1,920 total)", a case line reads "2 cases (24 per case = 48
+     total)", a single line reads "3 singles"; a line with no mode
+     is an older request and keeps the plain ×qty it always had. */
+  function caseWord(n) { return num(n) === 1 ? 'case' : 'cases'; }
+  function palletWord(n) { return num(n) === 1 ? 'pallet' : 'pallets'; }
+  /* fmtQty with thousands commas — pallet-sized numbers only, so a
+     pallet total reads "1,920" the way people say it. */
+  function fmtBig(n) {
+    var v = round3(n);
+    var neg = v < 0; if (neg) v = -v;
+    var parts = String(v).split('.');
+    parts[0] = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (neg ? '-' : '') + parts.join('.');
+  }
+  function singleWord(n) { return num(n) === 1 ? 'single' : 'singles'; }
+  function reqExplain(ln) {
+    if (!ln || !ln.mode) return '';
+    if (ln.mode === 'pallet') {
+      var pl = num(ln.pallets), cp = num(ln.casesPerPallet), pu = num(ln.perCase);
+      if (pl > 0 && cp > 0 && pu > 0) return fmtBig(pl) + ' ' + palletWord(pl) + ' (' + fmtBig(cp) + ' ' + caseWord(cp) + ' per pallet · ' + fmtBig(pu) + ' per case = ' + fmtBig(pl * cp * pu) + ' total)';
+      return '';
+    }
+    if (ln.mode === 'case') {
+      var cs = num(ln.cases), pc = num(ln.perCase);
+      if (cs > 0 && pc > 0) return fmtQty(cs) + ' ' + caseWord(cs) + ' (' + fmtQty(pc) + ' per case = ' + fmtQty(cs * pc) + ' total)';
+      return '';
+    }
+    return fmtQty(ln.qty) + ' ' + singleWord(ln.qty);
+  }
+  function reqSummaryPart(e) {
+    if (e.mode === 'pallet') {
+      var pl = num(e.pallets), cp = num(e.casesPerPallet), pu = num(e.perCase);
+      if (pl > 0 && cp > 0 && pu > 0) return fmtBig(pl) + ' ' + palletWord(pl) + ' of ' + e.name + ' — ' + fmtBig(cp) + ' ' + caseWord(cp) + ' in a pallet, ' + fmtBig(pu) + ' in a case, ' + fmtBig(pl * cp * pu) + ' total';
+    }
+    if (e.mode === 'case') {
+      var cs = num(e.cases), pc = num(e.perCase);
+      if (cs > 0 && pc > 0) return fmtQty(cs) + ' ' + caseWord(cs) + ' of ' + e.name + ' — ' + fmtQty(pc) + ' in a case, ' + fmtQty(cs * pc) + ' total';
+    }
+    return fmtQty(e.qty) + ' ' + singleWord(e.qty) + ' of ' + e.name;
+  }
+  /* one dropped line in plain words: what was picked against what was
+     asked, the shortfall when the shelf came up short, and the case
+     or pallet math when the ask rode in cases or pallets. A drop
+     written before picked numbers rode the lines reads its ask
+     back off the request. */
+  function dropLineText(ln, q) {
+    var name = String(ln.name || '');
+    var picked = ln.picked != null ? num(ln.picked) : num(ln.qty);
+    var want = ln.want != null ? num(ln.want) : null;
+    var src = ln;
+    if (want == null && q && Array.isArray(q.items)) {
+      for (var i = 0; i < q.items.length; i++) { if (sameName(q.items[i].name, name)) { want = num(q.items[i].qty); src = q.items[i]; break; } }
+    }
+    var F = (src.mode === 'pallet') ? fmtBig : fmtQty;
+    if (want == null) return name + ' ×' + F(picked);
+    var t = name + ' — picked ' + F(picked) + ' of ' + F(want);
+    if (picked < want) t += ' · short ' + F(want - picked) + ' (out of stock)';
+    else if (picked > want) t += ' · ' + F(picked - want) + ' over';
+    if (src.mode === 'case' || src.mode === 'pallet') { var ex = reqExplain(src); if (ex) t += ' · ' + ex; }
+    return t;
+  }
   function reqItemsText(q) {
-    return (q.items || []).map(function (ln) { return ln.name + ' ×' + fmtQty(ln.qty); }).join(', ');
+    return (q.items || []).map(function (ln) {
+      var ex = reqExplain(ln);
+      if ((ln.mode === 'case' || ln.mode === 'pallet') && ex) return ln.name + ' — ' + ex;
+      return ln.name + ' ×' + fmtQty(ln.qty) + (ex ? ' (' + ex + ')' : '');
+    }).join(', ');
   }
   function reqStatus(q) {
     var d = reqDoneById[q.id];
@@ -1717,13 +1855,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderReqCompose() {
     var box = $('invRqList');
     if (!box) return;
-    if (!reqDraft.length) { box.innerHTML = '<p class="empty">Nothing on the request yet — add the first item below.</p>'; return; }
+    var sum = $('invRqSummary');
+    if (!reqDraft.length) {
+      box.innerHTML = '<p class="empty">Nothing on the request yet — add the first item below.</p>';
+      if (sum) sum.textContent = '';
+      return;
+    }
     var h = '';
     reqDraft.forEach(function (e, i) {
-      h += '<div class="moverow"><div class="mvtop"><span><b>' + esc(e.name) + '</b></span><span class="mvdelta">×' + esc(fmtQty(e.qty)) + '</span></div>' +
+      var ex = reqExplain(e);
+      var delta = ((e.mode === 'case' || e.mode === 'pallet') && ex) ? ex : ('×' + fmtQty(e.qty) + (ex ? ' (' + ex + ')' : ''));
+      h += '<div class="moverow"><div class="mvtop"><span><b>' + esc(e.name) + '</b></span><span class="mvdelta">' + esc(delta) + '</span></div>' +
         '<div class="btnrow"><button class="btn small ghost" type="button" data-rqrm="' + i + '">✕ Remove</button></div></div>';
     });
     box.innerHTML = h;
+    if (sum) sum.textContent = 'You are requesting: ' + reqDraft.map(reqSummaryPart).join(' — and ') + '.';
   }
   function assignPanelHTML(q) {
     var st = assignState[q.id] || { mode: 'certain', ticks: {} };
@@ -1766,6 +1912,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
           (stt.rec.notified ? ' · 📬 ' + esc(q.by || 'the requester') + ' notified' : '') +
           (cf ? ' · ✅ <b>Drop confirmed</b> by ' + esc(cf.by || '—') : ' · 🟠 drop awaiting confirmation') + '</div>';
+        if (Array.isArray(stt.rec.lines) && stt.rec.lines.length) {
+          h += '<div class="mvmeta">' + stt.rec.lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>') + '</div>';
+        }
       } else if (stt.key === 'assigned') {
         h += '<div class="mvmeta">📦 <b>Assigned</b> to <b>' + esc((stt.rec.to || []).join(', ')) + '</b> · by ' + esc(stt.rec.by || '—') + ', ' + esc(fmtWhen(stt.rec.at)) + '</div>';
       } else {
@@ -1776,12 +1925,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         else h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqopen="' + esc(q.id) + '">' + (stt.key === 'assigned' ? '🗂️ Assign again…' : '🗂️ Assign…') + '</button></div>';
       }
       if (stt.key === 'assigned' && (stt.rec.to || []).some(function (hn) { return sameName(hn, myName); })) {
-        h += '<div class="invform"><div class="fld"><label><b>Filled</b> — what you actually take off the shelf (the request stands beside each line)</label>';
+        h += '<div class="invform"><div class="fld"><label><b>Picked</b> — how many you actually pick off the shelf and load for the drop-off (the request stands beside each line)</label>';
         (q.items || []).forEach(function (ln, i) {
           var it = shelfItemByName(ln.name);
           var fv = fillState[q.id] && fillState[q.id][i] != null ? fillState[q.id][i] : String(ln.qty);
-          h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ×' + esc(fmtQty(ln.qty)) + ' asked · ' + (it ? esc(fmtQty(it.qty)) + ' on hand' : 'not on the shelf') + '</span>' +
-            '<input type="number" min="0" step="any" inputmode="decimal" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Filled quantity for ' + esc(ln.name) + '"></div>';
+          var ex = reqExplain(ln);
+          var ask = ((ln.mode === 'case' || ln.mode === 'pallet') && ex) ? ex : ('×' + fmtQty(ln.qty) + (ex ? ' (' + ex + ')' : ''));
+          h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ' + esc(ask) + ' asked · ' + (it ? esc(fmtQty(it.qty)) + ' on hand' : 'not on the shelf') + '</span>' +
+            '<input type="number" min="0" step="1" inputmode="numeric" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Picked quantity for ' + esc(ln.name) + '"></div>';
         });
         h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">📥 MARK DROPPED</button></div>' +
           '<div class="statusline" data-rqfillmsg="' + esc(q.id) + '"></div></div>';
@@ -1796,18 +1947,69 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     renderReqs();
     if (reqOpen) { var n = $('invRqName'); if (n) n.focus(); }
   });
+  function rqMode() { var p = $('invRqModePallet'); if (p && p.checked) return 'pallet'; var c = $('invRqModeCase'); return (c && c.checked) ? 'case' : 'single'; }
+  function rqCaseTotal() {
+    var el = $('invRqCaseTotal');
+    if (!el) return;
+    var cs = Number(trim($('invRqCases').value)), pc = Number(trim($('invRqPerCase').value));
+    el.textContent = (cs > 0 && pc > 0 && Math.floor(cs) === cs && Math.floor(pc) === pc)
+      ? '= ' + fmtQty(cs * pc) + ' total — ' + fmtQty(cs) + ' ' + caseWord(cs) + ', ' + fmtQty(pc) + ' in a case.'
+      : '';
+  }
+  function rqPalletTotal() {
+    var el = $('invRqPalletTotal');
+    if (!el) return;
+    var pl = Number(trim($('invRqPallets').value)), cp = Number(trim($('invRqCasesPerPallet').value)), pu = Number(trim($('invRqPalletPerCase').value));
+    el.textContent = (pl > 0 && cp > 0 && pu > 0 && Math.floor(pl) === pl && Math.floor(cp) === cp && Math.floor(pu) === pu)
+      ? '= ' + fmtBig(pl * cp * pu) + ' total — ' + fmtBig(pl) + ' ' + palletWord(pl) + ', ' + fmtBig(cp) + ' ' + caseWord(cp) + ' in a pallet, ' + fmtBig(pu) + ' in a case.'
+      : '';
+  }
+  function rqModeShow() {
+    var m = rqMode();
+    $('invRqQtyFld').style.display = m === 'single' ? '' : 'none';
+    $('invRqCaseFld').style.display = m === 'case' ? '' : 'none';
+    $('invRqPalletFld').style.display = m === 'pallet' ? '' : 'none';
+    rqCaseTotal();
+    rqPalletTotal();
+  }
+  $('invRqModeCase').addEventListener('change', rqModeShow);
+  $('invRqModeSingle').addEventListener('change', rqModeShow);
+  $('invRqModePallet').addEventListener('change', rqModeShow);
+  $('invRqCases').addEventListener('input', rqCaseTotal);
+  $('invRqPerCase').addEventListener('input', rqCaseTotal);
+  $('invRqPallets').addEventListener('input', rqPalletTotal);
+  $('invRqCasesPerPallet').addEventListener('input', rqPalletTotal);
+  $('invRqPalletPerCase').addEventListener('input', rqPalletTotal);
   $('invRqAdd').addEventListener('click', function () {
     var st = $('invRqStatus');
     var name = trim($('invRqName').value);
-    var raw = trim($('invRqQty').value);
-    var v = Number(raw);
     if (!name) { st.textContent = 'Name the item first.'; $('invRqName').focus(); return; }
-    if (raw === '' || isNaN(v) || v <= 0) { st.textContent = 'A quantity over zero is needed.'; $('invRqQty').focus(); return; }
+    var entry;
+    if (rqMode() === 'pallet') {
+      var pl = Number(trim($('invRqPallets').value)), cpp = Number(trim($('invRqCasesPerPallet').value)), ppc = Number(trim($('invRqPalletPerCase').value));
+      if (!(pl > 0) || Math.floor(pl) !== pl) { st.textContent = 'Say how many pallets — a whole number over zero.'; $('invRqPallets').focus(); return; }
+      if (!(cpp > 0) || Math.floor(cpp) !== cpp) { st.textContent = 'Say how many cases are in a pallet — a whole number over zero.'; $('invRqCasesPerPallet').focus(); return; }
+      if (!(ppc > 0) || Math.floor(ppc) !== ppc) { st.textContent = 'Say how many are in a case — a whole number over zero.'; $('invRqPalletPerCase').focus(); return; }
+      entry = { name: name, qty: pl * cpp * ppc, mode: 'pallet', pallets: pl, casesPerPallet: cpp, perCase: ppc };
+    } else if (rqMode() === 'case') {
+      var cs = Number(trim($('invRqCases').value)), pc = Number(trim($('invRqPerCase').value));
+      if (!(cs > 0) || Math.floor(cs) !== cs) { st.textContent = 'Say how many cases — a whole number over zero.'; $('invRqCases').focus(); return; }
+      if (!(pc > 0) || Math.floor(pc) !== pc) { st.textContent = 'Say how many are in a case — a whole number over zero.'; $('invRqPerCase').focus(); return; }
+      entry = { name: name, qty: cs * pc, mode: 'case', cases: cs, perCase: pc };
+    } else {
+      var raw = trim($('invRqQty').value);
+      var v = Number(raw);
+      if (raw === '' || isNaN(v) || v <= 0) { st.textContent = 'A quantity over zero is needed.'; $('invRqQty').focus(); return; }
+      entry = { name: name, qty: v, mode: 'single' };
+    }
     var found = -1;
     reqDraft.forEach(function (e, i) { if (sameName(e.name, name)) found = i; });
-    if (found >= 0) reqDraft[found].qty = v; else reqDraft.push({ name: name, qty: v });
+    if (found >= 0) reqDraft[found] = entry; else reqDraft.push(entry);
     st.textContent = '';
-    $('invRqName').value = ''; $('invRqQty').value = '';
+    $('invRqName').value = ''; $('invRqQty').value = ''; $('invRqCases').value = ''; $('invRqPerCase').value = '';
+    $('invRqPallets').value = ''; $('invRqCasesPerPallet').value = ''; $('invRqPalletPerCase').value = '';
+    rqCaseTotal();
+    rqPalletTotal();
     renderReqCompose();
     $('invRqName').focus();
   });
@@ -1828,7 +2030,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!reqDraft.length) { st.textContent = 'Add what you need first — item and quantity.'; return; }
     var where = trim($('invRqWhere').value);
     if (!where) { st.textContent = 'Say where it goes — the drop-off spot.'; $('invRqWhere').focus(); return; }
-    var rec = { v: 1, id: newId('irq'), items: reqDraft.map(function (e) { return { name: e.name, qty: e.qty }; }), where: where, note: trim($('invRqNote').value), by: myName, at: new Date().toISOString() };
+    var rec = { v: 1, id: newId('irq'), items: reqDraft.map(function (e) { var it = { name: e.name, qty: e.qty, mode: e.mode || 'single' }; if (e.mode === 'case') { it.cases = e.cases; it.perCase = e.perCase; } if (e.mode === 'pallet') { it.pallets = e.pallets; it.casesPerPallet = e.casesPerPallet; it.perCase = e.perCase; } return it; }), where: where, note: trim($('invRqNote').value), by: myName, at: new Date().toISOString() };
     var needBy = trim($('invRqBy').value);
     if (/^\d{4}-\d{2}-\d{2}$/.test(needBy)) rec.needBy = needBy;
     writeRec('invreq:', rec, function () {});
@@ -1892,8 +2094,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function notifyDropOff(q, shortLines, dropLines) {
     var body = '📥 Drop — your inventory request was dropped at ' + q.where + ' by ' + myName + ': ' +
-      ((dropLines && dropLines.length) ? dropLines.map(function (s) { return s.name + ' ×' + fmtQty(s.qty); }).join(', ') : reqItemsText(q)) + '.';
-    if (shortLines.length) body += ' Short: ' + shortLines.map(function (s) { return s.name + ' ×' + fmtQty(s.filled) + ' of ' + fmtQty(s.want); }).join(', ') + '.';
+      ((dropLines && dropLines.length) ? dropLines.map(function (s) { return dropLineText(s, q); }).join(', ') : reqItemsText(q)) + '.';
     body += ' A lead still has to confirm the drop.';
     insertMsg('pager:' + encodeURIComponent(q.by), body, function () {});
     fetchRoom('pow:logins', 400).then(function (rows) {
@@ -1925,20 +2126,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var inp = document.querySelector('[data-fq="' + id + '"][data-idx="' + i + '"]');
       var raw = inp ? trim(inp.value) : (fillState[id] && fillState[id][i] != null ? fillState[id][i] : String(ln.qty));
       var v = Number(raw);
-      if (raw === '' || isNaN(v) || v < 0) { if (!bad) bad = 'Every line needs its filled number — zero or more. (' + ln.name + ')'; lines.push(null); return; }
+      if (raw === '' || isNaN(v) || v < 0) { if (!bad) bad = 'Every line needs its picked number — zero or more. (' + ln.name + ')'; lines.push(null); return; }
+      if (Math.floor(v) !== v) { if (!bad) bad = 'Picked counts are whole numbers — no fractions. (' + ln.name + ')'; lines.push(null); return; }
       var it = shelfItemByName(ln.name);
       var onHand = it ? num(it.qty) : 0;
-      if (v > onHand) { if (!bad) bad = 'Only ' + fmtQty(onHand) + ' on hand for ' + ln.name + ' — lower its filled number and tap again. Nothing was written.'; lines.push(null); return; }
+      if (v > onHand) { if (!bad) bad = 'Only ' + fmtQty(onHand) + ' on hand for ' + ln.name + ' — lower its picked number and tap again. Nothing was written.'; lines.push(null); return; }
       lines.push({ ln: ln, item: it, onHand: onHand, filled: v });
     });
     if (bad) { say(bad); return; }
-    if (!lines.some(function (l) { return l && l.filled > 0; })) { say('Nothing to drop off — every filled number is zero. Nothing was written.'); return; }
+    if (!lines.some(function (l) { return l && l.filled > 0; })) { say('Nothing to drop off — every picked number is zero. Nothing was written.'); return; }
     var shortLines = [];
     var dropLines = [];
     lines.forEach(function (l) {
       if (!l || !l.filled) return;
       if (l.filled < num(l.ln.qty)) shortLines.push({ name: l.ln.name, filled: l.filled, want: num(l.ln.qty) });
-      dropLines.push({ name: l.ln.name, qty: l.filled });
+      var dl = { name: l.ln.name, qty: l.filled, picked: l.filled, want: num(l.ln.qty) };
+      if (l.ln.mode === 'case') { dl.mode = 'case'; dl.cases = num(l.ln.cases); dl.perCase = num(l.ln.perCase); }
+      else if (l.ln.mode === 'pallet') { dl.mode = 'pallet'; dl.pallets = num(l.ln.pallets); dl.casesPerPallet = num(l.ln.casesPerPallet); dl.perCase = num(l.ln.perCase); }
+      else if (l.ln.mode) dl.mode = l.ln.mode;
+      dropLines.push(dl);
       writeMove(l.item, 'distribute', -l.filled, q.where, round3(l.onHand - l.filled));
     });
     var done = { v: 1, req: id, by: myName, at: new Date().toISOString(), dropped: true, lines: dropLines };
@@ -2016,7 +2222,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     drops.forEach(function (x) {
       var q = x.q, d = x.d, c = x.c;
       var lines = (Array.isArray(d.lines) && d.lines.length) ? d.lines : (q.items || []);
-      var lt = lines.map(function (ln) { return ln.name + ' ×' + fmtQty(ln.qty); }).join(', ');
+      var lt = lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>');
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(lt) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
         '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(d.by || '—') + '</b>, ' + esc(fmtWhen(d.at)) + ' · asked by <b>' + esc(q.by || '—') + '</b></div>';
       if (c) {
