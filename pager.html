@@ -1913,6 +1913,61 @@ function insertMsg(room, body, after) {
     if (phone) return { channel: 'text', to: phone, fallback: 1 };
     return null;
   }
+  /* ---------- ⏰ THE CLOCK GATE — POW CLOCKGATE 1.0 (Dec 5, 2026) ----------
+     Trevor's rule: "When on clock send them email; if not on clock
+     save it till the next time they clock in — for messages and
+     memos." Delivery timing follows the RECIPIENT's own clock, read
+     from the workplace's own records: the clock: records in this
+     workplace's orders room, resolved exactly as the dashboard
+     resolves them — today's shifts only (local day), the latest word
+     per hero|sid standing (rows arrive newest first), a shift whose
+     latest word has out == null is OPEN. On break is still on the
+     clock: the break lives inside the open shift, as the dashboard's
+     own state machine holds it. On the clock → the notify: record
+     goes out exactly as before. Off the clock → the same record,
+     plus held:1; the dashboard releases it at their next clock-in
+     (the 📬 WHILE YOU WERE OUT bundle). A clock state we cannot READ
+     is a state we do not buzz: a failed read holds the alert rather
+     than send it blind — the in-POW page itself always lands at
+     once; only the email/text copy waits. The gate reads clock
+     state only to time a delivery: we track work, never people. */
+  function cgPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function cgDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + cgPad2(d.getMonth() + 1) + '-' + cgPad2(d.getDate()); }
+  function cgParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in; /* early records: the in-time is the shift id */
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function cgOnClock(rows, hero) {
+    var today = cgDayStr(Date.now());
+    var latest = {};
+    rows.forEach(function (r) {
+      var c = cgParseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* newest first: the first seen is the latest word */
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+  /* gateWrite(kit, hero, out) — the one road out for a notify:
+     record: stamps held:1 when the recipient is off the clock (or
+     their clock cannot be read), then inserts, exactly as the
+     ungated write did. */
+  function gateWrite(kit, hero, out) {
+    readRoom(ordersRoom(kit), 400).then(function (r) {
+      if (!r.ok || !cgOnClock(r.rows, hero)) out.held = 1;
+      insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () {});
+    });
+  }
   /* ★ THE PAGE-ALERT WRITE — the single place a kind:'page' notify:
      outbox record is written:
        {v:1, kind:'page', channel, to:<the destination for that
@@ -1920,14 +1975,16 @@ function insertMsg(room, body, after) {
        at, by:'POW', sent:0 [, fallback:1]}
      The follow-on on-clock gating pass (on-clock → send now,
      off-clock → hold until next clock-in) wraps THIS function.
-     Returns true when a record was queued. */
+     Returns true when a record was queued. The insert itself rides
+     gateWrite (POW CLOCKGATE, above): on the clock → out now; off
+     the clock → held:1 until the next clock-in. */
   function writePageAlert(kit, rec, body, link, extra) {
     var d = alertDest(rec);
     if (!d) return false;
     var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: rec.hero, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: body, link: link, at: Date.now(), by: 'POW', sent: 0 };
     if (d.fallback) out.fallback = 1;
     if (extra) Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
-    insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () {});
+    gateWrite(kit, rec.hero, out);
     return true;
   }
   function writeAlert(kit, rec, kind, body, link, extra) {
@@ -1937,7 +1994,7 @@ function insertMsg(room, body, after) {
     if (!via) return;
     var out = { v: 1, kind: kind, to: rec.hero, email: rec.email || '', phone: rec.phone || '', via: via, body: body, link: link, at: Date.now(), by: 'POW', sent: 0 };
     if (extra) Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
-    insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () {});
+    gateWrite(kit, rec.hero, out);
   }
   function isSelf(hero) { return !!(window.myName && String(hero).toLowerCase() === String(window.myName).toLowerCase()); }
 
