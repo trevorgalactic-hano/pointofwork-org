@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
-<title>SHIFT TASKS ✅ · POW — the Point of Work System</title>
+<title>TASK MANAGER ✅ · POW — the Point of Work System</title>
 <meta name="description" content="Shift Tasks — the shift task lists of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. A manager writes the shift's tasks for an employee; the moment they clock in, the list is waiting on /login; they check tasks off as the shift goes, and the board fills in live.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
@@ -156,8 +156,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </button>
   </header>
   <header class="top">
-    <h1>✅ Shift Tasks</h1>
-    <p class="purpose" id="tkPurpose">✅ SHIFT TASKS — the shift's list, waiting at clock-in.</p>
+    <h1>✅ Task Manager</h1>
+    <p class="purpose" id="tkPurpose">✅ TASK MANAGER — the shift's list, waiting at clock-in.</p>
     <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
     <div id="meChip"></div>
   </header>
@@ -223,10 +223,37 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div class="btnrow">
         <button class="btn small" id="tkAdd" type="button">➕ Add the task — saving sends it</button>
-        <button class="btn small blue" id="tkCopy" type="button">⧉ Copy yesterday's list</button>
+        <button class="btn small blue" id="tkCopy" type="button">⧉ Start today from yesterday's list</button>
       </div>
       <p class="fineprint" style="margin-bottom:0">Saving a list <b>is</b> the send: the employee is paged — "✅ TASKS — your shift list is ready on /login" — and the list itself waits on their <a href="/login">Login door</a> the moment they clock in. No email, no text — the clock-in is the delivery.</p>
       <div class="statusline" id="tkEditStatus"></div>
+    </div>
+
+    <div class="card" id="tmRoleCard" style="display:none">
+      <h2>🪪 ROLES — ASSIGN A ROLE</h2>
+      <p class="fineprint" id="tmRoleGate" style="display:none;margin-top:0">Role changes are the owner's to make.</p>
+      <div id="tmRoleBody" style="display:none">
+        <div class="grid2">
+          <div class="fld">
+            <label for="tmRoleWho"><b>Person</b> — anyone on this workplace's roster</label>
+            <select id="tmRoleWho"></select>
+          </div>
+          <div class="fld">
+            <label for="tmRolePick"><b>Role</b> — it takes hold at their next sign-in</label>
+            <select id="tmRolePick">
+              <option value="employee">👷 Employee</option>
+              <option value="manager">🗂️ Manager</option>
+              <option value="owner">👑 Owner</option>
+            </select>
+          </div>
+        </div>
+        <p class="fineprint" id="tmRoleNow" style="margin-top:0"></p>
+        <p id="tmRoleConfirmLine" style="margin:.4rem 0 .6rem"></p>
+        <div class="btnrow">
+          <button class="btn small" id="tmRoleConfirm" type="button">Make the change</button>
+        </div>
+        <div class="statusline" id="tmRoleStatus"></div>
+      </div>
     </div>
 
     <div class="card" id="tkMineCard">
@@ -822,7 +849,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ---------- render ---------- */
   function render() {
     renderPicker();
-    if (cur) $('tkPurpose').textContent = '✅ SHIFT TASKS — the shift\'s lists at ' + kitEst(cur) + ', waiting at clock-in.';
+    if (cur) $('tkPurpose').textContent = '✅ TASK MANAGER — the shift\'s lists at ' + kitEst(cur) + ', waiting at clock-in.';
     renderEditor();
     renderMine();
     renderBoard();
@@ -866,6 +893,394 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     loadAll();
   }
   render();
+})();
+</script>
+<script id="pow-taskmanager-roles">
+/* ===== 🪪 TASK MANAGER — ROLES (Trevor's order, Dec 6, 2026, 08:04 CT):
+   "Make a task manager to assign tasks and rolls to employees and
+   managers even owner." The Roles card stands under the shift-list
+   editor on /tasks: the OWNER — and only the owner — can set any
+   roster member's role (Employee · Manager · Owner), the owner
+   included.
+
+   THE WRITE IS /employees' OWN (the Position patch, Dec 5, 2026 —
+   mirrored field for field, never re-invented): a member's role is
+   the role on their own powlogin: record (room pow:logins, latest
+   record per member wins). A change writes a NEW powlogin: record
+   carrying EVERY field of their latest record — uid, email, hero,
+   entity, entitySlug, band, tag, phone/notify, all of it — with only
+   role and at changed. When the member moves OUT of a seat they hold
+   (manager → anything, owner → anything), the seat's leaving note is
+   written beside it, in the crew room: 'lead:' + {v:1, role:<old>,
+   display:<seat name>, left:1, at} — the leadStepDown shape /manager,
+   /controls and /employees already use. Moving INTO a seat writes no
+   lead record: under role-locked sign-in they claim the seat
+   themselves at their next sign-in, and the change takes hold then.
+
+   THE GATES (fail closed, all of them):
+   · the card's controls open only for the owner's own seat — the
+     newest lead: word on the viewer's name in this workplace's crew
+     rooms must say owner, and the account's session role
+     (powSessionV1) must not contradict it — the /employees isOwnerSeat
+     rule. Everyone else sees one plain line: "Role changes are the
+     owner's to make." The write path re-checks before it writes.
+   · the workplace's last owner cannot be moved out of the owner
+     role: "This workplace needs an owner — make someone else the
+     owner first." Nothing is written.
+   · a roster name with no account behind it (or two accounts under
+     one name) has no record to carry a role: the card says so
+     plainly and writes nothing — their role is set when they sign up.
+   The confirm is a plain line + button inside the card, never a
+   native dialog. After the write, the card re-reads pow:logins and
+   only then says the change stands. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+  var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+
+  var ROLE_INFO = {
+    employee: { label: 'Employee', art: 'an employee', icon: '👷' },
+    manager: { label: 'Manager', art: 'a manager', icon: '🗂️' },
+    owner: { label: 'Owner', art: 'an owner', icon: '👑' }
+  };
+  function roleInfo(role) { return ROLE_INFO[role] || ROLE_INFO.employee; }
+
+  /* ---------- workplace kits (the family's on-device shape) ---------- */
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  /* the page's own workplace picker is the source of truth for the open kit */
+  function resolveCur() {
+    var sel = $('tkSelect');
+    if (sel && sel.value) {
+      for (var i = 0; i < kits.length; i++) if (ordersRoom(kits[i]) === sel.value) return kits[i];
+    }
+    try {
+      var q = new URLSearchParams(location.search || '');
+      var wp = trim(q.get('wp')), ch = trim(q.get('ch')), code = trim(q.get('code'));
+      if (wp && code) {
+        var chan = ch || wp;
+        for (var j = 0; j < kits.length; j++) if (ordersRoom(kits[j]) === ('orders:' + slug(chan) + ':' + code)) return kits[j];
+      }
+    } catch (e) {}
+    return kits.length ? kits[kits.length - 1] : null;
+  }
+
+  /* ---------- record parsing (tolerant, the family's way) ---------- */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseLead(body) {
+    var o = jparse(body, 'lead:');
+    return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
+  }
+  function parseCrew(body, heroName) {
+    if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
+    var out = { hero: heroName || '', display: '', left: false };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') {
+      out.hero = j.hero || j.hero_name || out.hero;
+      out.display = j.display || j.display_name || j.name || '';
+      out.left = !!j.left;
+      return out;
+    }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+  function parseEmpno(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
+  function parsePowLoginFull(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return o; } catch (e) {}
+    return null;
+  }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null, myHero = '';
+  var roster = [];            /* [{name, role}] — the task card's own roster read */
+  var leadByName = {};        /* lowercase display -> {name, role} standing seat */
+  var loginByHero = {}, loginByEmail = {}, loginOwners = 0;
+  var mySeat = '';
+  var loaded = false;
+
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertMsg(room, body, after) {
+    if (!sb || !me) { if (after) after(null); return; }
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myHero, body: body, room: room }).select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  }
+
+  /* Latest record per uid wins (rows arrive newest first); only records
+     whose entity is THIS workplace count. Two different accounts under
+     one hero name = ambiguous: the name is left out entirely rather
+     than changing the wrong person. (/employees buildLoginMap — the
+     position flow's own map.) */
+  function buildLoginMap(rows) {
+    var slugs = {};
+    if (cur) [kitEst(cur), kitChannel(cur)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    (rows || []).forEach(function (r) {
+      var o = parsePowLoginFull(r.body);
+      if (!o || byUid[o.uid]) return;
+      var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+      if (!slugs[s]) return;
+      byUid[o.uid] = o;
+    });
+    var byHero = {}, clash = {}, byEmail = {}, eclash = {}, owners = 0;
+    Object.keys(byUid).forEach(function (uid) {
+      var o = byUid[uid];
+      if (String(o.role || '') === 'owner') owners++;
+      var key = String(o.hero || '').toLowerCase();
+      if (key) { if (byHero[key]) clash[key] = true; else byHero[key] = o; }
+      var ek = String(o.email || '').toLowerCase();
+      if (ek) { if (byEmail[ek]) eclash[ek] = true; else byEmail[ek] = o; }
+    });
+    Object.keys(clash).forEach(function (key) { delete byHero[key]; });
+    Object.keys(eclash).forEach(function (key) { delete byEmail[key]; });
+    loginByHero = byHero; loginByEmail = byEmail; loginOwners = owners;
+  }
+  function loginFor(name) {
+    var k = String(name || '').toLowerCase();
+    return loginByHero[k] || loginByEmail[k] || null;
+  }
+
+  function collectRoles(ordersRows, crewRows) {
+    /* empno heroes ride the orders room, as on the task card */
+    var empHeroes = {};
+    ordersRows.forEach(function (r) {
+      var en = parseEmpno(r.body);
+      if (en) empHeroes[String(en.hero)] = 1;
+    });
+    /* the roster + the leadership seats — /tasks collect()'s own read */
+    leadByName = {};
+    var leadSeen = {}, crewByName = {};
+    crewRows.forEach(function (r) {
+      var ld = parseLead(r.body);
+      if (ld) {
+        var lk = String(ld.display).toLowerCase();
+        if (!leadSeen[lk]) { leadSeen[lk] = 1; if (!ld.left) leadByName[lk] = { name: String(ld.display), role: ld.role }; }
+        return;
+      }
+      var c = parseCrew(r.body, r.hero_name);
+      var name = c.display || c.hero;
+      if (!name) return;
+      var ck = String(name).toLowerCase();
+      if (!(ck in crewByName)) crewByName[ck] = { name: String(name), left: !!c.left };
+    });
+    var names = {}, list = [];
+    Object.keys(leadByName).forEach(function (k) { names[k] = 1; list.push({ name: leadByName[k].name, role: leadByName[k].role }); });
+    Object.keys(crewByName).forEach(function (k) {
+      if (crewByName[k].left || names[k]) return;
+      names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
+    });
+    Object.keys(empHeroes).forEach(function (n) {
+      var k = n.toLowerCase();
+      if (names[k]) return;
+      names[k] = 1; list.push({ name: n, role: '' });
+    });
+    list.sort(function (a, b) {
+      var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
+      var rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
+      if (ra !== rb) return ra - rb;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+    roster = list;
+  }
+
+  /* my own seat: the newest lead word on my name decides */
+  function mySeatRole(crewRows) {
+    for (var i = 0; i < crewRows.length; i++) {
+      var mine = parseLead(crewRows[i].body);
+      if (!mine) continue;
+      if (!sameName(mine.display, myHero)) continue;
+      return mine.left ? '' : mine.role;
+    }
+    return '';
+  }
+  function mySessionRole() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f && f.role) return String(f.role); } catch (e) {}
+    return '';
+  }
+  function isOwnerSeat() {
+    if (mySeat !== 'owner') return false;
+    var sr = mySessionRole();
+    if (sr && sr !== 'owner') return false; /* the account's own role outranks a seat it should not hold */
+    return true;
+  }
+  function seatOf(name, rec) {
+    var keys = [String(name || '').toLowerCase()];
+    if (rec && rec.hero) keys.push(String(rec.hero).toLowerCase());
+    for (var i = 0; i < keys.length; i++) if (leadByName[keys[i]]) return leadByName[keys[i]];
+    return null;
+  }
+
+  function loadRoles() {
+    if (!cur || !me) { renderRoles(); return; }
+    var room = ordersRoom(cur);
+    var jobs = [fetchRoom(room, 800)];
+    crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    jobs.push(fetchRoom('pow:logins', 400));
+    Promise.all(jobs).then(function (lists) {
+      if (!cur || ordersRoom(cur) !== room) return;
+      var crewRows = [];
+      for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
+      crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      buildLoginMap(lists[lists.length - 1]);
+      mySeat = mySeatRole(crewRows);
+      collectRoles(lists[0], crewRows);
+      loaded = true;
+      renderRoles();
+    });
+  }
+
+  /* ---------- the card ---------- */
+  function renderRoles() {
+    var card = $('tmRoleCard');
+    if (!card) return;
+    if (!cur || !me) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    var gate = $('tmRoleGate'), body = $('tmRoleBody');
+    if (!isOwnerSeat()) { gate.style.display = ''; body.style.display = 'none'; return; }
+    gate.style.display = 'none';
+    body.style.display = '';
+    var sel = $('tmRoleWho'), keep = sel.value;
+    sel.innerHTML = '';
+    roster.forEach(function (r) {
+      var o = document.createElement('option');
+      o.value = r.name;
+      var ri = roleInfo(r.role);
+      o.textContent = r.name + ' · ' + ri.icon + ' ' + ri.label;
+      sel.appendChild(o);
+    });
+    if (keep) { for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === keep) { sel.value = keep; break; } }
+    paintConfirm();
+  }
+  function paintConfirm() {
+    var who = $('tmRoleWho'), pick = $('tmRolePick');
+    var now = $('tmRoleNow'), line = $('tmRoleConfirmLine');
+    if (!who || !pick || !cur) return;
+    var name = who.value, role = pick.value;
+    if (!name) { now.textContent = 'The roster is empty — crew land here as they join this workplace.'; line.textContent = ''; return; }
+    var rec = loginFor(name);
+    var seat = seatOf(name, rec);
+    var curRole = seat ? seat.role : 'employee';
+    now.textContent = name + ' is now ' + roleInfo(curRole).art + ' at ' + kitEst(cur) + '.' +
+      (rec ? '' : ' No account on file behind this name yet — there is no record to carry a new role; their role is set when they sign up.');
+    line.innerHTML = 'Make <b>' + esc(name) + '</b> ' + roleInfo(role).art + ' at <b>' + esc(kitEst(cur)) + '</b>?';
+  }
+
+  function changeRole() {
+    var st = $('tmRoleStatus');
+    if (!cur || !isOwnerSeat()) { if (st) st.textContent = 'Role changes are the owner\'s to make — nothing was written.'; return; }
+    var name = $('tmRoleWho').value, newRole = $('tmRolePick').value;
+    var info = ROLE_INFO[newRole];
+    if (!name || !info) { if (st) st.textContent = 'Pick a person and a role first.'; return; }
+    var rec = loginFor(name);
+    if (!rec) { if (st) st.textContent = 'No account yet — their role is set when they sign up. Nothing was written.'; return; }
+    var oldRole = String(rec.role || '');
+    if (oldRole === newRole) { if (st) st.textContent = name + ' is already ' + info.art + ' — nothing changed.'; return; }
+    if (oldRole === 'owner' && newRole !== 'owner' && loginOwners <= 1) {
+      if (st) st.textContent = 'This workplace needs an owner — make someone else the owner first.';
+      return;
+    }
+    if (st) st.textContent = 'Changing…';
+    /* the position flow's own write: the member's whole latest record,
+       every field carried, only role and at changed */
+    var out = {};
+    Object.keys(rec).forEach(function (k) { out[k] = rec[k]; });
+    out.role = newRole; out.at = Date.now();
+    insertMsg('pow:logins', 'powlogin:' + JSON.stringify(out), function (row) {
+      if (!row) { if (st) st.textContent = 'The change could not be written — check your connection and try again.'; return; }
+      function done() {
+        /* read back before saying it stands */
+        fetchRoom('pow:logins', 400).then(function (rows) {
+          buildLoginMap(rows);
+          var chk = loginFor(name);
+          if (st) st.textContent = (chk && String(chk.role || '') === newRole)
+            ? '✓ ' + name + ' is now ' + info.art + '.'
+            : 'The change was written but could not be verified — check the roster before trying again.';
+          loadRoles();
+        });
+      }
+      var seat = seatOf(name, rec);
+      if (seat && seat.role === oldRole && (oldRole === 'manager' || oldRole === 'owner')) {
+        insertMsg(crewRooms(cur)[0], 'lead:' + JSON.stringify({ v: 1, role: oldRole, display: seat.name, left: 1, at: Date.now() }), function () { done(); });
+      } else done();
+    });
+  }
+
+  /* ---------- wiring + boot ---------- */
+  var whoEl = $('tmRoleWho'), pickEl = $('tmRolePick'), confEl = $('tmRoleConfirm');
+  if (whoEl) whoEl.addEventListener('change', function () { var s = $('tmRoleStatus'); if (s) s.textContent = ''; paintConfirm(); });
+  if (pickEl) pickEl.addEventListener('change', function () { var s = $('tmRoleStatus'); if (s) s.textContent = ''; paintConfirm(); });
+  if (confEl) confEl.addEventListener('click', changeRole);
+  var tkSel = $('tkSelect');
+  if (tkSel) tkSel.addEventListener('change', function () {
+    kits = loadKits();
+    var k = resolveCur();
+    if (k && (!cur || ordersRoom(k) !== ordersRoom(cur))) { cur = k; loaded = false; loadRoles(); }
+  });
+  setInterval(function () {
+    if (!me) return;
+    kits = loadKits();
+    var k = resolveCur();
+    if (k && (!cur || ordersRoom(k) !== ordersRoom(cur))) { cur = k; loaded = false; loadRoles(); }
+  }, 3000);
+  setInterval(function () { if (me && cur && loaded) loadRoles(); }, 20000);
+
+  try {
+    if (!window.supabase || !window.supabase.createClient) return;
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* signed out: the card stays hidden with the app */
+      me = sess.user;
+      fetchRoom('pow:logins', 400).then(function (rows) {
+        var hero = '';
+        (rows || []).forEach(function (rw) {
+          var o = parsePowLoginFull(rw.body);
+          if (!hero && o && o.uid === me.id && o.hero) hero = String(o.hero);
+        });
+        myHero = hero || me.email || '';
+        kits = loadKits();
+        cur = resolveCur();
+        renderRoles();
+        loadRoles();
+      });
+    }, function () {});
+  } catch (e) {}
 })();
 </script>
 <script id="pow-theme-toggle">
