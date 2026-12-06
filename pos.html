@@ -740,7 +740,7 @@ function fetchRoom(room, limit) {
   }
   function parseSettingsRec(body) {
     if (String(body || '').indexOf('settings:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '' }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ return s; } } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '', ese: 0 }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ s.ese = (o.ese === 1 || o.ese === true) ? 1 : 0; /* POW-ESECOIN: the owner's ESE flag, default off */ return s; } } catch (e) {}
     return null;
   }
   function latestShift(rows) {
@@ -764,7 +764,7 @@ function fetchRoom(room, limit) {
   var voidForOid = null;
   var ordCh = null;
   var sending = false;
-  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '' };  /* the owner's settings: record — its payment section (POWLINK: + provider) */
+  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0 };  /* the owner's settings: record — its payment section (POWLINK: + provider) */
   var SQ_PENDING_KEY = 'powPosSquareV1';                  /* a Square handoff in flight — this device only */
   var sqCallbackDone = false;
 
@@ -911,7 +911,7 @@ function fetchRoom(room, limit) {
     $('posSelect').value = cur.room;
     $('posKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
       'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(cur.room) + '</span>';
-    wpSettings = { sqApp: '', sqLoc: '', sqLink: '' };
+    wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0 };
     pad = [];
     menuDirty = false;
     taxDirty = false;
@@ -951,6 +951,7 @@ function fetchRoom(room, limit) {
       renderBoard();
       spAutoSendSweep(rows);   /* POW-TABFLOW: DONE + guest contact + nothing sent yet → the tab queues itself */
       tmRender();   /* POW-TABMANAGER: the tab board rides the same refresh */
+      esePrefetch();   /* POW-ESECOIN: this room's ESE earn map, for the receipt lines */
       renderMagicPos();
     });
   }
@@ -1873,6 +1874,7 @@ function fetchRoom(room, limit) {
           powPageServerOnDone(rm, oid, o.n);
           pageGuestReady(e.row);
           spQueueThanks(e);
+          eseCreditOnClose(e, rec);   /* POW-ESECOIN: a closed guest tab earns the guest their ESE */
         }
         loadRoom();
       });
@@ -1923,6 +1925,140 @@ function fetchRoom(room, limit) {
     }, function () {});
   }
   /* POW-THANKS-END */
+
+  /* ---------- 🪙 ESE COINS — EARN AT CLOSE + GIFT REDEMPTION (POW-ESECOIN, Dec 5, 2026) ----------
+     Trevor's decisions (Dec 5, 22:54–22:58): ESE Coin 🪙 is a rewards
+     coin inside POW — issued by PointOfWork.org under ExploreShopEat,
+     on-site only, not tradable, never sold, never cash-redeemable.
+     Trevor's price: 1 ESE = $100 of gift-card value. The earn rate is
+     an adjustable platform constant: 0.001 ESE per full $1 of a closed
+     tab (about 10% back in gift value), carried at 3-decimal precision.
+     A workplace takes part only when its owner has set "ese":1 on its
+     settings: record — default off; only ESE-enabled businesses award
+     ESE at close. When a guest tab carrying a guest email closes
+     (spCloseTicket's pay: write), the guest earns: one ese: ledger
+     record in pow:customers {email, delta, why:'earn', wp, oid, at} —
+     exactly once per order, the room scan is the lock — and the
+     standing customer: record's ese field is refreshed to the ledger
+     sum, so the balance is always recomputable from the ledger. The
+     receipt gains the mint line. Owners fund gift cards from their
+     own ESE balance too: the settle-up panel's "🪙 Pay with my ESE"
+     debits the owner's ledger (USD ÷ 100) and marks the card
+     ESE-funded. Gift cards bought with ESE (their
+     gift: record carries ese:<cost in ESE> and usd:<dollars>) redeem
+     at the register like any card: the redemption record (the standing
+     gift: record for the code, rewritten with redeemed:1) carries
+     eseUsd, the card's USD value — bookkeeping on the business's
+     books; no money ever moves and POW never pays out USD.
+     POW-ESECOIN-START */
+  var ESE_ROOM = 'pow:customers';
+  var ESE_USD_VALUE = 100;            /* Trevor's price: 1 ESE = $100 of gift-card value */
+  var ESE_EARN_PER_DOLLAR = 0.001;    /* v1 platform earn rate (adjustable): ESE per full $1 of a closed tab */
+  var eseEarnByOid = {};              /* oid -> ESE that order earned (the receipt line; this device's latch) */
+  var eseLedgerRoom = '';             /* the orders room eseEarnByOid was last read for */
+  var eseCrediting = {};              /* oid -> a credit is mid-flight on this device */
+  var sfRedeemShown = {};             /* oid -> {code, amt} redeemed on this device, shown on the panel */
+  var sfEseFund = {};                 /* oid -> {cost, email, amt} — an owner ESE funding cleared for this mint */
+  var eseMyBal = 0, eseMyBalKnown = false;   /* the signed-in owner's own ESE balance, for the panel label */
+  function eseRound3(n) { return Math.round((Number(n) || 0) * 1000) / 1000; }
+  function eseFmt(n) { return eseRound3(n).toFixed(3); }
+  function eseParseLedger(body) {
+    if (String(body || '').indexOf('ese:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.email && typeof o.delta === 'number') return o; } catch (e) {}
+    return null;
+  }
+  function eseParseCustomer(body) {
+    if (String(body || '').indexOf('customer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && (o.uid || o.email)) return o; } catch (e) {}
+    return null;
+  }
+  function esePrefetch() {
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    if (eseLedgerRoom === room) return;
+    eseLedgerRoom = room;
+    fetchRoom(ESE_ROOM, 800).then(function (rows) {
+      (rows || []).forEach(function (r) {
+        var L = eseParseLedger(r.body);
+        if (L && L.oid != null && Number(L.delta) > 0 && eseEarnByOid[String(L.oid)] == null) eseEarnByOid[String(L.oid)] = eseRound3(L.delta);
+      });
+      if (typeof me !== 'undefined' && me && me.email) { eseMyBal = eseBalanceFromRows(rows, String(me.email).toLowerCase()); eseMyBalKnown = true; }
+    }, function () {});
+  }
+  function eseBalanceFromRows(rows, email) {
+    var sum = 0, any = false, prof = null;
+    (rows || []).forEach(function (r) {
+      var L = eseParseLedger(r.body);
+      if (L && String(L.email).toLowerCase() === email) { sum += Number(L.delta) || 0; any = true; }
+      if (!prof) { var c = eseParseCustomer(r.body); if (c && String(c.email || '').toLowerCase() === email) prof = c; }
+    });
+    if (any) return eseRound3(sum);
+    return (prof && typeof prof.ese === 'number') ? eseRound3(prof.ese) : 0;
+  }
+  function eseCreditOnClose(e, payRec) {
+    if (!cur || !wpSettings || !wpSettings.ese) return;      /* only ESE-enabled businesses award ESE */
+    var o = e.o, oid = e.row.id;
+    if (eseCrediting[oid]) return;
+    var cust = spCustFromOrder(o);
+    if (!cust || !cust.email) return;                        /* ESE is keyed by the guest's email — no email, no coin account to credit */
+    var earn = eseRound3(Math.floor(Number(payRec && payRec.total) || 0) * ESE_EARN_PER_DOLLAR);
+    if (!(earn > 0)) return;
+    eseCrediting[oid] = 1;
+    fetchRoom(ESE_ROOM, 800).then(function (rows) {
+      var already = false, prof = null, sum = 0;
+      (rows || []).forEach(function (r) {
+        var L = eseParseLedger(r.body);
+        if (L && String(L.email).toLowerCase() === cust.email) {
+          sum = eseRound3(sum + (Number(L.delta) || 0));
+          if (String(L.oid) === String(oid) && Number(L.delta) > 0) already = true;
+        }
+        if (!prof) { var c = eseParseCustomer(r.body); if (c && String(c.email || '').toLowerCase() === cust.email) prof = c; }
+      });
+      if (already) { eseEarnByOid[String(oid)] = earn; return; }
+      var led = { email: cust.email, delta: earn, why: 'earn', wp: slug(cur.channel || cur.name || ''), oid: oid, at: new Date().toISOString() };
+      insertMsg(ESE_ROOM, 'ese:' + JSON.stringify(led), function () {
+        eseEarnByOid[String(oid)] = earn;
+        if (prof) {
+          var upd = {}; for (var k in prof) upd[k] = prof[k];
+          upd.ese = eseRound3(sum + earn); upd.at = new Date().toISOString();
+          insertMsg(ESE_ROOM, 'customer:' + JSON.stringify(upd), function () {});
+        }
+      });
+    }, function () {});
+  }
+  /* redeem a gift card against this tab — the card is validated against
+     THIS business's own room (the only room read), the standing gift:
+     record is rewritten redeemed:1, and the card's USD value comes off
+     the tab through the family's own adjust: layer. */
+  function sfRedeemGift(e, codeRaw) {
+    var o = e.o, oid = e.row.id;
+    if (!cur) return;
+    var code = trim(codeRaw || '').toUpperCase();
+    if (!code) { sfNote(oid, 'Type the gift card code first.'); return; }
+    var rm = ordersRoom(cur);
+    fetchRoom(rm, 800).then(function (rows) {
+      var g = null;
+      (rows || []).forEach(function (r) { if (!g) { var x = spParseGift(r.body); if (x && String(x.code).toUpperCase() === code) g = x; } });
+      if (!g) { sfNote(oid, 'That code is not a gift card at this business.'); return; }
+      if (g.redeemed) { sfNote(oid, 'That gift card was already redeemed.'); return; }
+      var amt = round2(Number(g.amt) || 0);
+      if (!(amt > 0)) { sfNote(oid, 'That gift card carries no value.'); return; }
+      var rec = {}; for (var k in g) rec[k] = g[k];
+      rec.redeemed = 1; rec.redeemedAt = new Date().toISOString(); rec.redeemedBy = myName; rec.redeemedOid = oid;
+      if (typeof g.ese === 'number') rec.eseUsd = amt;   /* an ESE-bought card redeems at its USD value — bookkeeping only, no money moves */
+      insertMsg(rm, 'gift:' + JSON.stringify(rec), function (row) {
+        if (!row) { sfNote(oid, 'The redemption could not be written — check your connection and try again.'); return; }
+        sfRedeemShown[oid] = { code: code, amt: amt };
+        var take = Math.min(amt, spEffTotal(o, oid, roomRows));
+        if (take > 0) sfWriteAdjust(oid, { kind: 'discount', amt: round2(take), reason: 'Gift card ' + code });
+        else loadRoom();
+        sfNote(oid, '🎁 Gift card ' + code + ' redeemed — ' + money(amt) + ' off this tab.');
+      });
+    }, function () { sfNote(oid, 'The room could not be read — check your connection and try again.'); });
+  }
+  window.__powEse = { credit: eseCreditOnClose, redeemGift: sfRedeemGift, prefetch: esePrefetch, earnByOid: eseEarnByOid, redeemShown: sfRedeemShown, giftFund: sfEseFund, balanceFromRows: eseBalanceFromRows, myBal: function () { return eseMyBal; }, parseLedger: eseParseLedger, fmt: eseFmt, USD_VALUE: ESE_USD_VALUE, EARN_PER_DOLLAR: ESE_EARN_PER_DOLLAR };
+  /* POW-ESECOIN-END */
+
 
 
 /* POW-TABFLOW-START */
@@ -2184,6 +2320,26 @@ function fetchRoom(room, limit) {
     amt = round2(Number(amt) || 0);
     if (!(amt > 0)) { sfNote(oid, 'Pick or type the gift card amount first.'); return; }
     if (!cur) return;
+    /* POW-ESECOIN: 🪙 Pay with my ESE — with the box ticked at an
+       ESE-enabled business, the owner/manager funds this card from
+       their own ESE balance (the pow:customers ledger keyed by their
+       account email) at Trevor's price, USD ÷ 100, 3-decimal steps.
+       Insufficient balance refuses plainly and nothing mints; the
+       default funding stands whenever ESE is not chosen or the
+       business is not ESE-enabled. */
+    var eseBox = $('sfGiftEse-' + oid);
+    if (eseBox && eseBox.checked && wpSettings && wpSettings.ese && !sfEseFund[oid]) {
+      var eseCost = eseRound3(amt / ESE_USD_VALUE);
+      var myEmail = (typeof me !== 'undefined' && me && me.email) ? String(me.email).toLowerCase() : '';
+      if (!myEmail) { sfNote(oid, 'ESE funding needs the account email on this sign-in.'); return; }
+      fetchRoom(ESE_ROOM, 800).then(function (rows) {
+        var bal = eseBalanceFromRows(rows, myEmail);
+        if (eseCost > bal) { sfNote(oid, 'Not enough ESE — a ' + money(amt) + ' gift card costs ' + eseFmt(eseCost) + ' ESE and your balance is ' + eseFmt(bal) + ' ESE.'); return; }
+        sfEseFund[oid] = { cost: eseCost, email: myEmail, amt: amt };
+        sfMintGift(e, amt);
+      }, function () { sfNote(oid, 'Your ESE balance could not be read — check your connection and try again.'); });
+      return;
+    }
     var rm = ordersRoom(cur);
     fetchRoom(rm, 800).then(function (rows) {
       var taken = {};
@@ -2191,9 +2347,16 @@ function fetchRoom(room, limit) {
       var code = sfGiftCode(taken);
       if (!code) { sfNote(oid, 'Could not mint a fresh code — try once more.'); return; }
       var rec = { v: 1, code: code, amt: amt, oid: oid, by: myName, reason: reason, at: new Date().toISOString(), redeemed: 0 };
+      var __fund = sfEseFund[oid];   /* POW-ESECOIN: an ESE-funded mint carries its funding on the card itself */
+      if (__fund && __fund.amt === amt) { rec.ese = __fund.cost; rec.usd = amt; rec.eseFunded = 1; }
       insertMsg(rm, 'gift:' + JSON.stringify(rec), function (row) {
         if (!row) { sfNote(oid, 'The gift card could not be written — check your connection and try again.'); return; }
         sfGiftShown[oid] = { code: code, amt: amt };
+        if (__fund && __fund.amt === amt) {   /* POW-ESECOIN: the owner's ledger pays for the card */
+          insertMsg(ESE_ROOM, 'ese:' + JSON.stringify({ email: __fund.email, delta: eseRound3(-__fund.cost), why: 'gift-fund', wp: slug(cur.channel || cur.name || ''), oid: oid, code: code, at: new Date().toISOString() }), function () {});
+          eseMyBal = eseRound3(eseMyBal - __fund.cost);
+          delete sfEseFund[oid];
+        }
         var cust = spCustFromOrder(o);
         if (cust) {
           var via = cust.email ? 'email' : 'text';
@@ -2286,6 +2449,17 @@ function fetchRoom(room, limit) {
     gb.addEventListener('click', function () { sfMintGift(e, round2(Number(gin.value) || 0)); });
     grow.appendChild(gb);
     zone.appendChild(grow);
+    if (wpSettings && wpSettings.ese) {
+      var erow = document.createElement('div');
+      erow.style.marginTop = '.4rem'; erow.style.display = 'flex'; erow.style.gap = '.5rem'; erow.style.flexWrap = 'wrap'; erow.style.alignItems = 'center';
+      var ec = document.createElement('input');
+      ec.type = 'checkbox'; ec.id = 'sfGiftEse-' + oid;
+      erow.appendChild(ec);
+      var el = document.createElement('span'); el.className = 'onote';
+      el.textContent = '🪙 Pay with my ESE' + (eseMyBalKnown ? ' — my balance: ' + eseFmt(eseMyBal) + ' ESE' : '');
+      erow.appendChild(el);
+      zone.appendChild(erow);
+    }
     var shown = sfGiftShown[oid];
     if (shown) {
       var big = document.createElement('div');
@@ -2295,6 +2469,29 @@ function fetchRoom(room, limit) {
       var bl = document.createElement('div'); bl.className = 'onote';
       bl.textContent = spCustFromOrder(o) ? 'Queued to the guest and standing here — hand them the code too, so it is never lost.' : 'No guest contact rides this order — show the guest this code, or write it on their receipt.';
       zone.appendChild(bl);
+    }
+    var rrow = document.createElement('div');
+    rrow.style.marginTop = '.55rem'; rrow.style.display = 'flex'; rrow.style.gap = '.5rem'; rrow.style.flexWrap = 'wrap'; rrow.style.alignItems = 'center';
+    var rl = document.createElement('span'); rl.className = 'onote'; rl.textContent = '🎁 Redeem a gift card on this tab:'; rrow.appendChild(rl);
+    var cin = document.createElement('input');
+    cin.type = 'text'; cin.id = 'sfGiftCode-' + oid; cin.placeholder = 'Gift code'; cin.style.maxWidth = '150px';
+    rrow.appendChild(cin);
+    var cb = document.createElement('button');
+    cb.type = 'button'; cb.className = 'btn small ghost'; cb.textContent = '🎁 REDEEM';
+    cb.addEventListener('click', function () { sfRedeemGift(e, cin.value); });
+    rrow.appendChild(cb);
+    zone.appendChild(rrow);
+    var rshown = sfRedeemShown[oid];
+    if (rshown) {
+      var rbig = document.createElement('div');
+      rbig.style.marginTop = '.5rem'; rbig.style.fontSize = '1.1rem'; rbig.style.fontWeight = '800';
+      rbig.textContent = '🎁 ' + rshown.code + ' redeemed — ' + money(rshown.amt) + ' off this tab';
+      zone.appendChild(rbig);
+    }
+    if (wpSettings && wpSettings.ese) {
+      var eh = document.createElement('div'); eh.className = 'onote';
+      eh.textContent = 'Redeemed ESE gift cards count at their USD value in your day report.';
+      zone.appendChild(eh);
     }
     var st = document.createElement('div'); st.className = 'onote'; st.id = 'sfStatus-' + oid;
     zone.appendChild(st);
@@ -2362,6 +2559,8 @@ function fetchRoom(room, limit) {
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
     var stlLines = stlReceiptLines(o, e.row.id, srec);
     for (var sli = 0; sli < stlLines.length; sli++) L.push(stlLines[sli]);
+    var eseN = eseEarnByOid[String(e.row.id)];   /* POW-ESECOIN: the earn line rides the receipt when this tab earned ESE */
+    if (typeof eseN === 'number' && eseN > 0) L.push('🪙 +' + eseFmt(eseN) + ' ESE earned · Minted by PointOfWork.org — see your coins at pointofwork.org/customer');
     L.push('--------------------------------');
     L.push('Thank you! 🇺🇸');
     return L.join('\n');
