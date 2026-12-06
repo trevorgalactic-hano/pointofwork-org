@@ -367,7 +367,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div id="meChip"></div>
   </header>
 
-  <div class="scope">💵 <b>EARNINGS — your hours, your pay, and what it comes to after tax (estimate).</b> Hours are read from the workplace's own time clock: closed shifts only, breaks taken out, an open shift never guessed. Pay is hours × the rate your owner sets. The after-tax figure is an estimate, spelled out line by line where it shows.</div>
+  <div class="scope">💵 <b>EARNINGS — your hours, your pay, and what it comes to after tax (estimate).</b> Hours are read from the workplace's own time clock: closed shifts only, breaks taken out, an open shift never guessed. Pay is hours × the rate your owner or a manager sets. The after-tax figure is an estimate, spelled out line by line where it shows.</div>
 
   <div class="card" id="gateView">
     <h2>Crew sign-in</h2>
@@ -412,7 +412,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
       <div class="card" id="earnRatesCard" style="display:none">
         <h2>🏷️ Pay rates</h2>
-        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. Only the owner sets the established rate of pay: managers read the crew table without rate controls, and a member never sets their own. A member with no rate set sees their hours and a note that their owner sets it here.</p>
+        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. The owner and managers set the established rate of pay: the owner for anyone, a manager for employees — and a member never sets their own. A member with no rate set sees their hours and a note that their owner or a manager sets it here.</p>
         <div id="earnRates"></div>
         <p class="sentnote" id="earnRateNote"></p>
         <div id="earnPayset"></div>
@@ -495,18 +495,23 @@ function fetchRoom(room, limit) {
    {v:1, hero, kind:"hourly"|"salary", rate, by, at} — latest per hero
    wins; hourly pays hours × rate, salary pays annual ÷ 52 for the week
    view and annual ÷ 12 for the month view, with hours kept for the
-   record. ONLY the owner seat sets rates and the workplace income-tax
-   estimate percentage (Trevor: "owner can set the established rate of
-   pay") — managers read the crew table with no rate controls, and a
-   member never sets their own. No rate on record → hours only, never an
+   record. The owner and manager seats set rates (Trevor, Dec 6, 2026:
+   "Let managers set rates too") — the owner for anyone on the roster,
+   a manager for employees only, mirroring the password-reset rule —
+   and ONLY the owner seat sets the workplace income-tax estimate
+   percentage (Trevor: "owner can set the established rate of pay").
+   A member never sets their own rate: a manager's own row carries no
+   rate controls. (The owner's own row keeps its controls, as it always
+   has — the owner is the seat of last resort for that rate.) No rate
+   on record → hours only, never an
    invented wage. The after-tax figure is an ESTIMATE: Social Security +
    Medicare at the standard 7.65% employee share, plus the owner's
    income-tax percentage (payset:, default 12) — the honesty line rides
    wherever the estimate shows. An employee's browser renders ONLY their
    own lines; the crew table is built only for owner/manager seats.
    ===== POW-ESE-BONUS (Trevor, Dec 5, 2026): "Option to also pay staff
-   with ESE coin on top of negotiated wage of pay." The owner may add an
-   OPTIONAL 🪙 ESE bonus on top of a member's negotiated wage — a bonus,
+   with ESE coin on top of negotiated wage of pay." The owner — and a
+   manager, for employees — may add an OPTIONAL 🪙 ESE bonus on top of a member's negotiated wage — a bonus,
    never a replacement: the cash wage stays whole, always, and the wage
    math never sees ESE. The bonus rides the SAME payrate: record as two
    additive fields (eseBonus in ESE, 3-decimal precision; eseCadence
@@ -1015,7 +1020,7 @@ function fetchRoom(room, limit) {
     if (!f.rate) {
       h += '<div class="statgrid"><div class="stat"><div class="sl">MY HOURS — CLOSED SHIFTS</div><div class="sv">' + esc(fmtHours(f.closedMs)) + '</div></div>';
       h += '<div class="stat"><div class="sl">MY RATE</div><div class="sv">Not set</div></div></div>';
-      h += '<p style="margin:.7rem 0 0">No pay rate set yet — your owner sets it here.</p>';
+      h += '<p style="margin:.7rem 0 0">No pay rate set yet — your owner or a manager sets it here.</p>';
     } else if (f.rate.kind === 'salary') {
       h += '<p class="fineprint" style="margin-top:0">Your rate: <b style="color:var(--ink)">' + money(f.rate.rate) + ' / year</b> (salary)</p>';
       h += '<div class="statgrid"><div class="stat"><div class="sl">MY HOURS — FOR THE RECORD</div><div class="sv">' + esc(fmtHours(f.closedMs)) + '</div></div>';
@@ -1093,29 +1098,50 @@ function fetchRoom(room, limit) {
     $('earnCrew').innerHTML = h;
   }
 
+  /* who may set a rate for whom (Trevor, Dec 6, 2026 — "Let managers
+     set rates too"): the owner for anyone on the roster; a manager for
+     employees only, and never their own row. The ESE bonus fields ride
+     the same permission, since they ride the same form and record. The
+     income-tax estimate % below stays the owner's alone. */
+  function isMyRow(p) {
+    var mk = myName ? String(myName).toLowerCase() : '';
+    if (!mk) return false;
+    return p.key === mk || (!!p.display && String(p.display).toLowerCase() === mk);
+  }
+  function canSetRate(p) {
+    if (mySeat === 'owner') return true;
+    if (mySeat === 'manager') return p.role === 'crew' && !isMyRow(p);
+    return false;
+  }
+
   function renderRates() {
     var card = $('earnRatesCard');
-    if (mySeat !== 'owner') { card.style.display = 'none'; return; }
+    if (!(mySeat === 'owner' || mySeat === 'manager')) { card.style.display = 'none'; return; }
     card.style.display = 'block';
     var h = '';
     people.forEach(function (p) {
       var rt = rateByKey[p.key];
       h += '<div class="feedrow"><span>' + esc(personName(p)) + (p.tag ? ' <span class="fw">' + esc(p.tag) + '</span>' : '') + '</span>';
       h += '<span class="fw">' + (rt ? (rt.kind === 'salary' ? money(rt.rate) + ' / year (salary)' : money(rt.rate) + ' / hour') : 'No rate set') + '</span></div>';
+      if (canSetRate(p)) {
       h += '<div class="addrow" style="margin:.35rem 0 .8rem"><select id="earnKind-' + p.idx + '" class="f-price"><option value="hourly"' + (rt && rt.kind === 'hourly' ? ' selected' : '') + '>Hourly — $ / hour</option><option value="salary"' + (rt && rt.kind === 'salary' ? ' selected' : '') + '>Salary — $ / year</option></select>';
       h += '<input type="number" id="earnRateInp-' + p.idx + '" class="f-price" min="0" step="0.01" placeholder="' + (rt && rt.kind === 'salary' ? 'Yearly salary $' : 'Rate $ / hour') + '" value="' + (rt ? String(rt.rate) : '') + '">';
       h += '<button class="btn small" type="button" data-earn-save="' + p.idx + '">💾 Set rate</button></div>';
       h += '<div class="addrow" style="margin:.35rem 0 .8rem"><input type="number" id="earnEseInp-' + p.idx + '" class="f-price" min="0" step="0.001" placeholder="🪙 ESE bonus (optional)" value="' + (rt && rt.eseBonus > 0 ? String(rt.eseBonus) : '') + '">';
       h += '<select id="earnEseCad-' + p.idx + '" class="f-price"><option value="week"' + (rt && rt.eseCadence === 'week' ? ' selected' : '') + '>🪙 ESE per week</option><option value="shift"' + (rt && rt.eseCadence === 'shift' ? ' selected' : '') + '>🪙 ESE per shift</option></select></div>';
+      }
     });
     if (!people.length) h = '<p class="empty">No crew on the roster yet — rates land here once the crew stands up.</p>';
-    if (people.length) {
+    if (people.length && mySeat === 'owner') {
       h += '<h3 style="margin-top:1.1rem">🪙 ESE staff bonuses</h3>';
       h += '<p class="fineprint" style="margin-top:0">' + ESE_LAW + ' Set a bonus beside a member\'s rate above, then credit it here — one ledger record per member per period (per shift, or per week of the window above), into the ESE ledger at <span class="mono">pow:customers</span>. A member with no email on their POW login cannot be credited and is named, never skipped in silence.</p>';
       h += '<button class="btn small" type="button" data-earn-ese-credit="1">🪙 Credit ESE bonuses</button>';
       h += '<div id="earnEseOut" style="margin-top:.35rem"></div>';
     }
     $('earnRates').innerHTML = h;
+    /* the income-tax estimate % stays the owner's alone — Trevor approved
+       rates only — so a manager's card never renders the control. */
+    if (mySeat !== 'owner') { $('earnPayset').innerHTML = ''; return; }
     var ph = '<h3 style="margin-top:1.1rem">🧮 The workplace income-tax estimate</h3>';
     ph += '<p class="fineprint" style="margin-top:0">One percentage, set by the owner, used for every member\'s income-tax estimate line on this page. It is an estimate knob, not a tax table. ' + (paysetFound ? 'Currently set: <b style="color:var(--ink)">' + String(paysetPct) + '%</b>.' : 'Not set yet — the default <b style="color:var(--ink)">12%</b> is standing in.') + '</p>';
     ph += '<div class="addrow"><input type="number" id="earnPaysetInp" class="f-price" min="0" max="100" step="0.1" placeholder="Income-tax estimate %" value="' + String(paysetPct) + '"><button class="btn small" type="button" data-earn-payset="1">💾 Set the %</button></div>';
@@ -1128,7 +1154,7 @@ function fetchRoom(room, limit) {
     renderRates();
   }
 
-  /* ---------- writes (owner's hand only — the cards never render otherwise) ---------- */
+  /* ---------- writes (owner's hand, and a manager's for employees — the cards never render otherwise) ---------- */
   function afterWrite(row, body, noteEl, okText) {
     if (row) { roomRows.unshift(row); }
     else { roomRows.unshift({ id: 0, user_id: me ? me.id : '', hero_name: myName, body: body, created_at: new Date().toISOString() }); }
@@ -1139,7 +1165,7 @@ function fetchRoom(room, limit) {
   function saveRate(idx) {
     var p = people[idx];
     var note = $('earnRateNote');
-    if (!p || mySeat !== 'owner' || !cur) return;
+    if (!p || !cur || !canSetRate(p)) return;
     var kindEl = $('earnKind-' + idx), inp = $('earnRateInp-' + idx);
     var kind = kindEl && kindEl.value === 'salary' ? 'salary' : 'hourly';
     var val = inp ? Number(inp.value) : NaN;
