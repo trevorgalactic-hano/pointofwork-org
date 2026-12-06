@@ -376,6 +376,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var menuItems = [], taxRate = 0, menuSeen = false;
   var guestPay = 'after', sqLink = '', sqApp = '', sqLoc = '';
   var bizEse = 0;         /* POW-MENULOGIN: this business's settings: ese flag (pos.html's read — 1/true only) */
+  var bizTabLimit = 1000;   /* 🧾 POW-TABLIMIT: this room's settings: tabLimit — the owner's standing tab cap per customer, dollars; absent = 1000 */
   var acctUser = null, acctEmail = '', acctProfile = null;   /* POW-MENULOGIN: the signed-in customer + their customer: record */
   var pad = [];           /* [{name, price, qty}] */
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
@@ -709,6 +710,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           sqApp = (typeof st.sqApp === 'string') ? st.sqApp : '';
           sqLoc = (typeof st.sqLoc === 'string') ? st.sqLoc : '';
           bizEse = (st.ese === 1 || st.ese === true) ? 1 : 0;
+          bizTabLimit = (typeof st.tabLimit === 'number' && isFinite(st.tabLimit) && st.tabLimit > 0) ? round2(st.tabLimit) : 1000;   /* 🧾 POW-TABLIMIT */
           break;
         }
       }
@@ -1140,6 +1142,144 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     else acctOut();
   });
 
+  /* ---------- 🧾 TAB LIMIT (POW-TABLIMIT, Dec 5, 2026) ----------
+     Trevor's order: "Start a tab with business owner or manager must
+     approve of add to tab at $1000 — tab needs to be closed and paid
+     for in order to open a new tab — or set limit lower for tab —
+     owner can decide how big of a tab he is giving to customer."
+     THE LAW: the owner sets the business's tab limit on the Owner
+     desk (settings: tabLimit on this room's settings: record, default
+     $1,000). A customer's OPEN TAB at the business — the settle-up
+     totals of their orders with no pay: record, across EVERY room of
+     the business, keyed by the email on their orders else the phone —
+     runs freely under the limit: the owner's standing number is the
+     pre-approval. Crossing takes a live owner/manager approval on
+     the register (a tabapprove: record raising the cap; one written
+     before the customer's most recent pay: close is spent, and the
+     newest standing approval is the cap that counts). At the limit
+     the tab must be CLOSED AND PAID before a new tab opens — so the
+     check stands here, between the built record and the write: over
+     the line, the order is NOT written and the guest reads why, in
+     plain numbers. A guest whose order carries no contact at all has
+     no tab to key the law on — their order flows exactly as it
+     always has. A read that fails proves nothing either way, so the
+     order flows — the family's fail-open doors. */
+  function tlDigits(p) { return String(p || '').replace(/[^0-9]/g, ''); }
+  function tlCustId(cust) {
+    if (!cust) return '';
+    var email = trim(cust.email || '').toLowerCase();
+    if (email && email.indexOf('@') > 0) return email;
+    var d = tlDigits(cust.phone || '');
+    return d.length >= 7 ? d : '';
+  }
+  function tlNormCust(v) {
+    var s = trim(v || '');
+    if (s.indexOf('@') > 0) return s.toLowerCase();
+    var d = tlDigits(s);
+    return d.length >= 7 ? d : s;
+  }
+  function tlParseTabApprove(body) {
+    if (String(body || '').indexOf('tabapprove:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(11)); if (o && o.cust && typeof o.cap === 'number') return o; } catch (e) {}
+    return null;
+  }
+  function tlParseAdjust(body) {
+    if (String(body || '').indexOf('adjust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
+    return null;
+  }
+  function tlParseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  /* the register's settle-up math, mirrored (POW-SETTLEFIX): the
+     effective total = total − removes − discounts, where a pct
+     discount takes its % of the post-removal standing total; the
+     total floors at 0, never negative */
+  function tlAdjustMath(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = tlParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    var eff = round2(post - round2(dsum));
+    return eff < 0 ? 0 : eff;
+  }
+  /* one customer's tab at this business, from the business's rows
+     (every room): { open, allowed, count } — the ONE tab math. An
+     order counts as open exactly as the register's Tab Manager reads
+     it: no pay: record stands for it and it is not VOID. */
+  function tlTabState(rows, custId, baseLimit) {
+    var payByOid = {}, statusByOid = {}, orders = [], lastPayAt = '';
+    (rows || []).forEach(function (r) {
+      var p = parsePayRec(r.body);
+      if (p && p.oid != null && !payByOid[p.oid]) payByOid[p.oid] = { at: p.at || r.created_at || '' };
+      var s = tlParseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    var mine = orders.filter(function (e) { return tlCustId(e.o.cust) === custId; });
+    mine.forEach(function (e) {
+      var p = payByOid[e.row.id];
+      if (p && p.at > lastPayAt) lastPayAt = p.at;
+    });
+    var cap = 0, capAt = '';
+    (rows || []).forEach(function (r) {
+      var a = tlParseTabApprove(r.body);
+      if (!a || tlNormCust(a.cust) !== custId) return;
+      var at = a.at || r.created_at || '';
+      if (lastPayAt && !(at > lastPayAt)) return;   /* written before the last close — spent */
+      if (at >= capAt) { capAt = at; cap = round2(a.cap); }
+    });
+    var open = 0, count = 0;
+    mine.forEach(function (e) {
+      if (payByOid[e.row.id]) return;
+      var s = statusByOid[e.row.id];
+      if (s && s.st === 'VOID') return;
+      open = round2(open + tlAdjustMath(e.o, e.row.id, rows));
+      count++;
+    });
+    var base = (typeof baseLimit === 'number' && isFinite(baseLimit) && baseLimit > 0) ? round2(baseLimit) : 1000;
+    return { open: open, allowed: Math.max(base, cap), count: count };
+  }
+  function tlFetchBizRows() {
+    return new Promise(function (res) {
+      if (!sb) { res(null); return; }
+      try {
+        sb.from('chat_messages').select('id,room,hero_name,body,created_at').like('room', 'orders:' + slug(ch) + ':%').order('created_at', { ascending: false }).limit(800)
+          .then(function (r) { res(r && !r.error && Array.isArray(r.data) ? r.data : null); }, function () { res(null); });
+      } catch (e) { res(null); }
+    });
+  }
+  /* the gate: cb(null) lets the order flow; cb(message) refuses it —
+     and a refused order is never written */
+  function tlGate(rec, cb) {
+    var custId = tlCustId(rec.cust);
+    if (!custId || !sb) { cb(null); return; }
+    tlFetchBizRows().then(function (rows) {
+      if (!rows) { cb(null); return; }   /* a failed read proves nothing — the order flows */
+      var st = tlTabState(rows, custId, bizTabLimit);
+      var next = round2(st.open + (Number(rec.total) || 0));
+      if (next > st.allowed) {
+        cb('Your tab at ' + bizName + ' is ' + money(st.open) + ' of your ' + money(st.allowed) + ' limit — this order would take it to ' + money(next) + '. Please close and pay your tab to order more, or ask your server — a manager can approve more.');
+        return;
+      }
+      cb(null);
+    });
+  }
+
   $('gmPlace').addEventListener('click', function () {
     if (placing || placed || !pad.length) return;
     placing = true; renderTicket();
@@ -1152,6 +1292,14 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (row) trackOrder(rec, row);
       showConfirmation(rec, row);
     };
+    /* 🧾 POW-TABLIMIT: the tab check stands between the built record
+       and the write — over the customer's allowed total the order is
+       NOT written and the guest reads why, in plain numbers. */
+    tlGate(rec, function (blocked) {
+      if (blocked) { placing = false; renderTicket(); st.textContent = blocked; return; }
+      sendOrder();
+    });
+    function sendOrder() {
     if (!sb) { done(null); return; }
     /* The direct-write attempt: no account, no invented user — the row
        either comes back (the order stands on the board) or it doesn't
@@ -1173,6 +1321,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           });
         }, function () { if (!settled) { settled = true; done(null); } });
     } catch (e) { done(null); }
+    }
   });
 
   $('gmName').addEventListener('input', function () { /* forName reads live at build time */ });
