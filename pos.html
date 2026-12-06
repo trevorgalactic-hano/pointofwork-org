@@ -954,6 +954,7 @@ function fetchRoom(room, limit) {
       spAutoSendSweep(rows);   /* POW-TABFLOW: DONE + guest contact + nothing sent yet → the tab queues itself */
       tmRender();   /* POW-TABMANAGER: the tab board rides the same refresh */
       esePrefetch();   /* POW-ESECOIN: this room's ESE earn map, for the receipt lines */
+      tlPrefetch();   /* 🧾 POW-TABLIMIT: every customer's tab at this business, for the Tab Manager's lines */
       renderMagicPos();
     });
   }
@@ -3535,6 +3536,178 @@ function fetchRoom(room, limit) {
   window.__powCloseTicket = { parse: tmParseCloseReq, request: tmRequestClose, body: tmCloseReqBody };
 /* POW-CLOSETICKET-END */
 
+/* POW-TABLIMIT-START */
+  /* ---------- 🧾 TAB LIMIT (POW-TABLIMIT, Dec 5, 2026) ----------
+     Trevor's order: "Start a tab with business owner or manager must
+     approve of add to tab at $1000 — tab needs to be closed and paid
+     for in order to open a new tab — or set limit lower for tab —
+     owner can decide how big of a tab he is giving to customer."
+     THE LAW: the owner sets a per-business TAB LIMIT on the Owner
+     desk (settings: tabLimit on the room's settings: record, default
+     $1,000). A customer's OPEN TAB at the business — the settle-up
+     totals (spEffTotal) of their orders with no pay: record, across
+     EVERY room of the business (orders:<wp>:%), keyed by the email
+     on their orders else the phone — runs freely UNDER the limit:
+     the owner's standing number is the pre-approval. Crossing takes
+     a live owner/manager approval: a tabapprove: {v:1, cust, cap,
+     by, at} record raising the cap for that customer, written in the
+     room where the approval happens. An approval counts only while
+     the tab it raised stands open — one written before the
+     customer's most recent pay: close is spent, and the newest
+     standing approval is the cap that counts. At/over the allowed
+     total the tab must be CLOSED AND PAID before a new tab opens:
+     the guest menu refuses the order, and here the card says so
+     plainly and offers the approve action to owner/manager seats
+     (sfCanFix — the roster gate) alone.
+     The register's rung sales — the pad's SEND ORDER and the Square
+     / link closes — carry no guest contact to key this law on and
+     are tendered at the ring; they are not tab growth and are not
+     gated here. The Tab Manager below is the register's tab door,
+     and the guest menu is the guest's. */
+  var TL_DEFAULT_LIMIT = 1000;
+  var tlState = null;       /* { limit, byCust: { key: {id, open, allowed, count} } } — computed by tlPrefetch */
+  var tlStateRoom = '';     /* the orders room tlState was computed for */
+  function tlParseTabApprove(body) {
+    if (String(body || '').indexOf('tabapprove:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(11)); if (o && o.cust && typeof o.cap === 'number') return o; } catch (e) {}
+    return null;
+  }
+  /* the customer's key on their orders: the email when one rides the
+     order, else the phone (digits) — spCustFromOrder's own reading */
+  function tlCustId(o) {
+    var c = spCustFromOrder(o);
+    if (!c) return null;
+    var id = c.email ? c.email : spCustDigits(c.phone);
+    if (!id) return null;
+    return { id: id, key: (c.email ? 'e:' : 'p:') + id };
+  }
+  function tlNormCust(v) {
+    var s = trim(v || '');
+    if (s.indexOf('@') > 0) return s.toLowerCase();
+    var d = spCustDigits(s);
+    return d.length >= 7 ? d : s;
+  }
+  /* one customer's tab at this business, from the business's rows
+     (every room): { open, allowed, count } — the ONE tab math. An
+     order counts as open exactly as the Tab Manager reads it: no
+     pay: record stands for it and it is not VOID. */
+  function tlTabState(rows, custId, baseLimit) {
+    var payByOid = {}, statusByOid = {}, orders = [], lastPayAt = '';
+    (rows || []).forEach(function (r) {
+      var p = spParsePay(r.body);
+      if (p && p.oid != null && !payByOid[p.oid]) payByOid[p.oid] = { at: p.at || r.created_at || '' };
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    var mine = orders.filter(function (e) { var k = tlCustId(e.o); return k && k.id === custId; });
+    mine.forEach(function (e) {
+      var p = payByOid[e.row.id];
+      if (p && p.at > lastPayAt) lastPayAt = p.at;
+    });
+    var cap = 0, capAt = '';
+    (rows || []).forEach(function (r) {
+      var a = tlParseTabApprove(r.body);
+      if (!a || tlNormCust(a.cust) !== custId) return;
+      var at = a.at || r.created_at || '';
+      if (lastPayAt && !(at > lastPayAt)) return;   /* written before the last close — spent */
+      if (at >= capAt) { capAt = at; cap = round2(a.cap); }
+    });
+    var open = 0, count = 0;
+    mine.forEach(function (e) {
+      if (payByOid[e.row.id]) return;
+      var s = statusByOid[e.row.id];
+      if (s && s.st === 'VOID') return;
+      open = round2(open + spEffTotal(e.o, e.row.id, rows));
+      count++;
+    });
+    var base = (typeof baseLimit === 'number' && isFinite(baseLimit) && baseLimit > 0) ? round2(baseLimit) : TL_DEFAULT_LIMIT;
+    return { open: open, allowed: Math.max(base, cap), count: count };
+  }
+  /* the tab limit for THIS room, from its own settings: record —
+     the same record the Owner desk writes; absent reads as $1,000 */
+  function tlLimitFor(rows, room) {
+    for (var i = 0; i < (rows || []).length; i++) {
+      var r = rows[i];
+      if (r.room && r.room !== room) continue;
+      if (String(r.body || '').indexOf('settings:') !== 0) continue;
+      try {
+        var o = JSON.parse(String(r.body).slice(9));
+        if (o && typeof o.tabLimit === 'number' && isFinite(o.tabLimit) && o.tabLimit > 0) return round2(o.tabLimit);
+      } catch (e) {}
+      return TL_DEFAULT_LIMIT;
+    }
+    return TL_DEFAULT_LIMIT;
+  }
+  function tlFetchBizRows() {
+    return new Promise(function (res) {
+      if (!sb || !cur) { res(null); return; }
+      try {
+        sb.from('chat_messages').select('id,room,hero_name,body,created_at').like('room', 'orders:' + slug(cur.channel) + ':%').order('created_at', { ascending: false }).limit(800)
+          .then(function (r) { res(r && !r.error && Array.isArray(r.data) ? r.data : null); }, function () { res(null); });
+      } catch (e) { res(null); }
+    });
+  }
+  /* the workplace-wide read the Tab Manager's tab lines stand on —
+     rides loadRoom's refresh like esePrefetch does, and repaints the
+     board when the numbers land */
+  function tlPrefetch() {
+    if (!cur) return;
+    var room = ordersRoom(cur);
+    tlFetchBizRows().then(function (rows) {
+      if (!rows || !cur || ordersRoom(cur) !== room) return;
+      var limit = tlLimitFor(rows, room);
+      var byCust = {}, seen = {};
+      rows.forEach(function (r) {
+        var o = parseOrder(r.body);
+        if (!o) return;
+        var k = tlCustId(o);
+        if (!k || seen[k.key]) return;
+        seen[k.key] = 1;
+        var st = tlTabState(rows, k.id, limit);
+        st.id = k.id;
+        byCust[k.key] = st;
+      });
+      tlState = { limit: limit, byCust: byCust };
+      tlStateRoom = room;
+      if (typeof tmRender === 'function') tmRender();
+    });
+  }
+  function tlFor(o) {
+    if (!tlState || !cur || tlStateRoom !== ordersRoom(cur)) return null;
+    var k = tlCustId(o);
+    if (!k) return null;
+    var st = tlState.byCust[k.key];
+    return st ? { state: st, id: k.id } : null;
+  }
+  /* ✅ the live approval: an owner/manager raises this customer's cap
+     — the tabapprove: record lands in THIS room, the room where the
+     approval happens, signed by the approver */
+  function tlApprove(e, btn) {
+    var o = e.o, oid = e.row.id;
+    if (!cur || !sfCanFix()) return;
+    var info = tlFor(o);
+    if (!info) return;
+    var inp = $('tlCap-' + oid);
+    var cap = round2(Number(inp ? inp.value : 0) || 0);
+    var note = $('tlNote-' + oid);
+    if (!(cap > info.state.allowed)) { if (note) note.textContent = 'The new cap must be above ' + money(info.state.allowed) + ' — or close and pay the tab instead.'; return; }
+    if (btn) { btn.disabled = true; btn.textContent = 'Approving…'; }
+    var rec = { v: 1, cust: info.id, cap: cap, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'tabapprove:' + JSON.stringify(rec), function (row) {
+      if (!row) {
+        if (note) note.textContent = 'That approval could not be written — check the connection and try again.';
+        if (btn) { btn.disabled = false; btn.textContent = '✅ Approve over-limit'; }
+        return;
+      }
+      tlPrefetch();
+      loadRoom();
+    });
+  }
+  window.__powTabLimit = { parse: tlParseTabApprove, state: tlTabState, custId: tlCustId, limitFor: tlLimitFor, prefetch: tlPrefetch, approve: tlApprove };
+/* POW-TABLIMIT-END */
+
 /* POW-TABMANAGER-START */
   /* ---------- 🗂️ TAB MANAGER (POW-TABMANAGER, Dec 5, 2026) ----------
      Trevor: "Action for the employees or managers for the open tabs —
@@ -3649,6 +3822,39 @@ function fetchRoom(room, limit) {
         '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' +
         '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
         (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '');
+      /* 🧾 POW-TABLIMIT: this customer's tab at the whole business */
+      var tlInfo = tlFor(o);
+      if (tlInfo) {
+        var tlSt = tlInfo.state;
+        if (tlSt.count > 1 || tlSt.open >= 0.8 * tlSt.allowed) {
+          var tlLine = document.createElement('div');
+          tlLine.className = 'onote';
+          tlLine.textContent = '🧾 Tab: ' + money(tlSt.open) + ' of ' + money(tlSt.allowed);
+          div.appendChild(tlLine);
+        }
+        if (tlSt.open >= tlSt.allowed) {
+          var tlBlock = document.createElement('div');
+          tlBlock.className = 'onote';
+          tlBlock.textContent = '⛔ This tab is at its limit — it must be closed and paid before a new tab opens.';
+          div.appendChild(tlBlock);
+          if (sfCanFix()) {   /* owner/manager seats only — the roster gate; crew never see it */
+            var tlRow = document.createElement('div');
+            tlRow.className = 'oact';
+            tlRow.style.display = 'flex'; tlRow.style.gap = '.5rem'; tlRow.style.flexWrap = 'wrap'; tlRow.style.alignItems = 'center';
+            var tlInp = document.createElement('input');
+            tlInp.type = 'number'; tlInp.id = 'tlCap-' + oid; tlInp.value = String(round2(tlSt.allowed + 100));
+            tlInp.min = '0'; tlInp.step = '10'; tlInp.style.width = '7rem';
+            tlInp.setAttribute('aria-label', 'New tab cap in dollars');
+            var tlBtn = document.createElement('button');
+            tlBtn.type = 'button'; tlBtn.className = 'btn small'; tlBtn.textContent = '✅ Approve over-limit';
+            tlBtn.addEventListener('click', function () { tlApprove(e, tlBtn); });
+            var tlNote = document.createElement('span');
+            tlNote.className = 'onote'; tlNote.id = 'tlNote-' + oid;
+            tlRow.appendChild(tlInp); tlRow.appendChild(tlBtn); tlRow.appendChild(tlNote);
+            div.appendChild(tlRow);
+          }
+        }
+      }
       var act = document.createElement('div'); act.className = 'oact';
       act.style.display = 'flex'; act.style.gap = '.5rem'; act.style.flexWrap = 'wrap';
       var sBtn = document.createElement('button');
