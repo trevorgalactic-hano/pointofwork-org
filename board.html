@@ -67,6 +67,8 @@ h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weig
 .readyhead{font-weight:800;font-size:1.3rem;color:var(--ink)}
 .readyitems{color:var(--ink);margin-top:.15rem;font-size:1.02rem}
 .readywait{color:var(--dim);font-size:.92rem;margin-top:.15rem}
+.readybtn{margin-top:.65rem;width:100%;padding:.85rem 1.1rem;font-size:1.08rem}
+.readybtn[disabled]{opacity:.55;cursor:default}
 </style>
 <style id="pow-osd-style">
 /* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
@@ -361,8 +363,9 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
      Trevor's order (23:20 CT): "After done at bar back screen." An
      order the crew marks DONE stands HERE, in the ✅ READY section —
      oldest first, with what it is and how long it has been waiting —
-     until its tab closes (a pay: record stands for it), then it
-     leaves the board. Read-only: this screen writes nothing. It
+     until its tab closes (a pay: record stands for it) or its pickup
+     completes (a pickup: record stands for it — the ✅ DONE button,
+     POW-BOARDDONE below), then it leaves the board. It
      reads the workplace's orders room (orders:<slug>:<code>, from
      this page's own address) the way /orders and /tickets read
      theirs, and re-reads on a gentle poll while it stands open. */
@@ -373,7 +376,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     try { return JSON.parse(String(body).slice(prefix.length)); } catch (e) { return null; }
   }
   function bdReadyFromRows(rows) {
-    var orders = {}, statusByOid = {}, payByOid = {};
+    var orders = {}, statusByOid = {}, payByOid = {}, pickupByOid = {};
     (rows || []).forEach(function (r) {
       var o = bdParse('order:', r.body);
       if (o && typeof o.n === 'number') { if (!orders[r.id]) orders[r.id] = { row: r, o: o }; return; }
@@ -381,13 +384,16 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       if (s && s.oid && !(String(s.oid) in statusByOid)) { statusByOid[String(s.oid)] = s; return; }   /* newest first: the first word is the latest */
       var p = bdParse('pay:', r.body);
       if (p && p.oid) payByOid[String(p.oid)] = p;
+      var pk = bdParse('pickup:', r.body);
+      if (pk && pk.oid) pickupByOid[String(pk.oid)] = pk;
     });
     var out = [];
     Object.keys(orders).forEach(function (id) {
       var st = statusByOid[String(id)];
       if (!st || st.st !== 'DONE') return;
       if (payByOid[String(id)]) return;   /* the tab closed — off the board */
-      out.push({ id: id, n: orders[id].o.n, forName: String(orders[id].o.forName || ''), items: orders[id].o.items || [], at: st.at || orders[id].row.created_at, created: orders[id].row.created_at });
+      if (pickupByOid[String(id)]) return;   /* picked up — the task is done (POW-BOARDDONE) */
+      out.push({ id: id, n: orders[id].o.n, forName: String(orders[id].o.forName || ''), items: orders[id].o.items || [], at: st.at || orders[id].row.created_at, created: orders[id].row.created_at, o: orders[id].o, heroName: orders[id].row.hero_name || '' });
     });
     out.sort(function (a, b) { return String(a.created) < String(b.created) ? -1 : (String(a.created) > String(b.created) ? 1 : 0); });   /* oldest first */
     return out;
@@ -398,6 +404,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     if (!bdRoom) { card.style.display = 'none'; return; }
     card.style.display = '';
     box.innerHTML = '';
+    list = (list || []).filter(function (it) { return !bdPickupDone[String(it.id)]; });   /* a completed pickup never comes back (POW-BOARDDONE) */
     if (!list.length) { box.appendChild(el('p', 'fineprint', 'No orders waiting for pickup right now.')); return; }
     list.forEach(function (it) {
       var row = el('div', 'readyrow');
@@ -407,7 +414,216 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       if (items) row.appendChild(el('div', 'readyitems', items));
       var t = new Date(it.at).getTime(), mins = isNaN(t) ? -1 : Math.max(0, Math.round((Date.now() - t) / 60000));
       row.appendChild(el('div', 'readywait', mins < 0 ? 'Ready for pickup' : (mins <= 0 ? 'Just now — ready for pickup' : 'Waiting ' + mins + ' min for pickup')));
+      var doneBtn = el('button', 'btn readybtn', '✅ DONE');
+      doneBtn.type = 'button';
+      doneBtn.setAttribute('data-pickup', String(it.id));
+      doneBtn.addEventListener('click', function () { bdPickupTap(it, doneBtn); });
+      row.appendChild(doneBtn);
       box.appendChild(row);
+    });
+  }
+  /* ---------- ✅ PICKUP DONE — the READY card's DONE button (POW-BOARDDONE, Dec 5, 2026) ----------
+     Trevor's order (23:31 CT, from his screenshot of this board):
+     "Have a done button on the different task and when they click
+     done page to servers that's done." Every ✅ READY card carries a
+     big ✅ DONE button. One tap:
+       · writes ONE pickup: record {v:1, oid, by:<this board's
+         station label, e.g. "Bar board">, at} to the orders room —
+         the task is complete, the card leaves the READY section at
+         once and never returns (the READY rule above now also
+         excludes any order a pickup: stands for);
+       · pages the order's SERVER — the tab's holder, resolved the
+         register's own way (the opener, unless a transfer: stands,
+         when the latest transfer's to: holds it) — "✅ Order #<n>
+         (<name>) picked up — done." as plain text in pager:<hero>,
+         and in pager:<email> too when the holder's email resolves
+         from their powlogin: record in pow:logins;
+       · queues the family's page-alert outbox record — the shape
+         pos.html's POW-DRINKSPAGE queues ({v:1, kind:'page',
+         channel, to, hero, email, phone, via, body, link, at,
+         by:'POW', sent:0, oid}, with one distinguishing field pk:1
+         where drinkspage carries dp:1) — on the ONE channel the
+         server picked, falling back to the other channel when the
+         picked one has no contact on file, queueing NOTHING when
+         neither does, and the CLOCK GATE rides it the same way: off
+         the clock, or a clock read that fails, the record carries
+         held:1 and waits for the next clock-in. The in-POW page
+         always lands at once; only the email/text copy waits. The
+         gate reads clock state only to time a delivery: we track
+         work, never people.
+     A guest mark (QR Guest / QR · <table>) is not a person: the
+     pickup still completes, nobody is paged. Double-taps write
+     nothing twice: the button disables on tap, an in-page done set
+     drops the card immediately, and the tap re-reads the room and
+     stands down if a pickup: (or a closing pay:) already stands.
+     One honest difference from the register: this board has no
+     sign-in of its own, so its writes ride the board's own door-page
+     client (the same one its reads use), not a crew member's. */
+  var bdLastRows = [];        /* the freshest room read — holder + transfer resolution */
+  var bdPickupDone = {};      /* oid -> completed on this device (the card drops at once) */
+  var bdPickupBusy = {};      /* oid -> a tap is mid-flight on this device */
+  function bdStationLabel() {
+    var st = stationByKey(savedStation());
+    return st ? (st.name + ' board') : 'Station board';
+  }
+  function bdInsert(room, body) {
+    return new Promise(function (res) {
+      var c = sbClient();
+      if (!c) { res(false); return; }
+      try {
+        var q = c.from('chat_messages').insert({ room: room, body: body });
+        if (q && typeof q.select === 'function') q = q.select('id');
+        Promise.resolve(q).then(function (r) { res(!(r && r.error)); }, function () { res(false); });
+      } catch (e) { res(false); }
+    });
+  }
+  /* a room read with an honest ok flag — a failed read must never
+     look like an empty room (the pager's gate read, mirrored) */
+  function bdReadRoomOk(room, limit) {
+    return new Promise(function (res) {
+      var c = sbClient();
+      if (!c) { res({ ok: false, rows: [] }); return; }
+      try {
+        c.from('chat_messages').select('id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 400)
+          .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res({ ok: true, rows: r.data }); else res({ ok: false, rows: [] }); },
+                function () { res({ ok: false, rows: [] }); });
+      } catch (e) { res({ ok: false, rows: [] }); }
+    });
+  }
+  /* —— the holder, the register's own read (ttHolder, mirrored) —— */
+  function bdParseTransfer(body) {
+    var t = bdParse('transfer:', body);
+    return (t && t.oid && t.to) ? t : null;
+  }
+  function bdChain(oid, rows) {
+    var out = [];
+    (rows || []).forEach(function (r, i) {
+      var t = bdParseTransfer(r.body);
+      if (t && String(t.oid) === String(oid)) out.push({ t: t, i: i });
+    });
+    /* rows arrive newest-first: apply the chain oldest → newest (equal
+       stamps: the later-inserted row — the smaller index — applies last) */
+    out.sort(function (a, b) {
+      var ka = String(a.t.at || ''), kb = String(b.t.at || '');
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return b.i - a.i;
+    });
+    return out.map(function (x) { return x.t; });
+  }
+  function bdHolderOf(item, rows) {
+    var h = (item && item.o && item.o.by) || (item && item.heroName) || '';
+    bdChain(item && item.id, rows).forEach(function (t) { h = t.to; });
+    return h;
+  }
+  function bdGuestMark(h) { return !h || h === 'QR Guest' || h.indexOf('QR · ') === 0 || h.indexOf('QR ') === 0; }
+  /* —— the server's powlogin: record (dpParseLogin / dpPickLogin, mirrored;
+     the board's scope is its own workplace slug) —— */
+  function bdParseNotifyPrefs(n) { return { byEmail: !n || n.byEmail !== false, byText: !!(n && n.byText === true) }; }
+  function bdParseLogin(body) {
+    var o = bdParse('powlogin:', body);
+    if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''), notify: bdParseNotifyPrefs(o.notify), at: Number(o.at) || 0 };
+    return null;
+  }
+  function bdPickLogin(recs, hero) {
+    if (!recs) return null;
+    var want = bdSlug(ch || wp || ''), any = null;
+    for (var i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      if (String(rec.hero).toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (!any) any = rec;
+      if (want && rec.entitySlug === want) return rec;
+    }
+    return any;
+  }
+  /* the ONE channel the member selected (dpPrefChannel / dpAlertDest, mirrored) */
+  function bdPrefChannel(rec) {
+    var n = rec && rec.notify ? rec.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  function bdAlertDest(rec) {
+    var email = trim(rec && rec.email), phone = trim(rec && rec.phone);
+    if (bdPrefChannel(rec) === 'text') {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  /* —— the clock gate (dpParseClock / dpOnClock, mirrored) —— */
+  function bdPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function bdDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + bdPad2(d.getMonth() + 1) + '-' + bdPad2(d.getDate()); }
+  function bdParseClock(body) {
+    var o = bdParse('clock:', body);
+    if (o && o.hero && typeof o.in === 'number' && o.day) {
+      if (typeof o.sid !== 'number') o.sid = o.in;
+      if (o.out != null && typeof o.out !== 'number') o.out = null;
+      return o;
+    }
+    return null;
+  }
+  function bdOnClock(rows, hero) {
+    var today = bdDayStr(Date.now());
+    var latest = {};
+    (rows || []).forEach(function (r) {
+      var c = bdParseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* newest first: the first seen is the latest word */
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+  function bdQueuePickupAlert(holder, rec, msg, oid) {
+    var d = bdAlertDest(rec);
+    if (!d) return;
+    var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: holder, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: msg, link: location.origin + '/board' + suffix(), at: Date.now(), by: 'POW', sent: 0, oid: oid, pk: 1 };
+    if (d.fallback) out.fallback = 1;
+    bdReadRoomOk(bdRoom, 400).then(function (r) {
+      if (!r.ok || !bdOnClock(r.rows, holder)) out.held = 1;
+      bdInsert(bdRoom, 'notify:' + JSON.stringify(out));
+    });
+  }
+  function bdPageServerPickup(item, rows) {
+    var holder = bdHolderOf(item, rows);
+    if (bdGuestMark(holder)) return;   /* guest marks are not a person — nobody is paged */
+    var who = trim(item.forName || '') || 'Guest';
+    var msg = '✅ Order #' + item.n + ' (' + who + ') picked up — done.';
+    bdInsert('pager:' + encodeURIComponent(holder), msg);
+    bdReadRoomOk('pow:logins', 800).then(function (r) {
+      if (!r.ok) return;
+      var recs = [];
+      (r.rows || []).forEach(function (rw) { var L = bdParseLogin(rw.body); if (L && L.hero) recs.push(L); });
+      var rec = bdPickLogin(recs, holder);
+      if (!rec) return;
+      if (rec.email) bdInsert('pager:' + encodeURIComponent(rec.email), msg);
+      bdQueuePickupAlert(holder, rec, msg, item.oidNum);
+    });
+  }
+  function bdPickupTap(item, btn) {
+    var key = String(item && item.id);
+    if (!item || bdPickupDone[key] || bdPickupBusy[key]) return;
+    bdPickupBusy[key] = true;
+    if (btn) { btn.disabled = true; btn.textContent = '✅ DONE ✓'; }
+    bdReadRoomOk(bdRoom, 400).then(function (r) {
+      var rows = r.ok ? r.rows : bdLastRows;
+      if (r.ok) bdLastRows = rows;
+      var fresh = null;
+      bdReadyFromRows(rows).forEach(function (it) { if (String(it.id) === key) fresh = it; });
+      bdPickupBusy[key] = false;
+      if (!fresh) {   /* a pickup: (or a closing pay:) already stands — stand down, write nothing */
+        bdPickupDone[key] = true;
+        bdRenderReady(bdReadyFromRows(rows));
+        return;
+      }
+      bdPickupDone[key] = true;
+      bdRenderReady(bdReadyFromRows(rows));   /* the card leaves at once — the done set drops it */
+      var oidNum = isNaN(Number(fresh.id)) ? fresh.id : Number(fresh.id);
+      fresh.oidNum = oidNum;
+      bdInsert(bdRoom, 'pickup:' + JSON.stringify({ v: 1, oid: oidNum, by: bdStationLabel(), at: new Date().toISOString() })).then(function () { bdFetchReady(); });
+      bdPageServerPickup(fresh, rows);
     });
   }
   function bdFetchReady() {
@@ -415,7 +631,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     if (!c || !bdRoom) { bdRenderReady([]); return; }
     try {
       c.from('chat_messages').select('id,hero_name,body,created_at').eq('room', bdRoom).order('created_at', { ascending: false }).limit(300)
-        .then(function (r) { bdRenderReady(bdReadyFromRows((r && r.data) || [])); }, function () {});
+        .then(function (r) { bdLastRows = (r && r.data) || []; bdRenderReady(bdReadyFromRows(bdLastRows)); }, function () {});
     } catch (e) {}
   }
   if (bdRoom) {
@@ -435,6 +651,8 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
     bizName: bizName,
     sbClient: sbClient,
     readyFromRows: bdReadyFromRows,
+    pickupTap: bdPickupTap,
+    holderFromRows: bdHolderOf,
     fetchReady: bdFetchReady,
     readyRoom: bdRoom
   };
