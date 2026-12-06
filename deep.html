@@ -275,6 +275,19 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
 .itown{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;padding:.35rem 0 .55rem}
 .itstate{color:#fff;font-weight:600}
 </style>
+<style id="pow-itcustom-style">
+/* POW IT Customize · Dec 5, 2026 — the Deep door to the Power OS
+   customizer. The card stands only for IT standing or the owner; its
+   rows ride the page's own palette both ways. */
+.icflabel{display:block;color:var(--dim);font-size:.85rem;margin:.75rem 0 .25rem}
+#itCustomCard input[type=text]{width:100%}
+#itCustomCard select{width:100%}
+.icdoors{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:.35rem .8rem;margin-top:.2rem}
+.icdoor{display:flex;align-items:center;gap:.5rem;padding:.32rem .2rem;cursor:pointer;font-size:.95rem}
+.icdoor input[type=checkbox]{width:1.1rem;height:1.1rem;flex:0 0 auto;accent-color:#fff}
+html.light .icdoor input[type=checkbox]{accent-color:#000}
+</style>
+
 <style id="pow-theme-light">
 /* powThemeV1 "light" — black on white, the family's one personal choice.
    A personal choice wins; else the workplace's settings: themeDefault;
@@ -366,6 +379,33 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p id="itSendNote" class="fineprint" style="margin-top:.45rem"></p>
     </div>
     <p id="itStatus" class="statusline"></p>
+  </div>
+
+  <div class="card" id="itCustomCard" style="display:none">
+    <h2>🛠 IT — CUSTOMIZE POWER OS</h2>
+    <p class="fineprint" style="margin-top:0">The IT door: a technician — or the owner — sets how this business's Power OS presents itself: the name it shows, its theme, its radio style, and which doors stand on the desktop. Scoped to <b id="icBiz">this business</b> only. Crew, pay, and payment settings are not in this panel — their keeping stays on the Owner's desk.</p>
+    <button class="btn" id="icOpen" type="button">🛠 IT — Customize Power OS</button>
+    <div id="icPanel" style="display:none">
+      <label class="icflabel" for="icName">OS display name — the name the Power OS shows for the business</label>
+      <input type="text" id="icName" maxlength="60" placeholder="e.g. Happy Joe's — Main Street" autocomplete="off">
+      <label class="icflabel" for="icTheme">Theme default — what a fresh screen opens in</label>
+      <select id="icTheme">
+        <option value="dark">🌙 Dark — white on black</option>
+        <option value="light">☀️ Light — black on white</option>
+      </select>
+      <label class="icflabel" for="icRadio">Radio style — how the background radio meets a page</label>
+      <select id="icRadio">
+        <option value="duck">🦆 Duck — dip under pages</option>
+        <option value="pause">⏸ Pause for pages</option>
+        <option value="off">🔇 Off — pages stay silent</option>
+      </select>
+      <p class="icflabel">Doors on the desktop — untick a door and it does not render on this business's Power OS</p>
+      <div class="icdoors" id="icDoors"></div>
+      <div class="crewbtns" style="margin-top:.8rem">
+        <button class="btn" id="icSave" type="button">💾 Save Power OS settings</button>
+      </div>
+      <p id="icStatus" class="statusline"></p>
+    </div>
   </div>
 
   <div class="card">
@@ -1816,6 +1856,336 @@ function insertMsg(room, body, after) {
   }
 })();
 </script>
+<script id="pow-itcustom">
+/* ===== POW IT CUSTOMIZE · Dec 5, 2026 =====
+   Trevor's order: "Make the deep button so an IT technician could go
+   in and customize the Power OS for their owner's business."
+
+   THE DOOR: the 🛠 IT — Customize Power OS card on this board. It
+   stands only for IT standing or the owner; everyone else's board
+   never builds it (the card starts display:none and this module only
+   lifts it on proof). IT standing, from the family's own markers:
+   the viewer's itteam: record at this workplace stands on:true — the
+   IT TEAM card's own membership, the team the IT invite lands its
+   technician standing on — or the account role the front door
+   stamped into powSessionV1 is 'it', the IT invite's own preset
+   ("your role is already set to IT"). The owner is the workplace's
+   lead: owner seat, read the role-lock way (a lead: seat stands only
+   when the account role in pow:logins agrees). A manager or crew
+   member holding neither marker never sees the card.
+
+   THE PANEL: four things, all for THIS workplace only — the OS
+   display name (osName), the theme default, the radio style, and the
+   desktop doors map. A save writes ONE settings: record into this
+   workplace's orders room: the latest raw record cloned whole — the
+   bizIcon writer's discipline, every field carried forward
+   untouched — with only the four customizer keys set and by/at
+   restamped. The payment fields are never read into the panel and a
+   save changes none of their values; they ride the clone exactly as
+   they stood, and their keeping stays on the Owner's desk. A first-ever record takes
+   the desks' defaults shape so no field the family reads is missing. */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
+  /* The Power OS desktop's doors, as built — key, label, tile target.
+     The key is what the settings: doors map carries; the OS stands
+     every door except one whose key is false. */
+  var DOORS = [
+    ['login', '🔑 Login', '/login'],
+    ['dashboard', '🖥️ Dashboard', '/dashboard'],
+    ['taskdash', '✅ Task Dashboard', '#powTaskDash'],
+    ['workspace', '💼 Workspace', '/workspace'],
+    ['badge', '🪪 Badge', '/badge'],
+    ['earnings', '💵 Earnings', '/earnings'],
+    ['pos', '🧾 POS Register', '/pos'],
+    ['pay', '💳 Card Payment', '/pay'],
+    ['screen', '📺 Work Screen', '/screen'],
+    ['screens', '🖥️ Screens', '/screens'],
+    ['board', '🖥️ Station Board', '/board'],
+    ['control', '🎛️ Control', '/control'],
+    ['controls', '🗂️ Controls', '/controls'],
+    ['receipts', '🧾 Receipts', '/receipts'],
+    ['receipt', '🧾 Customer Receipt', '/receipt'],
+    ['owner', '🏢 Owner desk', '/owner'],
+    ['manual', '📖 Setup Manual', '/manual'],
+    ['membership', '💳 Membership', '/pricing'],
+    ['manager', '🗂️ Manager', '/manager'],
+    ['employee', '🧑‍💼 Employee', '/employee'],
+    ['employees', '👥 Employees', '/employees'],
+    ['deep', '📡 Deep', '/deep'],
+    ['magic', '🪄 Magic', '/magic'],
+    ['database', '🗄️ Employee Database', '/database'],
+    ['marketing', '📣 Marketing', '/database#marketing'],
+    ['activity', '🧾 Activity', '/activity'],
+    ['accountant', '🕐 Time Clock', '/accountant'],
+    ['reports', '📊 Reports', '/reports'],
+    ['walkietalkie', '📻 Walkie Talkie', '/walkietalkie'],
+    ['pager', '📟 Pager', '/pager'],
+    ['pointofwork', '📃 About POW', '/pointofwork']
+  ];
+
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  var kits = loadKits();
+  var cur = null;
+  var rawSettings = null;   /* the latest settings: record's object, whole */
+  var standing = false;
+
+  function kEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kChannel(k) { return k.channel || k.name || kEst(k); }
+  function kCode(k) { return trim(k.code || ''); }
+  function kitKey(k) { return k.id || (kEst(k) + '|' + kCode(k)); }
+  function ordersRoom(k) { return 'orders:' + slug(kChannel(k)) + ':' + kCode(k); }
+  function crewRooms(k) {
+    var out = [], a = 'crew:' + slug(kChannel(k)), b = 'crew:' + slug(kEst(k));
+    out.push(a); if (b !== a) out.push(b);
+    return out;
+  }
+  function myKey() { return (typeof myName !== 'undefined' && myName) ? String(myName).toLowerCase() : ''; }
+  function sesRole() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); return (f && f.role) ? String(f.role).toLowerCase() : ''; } catch (e) { return ''; }
+  }
+
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (typeof sb === 'undefined' || !sb) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+
+  /* ---------- record parsing: the family's own shapes, read tolerantly ---------- */
+  function parseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left };
+    } catch (e) {}
+    return null;
+  }
+  function parseItTeam(body) {
+    if (String(body || '').indexOf('itteam:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && o.hero) return { hero: String(o.hero), on: !!o.on };
+    } catch (e) {}
+    return null;
+  }
+  /* rows arrive newest-first: the first settings: record is the truth.
+     RAW on purpose — the save clones it whole. */
+  function parseSettingsRaw(rows) {
+    for (var i = 0; i < rows.length; i++) {
+      var b = String(rows[i].body || '');
+      if (b.indexOf('settings:') !== 0) continue;
+      try { var o = JSON.parse(b.slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    }
+    return null;
+  }
+  function parseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function seatOk(acctRoles, display, role) {
+    var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
+    return !ar || ar === role;
+  }
+  function icLogins(cb) {
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var map = {};
+      (rows || []).forEach(function (r) {
+        var o = parseLogin(r.body);
+        if (!o || !cur) return;
+        var ok = (!o.entity && !o.entitySlug)
+          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+          || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
+        if (!ok) return;
+        var k = o.hero.toLowerCase();
+        if (k && !map[k]) map[k] = o.role;
+      });
+      cb(map);
+    });
+  }
+
+  /* ---------- workplace resolution: the IT card's own way ---------- */
+  var plsSlugs = null, plsSlug = '';
+  try {
+    var plsF = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+    plsSlug = plsF ? (plsF.entitySlug || (plsF.entity ? slug(plsF.entity) : '')) : '';
+    if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
+  } catch (e) {}
+  function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kEst(k))] || !!plsSlugs[slug(kChannel(k))]; }
+  function kitForMyEntity() {
+    var s = '';
+    try {
+      var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      if (f) s = f.entitySlug || (f.entity ? slug(f.entity) : '');
+    } catch (e) {}
+    if (!s) return null;
+    for (var i = 0; i < kits.length; i++) {
+      if (slug(kEst(kits[i])) === s || slug(kChannel(kits[i])) === s) return kits[i];
+    }
+    return null;
+  }
+  function pickDefaultKit() {
+    if (!kits.length) return null;
+    var mine = kitForMyEntity();
+    if (mine) return mine;
+    var pool = kits.filter(plsIsMine);
+    if (plsSlugs && !pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    return best;
+  }
+
+  function icStatus(t) { var el = $('icStatus'); if (el) el.textContent = t || ''; }
+  function hideCard() { var c = $('itCustomCard'); if (c) c.style.display = 'none'; }
+  function showCard() { var c = $('itCustomCard'); if (c) c.style.display = ''; }
+
+  function fillPanel() {
+    var s = rawSettings || {};
+    var biz = $('icBiz'); if (biz) biz.textContent = kEst(cur);
+    var nm = $('icName'); if (nm) nm.value = (typeof s.osName === 'string') ? s.osName : '';
+    var th = $('icTheme'); if (th) th.value = (s.themeDefault === 'light') ? 'light' : 'dark';
+    var ra = $('icRadio'); if (ra) ra.value = (s.radioStyle === 'pause' || s.radioStyle === 'off') ? s.radioStyle : 'duck';
+    var box = $('icDoors'); if (!box) return;
+    box.innerHTML = '';
+    DOORS.forEach(function (d) {
+      var on = !(s.doors && s.doors[d[0]] === false);
+      var lab = document.createElement('label'); lab.className = 'icdoor';
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = on; cb.setAttribute('data-door', d[0]);
+      var sp = document.createElement('span'); sp.textContent = d[1];
+      lab.appendChild(cb); lab.appendChild(sp);
+      box.appendChild(lab);
+    });
+    icStatus('');
+  }
+
+  function loadIc() {
+    if (!cur) { standing = false; hideCard(); return; }
+    icLogins(function (acctRoles) {
+      var leads = {}, seq = Promise.resolve();
+      crewRooms(cur).forEach(function (room) {
+        seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) {
+          rows.forEach(function (r) {
+            var ld = parseLead(r.body, r.hero_name);
+            if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && seatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; }
+          });
+        });
+      });
+      seq.then(function () { return fetchRoom(ordersRoom(cur), 400); }).then(function (rows) {
+        rows.forEach(function (r) {
+          var ld = parseLead(r.body, r.hero_name);
+          if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk] && seatOk(acctRoles, ld.display || ld.hero, ld.role)) leads[lk] = ld; }
+        });
+        var itState = {};
+        rows.forEach(function (r) {
+          var it = parseItTeam(r.body);
+          if (!it) return;
+          var k = it.hero.toLowerCase();
+          if (!(k in itState)) itState[k] = it;
+        });
+        rawSettings = parseSettingsRaw(rows);
+        var mk = myKey();
+        var myRole = (mk && leads[mk]) ? leads[mk].role : '';
+        var myOn = !!(mk && itState[mk] && itState[mk].on);
+        var sr = sesRole();
+        standing = (myRole === 'owner') || myOn || sr === 'it' || sr === 'owner';
+        if (standing) { showCard(); fillPanel(); }
+        else hideCard();
+      });
+    });
+  }
+
+  /* The next settings record: the latest one cloned whole (every field
+     carried forward untouched), the four customizer keys set, by/at
+     restamped. A first-ever record takes the desks' defaults shape so
+     no field the family reads is missing. */
+  function buildNext(raw) {
+    var next = {};
+    if (raw && typeof raw === 'object') Object.keys(raw).forEach(function (k) { next[k] = raw[k]; });
+    if (!next.v) next.v = 1;
+    if (next.themeDefault == null) next.themeDefault = 'dark';
+    if (next.radioStyle == null) next.radioStyle = 'duck';
+    if (!next.managerMay || typeof next.managerMay !== 'object') next.managerMay = { theme: false, radio: false };
+    if (typeof next.sqApp !== 'string') next.sqApp = '';
+    if (typeof next.sqLoc !== 'string') next.sqLoc = '';
+    if (typeof next.sqLink !== 'string') next.sqLink = '';
+    if (next.guestPay !== 'first' && next.guestPay !== 'after') next.guestPay = 'after';
+    if (typeof next.market !== 'string') next.market = '';
+    var nm = trim($('icName').value);
+    if (nm) next.osName = nm; else delete next.osName;
+    next.themeDefault = ($('icTheme').value === 'light') ? 'light' : 'dark';
+    var rv = $('icRadio').value;
+    next.radioStyle = (rv === 'pause' || rv === 'off') ? rv : 'duck';
+    var doors = {};
+    var boxes = $('icDoors').querySelectorAll('input[type=checkbox][data-door]');
+    for (var i = 0; i < boxes.length; i++) doors[boxes[i].getAttribute('data-door')] = !!boxes[i].checked;
+    next.doors = doors;
+    next.by = (typeof myName !== 'undefined' && myName) || '';
+    next.at = Date.now();
+    return next;
+  }
+
+  function saveIc(btn) {
+    if (!cur || !standing) return;
+    if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) { icStatus('Sign in first — then this saves.'); return; }
+    btn.disabled = true;
+    /* re-read at write time, the family's discipline: the clone starts
+       from the freshest settings word, never a stale panel copy */
+    fetchRoom(ordersRoom(cur), 400).then(function (rows) {
+      var next = buildNext(parseSettingsRaw(rows) || rawSettings);
+      insertMsg(ordersRoom(cur), 'settings:' + JSON.stringify(next), function (row) {
+        btn.disabled = false;
+        if (!row) { icStatus('That did not save — check your connection and try again.'); return; }
+        rawSettings = next;
+        icStatus('Saved — the Power OS now shows these doors.');
+      });
+    });
+  }
+
+  var openBtn = $('icOpen');
+  if (openBtn) openBtn.addEventListener('click', function () {
+    var p = $('icPanel'); if (p) p.style.display = (p.style.display === 'none') ? '' : 'none';
+  });
+  var saveBtn = $('icSave');
+  if (saveBtn) saveBtn.addEventListener('click', function () { saveIc(saveBtn); });
+  /* ride the crew board's own cycle: its refresh button and workplace
+     picker drive this card too, exactly as they drive the IT card */
+  var refreshBtn = $('crewRefresh');
+  if (refreshBtn) refreshBtn.addEventListener('click', function () { loadIc(); });
+  var pick = $('crewPick');
+  if (pick) pick.addEventListener('change', function () {
+    var v = pick.value;
+    for (var i = 0; i < kits.length; i++) { if (kitKey(kits[i]) === v) { cur = kits[i]; break; } }
+    loadIc();
+  });
+
+  if (!kits.length) { hideCard(); }
+  else {
+    if (!cur) cur = pickDefaultKit();
+    if (!cur) hideCard();
+    else {
+      /* the comms core resolves the session on its own clock; wait for
+         it the IT card's way, then read standing either way */
+      var waited = 0;
+      var iv = setInterval(function () {
+        waited += 400;
+        if (typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName) { clearInterval(iv); loadIc(); }
+        else if (waited >= 15000) { clearInterval(iv); loadIc(); }
+      }, 400);
+    }
+  }
+})();
+</script>
+
 <script id="pow-theme-toggle">
 /* POW Theme toggle · Dec 5, 2026 — the \u2600/\u263e button beside the POW
    wordmark. Writes the personal powThemeV1 choice and applies it at once,
