@@ -765,6 +765,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var dbOpenCount = '';        /* the count sheet standing open in the database */
   var signOpenId = '';         /* the drop whose sign form stands open */
   var signState = {};          /* req id -> {lineIdx: 'received as typed'} */
+  var signSurface = 'drops';   /* FORM PICK (Dec 6, 2026): the one surface
+     carrying the open sign form — 'drops' (the 📥 Drops sheet) or
+     'card' (the dropped request form itself) — so the form, its
+     invSgName field and its data-sg inputs exist exactly once in
+     the DOM, and doSignDrop stays the one writer either way. */
 
   function roomKey() { return cur ? ordersRoom(cur) : ''; }
   function overlayItem(room, rec) {
@@ -2183,10 +2188,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
           (stt.rec.notified ? ' · 📬 ' + esc(q.by || 'the requester') + ' notified' : '') +
           (cf ? ' · ✅ <b>Drop confirmed</b> by ' + esc(cf.by || '—') : ' · 🟠 drop awaiting confirmation') + '</div>';
+        if (sameName(stt.rec.by, myName)) h += '<div class="mvmeta">✅ <b>Finished</b> — on the 📥 Drops sheet</div>';
         var sg0 = dropSignById[q.id];
         if (sg0) h += '<div class="mvmeta">✍️ <b>Signed at the drop</b> by <b>' + esc(sg0.by || '—') + '</b>, ' + esc(fmtWhen(sg0.at)) + '</div>';
         if (Array.isArray(stt.rec.lines) && stt.rec.lines.length) {
           h += '<div class="mvmeta">' + stt.rec.lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>') + '</div>';
+        }
+        /* the signature step stands on the dropped form exactly as on
+           the Drops sheet — the same form, the same writer */
+        if (sg0) {
+          if (Array.isArray(sg0.lines) && sg0.lines.length) h += '<div class="mvmeta">' + sg0.lines.map(function (ln) { return esc(signLineText(ln, stt.rec)); }).join('<br>') + '</div>';
+        } else if (signOpenId === q.id && signSurface === 'card') {
+          h += signFormHTML(q, stt.rec);
+        } else {
+          h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqsign="' + esc(q.id) + '">✍️ Sign for the drop…</button></div>';
         }
       } else if (stt.key === 'assigned') {
         h += '<div class="mvmeta">📦 <b>Assigned</b> to <b>' + esc((stt.rec.to || []).join(', ')) + '</b> · by ' + esc(stt.rec.by || '—') + ', ' + esc(fmtWhen(stt.rec.at)) + '</div>';
@@ -2482,6 +2497,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (as) { doAssign(as.getAttribute('data-rqassign')); return; }
     var fl = closest('data-rqfill');
     if (fl) { doFill(fl.getAttribute('data-rqfill')); return; }
+    var sgn = closest('data-rqsign');
+    if (sgn) { signOpenId = sgn.getAttribute('data-rqsign'); signSurface = 'card'; renderReqs(); return; }
+    var sgc = closest('data-rqsignclose');
+    if (sgc) { signOpenId = ''; renderReqs(); return; }
+    var sgd = closest('data-rqsigndo');
+    if (sgd) { doSignDrop(sgd.getAttribute('data-rqsigndo')); return; }
     var pr = closest('data-rqprint');
     if (pr) { printReqForm(pr.getAttribute('data-rqprint')); return; }
   });
@@ -2505,6 +2526,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   $('invReqBoard').addEventListener('input', function (ev) {
     var t = ev.target;
     if (!t || !t.getAttribute) return;
+    var sgid = t.getAttribute('data-sg');
+    if (sgid) {
+      if (!signState[sgid]) signState[sgid] = {};
+      signState[sgid][t.getAttribute('data-idx')] = t.value;
+      return;
+    }
     var id = t.getAttribute('data-fq');
     if (!id) return;
     if (!fillState[id]) fillState[id] = {};
@@ -2575,7 +2602,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (sg) {
         h += '<div class="mvmeta">✍️ <b>Signed at the drop</b> by <b>' + esc(sg.by || '—') + '</b>, ' + esc(fmtWhen(sg.at)) + '</div>';
         if (Array.isArray(sg.lines) && sg.lines.length) h += '<div class="mvmeta">' + sg.lines.map(function (ln) { return esc(signLineText(ln, d)); }).join('<br>') + '</div>';
-      } else if (signOpenId === q.id) {
+      } else if (signOpenId === q.id && signSurface === 'drops') {
         h += signFormHTML(q, d);
       } else {
         h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqsign="' + esc(q.id) + '">✍️ Sign for the drop…</button></div>';
@@ -2675,7 +2702,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var cf = closest('data-rqconfirm');
     if (cf) { doConfirmDrop(cf.getAttribute('data-rqconfirm')); return; }
     var so = closest('data-rqsign');
-    if (so) { signOpenId = so.getAttribute('data-rqsign'); renderDrops(); return; }
+    if (so) { signOpenId = so.getAttribute('data-rqsign'); signSurface = 'drops'; renderDrops(); return; }
     var sc = closest('data-rqsignclose');
     if (sc) { signOpenId = ''; renderDrops(); return; }
     var sd = closest('data-rqsigndo');
