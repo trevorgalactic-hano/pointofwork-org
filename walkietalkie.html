@@ -2562,7 +2562,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   var armed = false, player = null, playQueue = [], playing = null, recent = [], foldTimer = null;
   var missed = [];
   var pageCh = null, pagePoll = null, popQueue = [], currentPop = null, heldPages = [], heldState = null, heldAt = 0;
-  var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null;
+  var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null, pressActive = false, endPressRef = null, pressPtrId = null, pressTouchId = null;
 
   function loadStation() {
     try { var s = JSON.parse(localStorage.getItem(ST_KEY) || 'null'); if (s && s.room) return s; } catch (e) {}
@@ -2954,8 +2954,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       armAudio();
       if (holding || capCtx) return;
       holding = true;
+      pressActive = true;
+      pressPtrId = (ev && typeof ev.pointerId === 'number') ? ev.pointerId : 0;
       startCapture(bar);
     });
+    bar.addEventListener('touchstart', function (ev) {
+      var t = ev && ev.changedTouches && ev.changedTouches[0];
+      if (t && typeof t.identifier === 'number') pressTouchId = t.identifier;
+    }, { passive: true });
     /* THE RELEASE NET — Trevor's law (Dec 6, 2026): the moment the finger
        comes off the bar, the burst sends. A release is honored on EVERY
        path, never just a tidy pointerup on the bar itself: pointer capture
@@ -2967,26 +2973,73 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
        stamped stale (capGen++), so when the stream finally lands it is
        closed on arrival and never records — before this net, that release
        was swallowed whole (stopCapture had nothing to stop yet) and the
-       late start recorded unattended, words and all, until the timer. */
+       late start recorded unattended, words and all, until the timer.
+       Dec 6, 11:35 CT — the net grew two more strands and a gate at the
+       microphone door. iOS cancels a touch with touchcancel when a system
+       surface (the microphone permission prompt) interrupts the press,
+       and some interruptions deliver no release event to the page at all;
+       the net now hears touchcancel on the bar and the window, plus
+       window pointercancel. And startCapture no longer trusts a press
+       the prompt may have eaten: at the moment the stream lands it asks
+       whether the press is still physically on the bar, and a press that
+       ended — or vanished — while the ask was out never records.
+       Dec 6, 11:45 CT — round 3 undid the physical check, not the gate.
+       The gate and the watchdog asked CSS whether the finger was down
+       (pressStillDown, the bar's :active), and iOS Safari does not hold
+       :active for a held touch — this page carries no touchstart handler
+       at all, the very thing iOS asks for before :active applies — so
+       Trevor's good presses read as "finger up": killed at the door on
+       a slow ask, or cut a second in by the watchdog, speech and all
+       discarded as silence. Press state is now tracked by the page's
+       own pointer and touch events alone (pressDownByEvents), and
+       :active is never consulted again. */
     function endPress() {
       if (!holding) return;
       holding = false;
+      pressActive = false;
+      pressPtrId = null;
+      pressTouchId = null;
       capGen++;
       if (capCtx) stopCapture();
     }
-    function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); endPress(); }
+    endPressRef = endPress;
+    function pressUpFor(ev) {
+      /* Clear the physical record for THIS pointer/touch only: a release
+         belonging to some other finger never marks this press up. An
+         event carrying no pointer/touch identity at all (a mouseup, a
+         synthetic event) is release-shaped and clears both records. */
+      if (!ev) { pressPtrId = null; pressTouchId = null; return; }
+      var isPtr = typeof ev.pointerId === 'number';
+      var touches = ev.changedTouches;
+      if (isPtr && (pressPtrId === null || ev.pointerId === pressPtrId)) pressPtrId = null;
+      if (touches && touches.length) {
+        for (var i = 0; i < touches.length; i++) { if (pressTouchId === null || touches[i].identifier === pressTouchId) pressTouchId = null; }
+      }
+      if (!isPtr && !touches) { pressPtrId = null; pressTouchId = null; }
+    }
+    function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); pressUpFor(ev); endPress(); }
     bar.addEventListener('pointerup', endEv);
     bar.addEventListener('pointercancel', endEv);
     bar.addEventListener('lostpointercapture', endPress);
     bar.addEventListener('pointerleave', endPress);
     bar.addEventListener('touchend', endEv);
+    bar.addEventListener('touchcancel', endEv);
     bar.addEventListener('mouseup', endEv);
-    window.addEventListener('pointerup', endPress);
-    window.addEventListener('mouseup', endPress);
-    window.addEventListener('touchend', endPress);
+    window.addEventListener('pointerup', function (ev) { pressUpFor(ev); endPress(); });
+    window.addEventListener('mouseup', function (ev) { pressUpFor(ev); endPress(); });
+    window.addEventListener('touchend', function (ev) { pressUpFor(ev); endPress(); });
+    window.addEventListener('touchcancel', function (ev) { pressUpFor(ev); endPress(); });
+    window.addEventListener('pointercancel', function (ev) { pressUpFor(ev); endPress(); });
     window.addEventListener('blur', endPress);
     window.addEventListener('pagehide', endPress);
     document.addEventListener('visibilitychange', function () { if (document.hidden) endPress(); });
+  }
+  function pressDownByEvents() {
+    /* The press as the page's own events know it: set by pointerdown /
+       touchstart on the bar, cleared only by the matching pointer/touch
+       release (pressUpFor) or by endPress itself. Never CSS — see the
+       round-3 note in the release net above. */
+    return pressPtrId !== null || pressTouchId !== null;
   }
   function startCapture(bar) {
     if (!station || !station.on) { note('WT is off — turn it on to talk.'); return; }
@@ -2995,8 +3048,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var ac = sharedBench();
     if (!ac) { note('🎙️ This browser cannot record here — open the walkie-talkie page for the keyboard road.'); return; }
     if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+    var askT0 = Date.now();
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      if (gen !== capGen) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      var longAsk = Date.now() - askT0 > 400;
+      if (gen !== capGen || !pressActive) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        if (longAsk) note('🎙️ Microphone ready — hold the bar to talk.');
+        return;
+      }
       ac = sharedBench();
       if (!ac) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
       var src, proc, gain;
@@ -3007,6 +3066,11 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); note('🎙️ Recording could not start on this device.'); return; }
       var ctx = { gen: gen, stream: stream, ac: ac, src: src, proc: proc, gain: gain, chunks: [], count: 0, rate: ac.sampleRate || 44100, done: false, timer: null };
       capCtx = ctx;
+      ctx.watch = setInterval(function () {
+        if (capCtx !== ctx) { clearInterval(ctx.watch); return; }
+        if (!pressActive || !pressDownByEvents()) { ctx.lostTicks = (ctx.lostTicks || 0) + 1; if (ctx.lostTicks >= 2) stopCapture(); }
+        else ctx.lostTicks = 0;
+      }, 500);
       proc.onaudioprocess = function (ev) {
         if (ctx.done) return;
         var d = ev.inputBuffer.getChannelData(0);
@@ -3037,6 +3101,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var bar = $('powcTalk');
     if (bar) { bar.classList.remove('recording'); bar.textContent = 'HOLD TO TALK'; }
     if (ctx.timer) clearTimeout(ctx.timer);
+    if (ctx.watch) clearInterval(ctx.watch);
     try { if (ctx.proc) { ctx.proc.onaudioprocess = null; ctx.proc.disconnect(); } } catch (e) {}
     try { if (ctx.src) ctx.src.disconnect(); } catch (e) {}
     try { if (ctx.gain) ctx.gain.disconnect(); } catch (e) {}
