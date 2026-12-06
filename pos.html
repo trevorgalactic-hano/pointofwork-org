@@ -376,6 +376,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="statusline" id="posShiftStatus"></div>
     </div>
 
+    <div class="card" id="posHostCard">
+      <h2>🪑 HOST — the floor, live</h2>
+      <p class="fineprint" style="margin-top:0">The floor from the <a href="/layout">Layout builder</a> — every table and bar seat, drawn the way the house laid it out. Tap a spot to seat a party there; a spot frees itself the moment its ticket is marked DONE, or clear it by hand. Servers pick their spot on the pad below, and the ticket carries it.</p>
+      <div id="posHostFloor"><p class="empty">Reading the floor…</p></div>
+      <div id="posHostSeatBox" style="display:none"></div>
+      <div class="statusline" id="posHostStatus"></div>
+      <h3>📅 Reservations — the host's book</h3>
+      <div id="posHostResvList"><p class="empty">Reading the book…</p></div>
+      <div id="posHostResvForm"></div>
+    </div>
+
     <div class="card" id="posMagicCard">
       <h2>🪄 MAGIC AT THE REGISTER</h2>
       <p class="fineprint" style="margin-top:0">POW Magic is this workplace's own assistant. It reads the same records this register reads — the orders, the shift, the voids — and turns them into plain words. Every number it speaks comes from the records in front of it; when the records don't carry an answer, Magic says so. No outside service, no keys — and Magic reads the work, never the people.</p>
@@ -459,6 +470,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <label for="posFor"><b>For</b> — the name on the order</label>
         <input type="text" id="posFor" maxlength="40" placeholder="Who is this order for?" autocomplete="off">
       </div>
+      <div class="fld" id="posHostPickFld">
+        <label for="posHostPick"><b>Table</b> — the spot this ticket is for</label>
+        <select id="posHostPick"></select>
+        <p class="fineprint" id="posHostPickNote" style="margin:.3rem 0 0"></p>
+      </div>
       <div class="fld">
         <label for="posNote">Note — anything the crew should know</label>
         <input type="text" id="posNote" maxlength="120" placeholder="e.g. extra napkins, no onions…" autocomplete="off">
@@ -514,7 +530,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h3>⭐ Work the crew can see</h3>
       <div id="posDoneCounts"><p class="empty">No completed orders yet today.</p></div>
       <p class="fineprint">Completed orders by the crew member who took them — the honest record a manager's INSPIRE Points decisions feed from.</p>
-      <p><a class="btn small ghost" href="/manager">🎛️ Manager's Console</a> <a class="btn small ghost" href="/owner">👑 Owner's Console</a> <button class="btn small ghost" id="posRefresh" type="button">↻ Refresh the board</button> <button class="btn small ghost" id="posMenuBtn" type="button">📋 MENU</button> <a class="btn small ghost" href="/pay">💳 CARD PAYMENT</a></p>
+      <p><a class="btn small ghost" href="/layout">🗺️ Floor Layout</a> <a class="btn small ghost" href="/manager">🎛️ Manager's Console</a> <a class="btn small ghost" href="/owner">👑 Owner's Console</a> <button class="btn small ghost" id="posRefresh" type="button">↻ Refresh the board</button> <button class="btn small ghost" id="posMenuBtn" type="button">📋 MENU</button> <a class="btn small ghost" href="/pay">💳 CARD PAYMENT</a></p>
     </div>
 
     <div class="card" id="posTabMgrCard">
@@ -1575,6 +1591,7 @@ function fetchRoom(room, limit) {
       var note = trim($('posNote').value);
       var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: effTaxRate(), tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
       if (tipAmt > 0) rec.tip = tipAmt;
+      var hpSend = window.__powHostPick; if (hpSend && hpSend.table) rec.table = hpSend.table;   /* 🪑 POWHOST: the ticket carries its table */
       if (taxSplitOn()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
@@ -1754,6 +1771,7 @@ function fetchRoom(room, limit) {
     var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: tName, tendered: null, change: null, sq: sqVal };
     if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
     if (typeof f.taxStateAmt === 'number' && typeof f.taxFedAmt === 'number') { rec.taxStateAmt = f.taxStateAmt; rec.taxFedAmt = f.taxFedAmt; }   /* 🧾 POW-TAXLINES */
+    var hpSq = window.__powHostPick; if (hpSq && hpSq.table) rec.table = hpSq.table;   /* 🪑 POWHOST: the ticket carries its table */
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
@@ -1938,6 +1956,7 @@ function fetchRoom(room, limit) {
       var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
       var chipCls = st === 'NEW' ? 'st-new' : st === 'MAKING' ? 'st-making' : st === 'DONE' ? 'st-done' : 'st-void';
       var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + st + '</span>' +
+        (o.table ? '<span class="chip tblchip">🍽️ ' + esc(String(o.table)) + '</span>' : '') +
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
       var html = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
@@ -5780,15 +5799,37 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       holding = true;
       startCapture(bar);
     });
-    function end(ev) {
-      if (ev) ev.preventDefault();
+    /* THE RELEASE NET — Trevor's law (Dec 6, 2026): the moment the finger
+       comes off the bar, the burst sends. A release is honored on EVERY
+       path, never just a tidy pointerup on the bar itself: pointer capture
+       lost or cancelled, a touchend where pointer events never fired, a
+       mouseup anywhere in the window after a slide-off, the window losing
+       focus, the page hiding mid-press. Every path funnels into endPress(),
+       which runs once per press. It also closes the start race: if the
+       finger lifts while the microphone ask is still out, the ask is
+       stamped stale (capGen++), so when the stream finally lands it is
+       closed on arrival and never records — before this net, that release
+       was swallowed whole (stopCapture had nothing to stop yet) and the
+       late start recorded unattended, words and all, until the timer. */
+    function endPress() {
       if (!holding) return;
       holding = false;
-      stopCapture();
+      capGen++;
+      if (capCtx) stopCapture();
     }
-    bar.addEventListener('pointerup', end);
-    bar.addEventListener('pointerleave', end);
-    bar.addEventListener('pointercancel', end);
+    function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); endPress(); }
+    bar.addEventListener('pointerup', endEv);
+    bar.addEventListener('pointercancel', endEv);
+    bar.addEventListener('lostpointercapture', endPress);
+    bar.addEventListener('pointerleave', endPress);
+    bar.addEventListener('touchend', endEv);
+    bar.addEventListener('mouseup', endEv);
+    window.addEventListener('pointerup', endPress);
+    window.addEventListener('mouseup', endPress);
+    window.addEventListener('touchend', endPress);
+    window.addEventListener('blur', endPress);
+    window.addEventListener('pagehide', endPress);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) endPress(); });
   }
   function startCapture(bar) {
     if (!station || !station.on) { note('WT is off — turn it on to talk.'); return; }
@@ -5825,7 +5866,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       $('powcWhen').textContent = '';
       $('powcTxt').textContent = '🎙️ Listening…';
       srStart();
-      ctx.timer = setTimeout(function () { if (capCtx === ctx) stopCapture(); }, 30000);
+      ctx.timer = setTimeout(function () { if (capCtx === ctx) stopCapture(); }, 60000);
     }, function () {
       if (gen !== capGen) return;
       note('🎙️ Your browser did not allow the microphone — the walkie-talkie page has a keyboard road.');
@@ -5857,7 +5898,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE);
       if (audio.length > WT_MAX_BODY) audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE_LOW);
     } catch (e) { note('That burst couldn\'t be saved — try again.'); return; }
-    if (audio.length > WT_MAX_BODY) { note('That burst ran too long to send — keep it under 30 seconds.'); return; }
+    if (audio.length > WT_MAX_BODY) { note('That burst ran too long to send — keep it under 60 seconds.'); return; }
     var body = audio;
     var words = trimS(srWords);
     if (words) body += '#txt:' + encodeURIComponent(words.slice(0, 1000));
@@ -6087,5 +6128,426 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 })();
 </script>
 <!-- POW-COMMSLAYER-END -->
+<style id="pow-host-style">
+.tblchip{border-color:var(--ink);color:var(--ink);font-weight:800}
+.hostsec{font-weight:800;letter-spacing:.06em;margin:.8rem 0 .25rem;font-size:.82rem;color:var(--dim);text-transform:uppercase}
+.hostfloor{position:relative;width:100%;aspect-ratio:12/8;border:1px solid var(--line);border-radius:12px;background:var(--panel)}
+.hosttile{position:absolute;border:1.5px solid var(--dim);border-radius:10px;background:var(--panel);color:var(--ink);font:inherit;font-size:.72rem;line-height:1.3;padding:.15rem .2rem;cursor:pointer;overflow:hidden;text-align:center;box-sizing:border-box}
+.hosttile.round{border-radius:50%}
+.hosttile.stool{border-radius:50%;border-style:dashed}
+.hosttile.booth{border-radius:6px}
+.hosttile.seated{border-color:var(--ink);background:var(--ink);color:var(--panel)}
+.hosttile.seated .htsub{color:var(--panel);opacity:.85}
+.hosttile.seated .htres{color:var(--panel);opacity:.85}
+.hosttile.sel{outline:2.5px solid var(--ink);outline-offset:1.5px}
+.hosttile .htlab{display:block;font-weight:800;font-size:.8rem}
+.hosttile .htsub{display:block;color:var(--dim);font-size:.68rem}
+.hosttile .htres{display:block;color:var(--dim);font-weight:700;font-size:.66rem}
+.resvrow{display:flex;gap:.6rem;align-items:flex-start;justify-content:space-between;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
+.resvrow .resvmain{flex:1}
+.resvrow.done{opacity:.65}
+.resvact{display:flex;gap:.4rem;flex-wrap:wrap;align-items:center}
+.resvact select{max-width:11rem}
+</style>
+<script>
+/* ===== 🪑 POWHOST — the host stand inside the register (Trevor's orders,
+   Dec 6, 2026, 11:05–11:06 CT): "For POS host. For the host of the POS
+   system to assign tables and show guests to their tables that assigned
+   and then so the servers can pick what table they're serving." —
+   "Even draw a bar map. So they can assign who's where at the bar." —
+   "Add reservations for the host too. The host can take reservations."
+
+   The floor itself is NOT rebuilt here: /layout owns it. This module
+   reads the SAME layout: record the builder writes (orders room,
+   latest wins) — tables AND bar stools are spots in one list; a spot's
+   section rides its optional `section` field (the read rule /pos has
+   always used in powParseLayoutSecs), and a stool with no section
+   named stands in the Bar, because a stool IS a bar seat (the layout
+   builder's own shape name). Nothing here writes a layout: record.
+
+   Records this module writes, all in the workplace's orders room:
+     seat:       {v:1, table, party, size, by, at} — the host seated a
+                 party at a spot; the newest seat word per spot wins.
+     seat-clear: {v:1, table, by, at} — the host freed the spot by hand.
+                 A spot ALSO frees itself, with no record at all, when
+                 every ticket stamped with its label at/after the seat
+                 stands DONE or VOID (the standing X-off rule: the
+                 latest status: decides) — the floor derives it from
+                 the same rows the board reads, so the host stand, the
+                 register and /orders can never disagree.
+     resv:       {v:1, id, party, size, when (epoch ms), spot, phone,
+                 note, by, at} — a reservation in the host's book;
+                 spot is a layout label or '' (unassigned).
+     resv-state: {v:1, id, st: seated|cancelled|noshow, by, at} — the
+                 newest word per reservation id wins, the family's
+                 latest-wins pattern. SEAT NOW on a reservation writes
+                 the seat: at its spot (or the spot the host picks)
+                 AND its resv-state: seated in the same tap.
+
+   THE SERVER'S TABLE PICK stands in the pad, beside For: a select of
+   the floor's spots plus "No table — takeout / counter". The pick
+   rides window.__powHostPick, and the register's two order writers
+   (the SEND ORDER path and sqWriteOrder, which every Square / link
+   close funnels through) stamp it onto the order record as `table` —
+   additive only: readers that predate the field never see a change.
+   When the picked spot stands seated, the party's name fills For —
+   the ticket inherits the guest name — and typing over it overrides:
+   the module only ever replaces a For value it wrote itself, or an
+   empty one. The board's ticket carries a 🍽️ chip with its table.
+
+   The block is self-contained after the family's own pattern (the
+   POWMENU block): it resolves the register's current kit the same way
+   (deeplink kit → the workplace picker's pick → the login business →
+   the first kit), reads and writes through the page's own wire (the
+   comms script's sb / me / myName / insertMsg / fetchRoom), and polls
+   the room — a seating, a DONE, a reservation lands on every host
+   stand and register in the room within seconds. ===== */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function labelKey(s) { return trim(s).toLowerCase(); }
+  function fmtTime(ts) { try { return new Date(ts).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtDayTime(ts) {
+    try {
+      var d = new Date(ts), now = new Date();
+      var day = d.toDateString() === now.toDateString() ? 'Today' : (d.toDateString() === new Date(now.getTime() + 86400000).toDateString() ? 'Tomorrow' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }));
+      return day + ' · ' + d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    } catch (e) { return ''; }
+  }
+  function dayStart(ts) { var d = new Date(ts); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function newId(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+
+  var floorEl = $('posHostFloor'), seatBox = $('posHostSeatBox'), statusEl = $('posHostStatus'),
+      resvListEl = $('posHostResvList'), resvFormEl = $('posHostResvForm'),
+      pickEl = $('posHostPick'), pickNote = $('posHostPickNote');
+  if (!floorEl || !pickEl) return;   /* the anchors are gone — the stand stays dark */
+
+  window.__powHostPick = { table: '' };
+  var inheritedFor = null;   /* the For value this module last wrote itself */
+
+  /* ---------- workplace kits — POWMENU's resolution, mirrored ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  function plsSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); return f ? (f.entitySlug || (f.entity ? slug(f.entity) : '')) : ''; } catch (e) { return ''; }
+  }
+  function currentKit() {
+    var dl = window.__powPosDlKit;
+    var sel0 = $('posSelect');
+    if (dl && sel0 && sel0.value === dl.room) return dl;
+    var kits = loadKits(); if (!kits.length) return null;
+    if (sel0 && sel0.value) { for (var i = 0; i < kits.length; i++) if (kits[i].room === sel0.value) return kits[i]; }
+    var s2 = plsSlug();
+    if (s2) {
+      for (var j = 0; j < kits.length; j++) { if (slug(kitEst(kits[j])) === s2 || slug(kitChannel(kits[j])) === s2) return kits[j]; }
+      return null;
+    }
+    return kits[0];
+  }
+
+  /* ---------- the page's own wire (the comms script's globals) ---------- */
+  function wireReady() { return typeof sb !== 'undefined' && !!sb && typeof me !== 'undefined' && !!me && typeof insertMsg === 'function' && typeof fetchRoom === 'function'; }
+  function myNameNow() { return (typeof myName !== 'undefined' && myName) ? myName : ''; }
+  function writeRec(prefix, rec, after) {
+    var k = currentKit();
+    if (!k || !wireReady()) { if (after) after(null); return; }
+    insertMsg(ordersRoom(k), prefix + JSON.stringify(rec), function (row) { if (after) after(row); setTimeout(refresh, 60); });
+  }
+
+  /* ---------- record parsing (tolerant, the family's way) ---------- */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  var SHAPES = { square: 1, round: 1, booth: 1, stool: 1 };
+  function cleanSpot(t) {
+    if (!t || !t.id || !trim(t.label)) return null;
+    return { id: String(t.id), label: String(t.label), x: Math.max(0, Math.floor(Number(t.x) || 0)), y: Math.max(0, Math.floor(Number(t.y) || 0)),
+      shape: SHAPES[t.shape] ? t.shape : 'square', seats: Math.max(1, Math.floor(Number(t.seats) || 1)), section: trim(t.section || '') };
+  }
+  function parseLayout(body) { var o = jparse(body, 'layout:'); if (!o || !Array.isArray(o.tables)) return null; var out = []; o.tables.forEach(function (t) { var c = cleanSpot(t); if (c) out.push(c); }); return out; }
+  function parseOrder(body) { var o = jparse(body, 'order:'); return (o && typeof o.n === 'number' && Array.isArray(o.items)) ? o : null; }
+  function parseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
+  function parseSeat(body) { var o = jparse(body, 'seat:'); return (o && o.table) ? o : null; }
+  function parseSeatClear(body) { var o = jparse(body, 'seat-clear:'); return (o && o.table) ? o : null; }
+  function parseResv(body) { var o = jparse(body, 'resv:'); return (o && o.id && o.party) ? o : null; }
+  function parseResvState(body) { var o = jparse(body, 'resv-state:'); return (o && o.id && o.st) ? o : null; }
+
+  /* ---------- live state (rebuilt whole from every room read) ---------- */
+  var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {};
+  var selectedLabel = '', curRoom = '', sig = '', spotsSig = '';
+
+  function collect(rows) {
+    var layout = null, seatWord = {}, orderList = [], statusByOid = {}, resvs = {}, resvStates = {};
+    rows.forEach(function (r) {
+      var b = String(r.body || '');
+      if (!layout) { var L = parseLayout(b); if (L) layout = L; }
+      var s = parseStatus(b); if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var o = parseOrder(b); if (o) orderList.push({ row: r, o: o });
+      var st = parseSeat(b), sc = parseSeatClear(b);
+      var word = st ? { kind: 'seat', rec: st } : (sc ? { kind: 'clear', rec: sc } : null);
+      if (word) { var k = labelKey(word.rec.table); if (!(k in seatWord)) { word.rec._t = Date.parse(r.created_at) || Date.parse(word.rec.at) || 0; seatWord[k] = word; } }
+      var rv = parseResv(b); if (rv && !resvs[rv.id]) resvs[rv.id] = rv;
+      var rs = parseResvState(b); if (rs && !(rs.id in resvStates)) resvStates[rs.id] = rs.st;
+    });
+    spots = layout || [];
+    seatState = {};
+    Object.keys(seatWord).forEach(function (k) {
+      var w = seatWord[k];
+      if (w.kind !== 'seat') { seatState[k] = { active: false, rec: w.rec }; return; }
+      var seatAt = w.rec._t || Date.parse(w.rec.at) || 0;
+      var stamped = orderList.filter(function (e) { return e.o.table && labelKey(e.o.table) === k && (Date.parse(e.o.at) || Date.parse(e.row.created_at) || 0) >= seatAt - 1000; });
+      var live = stamped.some(function (e) { var s2 = statusByOid[e.row.id]; return !s2 || (s2.st !== 'DONE' && s2.st !== 'VOID'); });
+      seatState[k] = { active: stamped.length === 0 || live, rec: w.rec };
+    });
+    resvMap = {};
+    Object.keys(resvs).forEach(function (id) { resvMap[id] = { rec: resvs[id], state: resvStates[id] || '' }; });
+    resvTodayBySpot = {};
+    var ds = dayStart(Date.now());
+    Object.keys(resvMap).forEach(function (id) {
+      var e = resvMap[id];
+      if (e.state || !e.rec.spot) return;
+      var w = Number(e.rec.when) || 0;
+      if (w >= ds && w < ds + 86400000) { var k2 = labelKey(e.rec.spot); if (!resvTodayBySpot[k2] || w < (Number(resvTodayBySpot[k2].when) || 0)) resvTodayBySpot[k2] = e.rec; }
+    });
+  }
+  function signature() {
+    return JSON.stringify([curRoom, spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }),
+      Object.keys(seatState).map(function (k) { var s = seatState[k]; return k + '=' + (s.active ? '1' : '0') + ':' + (s.active ? (s.rec.party || '') : ''); }),
+      Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); })]);
+  }
+  function spotByLabel(label) { for (var i = 0; i < spots.length; i++) if (spots[i].label === label) return spots[i]; return null; }
+  function sectionOf(t) { return t.section || (t.shape === 'stool' ? 'Bar' : 'Floor'); }
+
+  /* ---------- the floor ---------- */
+  function tileHTML(t) {
+    var k = labelKey(t.label), seat = seatState[k], resv = resvTodayBySpot[k];
+    var span = t.shape === 'booth' ? 2 : 1;
+    var style = 'left:' + (t.x / 12 * 100) + '%;top:' + (t.y / 8 * 100) + '%;width:' + (span / 12 * 100) + '%;height:' + (1 / 8 * 100) + '%';
+    var sub = '';
+    if (seat && seat.active) sub = '<span class="htsub">' + esc(seat.rec.party || 'Seated') + (seat.rec.size ? ' ×' + seat.rec.size : '') + ' · ' + esc(fmtTime(seat.rec._t || Date.parse(seat.rec.at) || Date.now())) + '</span>';
+    else if (!resv) sub = '<span class="htsub">Free</span>';
+    var resLine = resv ? '<span class="htres">RES ' + esc(fmtTime(Number(resv.when) || 0)) + ' · ' + esc(resv.party || '') + '</span>' : '';
+    return '<button type="button" class="hosttile ' + t.shape + (seat && seat.active ? ' seated' : '') + (selectedLabel === t.label ? ' sel' : '') + '" style="' + style + '" data-label="' + esc(t.label) + '">' +
+      '<span class="htlab">' + esc(t.label) + '</span>' + sub + resLine + '</button>';
+  }
+  function renderFloor() {
+    if (!curRoom) { floorEl.innerHTML = '<p class="empty">Pick a workplace above and its floor stands here.</p>'; return; }
+    if (!spots.length) { floorEl.innerHTML = '<p class="empty">No floor laid out yet — the owner or a manager builds it in the <a href="/layout">Layout builder</a>, tables and bar seats alike.</p>'; return; }
+    var secs = [], bySec = {};
+    spots.forEach(function (t) { var s = sectionOf(t); if (!bySec[s]) { bySec[s] = []; secs.push(s); } bySec[s].push(t); });
+    floorEl.innerHTML = secs.map(function (s) { return '<div class="hostsec">' + esc(s) + '</div><div class="hostfloor">' + bySec[s].map(tileHTML).join('') + '</div>'; }).join('');
+    var tiles = floorEl.querySelectorAll('.hosttile');
+    for (var i = 0; i < tiles.length; i++) tiles[i].addEventListener('click', function () {
+      selectedLabel = this.getAttribute('data-label') || '';
+      renderFloor(); renderSeatBox(true);
+    });
+  }
+
+  /* ---------- the seat box (tap a spot) ---------- */
+  function renderSeatBox(keepTyping) {
+    var partyEl = $('posHostParty'), sizeEl = $('posHostSize');
+    var keptParty = keepTyping && partyEl ? partyEl.value : null, keptSize = keepTyping && sizeEl ? sizeEl.value : null;
+    var t = selectedLabel ? spotByLabel(selectedLabel) : null;
+    if (!t) { seatBox.style.display = 'none'; seatBox.innerHTML = ''; return; }
+    var seat = seatState[labelKey(t.label)];
+    seatBox.style.display = 'block';
+    if (seat && seat.active) {
+      seatBox.innerHTML = '<div class="fld" style="margin-top:.8rem"><label>🪑 <b>' + esc(t.label) + '</b> — seated</label>' +
+        '<p style="margin:.25rem 0"><b>' + esc(seat.rec.party || 'Party') + '</b>' + (seat.rec.size ? ' · party of ' + seat.rec.size : '') + ' · seated ' + esc(fmtTime(seat.rec._t || Date.parse(seat.rec.at) || Date.now())) + (seat.rec.by ? ' by ' + esc(seat.rec.by) : '') + '</p>' +
+        '<button type="button" class="btn small ghost" id="posHostClear">🧹 Clear the spot</button> <span class="fineprint">It also frees itself the moment its ticket is marked DONE.</span></div>';
+      $('posHostClear').addEventListener('click', function () { writeSeatClear(t.label); });
+    } else {
+      var resv = resvTodayBySpot[labelKey(t.label)];
+      seatBox.innerHTML = '<div class="fld" style="margin-top:.8rem"><label for="posHostParty">🪑 Seat a party at <b>' + esc(t.label) + '</b>' + (resv ? ' — 📅 RES ' + esc(fmtTime(Number(resv.when) || 0)) + ' · ' + esc(resv.party || '') : '') + '</label>' +
+        '<div style="display:flex;gap:.5rem;flex-wrap:wrap"><input type="text" id="posHostParty" maxlength="40" placeholder="Party name — e.g. Nguyen" autocomplete="off" style="flex:2;min-width:10rem">' +
+        '<input type="number" id="posHostSize" min="1" max="30" step="1" placeholder="Size" style="flex:0 0 6.5rem">' +
+        '<button type="button" class="btn small" id="posHostSeatBtn">🪑 SEAT</button></div></div>';
+      if (keptParty !== null) $('posHostParty').value = keptParty;
+      if (keptSize !== null) $('posHostSize').value = keptSize;
+      if (resv && keptParty === null) $('posHostParty').value = resv.party || '';
+      $('posHostSeatBtn').addEventListener('click', function () {
+        var party = trim($('posHostParty').value), size = parseInt($('posHostSize').value, 10) || 0;
+        if (!party) { statusEl.textContent = 'Name the party first — who are we seating at ' + t.label + '?'; return; }
+        writeSeat(t.label, party, size, resv && sameParty(resv.party, party) ? resv.id : '');
+      });
+    }
+  }
+  function sameParty(a, b) { return trim(a).toLowerCase() === trim(b).toLowerCase(); }
+  function writeSeat(label, party, size, resvId) {
+    writeRec('seat:', { v: 1, table: label, party: party, size: size || 0, by: myNameNow(), at: new Date().toISOString() }, function (row) {
+      statusEl.textContent = row ? '🪑 ' + party + ' seated at ' + label + ' — the crew sees it on the floor.' : 'The seating did not land — check the connection and try again.';
+      if (row && resvId) writeResvState(resvId, 'seated');
+    });
+  }
+  function writeSeatClear(label) {
+    writeRec('seat-clear:', { v: 1, table: label, by: myNameNow(), at: new Date().toISOString() }, function (row) {
+      statusEl.textContent = row ? '🧹 ' + label + ' is free.' : 'The clear did not land — check the connection and try again.';
+    });
+  }
+
+  /* ---------- reservations ---------- */
+  function writeResvState(id, st) { writeRec('resv-state:', { v: 1, id: id, st: st, by: myNameNow(), at: new Date().toISOString() }, function () {}); }
+  function freeSpots() { return spots.filter(function (t) { var s = seatState[labelKey(t.label)]; return !(s && s.active); }); }
+  function renderResvList() {
+    var ds = dayStart(Date.now());
+    var act = Object.keys(resvMap).map(function (id) { return resvMap[id]; })
+      .filter(function (e) { return e.state !== 'cancelled' && e.state !== 'noshow' && (Number(e.rec.when) || 0) >= ds; })
+      .sort(function (a, b) { return (Number(a.rec.when) || 0) - (Number(b.rec.when) || 0); });
+    if (!act.length) { resvListEl.innerHTML = '<p class="empty">No reservations on the book — take one in the form below.</p>'; return; }
+    resvListEl.innerHTML = act.map(function (e) {
+      var r = e.rec, seated = e.state === 'seated';
+      var ctl = '';
+      if (seated) ctl = '<span class="chip st-done">✅ SEATED</span>';
+      else {
+        ctl = '<div class="resvact">';
+        if (!r.spot) {
+          var free = freeSpots();
+          ctl += '<select data-resv-spot="' + esc(r.id) + '">' + (free.length ? free.map(function (t) { return '<option value="' + esc(t.label) + '">' + esc(t.label) + '</option>'; }).join('') : '<option value="">No free spot</option>') + '</select>';
+        }
+        ctl += '<button type="button" class="btn small" data-resv-seat="' + esc(r.id) + '">🪑 SEAT NOW</button>' +
+          '<button type="button" class="btn small ghost" data-resv-cancel="' + esc(r.id) + '">✕ Cancel</button>' +
+          '<button type="button" class="btn small ghost" data-resv-noshow="' + esc(r.id) + '">No-show</button></div>';
+      }
+      return '<div class="resvrow' + (seated ? ' done' : '') + '"><div class="resvmain"><b>' + esc(r.party || 'Party') + '</b>' +
+        (r.size ? ' · party of ' + r.size : '') + ' · ' + esc(fmtDayTime(Number(r.when) || 0)) +
+        (r.spot ? ' · 🪑 ' + esc(r.spot) : ' · no spot yet') +
+        (r.phone ? ' · ☎️ ' + esc(r.phone) : '') +
+        (r.note ? '<div class="onote">📝 ' + esc(r.note) + '</div>' : '') +
+        (r.by ? '<div class="onote">Booked by ' + esc(r.by) + '</div>' : '') + '</div>' + ctl + '</div>';
+    }).join('');
+    var sb2 = resvListEl.querySelectorAll('[data-resv-seat]');
+    for (var i = 0; i < sb2.length; i++) sb2[i].addEventListener('click', function () { seatResv(this.getAttribute('data-resv-seat')); });
+    var cb = resvListEl.querySelectorAll('[data-resv-cancel]');
+    for (var j = 0; j < cb.length; j++) cb[j].addEventListener('click', function () { writeResvState(this.getAttribute('data-resv-cancel'), 'cancelled'); statusEl.textContent = '✕ Reservation cancelled.'; });
+    var nb = resvListEl.querySelectorAll('[data-resv-noshow]');
+    for (var m = 0; m < nb.length; m++) nb[m].addEventListener('click', function () { writeResvState(this.getAttribute('data-resv-noshow'), 'noshow'); statusEl.textContent = 'Reservation marked no-show.'; });
+  }
+  function seatResv(id) {
+    var e = resvMap[id]; if (!e) return;
+    var spot = e.rec.spot || '';
+    if (!spot) { var sel = resvListEl.querySelector('[data-resv-spot="' + id + '"]'); spot = sel ? sel.value : ''; }
+    if (!spot) { statusEl.textContent = 'Pick a free spot for ' + (e.rec.party || 'the party') + ' first.'; return; }
+    writeSeat(spot, e.rec.party, e.rec.size || 0, id);
+    selectedLabel = spot;
+  }
+  function renderResvForm() {
+    var ids = ['posResvParty', 'posResvSize', 'posResvDate', 'posResvTime', 'posResvSpot', 'posResvPhone', 'posResvNote'];
+    var kept = {};
+    ids.forEach(function (id) { var el = $(id); if (el) kept[id] = el.value; });
+    var spotOpts = '<option value="">No spot yet — assign at seating</option>' + spots.map(function (t) { return '<option value="' + esc(t.label) + '">' + esc(t.label) + ' · ' + esc(sectionOf(t)) + '</option>'; }).join('');
+    resvFormEl.innerHTML = '<div class="grid2" style="margin-top:.6rem">' +
+      '<div class="fld"><label for="posResvParty"><b>Party</b> — the name on the reservation</label><input type="text" id="posResvParty" maxlength="40" placeholder="e.g. Patel" autocomplete="off"></div>' +
+      '<div class="fld"><label for="posResvSize"><b>Size</b> — how many</label><input type="number" id="posResvSize" min="1" max="40" step="1" placeholder="2"></div>' +
+      '<div class="fld"><label for="posResvDate"><b>Day</b></label><input type="date" id="posResvDate"></div>' +
+      '<div class="fld"><label for="posResvTime"><b>Time</b></label><input type="time" id="posResvTime"></div>' +
+      '<div class="fld"><label for="posResvSpot"><b>Spot</b> — a table or bar seat, or leave unassigned</label><select id="posResvSpot">' + spotOpts + '</select></div>' +
+      '<div class="fld"><label for="posResvPhone">Phone — optional</label><input type="text" id="posResvPhone" maxlength="24" placeholder="optional" autocomplete="off"></div>' +
+      '<div class="fld"><label for="posResvNote">Note — optional</label><input type="text" id="posResvNote" maxlength="120" placeholder="e.g. window seat, birthday" autocomplete="off"></div>' +
+      '<div class="fld"><label>&nbsp;</label><button type="button" class="btn small" id="posResvBtn">📅 BOOK RESERVATION</button></div></div>' +
+      '<div class="statusline" id="posResvMsg"></div>';
+    ids.forEach(function (id) { var el = $(id); if (el && kept[id]) el.value = kept[id]; });
+    var dateEl = $('posResvDate');
+    if (dateEl && !dateEl.value) { var d = new Date(); dateEl.value = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2); }
+    var timeEl = $('posResvTime');
+    if (timeEl && !timeEl.value) { var h = new Date(); h.setMinutes(0, 0, 0); h.setHours(h.getHours() + 1); timeEl.value = ('0' + h.getHours()).slice(-2) + ':00'; }
+    var spotEl = $('posResvSpot');
+    if (spotEl && kept.posResvSpot) spotEl.value = kept.posResvSpot;
+    $('posResvBtn').addEventListener('click', bookResvFromForm);
+  }
+  function bookResvFromForm() {
+    var party = trim($('posResvParty').value), size = parseInt($('posResvSize').value, 10) || 0;
+    var dv = $('posResvDate').value, tv = $('posResvTime').value;
+    var msg = $('posResvMsg');
+    if (!party) { msg.textContent = 'Name the party first.'; return; }
+    if (!dv || !tv) { msg.textContent = 'Pick the day and time.'; return; }
+    var when = new Date(dv + 'T' + tv).getTime();
+    if (!when || isNaN(when)) { msg.textContent = 'That day and time did not read — check them and try again.'; return; }
+    var rec = { v: 1, id: newId('resv'), party: party, size: size, when: when, spot: $('posResvSpot').value || '', phone: trim($('posResvPhone').value), note: trim($('posResvNote').value), by: myNameNow(), at: new Date().toISOString() };
+    writeRec('resv:', rec, function (row) {
+      msg.textContent = row ? '📅 Booked — ' + party + (size ? ' ×' + size : '') + ', ' + fmtDayTime(when) + (rec.spot ? ' at ' + rec.spot : '') + '.' : 'The booking did not land — check the connection and try again.';
+      if (row) { $('posResvParty').value = ''; $('posResvPhone').value = ''; $('posResvNote').value = ''; }
+    });
+  }
+
+  /* ---------- the server's table pick (the pad) ---------- */
+  function renderPicker() {
+    var curPick = window.__powHostPick.table || '';
+    var html = '<option value="">🚶 No table — takeout / counter</option>';
+    spots.forEach(function (t) {
+      var seat = seatState[labelKey(t.label)];
+      html += '<option value="' + esc(t.label) + '"' + (curPick === t.label ? ' selected' : '') + '>' + esc(t.label) + ' · ' + esc(sectionOf(t)) + (seat && seat.active ? ' — 🪑 ' + esc(seat.rec.party || 'seated') : '') + '</option>';
+    });
+    pickEl.innerHTML = html;
+    pickEl.value = curPick;
+    if (pickEl.value !== curPick) { window.__powHostPick.table = pickEl.value; }
+    syncInherit();
+    renderPickNote();
+  }
+  function renderPickNote() {
+    if (!pickNote) return;
+    var label = window.__powHostPick.table || '';
+    if (!label) { pickNote.textContent = ''; return; }
+    var seat = seatState[labelKey(label)];
+    pickNote.textContent = seat && seat.active
+      ? '🪑 ' + label + ' stands seated (' + (seat.rec.party || 'party') + ') — their name rides the ticket unless you type over it, and the ticket carries ' + label + '.'
+      : 'The ticket will carry ' + label + '.';
+  }
+  function syncInherit() {
+    var posFor = $('posFor'); if (!posFor) return;
+    var label = window.__powHostPick.table || '';
+    var seat = label ? seatState[labelKey(label)] : null;
+    var party = (seat && seat.active && seat.rec.party) ? String(seat.rec.party) : '';
+    var curFor = trim(posFor.value);
+    if (curFor === '' || (inheritedFor !== null && curFor === inheritedFor)) { posFor.value = party; inheritedFor = party; }
+  }
+  pickEl.addEventListener('change', function () {
+    window.__powHostPick.table = pickEl.value || '';
+    if (pickEl.value) selectedLabel = pickEl.value;
+    syncInherit();
+    renderPickNote();
+    renderFloor(); renderSeatBox(true);
+  });
+
+  /* ---------- render + refresh ---------- */
+  function renderAll() { renderFloor(); renderSeatBox(true); renderResvList(); renderPicker(); }
+  function refresh() {
+    var k = currentKit();
+    if (!k || !wireReady()) return;
+    var room = ordersRoom(k);
+    if (room !== curRoom) { curRoom = room; selectedLabel = ''; window.__powHostPick.table = ''; inheritedFor = null; sig = ''; }
+    fetchRoom(room, 800).then(function (rows) {
+      collect(rows);
+      var s = signature();
+      var newSpotsSig = spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }).join(',');
+      if (newSpotsSig !== spotsSig) { spotsSig = newSpotsSig; renderResvForm(); }
+      if (s !== sig) { sig = s; renderAll(); }
+    });
+  }
+  var selWatch = $('posSelect');
+  if (selWatch) selWatch.addEventListener('change', function () { setTimeout(refresh, 80); });
+  var bootWait = setInterval(function () { if (wireReady()) { clearInterval(bootWait); refresh(); setInterval(refresh, 6000); } }, 400);
+  setTimeout(function () { clearInterval(bootWait); }, 30000);
+
+  /* the fixture + console surface, in the family's __powX style */
+  window.__powHost = {
+    state: function () { return { spots: spots, seatState: seatState, resvs: resvMap, pick: window.__powHostPick.table, room: curRoom, selected: selectedLabel }; },
+    refresh: refresh,
+    pick: function (label) { window.__powHostPick.table = label || ''; if (pickEl) pickEl.value = window.__powHostPick.table; if (label) selectedLabel = label; syncInherit(); renderPickNote(); },
+    select: function (label) { selectedLabel = label || ''; renderFloor(); renderSeatBox(false); },
+    seat: writeSeat,
+    clear: writeSeatClear,
+    seatResv: seatResv,
+    resvState: writeResvState,
+    collect: collect
+  };
+})();
+</script>
 </body>
 </html>
