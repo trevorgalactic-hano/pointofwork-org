@@ -1357,5 +1357,168 @@ label();
   }, function () {});
 })();
 </script>
+<script id="pow-os-custom">
+/* ===== POW OS CUSTOMIZER — the OS honors the business's own settings · Dec 5, 2026 =====
+   The Deep board's 🛠 IT customizer writes the business's wishes into
+   its settings: record — osName, themeDefault, doors. This module
+   reads the ACTIVE workplace's orders room (the desktop's own kit
+   resolution, mirrored from the task bar), takes the first settings:
+   record — rows arrive newest-first, the latest stands — and applies:
+     osName       → the established line shows the business by this name
+     themeDefault → window.__powThemeDefault, then the theme re-applies
+                    (a personal powThemeV1 choice still wins — the
+                    family's rule, kept by powThemeEff itself)
+     doors        → a door whose key stands false is removed from the
+                    desktop; no doors map at all = every door stands.
+   No kit, no settings record: nothing happens — the desktop renders
+   precisely as it always has. Reads only; this module writes nothing. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+  var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+
+  /* The desktop's doors, as built — the Deep customizer's own list.
+     Matching is by the tile's href with any ?prefill stripped, so the
+     seat tiles the desktop rewrites still match their door. */
+  var DOORS = [
+    ['login', '/login'], ['dashboard', '/dashboard'], ['taskdash', '#powTaskDash'],
+    ['workspace', '/workspace'], ['badge', '/badge'], ['earnings', '/earnings'],
+    ['pos', '/pos'], ['pay', '/pay'], ['screen', '/screen'], ['screens', '/screens'],
+    ['board', '/board'], ['control', '/control'], ['controls', '/controls'],
+    ['receipts', '/receipts'], ['receipt', '/receipt'], ['owner', '/owner'],
+    ['manual', '/manual'], ['membership', '/pricing'], ['manager', '/manager'],
+    ['employee', '/employee'], ['employees', '/employees'], ['deep', '/deep'],
+    ['magic', '/magic'], ['database', '/database'], ['marketing', '/database#marketing'],
+    ['activity', '/activity'], ['accountant', '/accountant'], ['reports', '/reports'],
+    ['walkietalkie', '/walkietalkie'], ['pager', '/pager'], ['pointofwork', '/pointofwork']
+  ];
+
+  /* ---------- session + workplace kits (the desktop's own scoping) ---------- */
+  var SES = null;
+  try { SES = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+  var mySlug = SES ? (SES.entitySlug || (SES.entity ? slug(SES.entity) : '')) : '';
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+  var preferredEst = ''; /* follows the desktop's business switcher */
+  function resolveKit() {
+    var list = loadKits();
+    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+    var pick = null, i;
+    if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
+    if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
+    if (!pick && view.length) pick = view[view.length - 1];
+    return pick;
+  }
+
+  /* ---------- the settings read (this module's own client, the OS way) ---------- */
+  var client = null;
+  function getClient() {
+    if (client) return client;
+    if (window.supabase && window.supabase.createClient) {
+      try { client = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) {}
+    }
+    return client;
+  }
+  function fetchSettings(room) {
+    return new Promise(function (res) {
+      var c = getClient();
+      if (!c) { res(null); return; }
+      c.from('chat_messages').select('body').eq('room', room).order('created_at', { ascending: false }).limit(200)
+        .then(function (r) {
+          var rows = (r && r.data) || [];
+          for (var i = 0; i < rows.length; i++) {
+            var b = String(rows[i].body || '');
+            if (b.indexOf('settings:') !== 0) continue;
+            try { var o = JSON.parse(b.slice(9)); if (o && typeof o === 'object') { res(o); return; } } catch (e) {}
+          }
+          res(null);
+        }, function () { res(null); });
+    });
+  }
+
+  /* ---------- applying ---------- */
+  var got = null;        /* {room, settings} once read */
+  var doorsDone = false, themeDone = false, nameDone = false;
+
+  function applyThemeAndDoors(s) {
+    if (!themeDone && (s.themeDefault === 'light' || s.themeDefault === 'dark')) {
+      window.__powThemeDefault = s.themeDefault;
+      if (window.__powApplyTheme) window.__powApplyTheme();
+      themeDone = true;
+    }
+    if (!doorsDone) {
+      doorsDone = true;
+      if (s.doors && typeof s.doors === 'object') {
+        var tiles = document.querySelectorAll('#powDesktop a.tile');
+        var byHref = {};
+        for (var i = 0; i < tiles.length; i++) {
+          var h = String(tiles[i].getAttribute('href') || '').split('?')[0];
+          if (!byHref[h]) byHref[h] = tiles[i];
+        }
+        DOORS.forEach(function (d) {
+          if (s.doors[d[0]] === false) {
+            var t = byHref[d[1]];
+            if (t && t.parentNode) t.parentNode.removeChild(t);
+          }
+        });
+      }
+    }
+  }
+  function tryName(s) {
+    if (nameDone) return true;
+    var nm = (typeof s.osName === 'string') ? trim(s.osName) : '';
+    if (!nm) { nameDone = true; return true; }
+    var el = $('powEstLine');
+    if (el && el.textContent.indexOf('— established on POW') > 0) {
+      el.textContent = '🏢 ' + nm + ' — established on POW';
+      nameDone = true;
+      return true;
+    }
+    return false;
+  }
+  function applyAll() {
+    if (got) { applyThemeAndDoors(got.settings); tryName(got.settings); return; }
+    var k = resolveKit();
+    if (!k) return;
+    var room = ordersRoom(k);
+    fetchSettings(room).then(function (s) {
+      if (!s) { got = { room: room, settings: {} }; return; }
+      got = { room: room, settings: s };
+      applyThemeAndDoors(s);
+      tryName(s);
+    });
+  }
+
+  applyAll();
+  /* the established line is painted when the desktop's own session
+     resolves, which can land after this module — keep offering the
+     name for a few seconds until it takes */
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if ((got && tryName(got.settings)) || tries > 14) clearInterval(iv);
+    else if (!got) applyAll();
+  }, 500);
+  /* follow the desktop's business switcher: a new business means its
+     own settings word */
+  document.addEventListener('click', function (ev) {
+    var row = $('powSwitchRow');
+    if (row && ev.target && row.contains(ev.target) && ev.target.tagName === 'BUTTON') {
+      preferredEst = String(ev.target.textContent || '');
+      got = null; doorsDone = false; themeDone = false; nameDone = false;
+      setTimeout(applyAll, 450);
+    }
+  });
+})();
+</script>
+
 </body>
 </html>
