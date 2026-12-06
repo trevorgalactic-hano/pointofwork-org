@@ -2166,19 +2166,34 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderReqs() {
     var board = $('invReqBoard');
     if (!board) return;
-    /* the employee's request page is their assigned forms only
-       (Trevor, Dec 6, 2026): no filing form, no lead tools, no other
-       crew's requests standing here — leads keep the whole board */
+    /* THE SPLIT (Trevor, Dec 6, 2026): this card is the LEADS' half of
+       the request workflow — file a request, assign it, print its
+       form, and confirm its drop on the Drops sheet below. The
+       assignee's pick form does NOT stand here anymore: picking lives
+       on the employee's own 📥 Request page (/requests), and a crew
+       member with picks waiting sees the door to it below. A non-lead
+       still reads the requests THEY filed standing here. */
     var openBtn = $('invRqOpen');
     if (openBtn) openBtn.style.display = myLeadRole ? '' : 'none';
     $('invRqPanel').style.display = (reqOpen && myLeadRole) ? '' : 'none';
     rqStockShow();
     renderReqCompose();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
-    var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return myLeadRole ? reqVisible(q) : reqAssignedToMe(q); });
+    var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return myLeadRole ? reqVisible(q) : sameName(q.by, myName); });
     all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
-    if (!all.length) { board.innerHTML = myLeadRole ? '<p class="empty">No requests stand here — file the first one with 📥 REQUEST.</p>' : '<p class="empty">No requests are assigned to you right now — when a lead assigns one, its form stands here, ready to pick and drop.</p>'; return; }
     var h = '';
+    if (!myLeadRole) {
+      var myPicks = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return reqAssignedToMe(q) && reqStatus(q).key === 'assigned'; });
+      if (myPicks.length) {
+        h += '<div class="moverow"><div class="mvtop"><span class="mvkind">📥 Your picks live on the Request page</span></div>' +
+          '<div class="mvmeta"><b>' + myPicks.length + (myPicks.length === 1 ? ' request is' : ' requests are') + ' assigned to you</b> to pick and drop — its form stands on your Request page, ready when you are.</div>' +
+          '<div class="btnrow"><a class="btn small" href="' + '/requests?wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code) + '">GO TO THE REQUEST PAGE →</a></div></div>';
+      }
+    }
+    if (!all.length) {
+      board.innerHTML = h + (myLeadRole ? '<p class="empty">No requests stand here — file the first one with 📥 REQUEST.</p>' : '<p class="empty">No requests you filed stand here.</p>');
+      return;
+    }
     all.forEach(function (q) {
       var stt = reqStatus(q);
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(reqItemsText(q)) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
@@ -2194,15 +2209,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         if (Array.isArray(stt.rec.lines) && stt.rec.lines.length) {
           h += '<div class="mvmeta">' + stt.rec.lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>') + '</div>';
         }
-        /* the signature step stands on the dropped form exactly as on
-           the Drops sheet — the same form, the same writer */
-        if (sg0) {
-          if (Array.isArray(sg0.lines) && sg0.lines.length) h += '<div class="mvmeta">' + sg0.lines.map(function (ln) { return esc(signLineText(ln, stt.rec)); }).join('<br>') + '</div>';
-        } else if (signOpenId === q.id && signSurface === 'card') {
-          h += signFormHTML(q, stt.rec);
-        } else {
-          h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqsign="' + esc(q.id) + '">✍️ Sign for the drop…</button></div>';
-        }
+        /* the signature is DISPLAYED here; the signing step stands on
+           the dropped form on the 📥 Request page — the receiver
+           signs there, at the drop */
+        if (sg0 && Array.isArray(sg0.lines) && sg0.lines.length) h += '<div class="mvmeta">' + sg0.lines.map(function (ln) { return esc(signLineText(ln, stt.rec)); }).join('<br>') + '</div>';
       } else if (stt.key === 'assigned') {
         h += '<div class="mvmeta">📦 <b>Assigned</b> to <b>' + esc((stt.rec.to || []).join(', ')) + '</b> · by ' + esc(stt.rec.by || '—') + ', ' + esc(fmtWhen(stt.rec.at)) + '</div>';
       } else {
@@ -2213,19 +2223,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         if (assignOpenId === q.id) h += assignPanelHTML(q);
         else h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqopen="' + esc(q.id) + '">' + (stt.key === 'assigned' ? '🗂️ Assign again…' : '🗂️ Assign…') + '</button></div>';
       }
-      if (stt.key === 'assigned' && (stt.rec.to || []).some(function (hn) { return sameName(hn, myName); })) {
-        h += '<div class="invform"><div class="fld"><label><b>Picked</b> — how many you actually pick off the shelf and load for the drop-off, counted the way each line asks — cases, pallets, or single items (the request stands beside each line)</label>';
-        (q.items || []).forEach(function (ln, i) {
-          var it = shelfItemByName(ln.name);
-          var fv = fillState[q.id] && fillState[q.id][i] != null ? fillState[q.id][i] : pickDefault(ln);
-          var ex = reqExplain(ln);
-          var ask = ((ln.mode === 'case' || ln.mode === 'pallet') && ex) ? ex : ('×' + fmtQty(ln.qty) + (ex ? ' (' + ex + ')' : ''));
-          h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ' + esc(ask) + ' asked · ' + esc(whLine(it)) + '</span>' +
-            '<input type="number" min="0" step="1" inputmode="numeric" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Picked quantity for ' + esc(ln.name) + '"><span class="rqunit">' + esc(pickUnitLabel(ln)) + '</span></div>';
-        });
-        h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">FINISH</button></div>' +
-          '<div class="statusline" data-rqfillmsg="' + esc(q.id) + '"></div></div>';
-      }
+
       h += '</div>';
     });
     board.innerHTML = h;
@@ -2374,14 +2372,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         : 'Tick at least one employee first — or switch to 👥 All employees.';
       return;
     }
-    var text = '📦 Fill inventory request — ' + reqItemsText(q) + ' → drop off at ' + q.where + (q.needBy ? ' · needed by ' + q.needBy : '');
+    var text = '📦 Fill inventory request — ' + reqItemsText(q) + ' → drop off at ' + q.where + (q.needBy ? ' · needed by ' + q.needBy : '') + ' · pick it on the Request page (/requests)';
     var day = dayKey(new Date());
     var solo = targets.length === 1;
     targets.forEach(function (name, i) {
       var rec = { v: 1, id: solo ? newId('tk') : newId('tk') + 'm' + i, hero: name, text: text, day: day, by: myName, at: solo ? Date.now() : Date.now() + i };
       writeRec('task:', rec, function () {});
       if (!sameName(name, myName)) {
-        insertMsg('pager:' + encodeURIComponent(name), '✅ TASKS — your shift list is ready on /login · 1 task for today at ' + kitEst(cur) + '. Clock in and it is waiting on your shift card.', function () {});
+        insertMsg('pager:' + encodeURIComponent(name), '✅ TASKS — your shift list is ready on /login · 1 task for today at ' + kitEst(cur) + '. Clock in and it is waiting on your shift card — and its pick form stands on the Request page (/requests).', function () {});
       }
     });
     var arec = { v: 1, req: id, to: targets.slice(), by: myName, at: new Date().toISOString() };
@@ -2389,7 +2387,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     reqAssignById[id] = arec;
     overlayReq(id, { assign: arec });
     assignOpenId = '';
-    reqFlash('✅ Assigned to ' + (targets.length <= 3 ? targets.join(', ') : targets.length + ' people'));
+    reqFlash('✅ Assigned to ' + (targets.length <= 3 ? targets.join(', ') : targets.length + ' people') + ' — the form was sent to the Request page to be picked and dropped.');
     render();
   }
   /* the drop-off notice — the requester's page + their alert rail,
@@ -2602,10 +2600,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (sg) {
         h += '<div class="mvmeta">✍️ <b>Signed at the drop</b> by <b>' + esc(sg.by || '—') + '</b>, ' + esc(fmtWhen(sg.at)) + '</div>';
         if (Array.isArray(sg.lines) && sg.lines.length) h += '<div class="mvmeta">' + sg.lines.map(function (ln) { return esc(signLineText(ln, d)); }).join('<br>') + '</div>';
-      } else if (signOpenId === q.id && signSurface === 'drops') {
-        h += signFormHTML(q, d);
       } else {
-        h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqsign="' + esc(q.id) + '">✍️ Sign for the drop…</button></div>';
+        h += '<div class="mvmeta">✍️ Not signed yet — the receiver signs on the dropped form, on the 📥 Request page.</div>';
       }
       h += '</div>';
     });
