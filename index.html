@@ -246,7 +246,8 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
             <div class="statusline" id="fdLoginStatus"></div>
           </div>
           <div id="fdSignupPane">
-            <div class="fld"><label for="fdSuName"><b>Your name at work</b> — the hero name your crew knows</label><input type="text" id="fdSuName" autocomplete="name" maxlength="60" placeholder="e.g. Emma"></div>
+            <div class="fld"><label for="fdSuFirst"><b>First name</b> — your name at work, the name your crew sees</label><input type="text" id="fdSuFirst" autocomplete="given-name" maxlength="60" placeholder="e.g. Emma"></div>
+            <div class="fld"><label for="fdSuLast"><b>Last name</b></label><input type="text" id="fdSuLast" autocomplete="family-name" maxlength="60" placeholder="e.g. Johnson"></div>
             <div class="fld"><label for="fdSuEmail"><b>Email</b></label><input type="email" id="fdSuEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
             <div class="fld"><label for="fdSuPhone"><b>Phone</b> — for text notifications, optional</label><input type="text" id="fdSuPhone" inputmode="tel" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
             <div class="fld"><label for="fdSuPw"><b>Password</b></label><input type="password" id="fdSuPw" autocomplete="new-password" maxlength="200"></div>
@@ -701,12 +702,23 @@ function fetchRoom(room, limit) {
   var band = '';
   try { band = sessionStorage.getItem('galaAgeBandV1') || ''; } catch (e) { band = ''; }
 
+  /* ---------- FIRST + LAST NAME (Dec 6, 2026) ----------
+     Trevor's order: the sign-up tab asks FIRST NAME and LAST NAME, and
+     both are required — a new sign-up with either one empty stops with
+     a clear message and makes no account. The two are stored on the
+     powlogin: record as firstName / lastName, and the member's hero —
+     the display name the roster, the assign lists, the pager and the
+     tasks read — is the two composed: "First Last". Like phone and
+     tag, the names are carried through this page's rewrites word for
+     word, so a later write never drops them. Sign-in asks nothing:
+     existing accounts are never asked and never blocked. */
+
   /* ---------- records ---------- */
   function parsePowLogin(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), remind: o.remind ? o.remind : null, tag: String(o.tag || ''), at: Number(o.at) || 0 };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), firstName: String(o.firstName || ''), lastName: String(o.lastName || ''), notify: parseNotify(o.notify), remind: o.remind ? o.remind : null, tag: String(o.tag || ''), at: Number(o.at) || 0 };
     } catch (e) {}
     return null;
   }
@@ -716,6 +728,8 @@ function fetchRoom(room, limit) {
       if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || slug(rec.entity); }
       if (rec.band) out.band = rec.band;
       if (rec.phone) out.phone = rec.phone;
+      if (rec.firstName) out.firstName = rec.firstName;
+      if (rec.lastName) out.lastName = rec.lastName;
       if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
       if (rec.remind) out.remind = rec.remind;
       if (rec.tag) out.tag = rec.tag;
@@ -1166,11 +1180,14 @@ function fetchRoom(room, limit) {
   function fdSignup() {
     var st = $('fdSignupStatus');
     if (!bandOk(st)) return;
-    var name = trim(val('fdSuName')), email = trim(val('fdSuEmail'));
+    var first = trim(val('fdSuFirst')), last = trim(val('fdSuLast'));
+    var name = first && last ? first + ' ' + last : '';
+    var email = trim(val('fdSuEmail'));
     var phone = cleanPhone(val('fdSuPhone'));
     var pw = val('fdSuPw'), pw2 = val('fdSuPw2');
     var role = roleNow();
-    if (!name) { st.textContent = 'Your name at work goes in the first box — it is the name your crew sees.'; return; }
+    if (!first) { st.textContent = 'Your first name goes in the first box — it is part of the name your crew sees.'; return; }
+    if (!last) { st.textContent = 'Your last name goes in the second box — it is part of the name your crew sees.'; return; }
     if (!/.+@.+\..+/.test(email)) { st.textContent = 'That email does not look complete.'; return; }
     if (pw.length < 6) { st.textContent = 'Passwords need at least 6 characters.'; return; }
     if (pw !== pw2) { st.textContent = 'The two passwords do not match.'; return; }
@@ -1236,7 +1253,7 @@ function fetchRoom(room, limit) {
         if (up && typeof up.then === 'function') up.then(function () {}, function () {});
       } catch (e) {}
       function writeLogin() {
-        writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band, phone: phone }, function () {
+        writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band, phone: phone, firstName: first, lastName: last }, function () {
           var dest = roleHome(role);
           writeInviteKit();
           if (role === 'it') writeInviteItTeam(name);
