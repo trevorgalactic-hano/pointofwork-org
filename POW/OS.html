@@ -60,6 +60,7 @@ label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25
 .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86em;color:var(--dim)}
 /* ===== desktop ===== */
 .desklabel{color:var(--dim);letter-spacing:.3em;font-size:.75rem;font-weight:700;margin:1.6rem 0 .6rem}
+.osgreet{font-size:1.05rem;font-weight:600;margin:0 0 .7rem}
 .desktop{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:.6rem}
 .tile{display:block;background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:.85rem .9rem;text-decoration:none;color:var(--ink)}
 .tile:hover{background:#fff;color:#000;border-color:#fff}
@@ -263,6 +264,77 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
   <!-- The desktop -->
   <div class="desklabel">THE DESKTOP</div>
+  <div class="osgreet" id="powGreeting" style="display:none"></div>
+  <script>
+  /* ===== 👋 NAME GREETING — the OS greets the member by name (Trevor, Dec 6, 2026) =====
+     "They should be greeted by First and Last name on Point of Work
+     POW OS." The name is the member's own, read from their own login
+     record (powlogin:, room pow:logins — the same read the OS's other
+     modules make): the record's hero — the display the sign-up
+     composes from its First name + Last name fields — else the
+     firstName / lastName parts the record carries, else the
+     session's hero. An email address is
+     never a name: a record whose only word is an email greets plainly.
+     Signed out, no greeting stands at all. The header box keeps the
+     business name only — the greeting stands on its own line here
+     by THE DESKTOP. */
+  (function () {
+    var el = document.getElementById('powGreeting');
+    if (!el) return;
+    var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+    var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+    function isEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '')); }
+    function clean(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+    function show(name) {
+      el.textContent = name ? ('👋 Welcome, ' + name) : '👋 Welcome';
+      el.style.display = '';
+    }
+    function nameFromRecord(o) {
+      if (!o) return '';
+      var hero = clean(o.hero || '');
+      if (hero && !isEmail(hero)) return hero;
+      var first = clean(o.firstName || o.first || o.fname || '');
+      var last = clean(o.lastName || o.last || o.lname || '');
+      var parts = [];
+      if (first && !isEmail(first)) parts.push(first);
+      if (last && !isEmail(last)) parts.push(last);
+      if (parts.length) return parts.join(' ');
+      return '';
+    }
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      if (tries > 24) { clearInterval(timer); return; }
+      if (!(window.supabase && window.supabase.createClient)) return;
+      clearInterval(timer);
+      var sb;
+      try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { return; }
+      sb.auth.getSession().then(function (r) {
+        var sess = r && r.data ? r.data.session : null;
+        if (!sess || !sess.user) return; /* signed out — no greeting stands */
+        var me = sess.user;
+        var sesHero = '';
+        try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.hero) sesHero = clean(s.hero); } catch (e) {}
+        function fallback() { return (sesHero && !isEmail(sesHero)) ? sesHero : ''; }
+        sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (res) {
+          var mine = null;
+          ((res && res.data) || []).forEach(function (row) {
+            var b = String(row.body || '');
+            if (b.indexOf('powlogin:') !== 0) return;
+            try {
+              var o = JSON.parse(b.slice(9));
+              if (!o) return;
+              var isMe = (o.uid && String(o.uid) === String(me.id)) ||
+                (me.email && o.email && String(o.email).toLowerCase() === String(me.email).toLowerCase());
+              if (isMe && (!mine || (+o.at || 0) >= (+mine.at || 0))) mine = o;
+            } catch (e) {}
+          });
+          show(nameFromRecord(mine) || fallback());
+        }, function () { show(fallback()); });
+      }, function () {});
+    }, 250);
+  })();
+  </script>
   <nav class="desktop" id="powDesktop">
     <a class="tile" id="tile-login" href="/login"><div class="ticon">🔑</div><div class="tname">Login</div><div class="tjob">Clock in for the shift</div></a>
     <a class="tile" id="tile-dashboard" href="/dashboard"><div class="ticon">🖥️</div><div class="tname">Dashboard</div><div class="tjob">Your shift on one screen</div></a>
