@@ -402,7 +402,7 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
         <div id="scrClockBody"></div>
         <div class="statusline" id="scrClockStatus"></div>
       </div>
-      <p class="fineprint" style="margin:.5rem 0 0">⏱ ▶ START MY DAY clocks you in — starting your day starts your shift clock. <b style="color:var(--ink)">Closing this page clocks you out.</b> If a close ever misses, the Clock Out button is the sure punch — and your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
+      <p class="fineprint" style="margin:.5rem 0 0">⏱ ▶ START MY DAY clocks you in — starting your day starts your shift clock. <b style="color:var(--ink)">You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</b> Your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
       <!-- POWCLK-END -->
       <!-- POWSYS-START · ⚡ POW Systems dropdown (Dropdown patch, Dec 4 2026) — removing this block restores the base -->
 <style>
@@ -1801,7 +1801,7 @@ function fetchRoom(room, limit) {
       if (clkOpen) {
         html = '<div class="powclk-state">⏱ ON THE CLOCK — since ' + esc(fmtClockT(clkOpen.in)) + '</div>' +
           '<div class="powclk-elapsed" id="scrClockElapsed">' + esc(fmtElapsedC(Date.now() - clkOpen.in)) + '</div>' +
-          '<p class="fineprint" style="margin:.25rem 0 0">Your shift clock is running at <b style="color:var(--ink)">' + esc(cur.est) + '</b>. Closing this page clocks you out.</p>' +
+          '<p class="fineprint" style="margin:.25rem 0 0">Your shift clock is running at <b style="color:var(--ink)">' + esc(cur.est) + '</b>. You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</p>' +
           '<button class="btn powclk-btn" id="scrClockOutBtn" type="button"' + (clkBusy ? ' disabled' : '') + '>🔴 CLOCK OUT — end the shift</button>';
       } else if (clkShifts.length) {
         var total = 0;
@@ -1857,32 +1857,10 @@ function fetchRoom(room, limit) {
      calls this hook on success — one clock: write, and only when no open
      shift already stands for today. */
   function powClockOnStartDay() { loadClock(function () { if (!clkOpen) clockInNow(); }); }
-  /* ---------- close = clock out: the best-effort unload punch ----------
-     The /login build's proven path: a keepalive fetch straight to the REST
-     endpoint the comms core uses; the client's own insert raced as the
-     fallback. Best-effort by nature — the card says so, out loud. */
-  function beaconClockOut(rec) {
-    var payload = JSON.stringify({ user_id: me.id, hero_name: myName, body: clockBodyOf(rec), room: ordersRoom(cur) });
-    try {
-      if (window.fetch) {
-        fetch(SB_URL + '/rest/v1/chat_messages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + (clkToken || SB_KEY), 'Prefer': 'return=minimal' },
-          body: payload,
-          keepalive: true
-        }).then(function () {}, function () {});
-        return true;
-      }
-    } catch (e) {}
-    try { insertMsg(ordersRoom(cur), clockBodyOf(rec), null); return true; } catch (e) {}
-    return false;
-  }
-  window.addEventListener('pagehide', function () {
-    if (!cur || !me || !clkOpen || clkOutSent) return;
-    clkOutSent = true;
-    var open = clkOpen;
-    beaconClockOut({ v: 1, hero: open.hero, day: open.day, in: open.in, out: Date.now(), auto: true, sid: open.sid });
-  });
+  /* ---------- the clock law (Trevor, Dec 5, 2026) ----------
+     A shift closes ONLY on the CLOCK OUT tap. There is no page-close
+     punch: closing this page or the browser leaves the shift standing,
+     and the clock card says so, out loud. */
   /* The clock follows the room on the room's own rhythm — roomRows is kept
      fresh by loadRoom + realtime — and a slow poll of its own besides, so
      the signed-in line's clock state never goes stale. */
