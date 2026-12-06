@@ -1080,6 +1080,35 @@ function fetchRoom(room, limit) {
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
     return null;
   }
+  /* POW-TABTRANSFER: a tab follows its holder — transfer:{oid, from,
+     to, by, at} records stand in the same room (append-only; the
+     register's Tab Manager writes them). For THIS report the holder
+     AT CLOSE wins: the last transfer stamped at or before the pay:
+     record's moment names the server, ahead of the pay: record's own
+     server: stamp — when the two disagree, the transfer chain is the
+     truth of whose tab it was when it closed, and the tips follow it.
+     Tabs with no transfer at or before their close report exactly as
+     they always have; transfers after the close never move history. */
+  function srParseTransfer(body) {
+    if (String(body || '').indexOf('transfer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
+    return null;
+  }
+  function srHolderAtClose(e, rows, closeAt) {
+    var chain = [];
+    (rows || []).forEach(function (r, i) {
+      var t = srParseTransfer(r.body);
+      if (t && String(t.oid) === String(e.row.id)) chain.push({ t: t, i: i });
+    });
+    chain.sort(function (a, b) {
+      var ka = String(a.t.at || ''), kb = String(b.t.at || '');
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return b.i - a.i;
+    });
+    var h = null;
+    chain.forEach(function (x) { if (String(x.t.at || '') <= String(closeAt || '')) h = x.t.to; });
+    return h;
+  }
   function srEffTotal(o, oid, rows) {
     var removed = 0, discs = [];
     (rows || []).forEach(function (r) {
@@ -1112,7 +1141,8 @@ function fetchRoom(room, limit) {
       var pr = payByOid[oid], p = pr.rec, e = orders[oid];
       if (!e) return;
       if (rowDay(p.at || pr.row.created_at) !== day) return;
-      var server = p.server || p.by || e.o.by || e.row.hero_name || '';
+      var heldAtClose = srHolderAtClose(e, rows, p.at || pr.row.created_at);
+      var server = heldAtClose !== null ? heldAtClose : (p.server || p.by || e.o.by || e.row.hero_name || '');
       var total = (typeof p.total === 'number') ? p.total : srEffTotal(e.o, e.row.id, rows);
       if (!byServer[server]) { byServer[server] = { server: server, tabs: [], total: 0, tips: 0 }; names.push(server); }
       byServer[server].tabs.push({ oid: e.row.id, n: e.o.n, total: total, tender: p.tender || e.o.tender || '', at: p.at || pr.row.created_at, forName: e.o.forName || '' });
@@ -1145,7 +1175,7 @@ function fetchRoom(room, limit) {
       });
     });
   }
-  window.__powServerReport = { build: srBuildReport, parsePay: srParsePay, effTotal: srEffTotal };
+  window.__powServerReport = { build: srBuildReport, parsePay: srParsePay, effTotal: srEffTotal, parseTransfer: srParseTransfer, holderAtClose: srHolderAtClose };
 /* POW-SERVER-REPORT-END */
 
 /* POW-EOD-START */
