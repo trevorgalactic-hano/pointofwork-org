@@ -19,6 +19,7 @@ main{max-width:560px;margin:0 auto;padding:1.6rem 1rem 3rem}
 .gcard .biz{font-size:.85rem;font-weight:700;letter-spacing:.3em;text-transform:uppercase;text-align:center}
 .gcard .kind{font-size:1.02rem;font-weight:800;letter-spacing:.42em;text-align:center;margin-top:.9rem}
 .gcard .amt{font-size:3.2rem;font-weight:800;text-align:center;margin:.55rem 0 .2rem;line-height:1.1}
+.gcard .bal{text-align:center;margin-top:.35rem;font-size:1.08rem;font-weight:700;letter-spacing:.06em}
 .gcard .codebox{margin:1rem auto .4rem;max-width:340px;text-align:center;border:2px dashed currentColor;border-radius:12px;padding:.6rem .5rem}
 .gcard .code{font-size:1.7rem;font-weight:800;letter-spacing:.22em;font-family:ui-monospace,Menlo,Consolas,monospace}
 .gcard .codelab{font-size:.72rem;letter-spacing:.26em;text-transform:uppercase;opacity:.75}
@@ -52,8 +53,12 @@ main{max-width:560px;margin:0 auto;padding:1.6rem 1rem 3rem}
    customize the gift card graphics that you send them."
    A public, read-only card: /gift?code=<CODE>&wp=<workplace slug>.
    The card is looked up across the workplace's own rooms (the same
-   workplace-wide gift search the guest tab uses), newest record for
-   the code stands, and the card renders in the design picked when it
+   workplace-wide gift search the guest tab uses), and its face
+   shows the card's CURRENT balance under the ONE balance law
+   (POW-GIFTBALANCE: face amt minus the sum of appliedAmt over the
+   card's redemption markers — the same math as the guest tab, the
+   register, and the wallet; the REDEEMED stamp lands only at $0).
+   The card renders in the design picked when it
    was minted — the gift: record's design field; cards minted before
    designs render Classic POW. This page only ever READS: it cannot
    redeem, move, or change a card. An unknown code says so honestly. */
@@ -78,6 +83,38 @@ function gcParseGift(body) {
   try { var o = JSON.parse(String(body).slice(5)); if (o && o.code) return o; } catch (e) {}
   return null;
 }
+/* POW-GIFTBALANCE: the ONE balance law — a card's balance is its
+   face amt minus the sum of appliedAmt over every redemption
+   marker for the code, computed from every gift: record the
+   workplace search returned. A marker without appliedAmt is a
+   legacy full-redemption record and consumed the whole card.
+   LEGACY: if a <CODE>-R remainder card stands, the parent's
+   balance is 0 — the -R card is the live card. */
+function gcRound2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+function gcGiftState(recs, code) {
+  code = trim(code).toUpperCase();
+  var mine = [], i, g;
+  for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === code) mine.push(g); }
+  if (!mine.length) return null;
+  var def = null;
+  for (i = 0; i < mine.length; i++) { if (!mine[i].redeemed && typeof mine[i].appliedAmt !== 'number') { def = mine[i]; break; } }
+  if (!def) def = mine[0];
+  var face = null;
+  if (typeof def.amt === 'number') face = def.amt; else if (typeof def.usd === 'number') face = def.usd;
+  if (face == null) for (i = 0; i < mine.length; i++) { if (typeof mine[i].amt === 'number') { face = mine[i].amt; break; } if (typeof mine[i].usd === 'number') { face = mine[i].usd; break; } }
+  face = gcRound2(Number(face) || 0);
+  var drawn = 0;
+  for (i = 0; i < mine.length; i++) {
+    if (!mine[i].redeemed) continue;
+    if (typeof mine[i].appliedAmt === 'number') drawn += mine[i].appliedAmt;
+    else drawn += face;
+  }
+  var balance = gcRound2(face - drawn);
+  if (balance < 0) balance = 0;
+  var rCode = code + '-R';
+  for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === rCode && !g.redeemed && typeof g.appliedAmt !== 'number') { balance = 0; break; } }
+  return { code: code, amt: face, drawn: gcRound2(drawn), balance: balance, redeemed: balance <= 0, def: def };
+}
 function gcNotFound(msg) {
   var m = $('giftMain');
   if (m) m.innerHTML = '<div class="notfound"><h2>🎁 Card not found</h2><p>' + esc(msg || 'We could not find that gift card. Check the code and the link, or ask the business that sent it.') + '</p></div>';
@@ -86,14 +123,17 @@ function gcRender(g, wp) {
   var biz = gcBizName(wp);
   var d = GC_DESIGNS[g.design] || GC_DESIGNS.classic;
   var amt = (typeof g.amt === 'number') ? g.amt : (typeof g.usd === 'number' ? g.usd : Number(g.amt) || 0);
+  var bal = (typeof g.balance === 'number') ? g.balance : null;
+  var spent = (bal != null) ? (bal <= 0) : !!g.redeemed;
   var h = '<div class="gcard ' + d.cls + '" id="giftCardFace">' +
     '<div class="biz">' + esc(biz) + '</div>' +
     '<div class="kind">' + d.accent + 'GIFT CARD</div>' +
     '<div class="amt">' + esc(money(amt)) + '</div>' +
+    (bal != null ? '<div class="bal" id="giftBalance">Balance left: ' + esc(money(bal)) + '</div>' : '') +
     '<div class="codebox"><div class="codelab">Your gift card code</div><div class="code">' + esc(String(g.code).toUpperCase()) + '</div></div>' +
     '<div class="redeem">Redeemable at ' + esc(biz) + '</div>' +
     '<div class="mint">Minted by PointOfWork.org</div>' +
-    (g.redeemed ? '<div class="stamp" id="giftRedeemedStamp">REDEEMED</div>' : '') +
+    (spent ? '<div class="stamp" id="giftRedeemedStamp">REDEEMED</div>' : '') +
     '</div>';
   var m = $('giftMain');
   if (m) m.innerHTML = h;
@@ -108,15 +148,16 @@ function gcBoot() {
   sb.from('chat_messages').select('id,body,created_at').like('room', 'orders:' + wp + ':%')
     .order('created_at', { ascending: false }).limit(800)
     .then(function (r) {
-      var rows = (r && r.data) || [], found = null;
-      for (var i = 0; i < rows.length; i++) {
-        var g = gcParseGift(rows[i].body);
-        if (g && trim(g.code).toUpperCase() === code) { found = g; break; }   /* rows arrive newest-first: the first match stands */
-      }
-      if (found) gcRender(found, wp); else gcNotFound();
+      var rows = (r && r.data) || [], recs = [];
+      for (var i = 0; i < rows.length; i++) { var g = gcParseGift(rows[i].body); if (g) recs.push(g); }
+      var st = gcGiftState(recs, code);
+      if (!st) { gcNotFound(); return; }
+      var face = {}; for (var k in st.def) face[k] = st.def[k];
+      face.code = st.code; face.amt = st.amt; face.balance = st.balance; face.redeemed = st.redeemed ? 1 : 0;
+      gcRender(face, wp);
     }, function () { gcNotFound('The card could not be read just now — check your connection and refresh.'); });
 }
-window.__powGiftCard = { render: gcRender, notFound: gcNotFound, parse: gcParseGift, bizName: gcBizName, designs: GC_DESIGNS };
+window.__powGiftCard = { render: gcRender, notFound: gcNotFound, parse: gcParseGift, bizName: gcBizName, designs: GC_DESIGNS, state: gcGiftState };
 gcBoot();
 /* POW-GIFTCARD-END */
 </script>
