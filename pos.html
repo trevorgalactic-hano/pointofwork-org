@@ -1954,11 +1954,11 @@ function fetchRoom(room, limit) {
 
 
 
-  /* ---------- 💳 SEND PAYMENT TO GUEST + the close-out gate (Dec 5, 2026) ----------
+  /* ---------- 💳 Send to guest for payment + the close-out gate (Dec 5, 2026) ----------
      Trevor's flow: the meal is finished (the order stands DONE) → the
      server sends the guest the payment → the guest pays on their own
      phone → only then can the server close the ticket.
-       SEND: the DONE card's 💳 SEND PAYMENT TO GUEST reuses /pay's
+       SEND: the DONE card's 💳 Send to guest for payment reuses /pay's
        send-a-pay-link machinery — the business's own payment link
        (settings: sqLink) with its QR on screen for the guest standing
        here; when the order carries a guest contact (order.cust, from
@@ -2051,9 +2051,118 @@ function fetchRoom(room, limit) {
     return '💳 ' + spEst() + ' — your bill of ' + money(total) + ' for Order #' + o.n + '. Your tab window: ' + link +
       ' — it shows your receipt and your payment options: card on your phone, or pay with your server. The total to pay is ' + money(total) + '. Thank you!';
   }
+  /* POW-PAYSENDPREF-START */
+  /* ---------- 💳 PAYMENT LINKS GO WHERE THE GUEST ASKED (POW-PAYSENDPREF, Dec 6, 2026) ----------
+     Trevor's order: "Make it so when you send payment to guest it
+     sends the link to the email or phone number of guest who ordered
+     based on their preference." Both staff send paths — the board's
+     💳 Send to guest for payment (the Tab Manager's 📤 Send tab rides the
+     same function) and the Tab Manager's 🧾 CLOSE TICKET payment
+     request — route by the guest's preference, in this order:
+       1. the guest's customer-account preference — payPref
+          ('email'|'text') on their standing customer: record in
+          pow:customers, matched by the order's cust email;
+       2. the order's own cust.pref, captured on the guest menu when
+          the guest left both an email and a phone;
+       3. the fallback: email when the order carries one, else text.
+     A preference only routes where the order actually carries that
+     contact — a "text me" guest whose order carries no phone still
+     gets the link by email. The send keeps the family's shape:
+     exactly ONE notify:{kind:'pay-link'} with to + via set to the
+     routed destination, AND the staff member's own Mail / Messages
+     app opens composed with the same tab link + total (grOpenCompose
+     — the receipt send's own door). POW never claims it sent
+     anything; the human taps send in their own app. No guest contact
+     on the order → no notify, no app opens, zero writes, and the
+     card says it plainly: "No guest contact on this order — settle
+     at the register." A tab already settled (a pay: record stands)
+     refuses the send with the receipts' own settled wording —
+     "✓ SETTLED — $<total> paid" — again no notify, no app. (The
+     DONE auto-send is not a staff send path and is untouched.) */
+  var psStatus = {};   /* oid -> the plain-words note standing on the card (this device only) */
+  function psAcctPref(cust, done) {
+    if (!cust || !cust.email) { done(null); return; }
+    fetchRoom('pow:customers', 800).then(function (rows) {
+      var pref = null;
+      (rows || []).some(function (r) {
+        var c = eseParseCustomer(r.body);
+        if (c && String(c.email || '').toLowerCase() === cust.email) { pref = (c.payPref === 'email' || c.payPref === 'text') ? c.payPref : null; return true; }
+        return false;
+      });
+      done(pref);
+    }, function () { done(null); });
+  }
+  /* the routed channel for an order's contact: {via, to} or null */
+  function psResolveRoute(o, cust, done) {
+    if (!cust) { done(null); return; }
+    var orderPref = (o && o.cust && (o.cust.pref === 'email' || o.cust.pref === 'text')) ? o.cust.pref : null;
+    psAcctPref(cust, function (acctPref) {
+      var prefs = [acctPref, orderPref], i, p;
+      for (i = 0; i < prefs.length; i++) {
+        p = prefs[i];
+        if (p === 'email' && cust.email) { done({ via: 'email', to: cust.email }); return; }
+        if (p === 'text' && cust.phone) { done({ via: 'text', to: cust.phone }); return; }
+      }
+      if (cust.email) { done({ via: 'email', to: cust.email }); return; }
+      if (cust.phone) { done({ via: 'text', to: cust.phone }); return; }
+      done(null);
+    });
+  }
+  /* POW-PAYSENDPREF settle path (Trevor, Dec 6, 00:43): "Make it work
+     for send tab to settle with payment." The same two sends carry the
+     SETTLE path, built entirely from the receipts' own SETTLE YOUR TAB
+     machinery (POW-SETTLELINK — stlSettings / stlConnected /
+     stlPaypalLink / stlInfo, called here, never copied): when the
+     workplace's settings carry a provider link (sqLink, any provider),
+     the message gains a settle line FIRST — "💳 SETTLE YOUR TAB — Pay
+     $<exact effTotal> with <Provider>: <link>" — and the tab link
+     second (the guest can still view the itemized tab, use a gift
+     card, or pick another way). PayPal.me links get the amount
+     appended by stlPaypalLink itself, whose bare-link pattern IS the
+     double-glue guard: a paypal.me link already carrying an amount
+     never rides as a settle link at all (the receipts' own rule), and
+     no amount is glued onto any other provider's link — theirs goes
+     as-is with the exact total stated in the line. The notify gains
+     settle:<the final link sent> and total:<effTotal>. Connected by
+     Square app ids alone (no link on file) or no provider at all →
+     no settle line, no fake link: the tab link only, under the tab
+     body's own honest line that the payment options stand on the tab
+     page. */
+  function psSettle(o, oid) {
+    var st = stlSettings();
+    if (!st || !trim(st.sqLink)) return null;   /* no provider link on file — nothing honest to send */
+    var eff = spEffTotal(o, oid, roomRows);
+    var pp = stlPaypalLink(st, eff);
+    if (pp) return { link: pp, total: eff, name: 'PayPal' };
+    if (String(st.provider || '').toLowerCase() === 'paypal') return null;   /* the guard: an amount already rides that link — it never goes out as a settle link */
+    var p = String(st.provider || '').toLowerCase();
+    var name = p === 'stripe' ? 'Stripe' : p === 'square' ? 'Square' : p === 'other' ? 'Pay by link' : '';
+    return { link: trim(st.sqLink), total: eff, name: name };
+  }
+  function psSendBody(o, oid, baseBody) {
+    var s = psSettle(o, oid);
+    if (!s) return { body: baseBody, settle: null };
+    var line = '💳 SETTLE YOUR TAB — Pay ' + money(s.total) + (s.name ? ' with ' + s.name : '') + ': ' + s.link;
+    return { body: line + '\n' + baseBody, settle: s };
+  }
+  function psOpenCompose(route, o, bodyText) {
+    var url = route.via === 'email'
+      ? 'mailto:' + route.to + '?subject=' + encodeURIComponent(spEst() + ' — your payment link, Order #' + o.n) + '&body=' + encodeURIComponent(bodyText)
+      : 'sms:' + route.to + '?&body=' + encodeURIComponent(bodyText);
+    grOpenCompose(url);
+    return route.via === 'email'
+      ? '📧 Payment link opened in your Mail app, addressed to ' + route.to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)'
+      : '💬 Payment link opened in your Messages app, addressed to ' + route.to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)';
+  }
+  /* POW-PAYSENDPREF-END */
   function spSendPayment(e) {
     var o = e.o, oid = e.row.id, link = spTabLink(oid);   /* POW-TABFLOW: the guest tab window, not the raw provider link */
     if (!cur || spSending[oid]) return;
+    /* POW-PAYSENDPREF settle: a tab with a pay: standing is settled —
+       the send refuses with the receipts' own settled wording
+       (stlInfo's settled state), no notify, no app opens. */
+    var infS = stlInfo(o, oid);
+    if (infS && infS.state === 'settled') { psStatus[oid] = '✓ SETTLED — ' + money(infS.total) + ' paid'; renderBoard(); if (typeof tmRender === 'function') tmRender(); return; }
     /* a pay-link already standing for this order is never duplicated —
        the tab link + QR simply stand on the card again (re-show). */
     for (var sni = 0; sni < roomRows.length; sni++) {
@@ -2062,11 +2171,22 @@ function fetchRoom(room, limit) {
     }
     spShowQr[oid] = true;
     var cust = spCustFromOrder(o);
-    if (!cust) { renderBoard(); return; }   /* in-person: the tab link + QR stand on the card; nothing is queued */
+    if (!cust) { psStatus[oid] = 'No guest contact on this order — settle at the register.'; renderBoard(); if (typeof tmRender === 'function') tmRender(); return; }   /* POW-PAYSENDPREF: no contact → no notify, no app opens, zero writes — the card says it plainly; the tab link + QR still stand for the guest in front of you */
     spSending[oid] = true;
-    var via = cust.email ? 'email' : 'text';
-    var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBody(o, link, oid), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid };
-    insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(out), function () { spSending[oid] = false; loadRoom(); });
+    /* POW-PAYSENDPREF: the link routes by the guest's preference —
+       the account's payPref, then the order's cust.pref, then
+       email-when-carried else text — and the staff member's own
+       Mail / Messages app opens composed with the same link. */
+    psResolveRoute(o, cust, function (route) {
+      if (!route) { spSending[oid] = false; psStatus[oid] = 'No guest contact on this order — settle at the register.'; renderBoard(); return; }
+      var built = psSendBody(o, oid, spLinkBody(o, link, oid));   /* POW-PAYSENDPREF settle: the settle line rides first when a provider link stands */
+      var out = { v: 1, kind: 'pay-link', to: route.to, email: cust.email || '', phone: cust.phone || '', via: route.via, body: built.body, link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid };
+      if (built.settle) { out.settle = built.settle.link; out.total = built.settle.total; }
+      insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(out), function () { spSending[oid] = false; loadRoom(); });
+      psStatus[oid] = psOpenCompose(route, o, built.body);
+      renderBoard();
+      if (typeof tmRender === 'function') tmRender();
+    });
     spRememberCustomer(ordersRoom(cur), cust, o.forName || '', oid, !!(o.cust && o.cust.mkt === 1));
     renderBoard();
   }
@@ -2410,11 +2530,12 @@ function fetchRoom(room, limit) {
       btnRow.appendChild(cBtn);
     } else {
       var b = document.createElement('button');
-      b.type = 'button'; b.className = 'btn small'; b.textContent = '💳 SEND PAYMENT TO GUEST';
+      b.type = 'button'; b.className = 'btn small'; b.textContent = '💳 Send to guest for payment';
       b.addEventListener('click', function () { spSendPayment(e); });
       btnRow.appendChild(b);
     }
     zone.appendChild(btnRow);
+    if (psStatus[oid]) { var psn = document.createElement('div'); psn.className = 'onote'; psn.textContent = psStatus[oid]; zone.appendChild(psn); }   /* POW-PAYSENDPREF: the send's plain-words note */
     if (spShowQr[oid] && link) {
       var qz = document.createElement('div'); qz.style.marginTop = '.55rem';
       var a = document.createElement('a');
@@ -3675,9 +3796,17 @@ function fetchRoom(room, limit) {
       var cust = spCustFromOrder(o);
       if (!cust) { loadRoom(); return; }   /* no guest contact — the closereq stands; the card's plain line carries it */
       var link = spTabLink(oid);
-      var via = cust.email ? 'email' : 'text';
-      var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: tmCloseReqBody(o, link, oid), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid, closeReq: 1 };
-      insertMsg(rm, 'notify:' + JSON.stringify(out), function () { loadRoom(); });
+      /* POW-PAYSENDPREF: the payment request routes by the guest's
+         preference, exactly like the board send, and the staff
+         member's own Mail / Messages app opens composed with it. */
+      psResolveRoute(o, cust, function (route) {
+        if (!route) { loadRoom(); return; }
+        var built = psSendBody(o, oid, tmCloseReqBody(o, link, oid));   /* POW-PAYSENDPREF settle: same settle path as the board send */
+        var out = { v: 1, kind: 'pay-link', to: route.to, email: cust.email || '', phone: cust.phone || '', via: route.via, body: built.body, link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid, closeReq: 1 };
+        if (built.settle) { out.settle = built.settle.link; out.total = built.settle.total; }
+        insertMsg(rm, 'notify:' + JSON.stringify(out), function () { loadRoom(); });
+        psStatus[oid] = psOpenCompose(route, o, built.body);
+      });
       spRememberCustomer(rm, cust, o.forName || '', oid, !!(o.cust && o.cust.mkt === 1));
     });
   }
@@ -4079,6 +4208,7 @@ function fetchRoom(room, limit) {
       div.appendChild(act);
       if (ttPickerOid === oid && ttCanTransfer(holder)) div.appendChild(ttPickerFor(e, holder));
       var grt = grButtonsFor(e, null); if (grt) div.appendChild(grt);
+      if (psStatus[oid]) { var psn2 = document.createElement('div'); psn2.className = 'onote'; psn2.textContent = psStatus[oid]; div.appendChild(psn2); }   /* POW-PAYSENDPREF: the send's plain-words note */
       var lk = document.createElement('div');
       lk.id = 'tmLink-' + oid; lk.className = 'onote'; lk.style.display = 'none'; lk.style.wordBreak = 'break-all';
       div.appendChild(lk);
