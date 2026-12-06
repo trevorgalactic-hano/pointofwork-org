@@ -2288,6 +2288,69 @@ label();
     L.push('<div class="gt-total">' + money(m.math.eff) + '</div>');
     return L.join('');
   }
+  /* ---------- 🧾 GET YOUR RECEIPT (POW-GUESTRECEIPT, Dec 5, 2026) ----------
+     Trevor's order: "Make option to email or text guest receipt
+     for bar order." Once the tab is DONE — or closed (a pay:
+     record stands) — the guest can take the receipt with them:
+     📧 Email my receipt / 💬 Text my receipt, one button per
+     contact already on the order (cust.email / cust.phone; if
+     only one contact exists, only that button shows). POW has
+     no mail or text server of its own, so a tap does two honest
+     things: (1) queues ONE notify: {kind:'receipt', sent:0} in
+     the orders room, for a sending service to pick up later;
+     (2) opens the guest's OWN Mail / Messages app with the
+     receipt composed, addressed to themselves — they tap send.
+     The copy never claims POW emailed or texted anything. */
+  function gtCust(m) {
+    var c = (m && m.o && m.o.cust) || {};
+    return { email: trim(typeof c.email === 'string' ? c.email : ''), phone: trim(typeof c.phone === 'string' ? c.phone : '') };
+  }
+  function gtReceiptText(m) {
+    var o = m.o, L = [];
+    L.push(gtEst);
+    L.push('Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' · for ' + o.forName : ''));
+    L.push('--------------------------------');
+    o.items.forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); });
+    L.push('--------------------------------');
+    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    L.push('Subtotal: ' + money(sub));
+    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
+    var tip = (typeof o.tip === 'number') ? o.tip : (m.pay && typeof m.pay.tip === 'number' ? m.pay.tip : null);
+    if (typeof tip === 'number' && tip > 0) L.push('Tip: ' + money(tip));
+    m.adjLines.forEach(function (al) { L.push(al.text + ': −' + money(al.amt)); });
+    L.push('TOTAL: ' + money(m.math.eff));
+    if (m.pay) L.push('✅ Paid & closed — thank you!');
+    L.push('Your tab: ' + location.href);
+    L.push('Powered by POW — Point of Work Systems');
+    return L.join('\n');
+  }
+  function gtReceiptRowHtml(m) {
+    if (!m || !(m.status === 'DONE' || m.pay)) return '';
+    var c = gtCust(m);
+    if (!c.email && !c.phone) return '';
+    var text = gtReceiptText(m);
+    var h = '<div class="gt-receipt"><h2 style="text-align:center;margin-top:1rem">🧾 GET YOUR RECEIPT</h2><div class="btnrow">';
+    if (c.email) h += '<a class="btn ghost" id="gtRcptEmail" href="mailto:' + esc(c.email) + '?subject=' + encodeURIComponent('Your receipt from ' + gtEst) + '&amp;body=' + encodeURIComponent(text) + '">📧 Email my receipt</a>';
+    if (c.phone) h += '<a class="btn ghost" id="gtRcptText" href="sms:' + esc(c.phone.replace(/[^0-9+]/g, '')) + '?&amp;body=' + encodeURIComponent(text) + '">💬 Text my receipt</a>';
+    h += '</div><div class="statusline" id="gtRcptStatus"></div></div>';
+    return h;
+  }
+  function gtQueueReceipt(m, channel) {
+    var c = gtCust(m);
+    var to = channel === 'email' ? c.email : c.phone;
+    if (!to) return;
+    var hero = (m.o.forName && m.o.forName !== 'the counter') ? m.o.forName : 'Guest';
+    var rec = { v: 1, kind: 'receipt', oid: m.oid, channel: channel, to: to, sent: 0, at: new Date().toISOString() };
+    gtInsert('notify:' + JSON.stringify(rec), hero).then(function () {});
+    var st = $('gtRcptStatus');
+    if (st) st.textContent = 'Your receipt is ready in your Mail/Messages — just tap send.';
+  }
+  function gtWireReceipt(m) {
+    var eb = $('gtRcptEmail'), tb = $('gtRcptText');
+    if (eb) eb.addEventListener('click', function () { gtQueueReceipt(m, 'email'); });
+    if (tb) tb.addEventListener('click', function () { gtQueueReceipt(m, 'text'); });
+  }
   function gtClaimedText(via) {
     if (via === 'card') return 'You marked this tab as paid by card on your phone — your server will confirm it and close your tab. Thank you!';
     if (via === 'server') return 'Your server is on it — they\'ll take your payment at the table and close your tab.';
@@ -2306,7 +2369,8 @@ label();
       return;
     }
     if (m.pay) {
-      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<h2 style="text-align:center">✅ Paid &amp; closed — thank you for dining with us!</h2></div>';
+      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<h2 style="text-align:center">✅ Paid &amp; closed — thank you for dining with us!</h2>' + gtReceiptRowHtml(m) + '</div>';
+      gtWireReceipt(m);
       return;
     }
     var h = '<div class="card">' + gtReceiptHtml(m);
@@ -2327,6 +2391,7 @@ label();
       h += '<div class="statusline" id="gtStatus"></div>';
       h += '</div>';
     }
+    h += gtReceiptRowHtml(m);
     h += '<p class="fineprint">POW never sees card numbers — card payment runs in the business\'s own payment system, and your server confirms it before the tab closes.</p>';
     h += '</div>';
     box.innerHTML = h;
@@ -2342,6 +2407,7 @@ label();
     if (sv) sv.addEventListener('click', function () { gtClaim('server'); });
     var kb = $('gtCounterBtn');
     if (kb) kb.addEventListener('click', function () { gtClaim('counter'); });
+    gtWireReceipt(m);
   }
   function gtClaim(via) {
     var m = gtState.model;
@@ -2369,7 +2435,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt };
 })();
 /* POW-GUESTTAB-END */
 </script>
