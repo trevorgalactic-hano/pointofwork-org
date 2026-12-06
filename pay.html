@@ -163,6 +163,9 @@ html.pow-guest #powGuestTab,body.pow-guest #powGuestTab{display:block}
 .gt-paid{display:inline-block;border:2px solid var(--ink);border-radius:8px;padding:.15rem .6rem;font-weight:800;letter-spacing:.14em;transform:rotate(-4deg)}
 .gt-line{display:flex;justify-content:space-between;gap:1rem;padding:.18rem 0;border-bottom:1px dashed var(--line)}
 .gt-line span:last-child{white-space:nowrap}
+.gt-gift{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
+.gt-giftrow{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin-top:.5rem}
+.gt-giftrow input{flex:1 1 170px;max-width:290px;padding:.55rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);text-transform:uppercase}
 </style>
 </head>
 <body>
@@ -2126,8 +2129,9 @@ label();
    payclaim: and the server verifies before the ticket closes. When
    the pay: record lands, this window turns into the paid receipt.
    Manager fixes (POW-SETTLEFIX adjust: records) fold into the total —
-   the guest always sees the settle-up figure — and gift cards never
-   appear as receipt lines. No sign-in, no device workplace: the link
+   the guest always sees the settle-up figure. A gift card the guest
+   redeems here (POW-GIFTREDEEM) rides the same adjust: rail and shows
+   as its own 🎁 line. No sign-in, no device workplace: the link
    names the room (orders:<slug>:<code>) and the tab (oid). The guest
    client is anonymous — guest rows carry user_id null, hero = the
    name on the order. */
@@ -2195,6 +2199,19 @@ label();
     return { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '' };
   }
   function gtParseAdjust(body) { var o = jparse(body, 'adjust:'); return (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) ? o : null; }
+  function gtParseGift(body) { var o = jparse(body, 'gift:'); return (o && typeof o.code === 'string' && trim(o.code)) ? o : null; }
+  /* gift cards by code — rows arrive newest-first, so the first
+     record seen for a code is the standing one */
+  function gtGiftByCode(rows) {
+    var m = {};
+    (rows || []).forEach(function (r) {
+      var g = gtParseGift(r.body);
+      if (!g) return;
+      var key = trim(g.code).toUpperCase();
+      if (key && !m[key]) m[key] = g;
+    });
+    return m;
+  }
 
   /* the settle-up math — POW-SETTLEFIX's formula, mirrored exactly:
      total − removes − discounts (a pct takes its % of the post-removal
@@ -2226,7 +2243,7 @@ label();
       var a = gtParseAdjust(r.body);
       if (!a || String(a.oid) !== String(oid)) return;
       if (a.kind === 'remove') out.push({ text: 'Manager fix — ' + a.name + ' removed · ' + (a.reason || ''), amt: round2((Number(a.price) || 0) * (Number(a.qty) || 0)) });
-      else out.push({ text: 'Manager fix — ' + (a.reason || ''), amt: (typeof a.amt === 'number') ? a.amt : round2(math.post * (Number(a.pct) || 0) / 100) });
+      else out.push({ text: (String(a.reason || '').indexOf('Gift card ') === 0) ? ('🎁 ' + a.reason) : ('Manager fix — ' + (a.reason || '')), amt: (typeof a.amt === 'number') ? a.amt : round2(math.post * (Number(a.pct) || 0) / 100) });
     });
     return out.reverse();
   }
@@ -2262,13 +2279,14 @@ label();
       pay: payByOid[String(oid)] || null,
       claim: claimByOid[String(oid)] || null,
       settings: settings || { sqApp: '', sqLoc: '', sqLink: '' },
+      gifts: gtGiftByCode(rows),
       math: gtAdjustMath(pick.o, oid, rows),
       adjLines: gtAdjLines(pick.o, oid, rows)
     };
   }
 
   /* ---------- rendering ---------- */
-  var gtState = { model: null, cardOpened: false, busy: false };
+  var gtState = { model: null, cardOpened: false, busy: false, giftMsg: '', giftBusy: false };
   function gtReceiptHtml(m) {
     var o = m.o, L = [];
     L.push('<h2 style="text-align:center;margin-bottom:.2rem">🧾 YOUR TAB — ' + esc(gtEst.toUpperCase()) + '</h2>');
@@ -2351,6 +2369,82 @@ label();
     if (eb) eb.addEventListener('click', function () { gtQueueReceipt(m, 'email'); });
     if (tb) tb.addEventListener('click', function () { gtQueueReceipt(m, 'text'); });
   }
+  /* ---------- 🎁 REDEEM A GIFT CARD (POW-GIFTREDEEM, Dec 5, 2026) ----------
+     Trevor's order: "A way to redeem gift card on payment tab."
+     On the OPEN tab the guest types a gift card code and applies
+     it against the tab. Gift cards are the business's own cards —
+     gift: records in this room ({code, amt, oid, redeemed:0}; the
+     latest record for a code stands). A redemption rides the
+     POW-SETTLEFIX rail, so it is honored everywhere the settle-up
+     figure is read, with no new read paths:
+       (a) an adjust: {kind:'discount', amt:applied,
+           reason:'Gift card <CODE>', by:<guest>} — the due drops
+           by applied in the register close and the server report;
+       (b) a fresh gift: record for the code with redeemed:1
+           (+ amt, appliedAmt, this tab's oid) — the card can
+           never redeem twice;
+       (c) when the card is worth more than the due, a remainder
+           gift: record under a fresh code (<CODE>-R) carrying the
+           leftover at redeemed:0 — the guest keeps that code.
+     The row hides the moment the tab is closed (the paid receipt
+     state replaces it), and it lives only in this guest window.
+     POW never holds money; a gift card is the business's own
+     card, and no copy here claims otherwise. */
+  function gtGiftRowHtml(m) {
+    if (!m || m.pay) return '';
+    var h = '<div class="gt-gift"><h2 style="text-align:center;margin-top:.4rem">🎁 HAVE A GIFT CARD?</h2>';
+    h += '<div class="gt-giftrow"><input id="gtGiftCode" type="text" placeholder="Gift card code" autocomplete="off" autocapitalize="characters"><button class="btn" id="gtGiftApply" type="button">APPLY</button></div>';
+    h += '<div class="statusline" id="gtGiftStatus">' + (gtState.giftMsg ? esc(gtState.giftMsg) : '') + '</div></div>';
+    return h;
+  }
+  function gtGiftSay(t) { var st = $('gtGiftStatus'); if (st) st.textContent = t || ''; }
+  function gtApplyGift() {
+    var m = gtState.model;
+    if (!m || !m.found || gtState.giftBusy) return;
+    var inp = $('gtGiftCode');
+    var code = trim(inp ? inp.value : '').toUpperCase();
+    if (!code) { gtGiftSay('Enter your gift card code first.'); return; }
+    gtState.giftBusy = true;
+    gtGiftSay('Checking your gift card…');
+    gtFetch(300).then(function (rows) {
+      function done(msg) { gtState.giftBusy = false; gtState.giftMsg = msg; gtGiftSay(msg); }
+      if (rows === null) { done('That could not be checked — check your connection and try again.'); return; }
+      var fresh = gtBuildModel(rows);
+      if (!fresh.found || String(fresh.oid) !== String(m.oid)) { done('That could not be checked — ask your server and they\'ll resend your tab.'); return; }
+      if (fresh.pay) { done('This tab is already closed.'); return; }
+      var card = gtGiftByCode(rows)[code] || null;
+      if (!card) { done('That code doesn\'t match a gift card here.'); return; }
+      if (card.redeemed) { done('That gift card has already been redeemed.'); return; }
+      var cardAmt = round2(Number(card.amt) || 0);
+      if (!(cardAmt > 0)) { done('That gift card has no balance left.'); return; }
+      var applied = round2(Math.min(cardAmt, fresh.math.eff));
+      if (!(applied > 0)) { done('Your tab is already at $0.00 — there\'s nothing for the gift card to cover.'); return; }
+      var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
+      var left = round2(cardAmt - applied), newDue = round2(fresh.math.eff - applied), at = new Date().toISOString();
+      gtInsert('adjust:' + JSON.stringify({ oid: fresh.oid, kind: 'discount', amt: applied, reason: 'Gift card ' + code, by: hero, at: at }), hero).then(function (r1) {
+        if (!r1) { done('That could not be applied — check your connection and try again.'); return; }
+        gtInsert('gift:' + JSON.stringify({ code: code, amt: cardAmt, appliedAmt: applied, oid: fresh.oid, redeemed: 1, at: at }), hero).then(function () {
+          function finish() {
+            var msg;
+            if (left > 0) msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '. You still have ' + money(left) + ' on gift card ' + code + '-R — keep that code.';
+            else if (newDue <= 0) msg = '🎁 ' + money(applied) + ' applied — your tab is covered by the gift card. Your server will close it out.';
+            else msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '.';
+            gtState.giftBusy = false;
+            gtState.giftMsg = msg;
+            gtLoad();
+          }
+          if (left > 0) gtInsert('gift:' + JSON.stringify({ code: code + '-R', amt: left, oid: null, redeemed: 0, at: at }), hero).then(function () { finish(); });
+          else finish();
+        });
+      });
+    });
+  }
+  function gtWireGift() {
+    var b = $('gtGiftApply');
+    if (b) b.addEventListener('click', function () { gtApplyGift(); });
+    var inp = $('gtGiftCode');
+    if (inp) inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); gtApplyGift(); } });
+  }
   function gtClaimedText(via) {
     if (via === 'card') return 'You marked this tab as paid by card on your phone — your server will confirm it and close your tab. Thank you!';
     if (via === 'server') return 'Your server is on it — they\'ll take your payment at the table and close your tab.';
@@ -2391,6 +2485,7 @@ label();
       h += '<div class="statusline" id="gtStatus"></div>';
       h += '</div>';
     }
+    h += gtGiftRowHtml(m);
     h += gtReceiptRowHtml(m);
     h += '<p class="fineprint">POW never sees card numbers — card payment runs in the business\'s own payment system, and your server confirms it before the tab closes.</p>';
     h += '</div>';
@@ -2408,6 +2503,7 @@ label();
     var kb = $('gtCounterBtn');
     if (kb) kb.addEventListener('click', function () { gtClaim('counter'); });
     gtWireReceipt(m);
+    gtWireGift();
   }
   function gtClaim(via) {
     var m = gtState.model;
@@ -2435,7 +2531,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, parseGift: gtParseGift };
 })();
 /* POW-GUESTTAB-END */
 </script>
