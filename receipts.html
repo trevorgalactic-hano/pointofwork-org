@@ -1224,6 +1224,22 @@ function fetchRoom(room, limit) {
     } catch (e) {}
     return null;
   }
+  function eodParseClockEdit(body) {
+    if (String(body || '').indexOf('clockedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(10));
+      if (o && typeof o.sid === 'number' && o.reason) {
+        return {
+          sid: o.sid,
+          in: (typeof o.in === 'number') ? o.in : null,
+          outSet: Object.prototype.hasOwnProperty.call(o, 'out'),
+          out: (typeof o.out === 'number') ? o.out : null,
+          reason: String(o.reason), by: String(o.by || ''), at: (typeof o.at === 'number') ? o.at : 0
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
   function eodParseLead(body, heroName) {
     if (String(body || '').indexOf('lead:') !== 0) return null;
     try {
@@ -1314,10 +1330,21 @@ function fetchRoom(room, limit) {
       var c = eodParseClock(r.body);
       if (c && c.day === day) { var k = c.hero + '|' + c.sid; if (!latestClock[k]) latestClock[k] = c; }
     });
+    /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid layers over the base
+       record — the corrected times are what the day's crew hours pay on,
+       and an edit can close a shift whose clock-out was never recorded.
+       The base clock: record is never rewritten. */
+    var latestEdit = {};
+    rows.forEach(function (r) {
+      var e = eodParseClockEdit(r.body);
+      if (e && !latestEdit[String(e.sid)]) latestEdit[String(e.sid)] = e;
+    });
     var crewMs = 0, crewMap = {};
     Object.keys(latestClock).forEach(function (k) {
       var c = latestClock[k];
-      if (c.out != null && c.out >= c.in) { var ms = c.out - c.in; crewMs += ms; crewMap[c.hero] = (crewMap[c.hero] || 0) + ms; }
+      var ein = c.in, eout = c.out, ed = latestEdit[String(c.sid)];
+      if (ed) { if (typeof ed.in === 'number') ein = ed.in; if (ed.outSet) eout = ed.out; }
+      if (eout != null && eout >= ein) { var ms = eout - ein; crewMs += ms; crewMap[c.hero] = (crewMap[c.hero] || 0) + ms; }
     });
     var crew = Object.keys(crewMap).map(function (h) { return { hero: h, hours: round2(crewMap[h] / 3600000) }; });
     crew.sort(function (a, b) { return b.hours - a.hours; });
