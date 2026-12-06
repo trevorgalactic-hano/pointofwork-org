@@ -467,6 +467,14 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       </div>
     </div>
 
+    <div class="card" id="powPasskeyCard">
+      <h2>🔑 Passkeys</h2>
+      <p class="fineprint" style="margin-top:0">A passkey signs you in with your face, fingerprint, or device PIN — no password to type. Add one to this device while you're signed in, then use the passkey button on the login form.</p>
+      <button class="btn small" id="powPkCardAddBtn" type="button">🔑 ADD A PASSKEY TO THIS DEVICE</button>
+      <div id="powPkCardList" style="margin-top:.35rem"></div>
+      <div class="statusline" id="powPkCardStatus"></div>
+    </div>
+
     <div class="card" id="dbCard">
       <h2>👑 The owner's database — today's logins</h2>
       <p class="fineprint" style="margin-top:0">An owner picking their <b style="color:var(--ink)">own</b> workplace sees their login database here: every employee's clock record today, from this workplace's room only. Read-only — the full records office stands at <a href="/controls">🗂️ Controls</a>.</p>
@@ -1561,6 +1569,105 @@ function fetchRoom(room, limit) {
       refreshPasskeys();
     }, function (err) { if (st) st.textContent = passkeyFail(err, 'add'); });
   });
+
+  /* ---------- Passkeys in the signed-in view: the #appView card ----------
+     Dec 6, 2026 follow-up (Trevor, live test 10:05 CT): he signed in with
+     his password and could not find where to ADD a passkey — the box
+     above lives in the set-new-password pane, which only a reset link or
+     a 6-digit code sign-in ever shows; the password road lands straight
+     in the app. This card is the same door standing in the signed-in
+     view. It forks nothing: adding rides sb.auth.registerPasskey(), the
+     list rides sb.auth.passkey.list(), removing rides
+     sb.auth.passkey.delete({ passkeyId }), and every refusal is spoken
+     by the module's own passkeyFail() with the module's own copies. The
+     one behavior the card adds is the remove guard — the first tap arms
+     the button ("Tap again to remove") and only the second tap deletes.
+     Entry: every sign-in road ends at enterApp, which reloads the page,
+     and bootCore then shows #appView on the standing session — the one
+     door into this view. The card refreshes its list when that view is
+     shown, watched here so none of the roads needed editing. */
+  var powPkCardArmedId = '';
+  function renderPkCardList(items) {
+    var box = $('powPkCardList');
+    if (!box) return;
+    powPkCardArmedId = '';
+    if (!items.length) {
+      box.innerHTML = '<p class="fineprint" style="margin:.2rem 0 0">No passkeys on this account yet.</p>';
+      return;
+    }
+    var html = '';
+    items.forEach(function (pk) {
+      var nm = pk.friendly_name || pk.friendlyName || 'Passkey';
+      var when = '';
+      try { if (pk.created_at) when = 'Added ' + fmtWhen(new Date(pk.created_at).getTime()); } catch (e) {}
+      html += '<div class="pkrow"><span class="pknm">🔑 ' + esc(nm) + (when ? '<span class="pkmeta">' + esc(when) + '</span>' : '') + '</span>' +
+        '<button class="btn small ghost" type="button" data-pkcarddel="' + esc(pk.id || '') + '" data-pkcardname="' + esc(nm) + '">REMOVE</button></div>';
+    });
+    box.innerHTML = html;
+  }
+  function refreshPkCard() {
+    var box = $('powPkCardList');
+    if (!box) return;
+    if (!sb || !sb.auth || !sb.auth.passkey || typeof sb.auth.passkey.list !== 'function') { box.innerHTML = ''; return; }
+    sb.auth.passkey.list().then(function (res) {
+      if (res && res.error) { box.innerHTML = ''; return; }
+      var d = res ? res.data : null, items = [];
+      if (Array.isArray(d)) items = d;
+      else if (d && Array.isArray(d.passkeys)) items = d.passkeys;
+      renderPkCardList(items);
+    }, function () { box.innerHTML = ''; });
+  }
+  function powPkCardAdd() {
+    var st = $('powPkCardStatus');
+    if (!sb || !sb.auth || typeof sb.auth.registerPasskey !== 'function') { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('powPkCardAddBtn'); btn.disabled = true;
+    st.textContent = 'Follow your device\'s prompt to save the passkey…';
+    sb.auth.registerPasskey().then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = passkeyFail(res.error, 'add'); return; }
+      st.textContent = '✅ Passkey added — next time, sign in with the passkey button.';
+      refreshPkCard();
+    }, function (err) { btn.disabled = false; st.textContent = passkeyFail(err, 'add'); });
+  }
+  $('powPkCardAddBtn').addEventListener('click', powPkCardAdd);
+  $('powPkCardList').addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-pkcarddel]') : null;
+    if (!b) return;
+    var id = b.getAttribute('data-pkcarddel');
+    var st = $('powPkCardStatus');
+    if (!id) return;
+    if (powPkCardArmedId !== id) {
+      /* First tap only arms: nothing is deleted. Any other row's button
+         falls back to REMOVE, so one button ever stands armed. */
+      powPkCardArmedId = id;
+      var rows = $('powPkCardList').querySelectorAll('[data-pkcarddel]');
+      for (var i = 0; i < rows.length; i++) rows[i].textContent = 'REMOVE';
+      b.textContent = 'Tap again to remove';
+      if (st) st.textContent = 'One more tap takes "' + (b.getAttribute('data-pkcardname') || 'Passkey') + '" off this account — it will stop signing you in.';
+      return;
+    }
+    powPkCardArmedId = '';
+    if (!sb || !sb.auth || !sb.auth.passkey || typeof sb.auth.passkey.delete !== 'function') return;
+    b.disabled = true;
+    sb.auth.passkey.delete({ passkeyId: id }).then(function (res) {
+      if (res && res.error) { if (st) st.textContent = passkeyFail(res.error, 'add'); refreshPkCard(); return; }
+      if (st) st.textContent = '✅ Passkey removed.';
+      refreshPkCard();
+    }, function (err) { if (st) st.textContent = passkeyFail(err, 'add'); refreshPkCard(); });
+  });
+  /* The list fills when the signed-in view is entered: bootCore shows
+     #appView once a session stands, and that flip is what is watched. */
+  (function () {
+    var av = $('appView');
+    if (!av || typeof MutationObserver !== 'function') return;
+    var shown = av.style.display === 'block';
+    if (shown) refreshPkCard();
+    new MutationObserver(function () {
+      var now = av.style.display === 'block';
+      if (now && !shown) refreshPkCard();
+      shown = now;
+    }).observe(av, { attributes: true, attributeFilter: ['style'] });
+  })();
 
   /* ---------- SIGN UP ---------- */
   function powSignup() {
