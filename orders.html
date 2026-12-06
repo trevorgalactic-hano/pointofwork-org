@@ -761,6 +761,17 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 #powcPop img.powcImg{max-width:100%;border-radius:8px;margin-top:6px}
 #powcPop audio{width:100%;margin-top:6px}
 #powcPop .powcMore{font-size:12px;opacity:.75;margin-top:6px}
+.powcTasks{margin-top:9px;border-top:1px solid rgba(127,127,127,.5);padding-top:7px}
+.powcTasksHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:900;letter-spacing:.04em;font-size:13px}
+.powcTkCount{opacity:.7;font-weight:700}
+.powcTkRow{display:flex;align-items:flex-start;gap:7px;margin:6px 0}
+.powcTkRow input[type=checkbox]{margin-top:2px;width:16px;height:16px;flex:none;accent-color:currentColor}
+.powcTkMain{flex:1;min-width:0}
+.powcTkText{word-wrap:break-word}
+.powcTkText.done{text-decoration:line-through;opacity:.75}
+.powcTkMeta{font-size:12px;opacity:.8;margin-top:1px}
+.powcTkBtn{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:3px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;margin-top:3px}
+.powcTkEmpty{font-size:12.5px;opacity:.8;margin:4px 0 2px}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -1001,12 +1012,15 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       '<div class="powcRecent" id="powcRecent" style="display:none"></div>' +
       '<div id="powcTalk">HOLD TO TALK</div>' +
       '<select class="powcSel" id="powcChanSel" aria-label="Your station"></select>' +
-      '<div class="powcNote" id="powcNote"></div>';
+      '<div class="powcNote" id="powcNote"></div>' +
+      '<div class="powcTasks" id="powcTasks"><div class="powcTasksHead"><span>✅ MY TASKS — TODAY</span><span class="powcTkCount" id="powcTkCount"></span></div><div id="powcTkList"><div class="powcTkEmpty">Reading your tasks…</div></div><div class="powcNote" id="powcTkNote"></div></div>';
     document.body.appendChild(bub);
     $('powcSwitch').addEventListener('click', function () { setOn(!station.on); });
     $('powcReplay').addEventListener('click', function () { armAudio(); if (playing && playing.audioSrc) playSrc(playing.audioSrc); });
     $('powcChanSel').addEventListener('change', function () { switchStation(this.value); });
     wireTalk($('powcTalk'));
+    $('powcTkList').addEventListener('change', tkOnChange);
+    $('powcTkList').addEventListener('click', tkOnClick);
     paintStation();
   }
   function paintStation() {
@@ -1035,6 +1049,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var b = $('powcBubble'); if (!b) return;
     b.style.display = '';
     paintStation(); renderMissed(); renderRecent();
+    tkMaybeLoad();
     scheduleFold();
   }
   function closeBubble() { var b = $('powcBubble'); if (b) b.style.display = 'none'; if (foldTimer) { clearTimeout(foldTimer); foldTimer = null; } }
@@ -1643,6 +1658,223 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       }, 20000);
     });
   }
+
+  /* ================= my tasks — the carried list + the task timer (Dec 6, 2026) =================
+     Trevor's orders: "Tasks follow them throughout pointofwork.org" and
+     "Add a timer so at times how long it takes to do each task till it
+     moves to the next." The bubble gains ✅ MY TASKS — TODAY: the
+     member's own list from their workplace's ORDERS room, the family's
+     own records — task: / task-del: / task-done: / task-sign: — read
+     exactly the way the Power OS task bar reads them (newest word per
+     id wins; the hero matched on the canonical name from pow:logins,
+     the account email as the legacy alias), and the check-off writes
+     the task-done record byte-for-byte the way /tasks writes it. The
+     timer rides the same family: task-start: {v:1, id, by, at} (at is
+     an ISO string; auto:1 when the clock moved on its own) opens a
+     task's clock; checking the task done closes it and the next open
+     task on the list starts by itself. One running clock per person;
+     a task's total is the sum of its start→stop segments read off the
+     record stream — a segment stops at the next start on the same
+     person's list or at the task's own done. A task never started
+     checks off exactly as before: the timer is an addition, never a
+     gate. One fetch per wake of the bubble; the ticking face is a
+     local one-second render, never a poll. */
+  var tkKit = null, tkRoom = '', tkLoaded = false, tkLastLoad = 0, tkFailed = false, tkLoadP = null;
+  var tkTasks = {}, tkDone = {}, tkSign = {}, tkStarts = {}, tkDoneAt = {};
+  var tkHero = '', tkEmail = '', tkCanon = {};
+  function tkTms(x) { if (typeof x === 'number') return x; var n = Date.parse(x || ''); return isFinite(n) ? n : 0; }
+  function tkToday() { var d = new Date(); return d.getFullYear() + '-' + cgPad2(d.getMonth() + 1) + '-' + cgPad2(d.getDate()); }
+  function tkSame(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+  function tkJparse(body, prefix) { if (String(body || '').indexOf(prefix) !== 0) return null; try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {} return null; }
+  function tkResolveKit() {
+    var kits = myKits();
+    if (!kits.length) return null;
+    var ses = null; try { ses = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); } catch (e) {}
+    var want = ses ? (ses.entitySlug || (ses.entity ? slug(ses.entity) : '')) : '';
+    if (want) { for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) return kits[i]; } }
+    return kits[kits.length - 1];
+  }
+  function tkState(t) { if (tkSign[t.id]) return { k: 'signed', by: tkSign[t.id].by }; if (tkDone[t.id] === true) return { k: 'done' }; return { k: 'open' }; }
+  function tkListFor(hero, email, day) {
+    var out = [], seen = {};
+    Object.keys(tkTasks).forEach(function (id) {
+      var t = tkTasks[id];
+      if (t.day !== day) return;
+      if (tkSame(t.hero, hero) || (email && tkSame(t.hero, email))) { if (!seen[id]) { seen[id] = 1; out.push(t); } }
+    });
+    out.sort(function (a, b) { var d = tkTms(a.at) - tkTms(b.at); if (d) return d; return String(a.id) < String(b.id) ? -1 : 1; });
+    return out;
+  }
+  function tkTiming(t, list) {
+    var starts = (tkStarts[t.id] || []).slice().sort(function (a, b) { return a - b; });
+    if (!starts.length) return { total: 0, running: false, since: 0 };
+    var all = [];
+    list.forEach(function (o) { (tkStarts[o.id] || []).forEach(function (s) { all.push(s); }); });
+    all.sort(function (a, b) { return a - b; });
+    var doneAt = tkDone[t.id] === true ? (tkDoneAt[t.id] || 0) : 0;
+    var total = 0, running = false, since = 0;
+    starts.forEach(function (s) {
+      var end = 0;
+      for (var i = 0; i < all.length; i++) { if (all[i] > s) { end = all[i]; break; } }
+      if (doneAt && (!end || doneAt < end)) end = doneAt;
+      if (end && end > s) total += end - s;
+      else if (!doneAt) { running = true; since = s; }
+    });
+    return { total: total, running: running, since: since };
+  }
+  function tkFmtDur(ms) {
+    var s = Math.floor(ms / 1000); if (s < 60) return s + 's';
+    var m = Math.floor(s / 60); if (m < 60) return m + 'm';
+    return Math.floor(m / 60) + 'h ' + cgPad2(m % 60) + 'm';
+  }
+  function tkFmtTick(ms) {
+    var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+    return (h ? h + ':' : '') + cgPad2(m) + ':' + cgPad2(ss);
+  }
+  function tkCollect(rows) {
+    var decided = {}, dones = {}, doneAts = {}, signs = {}, starts = {};
+    rows.forEach(function (r) {
+      var b = r.body;
+      var d = tkJparse(b, 'task-del:'); if (d && d.id) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var t = tkJparse(b, 'task:'); if (t && t.id && t.hero && t.text && t.day) { if (!(t.id in decided)) decided[t.id] = t; return; }
+      var td = tkJparse(b, 'task-done:'); if (td && td.id) { if (!(td.id in dones)) { dones[td.id] = !!td.done; doneAts[td.id] = tkTms(td.at); } return; }
+      var ts = tkJparse(b, 'task-sign:'); if (ts && ts.id && ts.by) { if (!(ts.id in signs)) signs[ts.id] = { by: String(ts.by), at: ts.at || 0 }; return; }
+      var st = tkJparse(b, 'task-start:'); if (st && st.id) { (starts[st.id] = starts[st.id] || []).push(tkTms(st.at)); return; }
+    });
+    tkTasks = {};
+    Object.keys(decided).forEach(function (id) { if (decided[id]) tkTasks[id] = decided[id]; });
+    Object.keys(tkTasks).forEach(function (id) { var t = tkTasks[id]; var c = tkCanon[String(t.hero).toLowerCase()]; if (c && !tkSame(c, t.hero)) t.hero = c; });
+    tkDone = dones; tkDoneAt = doneAts; tkSign = signs; tkStarts = starts;
+  }
+  function tkResolveHero(rows) {
+    tkHero = myName; tkEmail = (me && me.email) || ''; tkCanon = {};
+    var ses = null; try { ses = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); } catch (e) {}
+    var mySlug = ses ? (ses.entitySlug || (ses.entity ? slug(ses.entity) : '')) : '';
+    (rows || []).forEach(function (r) {
+      var o = tkJparse(r.body, 'powlogin:');
+      if (!o || !o.hero) return;
+      if (me && String(o.uid || '') === String(me.id)) { tkHero = String(o.hero); if (o.email) tkEmail = String(o.email); }
+      if (!o.entitySlug || !mySlug || o.entitySlug === mySlug || (me && String(o.uid || '') === String(me.id))) {
+        tkCanon[String(o.hero).toLowerCase()] = String(o.hero);
+        if (o.email) tkCanon[String(o.email).toLowerCase()] = String(o.hero);
+      }
+    });
+  }
+  function tkLoad(force) {
+    if (!$('powcTkList') || !sb || !me) return Promise.resolve();
+    if (tkLoadP) return tkLoadP;
+    tkKit = tkResolveKit();
+    if (!tkKit) { tkLoaded = true; tkRender(); return Promise.resolve(); }
+    tkRoom = ordersRoom(tkKit);
+    tkLoadP = Promise.all([fetchRoom(tkRoom, 800, false), fetchRoom('pow:logins', 200, false)]).then(function (lists) {
+      tkLoadP = null; tkLastLoad = Date.now(); tkFailed = false;
+      tkResolveHero(lists[1]);
+      tkCollect(lists[0]);
+      tkLoaded = true;
+      tkRender();
+    }, function () { tkLoadP = null; tkFailed = true; tkRender(); });
+    return tkLoadP;
+  }
+  function tkMaybeLoad() {
+    if (!$('powcTkList')) return;
+    if (!tkLoaded || Date.now() - tkLastLoad > 20000) tkLoad(false);
+    else tkRender();
+  }
+  function tkCounts(list) {
+    var d = 0;
+    list.forEach(function (t) { if (tkState(t).k !== 'open') d++; });
+    return list.length ? (d + '/' + list.length + ' done') : '';
+  }
+  function tkRowHTML(t, list) {
+    var st = tkState(t);
+    var tm = tkTiming(t, list);
+    var h = '<div class="powcTkRow">' +
+      '<input type="checkbox" data-tk="' + esc(t.id) + '"' + (st.k !== 'open' ? ' checked' : '') + (st.k === 'signed' ? ' disabled' : '') + ' aria-label="Done: ' + esc(t.text) + '">' +
+      '<div class="powcTkMain"><div class="powcTkText' + (st.k !== 'open' ? ' done' : '') + '">' + esc(t.text) + '</div>' +
+      '<div class="powcTkMeta">';
+    if (st.k === 'signed') h += '✔ SIGNED OFF by ' + esc(st.by);
+    else if (st.k === 'done') h += '✓ DONE — AWAITING SIGN-OFF';
+    else h += '⏳ OPEN';
+    if (t.station) h += ' · ' + esc(t.station);
+    if (t.by) h += ' · from ' + esc(t.by);
+    if (st.k === 'done' && tm.total > 0) h += ' · ⏱ took ' + tkFmtDur(tm.total);
+    if (st.k === 'open' && tm.running) h += ' · ⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + tkFmtTick(tm.total + (Date.now() - tm.since)) + '</span>';
+    else if (st.k === 'open' && tm.total > 0) h += ' · ⏱ ' + tkFmtDur(tm.total) + ' banked';
+    h += '</div>';
+    if (st.k === 'open' && !tm.running) h += '<button type="button" class="powcTkBtn" data-start="' + esc(t.id) + '">▶ ' + (tm.total > 0 ? 'Resume' : 'Start') + '</button>';
+    if (st.k === 'open' && tm.running) h += '<span class="powcTkMeta">⏱ clock running</span>';
+    h += '</div></div>';
+    return h;
+  }
+  function tkRender() {
+    var list = $('powcTkList'), count = $('powcTkCount');
+    if (!list) return;
+    if (!tkKit) { if (count) count.textContent = ''; list.innerHTML = '<div class="powcTkEmpty">No workplace on this device yet — your tasks land here once your workplace is set up.</div>'; return; }
+    if (!tkLoaded) { list.innerHTML = '<div class="powcTkEmpty">' + (tkFailed ? 'The task list could not be reached — check your connection.' : 'Reading your tasks…') + '</div>'; return; }
+    var mine = tkListFor(tkHero, tkEmail, tkToday());
+    if (count) count.textContent = tkCounts(mine);
+    if (!mine.length) { list.innerHTML = '<div class="powcTkEmpty">No tasks assigned today.</div>'; return; }
+    list.innerHTML = mine.map(function (t) { return tkRowHTML(t, mine); }).join('');
+  }
+  function tkNote(t) { var n = $('powcTkNote'); if (n) n.textContent = t || ''; }
+  function tkWrite(prefix, rec) {
+    return new Promise(function (res) { insertMsg(tkRoom, prefix + JSON.stringify(rec), function (row) { res(row); }); });
+  }
+  function tkStart(id, auto) {
+    var rec = { v: 1, id: id, by: tkHero || myName, at: new Date().toISOString() };
+    if (auto) rec.auto = 1;
+    return tkWrite('task-start:', rec);
+  }
+  function tkAutoNext(afterId) {
+    var list = tkListFor(tkHero, tkEmail, tkToday());
+    var idx = -1, i;
+    for (i = 0; i < list.length; i++) { if (list[i].id === afterId) { idx = i; break; } }
+    if (idx < 0) return Promise.resolve(null);
+    for (i = 0; i < list.length; i++) { if (tkTiming(list[i], list).running) return Promise.resolve(null); }
+    for (i = idx + 1; i < list.length; i++) { if (tkState(list[i]).k === 'open') return tkStart(list[i].id, true); }
+    return Promise.resolve(null);
+  }
+  function tkToggle(id, done) {
+    var t = tkTasks[id]; if (!t) return;
+    var st = tkState(t);
+    if (st.k === 'signed') { tkNote('✔ Signed off by ' + st.by + ' — that task is locked.'); tkRender(); return; }
+    tkWrite('task-done:', { v: 1, id: id, done: done ? 1 : 0, by: tkHero || myName, at: Date.now() }).then(function (row) {
+      if (!row) { tkNote('It could not be written — check your connection and try again.'); tkRender(); return; }
+      tkLoad(true).then(function () {
+        if (done && t.day === tkToday()) {
+          tkAutoNext(id).then(function (r2) {
+            tkNote(r2 ? '✓ Checked off — ⏱ the clock moved to your next task.' : '✓ Checked off.');
+            if (r2) tkLoad(true);
+          });
+        } else {
+          tkNote(done ? '✓ Checked off.' : '↩️ Back to open.');
+        }
+      });
+    });
+  }
+  function tkOnChange(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var id = el.getAttribute('data-tk');
+    if (id) tkToggle(id, !!el.checked);
+  }
+  function tkOnClick(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var id = el.getAttribute('data-start');
+    if (id) tkStart(id, false).then(function (row) {
+      if (row) { tkNote('⏱ Clock started.'); tkLoad(true); }
+      else tkNote('It could not be written — check your connection and try again.');
+    });
+  }
+  setInterval(function () {
+    var box = $('powcTkList'); if (!box) return;
+    var els = box.querySelectorAll('[data-tk-live]');
+    for (var i = 0; i < els.length; i++) {
+      var banked = Number(els[i].getAttribute('data-banked') || 0), since = Number(els[i].getAttribute('data-since') || 0);
+      if (since) els[i].textContent = tkFmtTick(banked + (Date.now() - since));
+    }
+  }, 1000);
 
   /* ================= /walkietalkie: sync-only — mirror its station, never double up ================= */
   function wtSyncBoot() {
