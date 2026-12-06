@@ -166,6 +166,9 @@ html.pow-guest #powGuestTab,body.pow-guest #powGuestTab{display:block}
 .gt-gift{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
 .gt-giftrow{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin-top:.5rem}
 .gt-giftrow input{flex:1 1 170px;max-width:290px;padding:.55rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);text-transform:uppercase}
+.gt-zero{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
+.gt-tiprow{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin:.5rem 0}
+.btn.ghost.gt-on{background:var(--ink);color:#000;border-color:var(--ink)}
 </style>
 </head>
 <body>
@@ -2131,7 +2134,9 @@ label();
    Manager fixes (POW-SETTLEFIX adjust: records) fold into the total —
    the guest always sees the settle-up figure. A gift card the guest
    redeems here (POW-GIFTREDEEM) rides the same adjust: rail and shows
-   as its own 🎁 line. No sign-in, no device workplace: the link
+   as its own 🎁 line. When a gift card zeroes the tab, the guest
+   closes it themselves (POW-ZEROCLOSE) and the close lands in the
+   server's receipts like any other. No sign-in, no device workplace: the link
    names the room (orders:<slug>:<code>) and the tab (oid). The guest
    client is anonymous — guest rows carry user_id null, hero = the
    name on the order. */
@@ -2200,6 +2205,17 @@ label();
   }
   function gtParseAdjust(body) { var o = jparse(body, 'adjust:'); return (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) ? o : null; }
   function gtParseGift(body) { var o = jparse(body, 'gift:'); return (o && typeof o.code === 'string' && trim(o.code)) ? o : null; }
+  function gtParseTransfer(body) { var o = jparse(body, 'transfer:'); return (o && o.oid && o.to) ? o : null; }
+  /* the tab's holder — rows arrive newest-first, so the first
+     transfer: seen for the tab is the latest: its to: holds the
+     tab; with no transfer, the order's own by: (the register's
+     server attribution, mirrored) */
+  function gtHolder(m, rows) {
+    var t = null;
+    (rows || []).forEach(function (r) { if (t) return; var x = gtParseTransfer(r.body); if (x && String(x.oid) === String(m.oid)) t = x; });
+    if (t) return t.to;
+    return (m.o && m.o.by) || (m.entry && m.entry.row && m.entry.row.hero_name) || '';
+  }
   /* gift cards by code — rows arrive newest-first, so the first
      record seen for a code is the standing one */
   function gtGiftByCode(rows) {
@@ -2273,6 +2289,18 @@ label();
     }
     if (!pick) return { found: false };
     var oid = pick.row.id, st = statusByOid[String(oid)] || null;
+    var math = gtAdjustMath(pick.o, oid, rows);
+    /* POW-ZEROCLOSE: how much of this tab gift cards have covered —
+       the sum of its gift adjust: lines (reason 'Gift card <CODE>') */
+    var giftSum = 0, giftCodes = [];
+    (rows || []).forEach(function (r) {
+      var a = gtParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid) || a.kind !== 'discount') return;
+      if (String(a.reason || '').indexOf('Gift card ') !== 0) return;
+      giftSum = round2(giftSum + ((typeof a.amt === 'number') ? a.amt : round2(math.post * (Number(a.pct) || 0) / 100)));
+      var gc = trim(String(a.reason).slice(10));
+      if (gc && giftCodes.indexOf(gc) < 0) giftCodes.push(gc);
+    });
     return {
       found: true, entry: pick, o: pick.o, oid: oid,
       status: st ? st.st : 'NEW',
@@ -2280,13 +2308,15 @@ label();
       claim: claimByOid[String(oid)] || null,
       settings: settings || { sqApp: '', sqLoc: '', sqLink: '' },
       gifts: gtGiftByCode(rows),
-      math: gtAdjustMath(pick.o, oid, rows),
+      math: math,
+      giftSum: giftSum,
+      giftCodes: giftCodes,
       adjLines: gtAdjLines(pick.o, oid, rows)
     };
   }
 
   /* ---------- rendering ---------- */
-  var gtState = { model: null, cardOpened: false, busy: false, giftMsg: '', giftBusy: false };
+  var gtState = { model: null, cardOpened: false, busy: false, giftMsg: '', giftBusy: false, zeroTipPct: null, zeroBusy: false, zeroClosed: false, zeroQueue: false };
   function gtReceiptHtml(m) {
     var o = m.o, L = [];
     L.push('<h2 style="text-align:center;margin-bottom:.2rem">🧾 YOUR TAB — ' + esc(gtEst.toUpperCase()) + '</h2>');
@@ -2445,6 +2475,85 @@ label();
     var inp = $('gtGiftCode');
     if (inp) inp.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); gtApplyGift(); } });
   }
+  /* ---------- 🎁 ZERO-CLOSE (POW-ZEROCLOSE, Dec 5, 2026) ----------
+     Trevor's order, after his own live gift-card test zeroed his
+     $24 tab: "Send receipt after tab is zero — tab is closed and
+     moves to receipts." When a GIFT CARD brings the tab to exactly
+     $0.00, the CLOSE OUT block becomes a 🎁 COVERED BY GIFT CARD
+     panel: the applied line, an optional tip (10/15/20% of the
+     pre-gift total — the settle-up figure before the gift card —
+     or No tip), and one CLOSE MY TAB button. Nothing writes until
+     the guest taps it. The tap writes the family's close records,
+     mirroring the register close's shapes: a pay: {oid,
+     confirm:'gift-card', server:<the tab's holder>, total:0,
+     tip:<chosen>, at} and a status: {v:2, n, oid, st:'DONE',
+     by:<guest>, at} — exactly once: a standing pay: stands the
+     flow down and the page's closed state takes over. The tab
+     lands in the server report on /receipts like any other close,
+     the page flips to its paid receipt state, and the receipt
+     send-out is queued the moment the close lands. A tab zeroed
+     by a manager discount alone never sees this panel — the
+     trigger is a gift application, per Trevor's words; the
+     server's normal close stands there. */
+  function gtZeroGift(m) {
+    if (!m || !m.found || m.pay) return null;
+    if (!m.math || m.math.eff !== 0) return null;
+    if (!(m.giftSum > 0)) return null;
+    return { giftSum: m.giftSum, codes: m.giftCodes || [], preGift: round2(m.math.eff + m.giftSum) };
+  }
+  function gtZeroPanelHtml(m, zg) {
+    var h = '<div class="gt-zero"><h2 style="text-align:center;margin-top:.4rem">🎁 COVERED BY GIFT CARD</h2>';
+    zg.codes.forEach(function (c) { h += '<p class="fineprint" style="text-align:center;font-size:.98rem;margin:.1rem 0">🎁 Gift card ' + esc(c) + ' applied</p>'; });
+    h += '<p style="text-align:center">' + money(zg.giftSum) + ' covered by gift card — your tab is at $0.00.</p>';
+    h += '<p class="fineprint" style="text-align:center">Add a tip for your server? Tips figure on ' + money(zg.preGift) + ' — the tab before the gift card.</p>';
+    h += '<div class="gt-tiprow">';
+    [10, 15, 20].forEach(function (p) {
+      h += '<button class="btn ghost' + (gtState.zeroTipPct === p ? ' gt-on' : '') + '" id="gtTip' + p + '" type="button">' + p + '% · ' + money(round2(zg.preGift * p / 100)) + '</button>';
+    });
+    h += '<button class="btn ghost' + (gtState.zeroTipPct === 0 ? ' gt-on' : '') + '" id="gtTip0" type="button">No tip</button>';
+    h += '</div>';
+    h += '<div class="btnrow"><button class="btn big" id="gtZeroClose" type="button">CLOSE MY TAB</button></div>';
+    h += '<div class="statusline" id="gtZeroStatus"></div></div>';
+    return h;
+  }
+  function gtWireZero(m, zg) {
+    [10, 15, 20, 0].forEach(function (p) {
+      var b = $('gtTip' + p);
+      if (b) b.addEventListener('click', function () { gtState.zeroTipPct = p; gtRender(gtState.model); });
+    });
+    var cb = $('gtZeroClose');
+    if (cb) cb.addEventListener('click', function () { gtZeroClose(); });
+  }
+  function gtZeroClose() {
+    var m = gtState.model;
+    if (!m || !m.found || gtState.zeroBusy) return;
+    gtState.zeroBusy = true;
+    var st = $('gtZeroStatus');
+    if (st) st.textContent = 'Closing your tab…';
+    gtFetch(300).then(function (rows) {
+      function fail(msg) { gtState.zeroBusy = false; var s = $('gtZeroStatus'); if (s) s.textContent = msg; }
+      if (rows === null) { fail('That could not be closed — check your connection and try again.'); return; }
+      var fresh = gtBuildModel(rows);
+      if (!fresh.found || String(fresh.oid) !== String(m.oid)) { fail('That could not be closed — ask your server and they\'ll resend your tab.'); return; }
+      if (fresh.pay) { gtState.zeroBusy = false; gtLoad(); return; }   /* a close already stands — never a second */
+      var zg = gtZeroGift(fresh);
+      if (!zg) { gtState.zeroBusy = false; gtLoad(); return; }          /* no longer a gift-zeroed tab — stand down */
+      var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
+      var pct = (typeof gtState.zeroTipPct === 'number') ? gtState.zeroTipPct : 0;
+      var tip = round2(zg.preGift * pct / 100);
+      var payRec = { oid: fresh.oid, confirm: 'gift-card', server: gtHolder(fresh, rows), total: 0, tip: tip, at: new Date().toISOString() };
+      gtInsert('pay:' + JSON.stringify(payRec), hero).then(function (r1) {
+        if (!r1) { fail('That could not be closed — check your connection and try again.'); return; }
+        var stRec = { v: 2, n: fresh.o.n, oid: fresh.oid, st: 'DONE', by: hero, at: new Date().toISOString() };
+        gtInsert('status:' + JSON.stringify(stRec), hero).then(function () {
+          gtState.zeroBusy = false;
+          gtState.zeroClosed = true;
+          gtState.zeroQueue = true;
+          gtLoad();
+        });
+      });
+    });
+  }
   function gtClaimedText(via) {
     if (via === 'card') return 'You marked this tab as paid by card on your phone — your server will confirm it and close your tab. Thank you!';
     if (via === 'server') return 'Your server is on it — they\'ll take your payment at the table and close your tab.';
@@ -2463,11 +2572,23 @@ label();
       return;
     }
     if (m.pay) {
-      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<h2 style="text-align:center">✅ Paid &amp; closed — thank you for dining with us!</h2>' + gtReceiptRowHtml(m) + '</div>';
+      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<h2 style="text-align:center">✅ Paid &amp; closed — thank you for dining with us!</h2>' + (gtState.zeroClosed ? '<p class="fineprint" style="text-align:center;font-size:.98rem">✅ Tab closed — your receipt is ready below, and this tab is in your server\'s receipts.</p>' : '') + gtReceiptRowHtml(m) + '</div>';
       gtWireReceipt(m);
+      if (gtState.zeroQueue) {
+        /* POW-ZEROCLOSE: the guest just closed this tab themselves —
+           stage the receipt send-out now, before they pick a channel
+           (consumed once; a later reload queues nothing) */
+        gtState.zeroQueue = false;
+        var zc = gtCust(m);
+        gtQueueReceipt(m, zc.email ? 'email' : 'text');
+      }
       return;
     }
     var h = '<div class="card">' + gtReceiptHtml(m);
+    var zg = gtZeroGift(m);
+    if (zg) {
+      h += gtZeroPanelHtml(m, zg);
+    } else {
     h += '<h2 style="text-align:center;margin-top:1rem">CLOSE OUT YOUR TAB</h2>';
     if (m.claim) {
       h += '<p class="fineprint" style="font-size:.98rem">' + esc(gtClaimedText(m.claim.via)) + '</p>';
@@ -2485,7 +2606,8 @@ label();
       h += '<div class="statusline" id="gtStatus"></div>';
       h += '</div>';
     }
-    h += gtGiftRowHtml(m);
+    }
+    if (!zg) h += gtGiftRowHtml(m);
     h += gtReceiptRowHtml(m);
     h += '<p class="fineprint">POW never sees card numbers — card payment runs in the business\'s own payment system, and your server confirms it before the tab closes.</p>';
     h += '</div>';
@@ -2504,6 +2626,7 @@ label();
     if (kb) kb.addEventListener('click', function () { gtClaim('counter'); });
     gtWireReceipt(m);
     gtWireGift();
+    if (zg) gtWireZero(m, zg);
   }
   function gtClaim(via) {
     var m = gtState.model;
@@ -2531,7 +2654,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, parseGift: gtParseGift };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
 })();
 /* POW-GUESTTAB-END */
 </script>
