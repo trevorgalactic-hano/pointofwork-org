@@ -2211,10 +2211,52 @@ function fetchRoom(room, limit) {
       });
     }, function () {});
   }
-  /* redeem a gift card against this tab — the card is validated against
-     THIS business's own room (the only room read), the standing gift:
-     record is rewritten redeemed:1, and the card's USD value comes off
-     the tab through the family's own adjust: layer. */
+  /* POW-GIFTBALANCE: the ONE balance law — a card's balance is
+     its face amt minus the sum of appliedAmt over every
+     redemption marker for the code, computed from this room's
+     gift: records (the register reads the card's home room). A
+     marker without appliedAmt is a legacy full-redemption record
+     (the old register copy) and consumed the whole card. LEGACY:
+     if a <CODE>-R remainder card stands, the parent's balance is
+     0 — the -R card is the live card. The same math runs on the
+     guest tab, the card page, and the customer wallet. */
+  function spGiftRecs(rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var g = spParseGift(r.body); if (g) out.push(g); });
+    return out;
+  }
+  function spGiftState(recs, code) {
+    code = trim(code).toUpperCase();
+    var mine = [], i, g;
+    for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === code) mine.push(g); }
+    if (!mine.length) return null;
+    var def = null;
+    for (i = 0; i < mine.length; i++) { if (!mine[i].redeemed && typeof mine[i].appliedAmt !== 'number') { def = mine[i]; break; } }
+    if (!def) def = mine[0];
+    var face = null;
+    if (typeof def.amt === 'number') face = def.amt; else if (typeof def.usd === 'number') face = def.usd;
+    if (face == null) for (i = 0; i < mine.length; i++) { if (typeof mine[i].amt === 'number') { face = mine[i].amt; break; } if (typeof mine[i].usd === 'number') { face = mine[i].usd; break; } }
+    face = round2(Number(face) || 0);
+    var drawn = 0;
+    for (i = 0; i < mine.length; i++) {
+      if (!mine[i].redeemed) continue;
+      if (typeof mine[i].appliedAmt === 'number') drawn += mine[i].appliedAmt;
+      else drawn += face;
+    }
+    var balance = round2(face - drawn);
+    if (balance < 0) balance = 0;
+    var rCode = code + '-R';
+    for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === rCode && !g.redeemed && typeof g.appliedAmt !== 'number') { balance = 0; break; } }
+    return { code: code, amt: face, drawn: round2(drawn), balance: balance, redeemed: balance <= 0, def: def };
+  }
+  /* redeem a gift card against this tab — the card is validated
+     against THIS business's own room (the only room read) by the
+     ONE balance law (spGiftState): the draw is min(balance, tab
+     due), one marker carrying appliedAmt joins the card's ledger
+     under the SAME code, and the drawn value comes off the tab
+     through the family's own adjust: layer. A partial draw
+     leaves the card alive with its remaining balance — it
+     redeems again under the same code until it reaches $0. */
   function sfRedeemGift(e, codeRaw) {
     var o = e.o, oid = e.row.id;
     if (!cur) return;
@@ -2222,26 +2264,24 @@ function fetchRoom(room, limit) {
     if (!code) { sfNote(oid, 'Type the gift card code first.'); return; }
     var rm = ordersRoom(cur);
     fetchRoom(rm, 800).then(function (rows) {
-      var g = null;
-      (rows || []).forEach(function (r) { if (!g) { var x = spParseGift(r.body); if (x && String(x.code).toUpperCase() === code) g = x; } });
-      if (!g) { sfNote(oid, 'That code is not a gift card at this business.'); return; }
-      if (g.redeemed) { sfNote(oid, 'That gift card was already redeemed.'); return; }
-      var amt = round2(Number(g.amt) || 0);
-      if (!(amt > 0)) { sfNote(oid, 'That gift card carries no value.'); return; }
-      var rec = {}; for (var k in g) rec[k] = g[k];
-      rec.redeemed = 1; rec.redeemedAt = new Date().toISOString(); rec.redeemedBy = myName; rec.redeemedOid = oid;
-      if (typeof g.ese === 'number') rec.eseUsd = amt;   /* an ESE-bought card redeems at its USD value — bookkeeping only, no money moves */
+      var st = spGiftState(spGiftRecs(rows), code);
+      if (!st) { sfNote(oid, 'That code is not a gift card at this business.'); return; }
+      if (!(st.balance > 0)) { sfNote(oid, 'That gift card was already redeemed.'); return; }
+      var take = round2(Math.min(st.balance, spEffTotal(o, oid, roomRows)));
+      if (!(take > 0)) { sfNote(oid, 'This tab is already at $0.00 — there\'s nothing for the gift card to cover.'); return; }
+      var rec = {}; for (var k in st.def) rec[k] = st.def[k];
+      rec.redeemed = 1; rec.appliedAmt = take; rec.redeemedAt = new Date().toISOString(); rec.redeemedBy = myName; rec.redeemedOid = oid;
+      if (typeof st.def.ese === 'number') rec.eseUsd = take;   /* an ESE-bought card redeems at its USD value — the part drawn this time; bookkeeping only, no money moves */
       insertMsg(rm, 'gift:' + JSON.stringify(rec), function (row) {
         if (!row) { sfNote(oid, 'The redemption could not be written — check your connection and try again.'); return; }
-        sfRedeemShown[oid] = { code: code, amt: amt };
-        var take = Math.min(amt, spEffTotal(o, oid, roomRows));
-        if (take > 0) sfWriteAdjust(oid, { kind: 'discount', amt: round2(take), reason: 'Gift card ' + code });
-        else loadRoom();
-        sfNote(oid, '🎁 Gift card ' + code + ' redeemed — ' + money(amt) + ' off this tab.');
+        sfRedeemShown[oid] = { code: code, amt: take };
+        sfWriteAdjust(oid, { kind: 'discount', amt: take, reason: 'Gift card ' + code });
+        var left = round2(st.balance - take);
+        sfNote(oid, '🎁 Gift card ' + code + ' redeemed — ' + money(take) + ' off this tab.' + (left > 0 ? ' ' + money(left) + ' left on ' + code + ' — same code, use it again.' : ' That uses the last of card ' + code + '.'));
       });
     }, function () { sfNote(oid, 'The room could not be read — check your connection and try again.'); });
   }
-  window.__powEse = { credit: eseCreditOnClose, redeemGift: sfRedeemGift, prefetch: esePrefetch, earnByOid: eseEarnByOid, redeemShown: sfRedeemShown, giftFund: sfEseFund, balanceFromRows: eseBalanceFromRows, myBal: function () { return eseMyBal; }, parseLedger: eseParseLedger, fmt: eseFmt, USD_VALUE: ESE_USD_VALUE, EARN_PER_DOLLAR: ESE_EARN_PER_DOLLAR };
+  window.__powEse = { credit: eseCreditOnClose, redeemGift: sfRedeemGift, giftState: spGiftState, giftRecs: spGiftRecs, prefetch: esePrefetch, earnByOid: eseEarnByOid, redeemShown: sfRedeemShown, giftFund: sfEseFund, balanceFromRows: eseBalanceFromRows, myBal: function () { return eseMyBal; }, parseLedger: eseParseLedger, fmt: eseFmt, USD_VALUE: ESE_USD_VALUE, EARN_PER_DOLLAR: ESE_EARN_PER_DOLLAR };
   /* POW-ESECOIN-END */
 
 
