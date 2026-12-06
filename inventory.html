@@ -1507,7 +1507,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      employees see their own filings and the ones assigned to them.
 
      THE DROPS (Dec 6, 2026 — Trevor's drops build): the fill IS a
-     drop. The fill tap is the 📥 MARK DROPPED button: the same
+     drop. The fill tap is the FINISH button: the same
      distribute writes, and the invreq-done: now carries dropped:true
      plus lines:[{name, qty}] — what was actually dropped — and the
      requester's page reads as a drop notice (the items and
@@ -1529,8 +1529,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      explains itself in plain words (reqExplain): "2 cases (24 per
      case = 48 total)", "3 singles", and the form's own summary —
      "You are requesting: …". The fill is a PICK: whole numbers,
-     prefilled at the ask, capped by the shelf (never by the ask —
-     an over-pick rides flagged, a short pick never blocks). The
+     prefilled at the ask, never blocked — an over-pick rides
+     flagged, a short pick never blocks, and an item that is not
+     on the shelf still finishes (its line carries shelf:0); only
+     the stock-out move is capped by what the shelf holds. The
      distribute writes move the PICKED count, and the invreq-done:
      lines now carry both numbers per item — {name, qty, picked,
      want, mode?, cases?, perCase?} — so the requester's page, the
@@ -1828,6 +1830,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var t = name + ' — picked ' + F(picked) + ' of ' + F(want);
     if (picked < want) t += ' · short ' + F(want - picked) + ' (out of stock)';
     else if (picked > want) t += ' · ' + F(picked - want) + ' over';
+    if (ln.shelf != null && picked > num(ln.shelf)) t += num(ln.shelf) === 0 ? ' · not on the shelf' : ' · only ' + F(num(ln.shelf)) + ' on the shelf';
     if (src.mode === 'case' || src.mode === 'pallet') { var ex = reqExplain(src); if (ex) t += ' · ' + ex; }
     return t;
   }
@@ -1934,7 +1937,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ' + esc(ask) + ' asked · ' + (it ? esc(fmtQty(it.qty)) + ' on hand' : 'not on the shelf') + '</span>' +
             '<input type="number" min="0" step="1" inputmode="numeric" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Picked quantity for ' + esc(ln.name) + '"></div>';
         });
-        h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">📥 MARK DROPPED</button></div>' +
+        h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">FINISH</button></div>' +
           '<div class="statusline" data-rqfillmsg="' + esc(q.id) + '"></div></div>';
       }
       h += '</div>';
@@ -2130,7 +2133,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (Math.floor(v) !== v) { if (!bad) bad = 'Picked counts are whole numbers — no fractions. (' + ln.name + ')'; lines.push(null); return; }
       var it = shelfItemByName(ln.name);
       var onHand = it ? num(it.qty) : 0;
-      if (v > onHand) { if (!bad) bad = 'Only ' + fmtQty(onHand) + ' on hand for ' + ln.name + ' — lower its picked number and tap again. Nothing was written.'; lines.push(null); return; }
       lines.push({ ln: ln, item: it, onHand: onHand, filled: v });
     });
     if (bad) { say(bad); return; }
@@ -2144,8 +2146,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (l.ln.mode === 'case') { dl.mode = 'case'; dl.cases = num(l.ln.cases); dl.perCase = num(l.ln.perCase); }
       else if (l.ln.mode === 'pallet') { dl.mode = 'pallet'; dl.pallets = num(l.ln.pallets); dl.casesPerPallet = num(l.ln.casesPerPallet); dl.perCase = num(l.ln.perCase); }
       else if (l.ln.mode) dl.mode = l.ln.mode;
+      if (l.filled > l.onHand) dl.shelf = l.onHand;
       dropLines.push(dl);
-      writeMove(l.item, 'distribute', -l.filled, q.where, round3(l.onHand - l.filled));
+      if (l.item) { var moved = Math.min(l.filled, l.onHand); if (moved > 0) writeMove(l.item, 'distribute', -moved, q.where, round3(l.onHand - moved)); }
     });
     var done = { v: 1, req: id, by: myName, at: new Date().toISOString(), dropped: true, lines: dropLines };
     if (!sameName(q.by, myName)) done.notified = 1;
@@ -2154,7 +2157,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     overlayReq(id, { done: done });
     delete fillState[id];
     if (!sameName(q.by, myName)) notifyDropOff(q, shortLines, dropLines);
-    reqFlash('✅ Marked dropped at ' + q.where + (sameName(q.by, myName) ? '.' : ' — ' + q.by + ' has the word.') + ' A lead confirms it on the 📥 Drops sheet.');
+    reqFlash('✅ Finished at ' + q.where + (sameName(q.by, myName) ? '.' : ' — ' + q.by + ' has the word.') + ' A lead confirms it on the 📥 Drops sheet.');
     render();
   }
   $('invReqBoard').addEventListener('click', function (ev) {
@@ -2217,7 +2220,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var drops = Object.keys(reqDoneById).map(function (id) { return { q: reqsById[id], d: reqDoneById[id], c: reqConfirmById[id] || null }; })
       .filter(function (x) { return x.q && reqVisible(x.q); });
     drops.sort(function (a, b) { return String(b.d.at || '') < String(a.d.at || '') ? -1 : (String(b.d.at || '') > String(a.d.at || '') ? 1 : 0); });
-    if (!drops.length) { board.innerHTML = '<p class="empty">No drops yet — a filled request lands here the moment it is marked dropped.</p>'; return; }
+    if (!drops.length) { board.innerHTML = '<p class="empty">No drops yet — a filled request lands here the moment it is finished.</p>'; return; }
     var h = '';
     drops.forEach(function (x) {
       var q = x.q, d = x.d, c = x.c;
