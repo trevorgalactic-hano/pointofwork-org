@@ -2241,14 +2241,9 @@ label();
     });
     return m;
   }
-  /* POW-PAYFIX: find a gift card across the whole workplace. The
-     tab's own room stands first (its standing record for the code
-     wins); otherwise the newest standing record in any of the
-     business's rooms is the card, and that room is its HOME — the
-     redemption marker and any remainder are written there, so the
-     card can never spend twice in any room. wpRows arrive
-     newest-first; the first record seen per (room, code) is that
-     room's standing record for the code. */
+  /* POW-PAYFIX: find a gift card across the whole workplace.
+     (Kept for the door's exported shape; redemption itself reads
+     cards by the ONE balance law — gtGiftState / gtGiftFindWp.) */
   function gtGiftSearch(rows, wpRows, code) {
     var own = gtGiftByCode(rows)[code] || null;
     if (own) return { card: own, room: gtRoom };
@@ -2263,6 +2258,63 @@ label();
       if (trim(g.code).toUpperCase() === code) found = { card: g, room: r.room || gtRoom };
     });
     return found;
+  }
+
+  /* POW-GIFTBALANCE: the ONE balance law — a card's balance is its
+     face amt minus the sum of appliedAmt over every redemption
+     marker for the code. recs = every parsed gift: record in
+     scope. A marker without appliedAmt is a legacy full-redemption
+     record (the old register copy) and consumed the whole card.
+     LEGACY: if a <CODE>-R remainder card stands (an unredeemed
+     card record under that code), the parent's balance is 0 — the
+     -R card is the live card. New redemptions never write -R. The
+     same math runs on the register, the card page, and the
+     customer wallet. */
+  function gtGiftRecs(rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var g = gtParseGift(r.body); if (g) out.push(g); });
+    return out;
+  }
+  function gtGiftState(recs, code) {
+    code = trim(code).toUpperCase();
+    var mine = [], i, g;
+    for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === code) mine.push(g); }
+    if (!mine.length) return null;
+    var def = null;
+    for (i = 0; i < mine.length; i++) { if (!mine[i].redeemed && typeof mine[i].appliedAmt !== 'number') { def = mine[i]; break; } }
+    if (!def) def = mine[0];
+    var face = null;
+    if (typeof def.amt === 'number') face = def.amt; else if (typeof def.usd === 'number') face = def.usd;
+    if (face == null) for (i = 0; i < mine.length; i++) { if (typeof mine[i].amt === 'number') { face = mine[i].amt; break; } if (typeof mine[i].usd === 'number') { face = mine[i].usd; break; } }
+    face = round2(Number(face) || 0);
+    var drawn = 0;
+    for (i = 0; i < mine.length; i++) {
+      if (!mine[i].redeemed) continue;
+      if (typeof mine[i].appliedAmt === 'number') drawn += mine[i].appliedAmt;
+      else drawn += face;
+    }
+    var balance = round2(face - drawn);
+    if (balance < 0) balance = 0;
+    var rCode = code + '-R';
+    for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === rCode && !g.redeemed && typeof g.appliedAmt !== 'number') { balance = 0; break; } }
+    return { code: code, amt: face, drawn: round2(drawn), balance: balance, redeemed: balance <= 0, def: def };
+  }
+  /* find a card's state across the workplace rows; the home room
+     is the room holding the card's records (they all live in one
+     room — markers are written home), read off the first row seen
+     for the code */
+  function gtGiftFindWp(wpRows, code) {
+    code = trim(code).toUpperCase();
+    var recs = [], room = null, i, r, g;
+    for (i = 0; i < (wpRows || []).length; i++) {
+      r = wpRows[i]; g = gtParseGift(r.body);
+      if (!g) continue;
+      recs.push(g);
+      if (room == null && trim(g.code).toUpperCase() === code) room = r.room || gtRoom;
+    }
+    var st = gtGiftState(recs, code);
+    if (!st) return null;
+    return { state: st, room: room || gtRoom };
   }
 
   /* the settle-up math — POW-SETTLEFIX's formula, mirrored exactly:
@@ -2439,27 +2491,34 @@ label();
      Trevor's order: "A way to redeem gift card on payment tab."
      On the OPEN tab the guest types a gift card code and applies
      it against the tab. Gift cards are the business's own cards —
-     gift: records in this room ({code, amt, oid, redeemed:0}; the
-     latest record for a code stands). A redemption rides the
-     POW-SETTLEFIX rail, so it is honored everywhere the settle-up
-     figure is read, with no new read paths:
+     gift: records in this room ({code, amt, oid, redeemed:0}).
+     A redemption rides the POW-SETTLEFIX rail, so it is honored
+     everywhere the settle-up figure is read, with no new read
+     paths:
        (a) an adjust: {kind:'discount', amt:applied,
            reason:'Gift card <CODE>', by:<guest>} — the due drops
            by applied in the register close and the server report;
        (b) a fresh gift: record for the code with redeemed:1
-           (+ amt, appliedAmt, this tab's oid) — the card can
-           never redeem twice;
-       (c) when the card is worth more than the due, a remainder
-           gift: record under a fresh code (<CODE>-R) carrying the
-           leftover at redeemed:0 — the guest keeps that code.
-     The row hides the moment the tab is closed (the paid receipt
-     state replaces it), and it lives only in this guest window.
+           (+ amt, appliedAmt, this tab's oid) in the card's home
+           room — one line of the card's ledger.
+     POW-PAYFIX (Dec 5, 2026): gift cards belong to the BUSINESS,
+     not to one station's room — the lookup searches every room of
+     the workplace, the marker lands in the card's home room, and
+     the adjust: stays in the tab's room (gtApplyGift).
+     POW-GIFTBALANCE (Dec 5, 2026): Trevor's order — "Make it so
+     if it only takes partial off the gift card they can redeem it
+     again with new balance." ONE CODE, DECLINING BALANCE: a
+     card's balance is its amt minus the sum of appliedAmt over
+     all its redemption markers (gtGiftState — the one balance
+     law, the same math on the register, the card page, and the
+     wallet). A partial draw leaves the card alive under the SAME
+     code with its remaining balance; no remainder (<CODE>-R)
+     record is ever written again. Legacy: where a <CODE>-R
+     remainder card from the old law stands, the parent card's
+     balance is 0 and the -R card is the live card carrying the
+     remainder.
      POW never holds money; a gift card is the business's own
      card, and no copy here claims otherwise. */
-  /* POW-PAYFIX (Dec 5, 2026): gift cards belong to the BUSINESS,
-     not to one station's room — the lookup searches every room of
-     the workplace, the marker + remainder land in the card's home
-     room, and the adjust: stays in the tab's room (gtApplyGift). */
   function gtGiftRowHtml(m) {
     if (!m || m.pay) return '';
     var h = '<div class="gt-gift"><h2 style="text-align:center;margin-top:.4rem">🎁 HAVE A GIFT CARD?</h2>';
@@ -2468,7 +2527,7 @@ label();
     return h;
   }
   function gtGiftSay(t) { var st = $('gtGiftStatus'); if (st) st.textContent = t || ''; }
-  function gtApplyGift() {
+    function gtApplyGift() {
     var m = gtState.model;
     if (!m || !m.found || gtState.giftBusy) return;
     var inp = $('gtGiftCode');
@@ -2482,44 +2541,39 @@ label();
       var fresh = gtBuildModel(rows);
       if (!fresh.found || String(fresh.oid) !== String(m.oid)) { done('That could not be checked — ask your server and they\'ll resend your tab.'); return; }
       if (fresh.pay) { done('This tab is already closed.'); return; }
-      /* POW-PAYFIX: a gift card belongs to the whole business, not
-         to one station's room — the tab's own room is checked
-         first, then every room of the workplace */
-      var own = gtGiftByCode(rows)[code] || null;
-      if (own) { withCard({ card: own, room: gtRoom }); return; }
+      /* POW-GIFTBALANCE: a gift card belongs to the whole business,
+         not to one station's room — the tab's own room is checked
+         first, then every room of the workplace; either way the
+         card is read by the ONE balance law (gtGiftState) */
+      var own = gtGiftState(gtGiftRecs(rows), code);
+      if (own) { withCard({ state: own, room: gtRoom }); return; }
       gtFetchWp(500).then(function (wpRows) {
         if (wpRows === null) { done('That could not be checked — check your connection and try again.'); return; }
-        var found = gtGiftSearch(rows, wpRows, code);
+        var found = gtGiftFindWp(wpRows, code);
         if (!found) { done('That code doesn\'t match a gift card here.'); return; }
         withCard(found);
       });
       function withCard(found) {
-        var card = found.card;
-        if (card.redeemed) { done('That gift card has already been redeemed.'); return; }
-        var cardAmt = round2(Number(card.amt) || 0);
-        if (!(cardAmt > 0)) { done('That gift card has no balance left.'); return; }
-        var applied = round2(Math.min(cardAmt, fresh.math.eff));
+        var st = found.state;
+        if (!(st.balance > 0)) { done('That gift card has already been redeemed.'); return; }
+        var applied = round2(Math.min(st.balance, fresh.math.eff));
         if (!(applied > 0)) { done('Your tab is already at $0.00 — there\'s nothing for the gift card to cover.'); return; }
         var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
-        var left = round2(cardAmt - applied), newDue = round2(fresh.math.eff - applied), at = new Date().toISOString();
+        var left = round2(st.balance - applied), newDue = round2(fresh.math.eff - applied), at = new Date().toISOString();
         gtInsert('adjust:' + JSON.stringify({ oid: fresh.oid, kind: 'discount', amt: applied, reason: 'Gift card ' + code, by: hero, at: at }), hero).then(function (r1) {
           if (!r1) { done('That could not be applied — check your connection and try again.'); return; }
-          /* POW-PAYFIX: the redemption marker lands in the card's
-             HOME room — the room its standing record was found in —
-             so the card can never spend twice, in any room */
-          gtInsertRoom('gift:' + JSON.stringify({ code: code, amt: cardAmt, appliedAmt: applied, oid: fresh.oid, redeemed: 1, at: at }), hero, found.room).then(function () {
-            function finish() {
-              var msg;
-              if (left > 0) msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '. You still have ' + money(left) + ' on gift card ' + code + '-R — keep that code.';
-              else if (newDue <= 0) msg = '🎁 ' + money(applied) + ' applied — your tab is covered by the gift card. Your server will close it out.';
-              else msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '.';
-              gtState.giftBusy = false;
-              gtState.giftMsg = msg;
-              gtLoad();
-            }
-            /* POW-PAYFIX: the remainder card lives in the home room too */
-            if (left > 0) gtInsertRoom('gift:' + JSON.stringify({ code: code + '-R', amt: left, oid: null, redeemed: 0, at: at }), hero, found.room).then(function () { finish(); });
-            else finish();
+          /* POW-GIFTBALANCE: the redemption marker lands in the
+             card's HOME room — one ledger line against the SAME
+             code. The card keeps whatever balance is left; no
+             remainder record is written, ever */
+          gtInsertRoom('gift:' + JSON.stringify({ code: code, amt: st.amt, appliedAmt: applied, oid: fresh.oid, redeemed: 1, at: at }), hero, found.room).then(function () {
+            var msg;
+            if (left > 0) msg = '🎁 ' + money(applied) + ' applied — your card ' + code + ' now has ' + money(left) + ' left on it. Same code — use it again anytime.';
+            else if (newDue <= 0) msg = '🎁 ' + money(applied) + ' applied — that uses the last of card ' + code + '. Your tab is covered by the gift card.';
+            else msg = '🎁 ' + money(applied) + ' applied — that uses the last of card ' + code + '. Your tab is now ' + money(newDue) + '.';
+            gtState.giftBusy = false;
+            gtState.giftMsg = msg;
+            gtLoad();
           });
         });
       }
@@ -2717,7 +2771,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, giftState: gtGiftState, giftRecs: gtGiftRecs, giftFindWp: gtGiftFindWp, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
 })();
 /* POW-GUESTTAB-END */
 </script>
