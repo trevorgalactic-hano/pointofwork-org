@@ -1586,6 +1586,7 @@ function fetchRoom(room, limit) {
       div.appendChild(act);
       if (st === 'DONE') { var spz = spZoneFor(e, spPayByOid, spClaimByOid, spSentByOid); if (spz) div.appendChild(spz); }
       if (st === 'DONE' && !spPayByOid[e.row.id]) { var sfx = sfPanelFor(e); if (sfx) div.appendChild(sfx); }   /* POW-SETTLEFIX: the manager fix panel rides the unpaid DONE card */
+      if (st === 'DONE') { var grb = grButtonsFor(e, spPayByOid[e.row.id] || null); if (grb) div.appendChild(grb); }   /* POW-GUESTRECEIPT: email / text the guest their receipt */
       box.appendChild(div);
     });
     var dc = $('posDoneCounts');
@@ -2716,6 +2717,222 @@ function fetchRoom(room, limit) {
   }, 500);
 
 
+/* POW-TABTRANSFER-START */
+  /* ---------- ⇄ TAB TRANSFER (POW-TABTRANSFER, Dec 5, 2026) ----------
+     Trevor: "Keep tabs/tickets with employee who opens them with an
+     option to transfer tabs/tickets to owner / manager / employee."
+     A tab BELONGS to whoever opened it (the order record's by:) until
+     a transfer stands. A transfer is an append-only record in the same
+     orders room — nothing existing is ever rewritten:
+       transfer:{oid, from, to, by, at}
+     The LATEST transfer for an oid names the current holder. The Tab
+     Manager shows "Held by" on every tab and offers ⇄ Transfer to the
+     current holder — or to any owner/manager seat (the same roster
+     read the fix panel's role gate uses). Picking a crew member
+     appends the record and the tab follows its new holder at once.
+     A closed tab (a pay: record stands) cannot be transferred — the
+     ledger stays honest. The picker reads the same roster lead:
+     records as the role gate: name + Owner / Manager / Employee.
+     Where the roster cannot be read (no role resolved yet), the
+     signed-in user may still transfer — a tab is never locked away
+     from the crew working it. */
+  function ttParseTransfer(body) {
+    if (String(body || '').indexOf('transfer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
+    return null;
+  }
+  function ttChain(oid, rows) {
+    var out = [];
+    (rows || []).forEach(function (r, i) {
+      var t = ttParseTransfer(r.body);
+      if (t && String(t.oid) === String(oid)) out.push({ t: t, i: i });
+    });
+    /* rows arrive newest-first: apply the chain oldest → newest (equal
+       stamps: the later-inserted row — the smaller index — applies last) */
+    out.sort(function (a, b) {
+      var ka = String(a.t.at || ''), kb = String(b.t.at || '');
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return b.i - a.i;
+    });
+    return out.map(function (x) { return x.t; });
+  }
+  function ttOpener(e) { return (e && e.o && e.o.by) || (e && e.row && e.row.hero_name) || ''; }
+  function ttHolder(e, rows) {
+    var h = ttOpener(e), chain = ttChain(e.row.id, rows);
+    chain.forEach(function (t) { h = t.to; });
+    return h;
+  }
+  /* the holder at a moment (a close): only transfers stamped at or
+     before that moment count; null when none stands by then */
+  function ttHolderAt(e, rows, whenIso) {
+    var chain = ttChain(e.row.id, rows), h = null;
+    chain.forEach(function (t) { if (String(t.at || '') <= String(whenIso || '')) h = t.to; });
+    return h;
+  }
+  function ttCanTransfer(holder) {
+    if (sfCanFix()) return true;   /* any owner/manager seat */
+    if (holder && myName && String(holder).toLowerCase() === String(myName).toLowerCase()) return true;   /* the holder */
+    if (!sfRole) return true;      /* roster unread — never lock the tab away */
+    return false;
+  }
+  var ttCrewCache = { key: '', list: null, loading: false };
+  function ttRoleLabel(role) { return role === 'owner' ? 'Owner' : role === 'manager' ? 'Manager' : 'Employee'; }
+  function ttCrew(cb) {
+    if (!cur) { cb([]); return; }
+    var key = ordersRoom(cur);
+    if (ttCrewCache.key === key && ttCrewCache.list) { cb(ttCrewCache.list); return; }
+    if (ttCrewCache.key === key && ttCrewCache.loading) { cb(null); return; }
+    ttCrewCache = { key: key, list: null, loading: true };
+    var rooms = sfCrewRooms(cur), left = rooms.length, found = {};
+    if (!left) { ttCrewCache.loading = false; ttCrewCache.list = []; cb([]); return; }
+    rooms.forEach(function (rm) {
+      fetchRoom(rm, 300).then(function (rows) {
+        (rows || []).forEach(function (r) {
+          var L = sfParseLead(r.body);
+          if (L && !L.left) { var kk = String(L.display).toLowerCase(); if (!(kk in found)) found[kk] = L; }
+        });
+        if (--left === 0) {
+          var rank = { owner: 0, manager: 1, employee: 2 };
+          var list = Object.keys(found).map(function (k) { return { name: found[k].display, role: String(found[k].role || 'employee') }; });
+          list.sort(function (a, b) {
+            var ra = (a.role in rank) ? rank[a.role] : 2, rb = (b.role in rank) ? rank[b.role] : 2;
+            if (ra !== rb) return ra - rb;
+            return String(a.name).toLowerCase() < String(b.name).toLowerCase() ? -1 : 1;
+          });
+          ttCrewCache.list = list; ttCrewCache.loading = false;
+          cb(list);
+          if (ttPickerOid !== null && typeof tmRender === 'function') tmRender();
+        }
+      }, function () { if (--left === 0) { ttCrewCache.list = []; ttCrewCache.loading = false; cb([]); } });
+    });
+  }
+  var ttPickerOid = null;   /* the oid whose transfer picker stands open (this device only) */
+  function ttDoTransfer(e, toName) {
+    var oid = e.row.id;
+    if (tmMaps(roomRows).payByOid[oid]) return false;   /* closed tabs cannot be transferred */
+    var from = ttHolder(e, roomRows);
+    if (!toName || String(toName).toLowerCase() === String(from).toLowerCase()) return false;
+    if (!ttCanTransfer(from)) return false;
+    var rec = { oid: oid, from: from, to: toName, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'transfer:' + JSON.stringify(rec), function (row) { if (row) { ttPickerOid = null; loadRoom(); } });
+    return true;
+  }
+  function ttPickerFor(e, holder) {
+    var oid = e.row.id;
+    var wrap = document.createElement('div');
+    wrap.className = 'onote'; wrap.id = 'ttPicker-' + oid;
+    wrap.innerHTML = '<div>⇄ Hand this tab to…</div>';
+    var row = document.createElement('div');
+    row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.marginTop = '.35rem';
+    wrap.appendChild(row);
+    ttCrew(function (list) {
+      row.innerHTML = '';
+      if (!list) { row.innerHTML = '<span>Reading the crew roster…</span>'; return; }
+      var any = false;
+      list.forEach(function (p) {
+        if (String(p.name).toLowerCase() === String(holder).toLowerCase()) return;
+        any = true;
+        var b = document.createElement('button');
+        b.type = 'button'; b.className = 'btn small ghost'; b.textContent = p.name + ' · ' + ttRoleLabel(p.role);
+        b.addEventListener('click', function () { ttDoTransfer(e, p.name); });
+        row.appendChild(b);
+      });
+      if (!any) { var s = document.createElement('span'); s.textContent = 'No one else is on the roster yet.'; row.appendChild(s); }
+      var x = document.createElement('button');
+      x.type = 'button'; x.className = 'btn small ghost'; x.textContent = '✕ Cancel';
+      x.addEventListener('click', function () { ttPickerOid = null; tmRender(); });
+      row.appendChild(x);
+    });
+    return wrap;
+  }
+  window.__powTabTransfer = { parse: ttParseTransfer, chain: ttChain, holder: ttHolder, holderAt: ttHolderAt, canTransfer: ttCanTransfer, doTransfer: ttDoTransfer, crewLabel: ttRoleLabel };
+/* POW-TABTRANSFER-END */
+
+/* POW-GUESTRECEIPT-START */
+  /* ---------- 📧 GUEST RECEIPT BY EMAIL / TEXT (POW-GUESTRECEIPT, Dec 5, 2026) ----------
+     Trevor: "Make option to email or text guest receipt for bar order."
+     On a DONE order card, and on every Tab Manager tab — open or
+     closed — two options stand when a guest contact rides the order:
+       📧 Email receipt — when cust.email is on file
+       💬 Text receipt  — when cust.phone is on file
+     (No contact on file → no options; a missing channel hides its own
+     button only.) The honesty law stands: POW has no mail server of
+     its own. A tap queues ONE notify: receipt record in the orders
+     room — the family's outbox shape, like the pay-link's — AND opens
+     the staff member's own Mail / Messages app composed with the
+     receipt: the register's own receipt text, the tip folded in when
+     the tab is closed, and the guest tab link. The guest receives it
+     when the staff member taps send in their own app; the standing
+     note on the card says exactly that — POW never claims it sent
+     anything. */
+  var grStatus = {};   /* oid -> the plain-words note standing on the card (this device only) */
+  function grReceiptText(e, pay) {
+    var txt = buildReceipt(e, null);
+    if (pay && typeof pay.tip === 'number' && pay.tip > 0 && !(typeof e.o.tip === 'number' && e.o.tip > 0)) {
+      var paidBase = (typeof pay.total === 'number') ? pay.total : spEffTotal(e.o, e.row.id, roomRows);
+      txt += '\nTip: ' + money(pay.tip) + '\nTotal paid: ' + money(round2(paidBase + pay.tip));
+    }
+    var link = spTabLink(e.row.id);
+    if (txt.indexOf(link) < 0) txt += '\nYour tab: ' + link;
+    return txt;
+  }
+  function grOpenCompose(url) {
+    try {
+      var a = document.createElement('a');
+      a.href = url; a.style.display = 'none';
+      document.body.appendChild(a); a.click();
+      setTimeout(function () { try { a.remove(); } catch (e) {} }, 400);
+    } catch (e) {}
+  }
+  function grSendReceipt(e, pay, channel) {
+    var o = e.o, oid = e.row.id, cust = spCustFromOrder(o);
+    if (!cust) return false;
+    var to = channel === 'email' ? cust.email : cust.phone;
+    if (!to) return false;
+    var rec = { v: 1, kind: 'receipt', oid: oid, channel: channel, to: to, email: cust.email || '', phone: cust.phone || '', via: channel, body: grReceiptText(e, pay), link: spTabLink(oid), at: new Date().toISOString(), by: myName, sent: 0 };
+    insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(rec), function () {});
+    var url = channel === 'email'
+      ? 'mailto:' + to + '?subject=' + encodeURIComponent('Your receipt from ' + spEst() + ' — Order #' + o.n) + '&body=' + encodeURIComponent(rec.body)
+      : 'sms:' + to + '?&body=' + encodeURIComponent(rec.body);
+    grOpenCompose(url);
+    grStatus[oid] = channel === 'email'
+      ? '📧 Receipt opened in your Mail app, addressed to ' + to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)'
+      : '💬 Receipt opened in your Messages app, addressed to ' + to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)';
+    if (typeof renderBoard === 'function') renderBoard();
+    if (typeof tmRender === 'function') tmRender();
+    return true;
+  }
+  function grButtonsFor(e, pay) {
+    var cust = spCustFromOrder(e.o);
+    if (!cust) return null;
+    var oid = e.row.id;
+    var wrap = document.createElement('div');
+    var row = document.createElement('div');
+    row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.marginTop = '.5rem';
+    if (cust.email) {
+      var eb = document.createElement('button');
+      eb.type = 'button'; eb.className = 'btn small ghost'; eb.textContent = '📧 Email receipt';
+      eb.addEventListener('click', function () { grSendReceipt(e, pay, 'email'); });
+      row.appendChild(eb);
+    }
+    if (cust.phone) {
+      var tb = document.createElement('button');
+      tb.type = 'button'; tb.className = 'btn small ghost'; tb.textContent = '💬 Text receipt';
+      tb.addEventListener('click', function () { grSendReceipt(e, pay, 'text'); });
+      row.appendChild(tb);
+    }
+    wrap.appendChild(row);
+    if (grStatus[oid]) {
+      var st = document.createElement('div');
+      st.className = 'onote'; st.id = 'grStatus-' + oid; st.textContent = grStatus[oid];
+      wrap.appendChild(st);
+    }
+    return wrap;
+  }
+  window.__powGuestReceipt = { text: grReceiptText, send: grSendReceipt, buttonsFor: grButtonsFor, open: grOpenCompose, status: grStatus };
+/* POW-GUESTRECEIPT-END */
+
+
 /* POW-TABMANAGER-START */
   /* ---------- 🗂️ TAB MANAGER (POW-TABMANAGER, Dec 5, 2026) ----------
      Trevor: "Action for the employees or managers for the open tabs —
@@ -2776,7 +2993,8 @@ function fetchRoom(room, limit) {
       var p = m.payByOid[e.row.id];
       if (!p) return;
       if (!isToday(p.at || e.row.created_at)) return;
-      out.push({ e: e, pay: p, server: p.server || p.by || e.o.by || e.row.hero_name || '', total: (typeof p.total === 'number') ? p.total : spEffTotal(e.o, e.row.id, rows), tender: p.tender || e.o.tender || '' });
+      var heldAtClose = ttHolderAt(e, rows, p.at || e.row.created_at);
+      out.push({ e: e, pay: p, heldAtClose: heldAtClose, server: heldAtClose !== null ? heldAtClose : (p.server || p.by || e.o.by || e.row.hero_name || ''), total: (typeof p.total === 'number') ? p.total : spEffTotal(e.o, e.row.id, rows), tender: p.tender || e.o.tender || '' });
     });
     out.sort(function (a, b) { return String(a.pay.at || '') < String(b.pay.at || '') ? 1 : -1; });
     return out;
@@ -2801,7 +3019,8 @@ function fetchRoom(room, limit) {
         div.innerHTML = '<div class="ohead"><span class="onum">#' + t.e.o.n + '</span><span class="chip st-done">✅ CLOSED OUT TAB</span>' +
           '<span class="ofor">for ' + esc(t.e.o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(t.pay.at || t.e.row.created_at)) + '</span></div>' +
           '<div class="oitems">' + money(t.total) + (t.tender ? ' · ' + esc(t.tender) : '') + ' · closed ' + esc(fmtTime(t.pay.at || t.e.row.created_at)) + '</div>' +
-          '<div class="oby">Server: ' + esc(t.server || '') + '</div>';
+          '<div class="oby">' + (t.heldAtClose ? 'Held by ' + esc(t.heldAtClose) + ' at close' : 'Server: ' + esc(t.server || '')) + '</div>';
+        var grc = grButtonsFor(t.e, t.pay); if (grc) div.appendChild(grc);
         box.appendChild(div);
       });
       return;
@@ -2817,8 +3036,10 @@ function fetchRoom(room, limit) {
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
         (table ? '<span class="ofor">🍽️ ' + esc(table) + '</span>' : '') +
         '<span class="owhen">' + esc(tmAge(e.row.created_at)) + '</span>';
+      var holder = ttHolder(e, roomRows);
       div.innerHTML = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' +
+        '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
         (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '');
       var act = document.createElement('div'); act.className = 'oact';
       act.style.display = 'flex'; act.style.gap = '.5rem'; act.style.flexWrap = 'wrap';
@@ -2836,6 +3057,12 @@ function fetchRoom(room, limit) {
       if (!t.claim) vBtn.title = 'Enabled when the guest claims — card, server, or counter.';
       vBtn.addEventListener('click', function () { spCloseTicket(e, vBtn); });
       act.appendChild(vBtn);
+      if (ttCanTransfer(holder)) {
+        var tBtn = document.createElement('button');
+        tBtn.type = 'button'; tBtn.className = 'btn small ghost'; tBtn.textContent = '⇄ Transfer';
+        tBtn.addEventListener('click', function () { ttPickerOid = (ttPickerOid === oid) ? null : oid; tmRender(); });
+        act.appendChild(tBtn);
+      }
       if (sfCanFix()) {
         var dBtn = document.createElement('button');
         dBtn.type = 'button'; dBtn.className = 'btn small'; dBtn.textContent = '✓ Close out now';
@@ -2843,6 +3070,8 @@ function fetchRoom(room, limit) {
         act.appendChild(dBtn);
       }
       div.appendChild(act);
+      if (ttPickerOid === oid && ttCanTransfer(holder)) div.appendChild(ttPickerFor(e, holder));
+      var grt = grButtonsFor(e, null); if (grt) div.appendChild(grt);
       var lk = document.createElement('div');
       lk.id = 'tmLink-' + oid; lk.className = 'onote'; lk.style.display = 'none'; lk.style.wordBreak = 'break-all';
       div.appendChild(lk);
