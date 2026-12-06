@@ -270,6 +270,8 @@ html.light body{background:#ffffff;color:#141414}
 html.light body{background:#ffffff}
 html.light h1{color:#000000}
 html.light .card h3{color:#000000}
+/* Trevor's rule: white text in a black button — the light palette flips the filled .btn black; its label follows. Ghost stays transparent, dark text. */
+html.light .btn:not(.ghost){color:#ffffff}
 html.light .houserule{background:rgba(0,0,0,.07)}
 html.light .scope{background:rgba(0,0,0,.06)}
 html.light .mitem .mn{color:#000000}
@@ -1737,6 +1739,188 @@ function fetchRoom(room, limit) {
     }
   }
   /* POW-DRINKSREADY-END */
+  /* ---------- 🍸 DRINKS MADE — DONE pages the SERVER (POW-DRINKSPAGE, Dec 5, 2026) ----------
+     Trevor's order (23:20 CT): "Drinks made page server" + "After done
+     at bar back screen." When an order's status becomes DONE — from
+     either DONE door, the board's advance() or the Tab Manager's
+     server-verified close (spCloseTicket), the same two doors that
+     page the guest — the order's SERVER is paged, exactly once:
+     "🍸 Drinks made — Order #<n> (<name>) is ready at the bar."
+       · THE SERVER is the tab's HOLDER: the order's opener (o.by)
+         unless a transfer: stands, when the latest transfer's to:
+         names the holder — ttHolder, the Tab Manager's own read.
+         Guest marks (QR Guest / QR · <table>) are not a person:
+         no crew holder → no page.
+       · THE PAGE lands at once as plain text in the server's pager
+         room (pager:<hero>) — and in pager:<email> too when the
+         server's email resolves from their powlogin: record in
+         pow:logins, the pager system's own resolution (the newest
+         record per hero, this workplace's scope first).
+       · THE ALERT LEG queues the family's page-alert outbox record
+         {v:1, kind:'page', channel, to, hero, email, phone, via,
+         body, link, at, by:'POW', sent:0, oid} — the destination is
+         the ONE channel the server picked on their powlogin: record
+         (text only when text is the lone switch on; email otherwise),
+         falling back to the other channel when the picked one has no
+         contact on file, and queueing NOTHING when neither does —
+         never guess a destination. The CLOCK GATE rides it, exactly
+         as the pager's gateWrite: the server's clock: records in
+         this room say whether they are on the clock (today's shifts,
+         the latest word per shift, an open shift is out == null);
+         off the clock — or a clock read that fails — the record
+         carries held:1 and waits for their next clock-in. The in-POW
+         page above always lands at once; only the email/text copy
+         waits. The gate reads clock state only to time a delivery:
+         we track work, never people.
+       · EXACTLY ONCE: the drinkspage: marker {v:1, oid, n, to, by,
+         at} written with the page is the cross-device latch (the
+         paged: marker's pattern), and an in-page set covers the
+         same-tap race. A second DONE write pages nobody again.
+       · THE WORDING: the station name comes from this device's own
+         station pick (powBoardStationV1, the Station Board's key)
+         when one stands — "ready at the bar"; with no station on
+         record the line ends "ready for pickup". The bar-back half
+         of the order — the board's ✅ READY section — lives in
+         board.html under the same POW-DRINKSPAGE name. The guest
+         page (POW-DRINKSREADY, above) is untouched.
+     POW-DRINKSPAGE-START */
+  var drinksPageFired = {};   /* oid -> paged on this device; the room's drinkspage: marker is the cross-device latch */
+  function dpParseMarker(body) {
+    if (String(body || '').indexOf('drinkspage:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(11)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function dpParseNotifyPrefs(n) { return { byEmail: !n || n.byEmail !== false, byText: !!(n && n.byText === true) }; }
+  function dpParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''), notify: dpParseNotifyPrefs(o.notify), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* rows arrive newest first: the first in-scope hit is the member's
+     standing record; the first hit of any scope is the fallback —
+     pickRec, the pager system's own resolution */
+  function dpPickLogin(recs, hero) {
+    if (!recs) return null;
+    var want = cur ? slug(cur.est || cur.name || cur.channel || '') : '', any = null;
+    for (var i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      if (String(rec.hero).toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (!any) any = rec;
+      if (want && rec.entitySlug === want) return rec;
+    }
+    return any;
+  }
+  /* the ONE channel the member selected: text only when text is the
+     lone switch on; email otherwise (the pager's prefChannel) */
+  function dpPrefChannel(rec) {
+    var n = rec && rec.notify ? rec.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  /* the chosen channel resolved to a destination on file; a chosen
+     channel with no contact falls back to the other channel, marked;
+     neither contact on file → null: queue NOTHING (the pager's
+     alertDest, mirrored) */
+  function dpAlertDest(rec) {
+    var email = trim(rec && rec.email), phone = trim(rec && rec.phone);
+    if (dpPrefChannel(rec) === 'text') {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  function dpPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function dpDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + dpPad2(d.getMonth() + 1) + '-' + dpPad2(d.getDate()); }
+  function dpParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function dpOnClock(rows, hero) {
+    var today = dpDayStr(Date.now());
+    var latest = {};
+    (rows || []).forEach(function (r) {
+      var c = dpParseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* newest first: the first seen is the latest word */
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+  /* a room read with an honest ok flag — a failed read must never
+     look like an empty room (the pager gate's readRoom, mirrored) */
+  function dpReadRoomOk(room, limit) {
+    return new Promise(function (res) {
+      if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) { res({ ok: false, rows: [] }); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 400)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res({ ok: true, rows: r.data }); else res({ ok: false, rows: [] }); },
+              function () { res({ ok: false, rows: [] }); });
+    });
+  }
+  function dpStationPhrase() {
+    var key = '';
+    try { key = String(localStorage.getItem('powBoardStationV1') || ''); } catch (e) {}
+    var names = { bar: 'bar', kitchen: 'kitchen', register: 'register', counter: 'front counter', crew: 'crew board', manager: 'manager desk' };
+    if (key && names[key]) return 'at the ' + names[key];
+    return 'for pickup';
+  }
+  function dpBoardLink() {
+    var ch = (cur && (cur.channel || cur.name || cur.est)) || '';
+    return location.origin + '/board?wp=' + encodeURIComponent(spEst()) + '&ch=' + encodeURIComponent(ch) +
+      '&code=' + encodeURIComponent(cur ? trim(cur.code) : '');
+  }
+  function dpQueueAlert(holder, rec, msg, oid) {
+    var d = dpAlertDest(rec);
+    if (!d) return;
+    var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: holder, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: msg, link: dpBoardLink(), at: Date.now(), by: 'POW', sent: 0, oid: oid, dp: 1 };
+    if (d.fallback) out.fallback = 1;
+    dpReadRoomOk(ordersRoom(cur), 400).then(function (r) {
+      if (!r.ok || !dpOnClock(r.rows, holder)) out.held = 1;
+      insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(out), function () {});
+    });
+  }
+  function pageServerDrinks(orderRow) {
+    if (!cur || !orderRow || !orderRow.id) return;
+    var oid = orderRow.id;
+    if (drinksPageFired[oid]) return;
+    var o = parseOrder(orderRow.body);
+    if (!o) return;
+    for (var i = 0; i < roomRows.length; i++) {
+      var mk = dpParseMarker(roomRows[i].body);
+      if (mk && String(mk.oid) === String(oid)) { drinksPageFired[oid] = true; return; }
+    }
+    var holder = ttHolder({ o: o, row: orderRow }, roomRows);
+    if (!holder || holder === 'QR Guest' || holder.indexOf('QR · ') === 0 || holder.indexOf('QR ') === 0) { drinksPageFired[oid] = true; return; }   /* guest marks are not a person — nobody is paged */
+    drinksPageFired[oid] = true;
+    var who = trim(o.forName || (o.cust && o.cust.name) || '') || 'Guest';
+    var msg = '🍸 Drinks made — Order #' + o.n + ' (' + who + ') is ready ' + dpStationPhrase() + '.';
+    insertMsg(ordersRoom(cur), 'drinkspage:' + JSON.stringify({ v: 1, oid: oid, n: o.n, to: holder, by: myName, at: new Date().toISOString() }), function () {});
+    insertMsg('pager:' + encodeURIComponent(holder), msg, function () {});
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var recs = [];
+      (rows || []).forEach(function (r) { var L = dpParseLogin(r.body); if (L && L.hero) recs.push(L); });
+      var rec = dpPickLogin(recs, holder);
+      if (!rec) return;
+      if (rec.email) insertMsg('pager:' + encodeURIComponent(rec.email), msg, function () {});
+      dpQueueAlert(holder, rec, msg, oid);
+    }, function () {});
+  }
+  /* POW-DRINKSPAGE-END */
+
 
 
   /* ---------- 💳 SEND PAYMENT TO GUEST + the close-out gate (Dec 5, 2026) ----------
@@ -1873,6 +2057,7 @@ function fetchRoom(room, limit) {
           if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + o.n + ' is DONE — thank you!', function () {});
           powPageServerOnDone(rm, oid, o.n);
           pageGuestReady(e.row);
+          pageServerDrinks(e.row);   /* POW-DRINKSPAGE: DONE pages the server — drinks made */
           spQueueThanks(e);
           eseCreditOnClose(e, rec);   /* POW-ESECOIN: a closed guest tab earns the guest their ESE */
         }
@@ -2513,6 +2698,7 @@ function fetchRoom(room, limit) {
         if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
         if (next === 'DONE') powPageServerOnDone(ordersRoom(cur), oid, n);
         if (next === 'DONE') pageGuestReady(powOrderRowById(oid));
+        if (next === 'DONE') pageServerDrinks(powOrderRowById(oid));   /* POW-DRINKSPAGE: DONE pages the server — drinks made */
         if (next === 'DONE') spAutoSendSoon();   /* POW-TABFLOW: the tab sends itself the moment DONE lands */
         loadRoom();
       }
