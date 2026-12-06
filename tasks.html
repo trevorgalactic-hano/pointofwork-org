@@ -498,6 +498,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      email-keyed task under its owner's canonical hero, and my own
      list also matches the email alias outright. */
   var myEmail = '';           /* my account email — the legacy task alias */
+  var myLogin = null;         /* my own powlogin: record (read at boot) — the account fallback rides it */
   var loginRows = [];         /* this workplace's powlogin: records */
   function canonOf(key) {
     var k = String(key || '').toLowerCase();
@@ -892,6 +893,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (sn) sn.addEventListener('click', function () { setAllChecks(false); });
   })();
   $('tkAdd').addEventListener('click', function () {
+    if (cur) { doAdd(); return; }
+    var st0 = $('tkEditStatus');
+    st0.textContent = 'Finding your workplace…';
+    ensureWorkplace(function (ok) {
+      if (!ok || !cur) { st0.textContent = 'Pick a workplace first.'; return; }
+      render(); subscribe(); loadAll();
+      afterLoad(function () { if (cur) doAdd(); });
+    });
+  });
+  function doAdd() {
     var st = $('tkEditStatus');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
@@ -935,8 +946,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         loadAll();
       });
     });
-  });
+  }
   $('tkCopy').addEventListener('click', function () {
+    if (cur) { doCopy(); return; }
+    var st0 = $('tkEditStatus');
+    st0.textContent = 'Finding your workplace…';
+    ensureWorkplace(function (ok) {
+      if (!ok || !cur) { st0.textContent = 'Pick a workplace first.'; return; }
+      render(); subscribe(); loadAll();
+      afterLoad(function () { if (cur) doCopy(); });
+    });
+  });
+  function doCopy() {
     var st = $('tkEditStatus');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
@@ -987,7 +1008,86 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         });
       });
     });
-  });
+  }
+
+  /* ---------- the account fallback (Dec 6, 2026 repair, mirrored from POW OS) ----------
+     A signed-in lead on a fresh device — no workplace kit saved — was
+     stranded on "Pick a workplace first": this page resolved the
+     workplace from the device's kit list alone and never looked at
+     the signed-in account. Now it does, the OS desk's own way.
+     Precedence: a device kit wins when present; else the account's
+     own workplace — my powlogin: record names it (entity +
+     entitySlug) and its orders room is discovered the family's own
+     way (the room-prefix read: orders:<slug>:% — the newest word
+     under the prefix names the standing room; the pow:entities
+     records carry no code, so the room itself is the source). The
+     discovered kit is saved to this device, so the whole page heals
+     with it. Only a visitor with neither kit nor account workplace
+     ever sees the pick-a-workplace state. */
+  var acctState = 0;        /* 0 idle · 1 discovering · 2 settled */
+  var acctWaiters = [];
+  function persistKit(k) {
+    for (var i = 0; i < kits.length; i++) {
+      if (slug(kitEst(kits[i])) === slug(kitEst(k)) && trim(kits[i].code) === trim(k.code)) return;
+    }
+    kits.push(k); saveKits();
+  }
+  function bindCur() { if (!cur && kits.length) cur = kits[kits.length - 1]; }
+  function ensureWorkplace(after) {
+    bindCur();
+    if (cur) { after(true); return; }
+    if (!sb || !me) { after(false); return; }
+    if (acctState === 2) { after(false); return; }
+    acctWaiters.push(after);
+    if (acctState === 1) return;
+    acctState = 1;
+    discoverAccountKit(function (ok) {
+      acctState = 2;
+      var w = acctWaiters; acctWaiters = [];
+      w.forEach(function (f) { try { f(ok); } catch (e) {} });
+    });
+  }
+  function discoverAccountKit(done) {
+    var finish = function (rec) {
+      if (!rec) { done(false); return; }
+      var est = String(rec.entity || ''), eslug = String(rec.entitySlug || (est ? slug(est) : ''));
+      if (!est && !eslug) { done(false); return; }
+      var prefix = est ? slug(est) : eslug;
+      sb.from('chat_messages').select('room,created_at').like('room', 'orders:' + prefix + ':%').order('created_at', { ascending: false }).limit(1)
+        .then(function (r) {
+          var row = (r && r.data && r.data[0]) || null;
+          if (!row || !row.room) { done(false); return; }
+          var rest = String(row.room).slice('orders:'.length);
+          var ci = rest.lastIndexOf(':');
+          if (ci < 0) { done(false); return; }
+          var code = rest.slice(ci + 1);
+          var name = est || eslug;
+          var kit = { id: 'acct-' + eslug, est: name, channel: name, code: code, room: wpRoom(name, code), at: new Date().toISOString(), crew: [], pagesSent: 0, via: 'account' };
+          persistKit(kit);
+          bindCur();
+          done(!!cur);
+        }, function () { done(false); });
+    };
+    if (myLogin) { finish(myLogin); return; }
+    var wantSlug = '';
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) wantSlug = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(400).then(function (r) {
+      var rec = null;
+      ((r && r.data) || []).forEach(function (row) {
+        var o = parsePowLogin(row.body);
+        if (!o) return;
+        if (o.uid === me.id || (me.email && o.email && sameName(o.email, me.email))) { if (!rec || (wantSlug && o.entitySlug === wantSlug)) rec = o; }
+      });
+      finish(rec);
+    }, function () { done(false); });
+  }
+  function afterLoad(fn) {
+    var tries = 0;
+    (function tick() {
+      if (loaded || tries > 30) { fn(); return; }
+      tries++; setTimeout(tick, 150);
+    })();
+  }
 
   /* ---------- render ---------- */
   function render() {
@@ -1015,6 +1115,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         var hero = '';
         (rows || []).forEach(function (r) {
           var o = parsePowLogin(r.body);
+          if (!myLogin && o && o.uid === me.id) myLogin = o;
           if (!hero && o && o.uid === me.id && o.hero) hero = String(o.hero);
         });
         if (hero) { myName = hero; stand(); return; }
@@ -1034,6 +1135,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     render();
     subscribe();
     loadAll();
+    if (!cur) ensureWorkplace(function (ok) { if (ok) { render(); subscribe(); loadAll(); } });
   }
   render();
 })();
