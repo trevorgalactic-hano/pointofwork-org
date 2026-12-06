@@ -1437,7 +1437,7 @@ function insertMsg(room, body, after) {
   var stgOpenFlag = false;
 
   function stgOrdersRoom() { return 'orders:' + slug(cur.channel) + ':' + trim(cur.code); }
-  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', bizIcon: '', tabLimit: 1000, by: '', at: 0 }; }
+  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', bizIcon: '', tabLimit: 1000, taxState: null, taxFed: null, by: '', at: 0 }; }
   function stgParseSettings(rows) {
     var s = stgDefaults();
     for (var i = 0; i < rows.length; i++) {
@@ -1458,6 +1458,8 @@ function insertMsg(room, body, after) {
           if (j.guestPay === 'first' || j.guestPay === 'after') s.guestPay = j.guestPay;
           if (typeof j.bizIcon === 'string' && j.bizIcon.indexOf('data:image/') === 0 && j.bizIcon.length <= 300000) s.bizIcon = j.bizIcon;
           if (typeof j.tabLimit === 'number' && isFinite(j.tabLimit) && j.tabLimit > 0) s.tabLimit = Math.round(j.tabLimit * 100) / 100;   /* 🧾 POW-TABLIMIT: the owner's per-customer tab cap, dollars */
+          if (typeof j.taxState === 'number' && isFinite(j.taxState) && j.taxState >= 0) s.taxState = Math.round(j.taxState * 100) / 100;   /* 🧾 POW-TAXLINES: the owner's state tax % — its own line on receipts */
+          if (typeof j.taxFed === 'number' && isFinite(j.taxFed) && j.taxFed >= 0) s.taxFed = Math.round(j.taxFed * 100) / 100;   /* 🧾 POW-TAXLINES: the owner's federal tax % */
           s.by = j.by || rows[i].hero_name || ''; s.at = j.at || 0;
         }
       } catch (e) {}
@@ -1580,13 +1582,15 @@ function insertMsg(room, body, after) {
     if (patch.sqLink != null) next.sqLink = String(patch.sqLink).replace(/^\s+|\s+$/g, '');
     if (patch.provider != null && (patch.provider === '' || stgProviderOk(patch.provider))) next.provider = patch.provider;
     if (patch.tabLimit != null) { var ntl = Number(patch.tabLimit); if (isFinite(ntl) && ntl > 0) next.tabLimit = Math.round(ntl * 100) / 100; }   /* 🧾 POW-TABLIMIT */
+    if (patch.taxState != null) { var nxs = Number(patch.taxState); if (isFinite(nxs) && nxs >= 0) next.taxState = Math.round(nxs * 100) / 100; }   /* 🧾 POW-TAXLINES */
+    if (patch.taxFed != null) { var nxf = Number(patch.taxFed); if (isFinite(nxf) && nxf >= 0) next.taxFed = Math.round(nxf * 100) / 100; }   /* 🧾 POW-TAXLINES */
     if (patch.guestPay === 'first' || patch.guestPay === 'after') next.guestPay = patch.guestPay;
     if (!s.bizIcon) delete next.bizIcon; /* the parse guard's word stands: an image it rejected never rides the clone */
     if (s.bizIcon) next.bizIcon = s.bizIcon;
     if (patch.bizIcon != null) { if (patch.bizIcon) next.bizIcon = patch.bizIcon; else delete next.bizIcon; }
     insertMsg(stgOrdersRoom(), 'settings:' + JSON.stringify(next), function (row) {
       if (row) {
-        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, tabLimit: next.tabLimit, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
+        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, tabLimit: next.tabLimit, taxState: (typeof next.taxState === 'number' ? next.taxState : null), taxFed: (typeof next.taxFed === 'number' ? next.taxFed : null), guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
         if (stg) stg.raw = next; /* the record just written is the freshest standing record */
         window.__powThemeDefault = next.themeDefault;
         window.__powRadioDefault = next.radioStyle;
@@ -1855,6 +1859,51 @@ function insertMsg(room, body, after) {
       stgWriteSettings({ tabLimit: v }, function (row) { stgStatus(row ? '✓ Tab limit is now $' + v.toFixed(2) + ' per customer.' : 'That could not be saved — check your connection and try again.'); stgRender(); });
     });
     sec.appendChild(tlSaveBtn);
+    body.appendChild(sec);
+    /* 🧾 Taxes (POW-TAXLINES, Dec 6, 2026): Trevor's split — a State
+       tax % and a Federal tax %, the owner's own numbers, saved
+       additively as taxState / taxFed on the settings: record through
+       this desk's clone-whole writer (every other field rides
+       untouched). When they stand, they replace the menu's single
+       tax rate for new orders, and every receipt and payment tab
+       shows the two taxes as lines of their own. Absent, nothing
+       changes — the menu's single tax stands, exactly as today.
+       Owner seat only — this whole render is the owner's. */
+    sec = stgEl('div', 'powst-sec');
+    sec.id = 'powTaxSettings';
+    sec.appendChild(stgEl('h4', '', '🧾 Taxes'));
+    sec.appendChild(stgEl('p', 'powst-note', 'Shown as their own lines on every receipt and payment tab. Tips are never taxed.'));
+    var stgTaxField = function (label, val, id) {
+      var lab = stgEl('label', 'powst-lab', label);
+      var inp = document.createElement('input');
+      inp.type = 'text';
+      inp.setAttribute('inputmode', 'decimal');
+      inp.className = 'powst-inp';
+      inp.id = id;
+      inp.value = (val == null) ? '' : String(val);
+      inp.placeholder = '0';
+      inp.autocomplete = 'off';
+      inp.spellcheck = false;
+      lab.appendChild(inp);
+      sec.appendChild(lab);
+      return inp;
+    };
+    var txsInp = stgTaxField('State tax %', s.taxState, 'powTaxStateInp');
+    var txfInp = stgTaxField('Federal tax %', s.taxFed, 'powTaxFedInp');
+    sec.appendChild(stgEl('p', 'powst-note', (s.taxState == null && s.taxFed == null)
+      ? 'No split tax set — the menu’s single tax rate stands, exactly as today. Set either one and the split takes over for new orders.'
+      : 'Standing now: State tax ' + String(s.taxState == null ? 0 : s.taxState) + '% · Federal tax ' + String(s.taxFed == null ? 0 : s.taxFed) + '% — each figured on the subtotal, before any tip, on every new order.'));
+    var txSaveBtn = stgEl('button', 'powst-mini ok', '💾 Save taxes');
+    txSaveBtn.type = 'button';
+    txSaveBtn.setAttribute('data-stg-taxes-save', '1');
+    txSaveBtn.addEventListener('click', function () {
+      var readTax = function (inp) { var raw = String(inp.value).replace(/[^0-9.]/g, ''); if (raw === '') return 0; var v = Number(raw); return (isFinite(v) && v >= 0) ? Math.round(v * 100) / 100 : null; };
+      var vs = readTax(txsInp), vf = readTax(txfInp);
+      if (vs == null || vf == null) { stgStatus('Type each tax as a percent — like 5.5 — or leave it at 0.'); return; }
+      stgStatus('Saving…');
+      stgWriteSettings({ taxState: vs, taxFed: vf }, function (row) { stgStatus(row ? '✓ Taxes saved — State tax ' + vs + '% · Federal tax ' + vf + '%, each on its own line from the next order on.' : 'That could not be saved — check your connection and try again.'); stgRender(); });
+    });
+    sec.appendChild(txSaveBtn);
     body.appendChild(sec);
     sec = stgEl('div', 'powst-sec');
     sec.appendChild(stgEl('h4', '', '📨 Manager requests'));
