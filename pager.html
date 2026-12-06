@@ -337,6 +337,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div class="pagerdev" id="pagerDev">
     <div class="pbrand"><span>📟 POW PAGER</span><span id="pgClock"></span></div>
     <div class="pagerscreen" id="pgScreen"><span class="pidle">Your pager is on. Pages you receive land here.</span></div>
+    <p class="fineprint" style="margin:.45rem 0 0">📳 New pages vibrate this phone while the pager is open.</p>
     <div class="pagerbar">
       <button class="btn small ghost" id="pgMarkRead" type="button">✓ Mark all read</button>
       <span class="unread" id="pgUnread"></span>
@@ -681,7 +682,7 @@ function insertMsg(room, body, after) {
       addedList.push(entry);
       added++;
     });
-    if (added) { sortInbox(); saveInbox(); renderPager(); if (window.powRA) window.powRA.noteInbox(addedList, flashNew); if (flashNew) { var s = $('pgScreen'); s.classList.remove('flash'); void s.offsetWidth; s.classList.add('flash'); } }
+    if (added) { sortInbox(); saveInbox(); renderPager(); if (window.powRA) window.powRA.noteInbox(addedList, flashNew); if (window.powAlert) window.powAlert.notePages(addedList, flashNew); if (flashNew) { var s = $('pgScreen'); s.classList.remove('flash'); void s.offsetWidth; s.classList.add('flash'); } }
   }
   function fetchPages(flashNew) {
     if (!sb || !me) return;
@@ -1748,6 +1749,45 @@ label();
     taskLines: taskLines, chunkText: chunkText, clean: clean
   };
   /* POW-READALOUD-MODULE-END */
+})();
+</script>
+
+<script>
+/* ===== 📳 ARRIVAL ALERTS — PAGER · Dec 5, 2026 =====
+   Trevor's order: "The phone should vibrate when they get a page from
+   the pager." When a NEW page lands for the signed-in member, the phone
+   buzzes — navigator.vibrate([200, 100, 200]) — once per page, latched
+   by row id on the same new-row detection the read-aloud module uses
+   (the pager's merge): the first look seeds the latch, so history stays
+   silent, and a page the poll and the live wire both deliver buzzes
+   once. Only while the pager is open and on screen — a hidden page
+   never buzzes. Where a device gives web pages no vibrate at all
+   (iPhone), the call simply isn't there and nothing errors.
+   POW-ALERTS-PAGER-START */
+(function () {
+  if (window.powAlert) return;
+  var latched = {}, seeded = false;
+  function buzz() {
+    try {
+      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+      navigator.vibrate([200, 100, 200]);
+    } catch (e) {}
+  }
+  function notePages(entries, live) {
+    if (!entries || !entries.length) return;
+    var fresh = 0;
+    entries.forEach(function (e) {
+      if (!e || e.id == null || latched[e.id]) return;
+      latched[e.id] = 1;
+      fresh++;
+    });
+    if (!seeded) { seeded = true; return; }
+    if (!live || !fresh) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    for (var i = 0; i < fresh; i++) buzz();
+  }
+  window.powAlert = { notePages: notePages };
+  /* POW-ALERTS-PAGER-END */
 })();
 </script>
 
