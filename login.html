@@ -331,6 +331,19 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
   .powroles label{border:1px solid var(--line2);border-radius:999px;padding:.35rem .85rem;cursor:pointer;font-size:.92rem;color:var(--ink)}
   .linkbtn{background:none;border:none;color:var(--ink);cursor:pointer;font:inherit;font-size:.9rem;text-decoration:underline;padding:0}
   </style>
+  <style id="pow-passkey-style">
+  /* POW PASSKEYS · Dec 6, 2026 — the passkey sign-in button is black with
+     white text in BOTH themes (Trevor's passkey order); the passkey list
+     rows ride the page's own lines. Nothing here adds a color: pure
+     black & white both ways. */
+  #powPasskeyBtn{background:#000;color:#fff;border-color:var(--line2)}
+  #powPasskeyBtn:hover{border-color:#fff}
+  html.light #powPasskeyBtn{border-color:#000}
+  .pkrow{display:flex;align-items:center;gap:.55rem;padding:.45rem 0;border-bottom:1px solid var(--line);text-align:left}
+  .pkrow:last-child{border-bottom:none}
+  .pkrow .pknm{flex:1;color:var(--ink);font-size:.93rem}
+  .pkrow .pkmeta{color:var(--dim);font-size:.82rem;display:block}
+  </style>
   <div class="card" id="gateView">
     <h2>🔑 POW login</h2>
     <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">POW has its own login — separate from the main site's member sign-in. Sign up right here — owners open their business with a membership, first month free for signing up; crew join under their workplace's.</p>
@@ -344,6 +357,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
         <p style="color:var(--dim);font-size:.85rem;margin:-.35rem 0 .55rem">Your email is your username — POW has no separate username.</p>
         <div class="fld"><label for="powLiPw"><b>Password</b></label><input type="password" id="powLiPw" autocomplete="current-password" maxlength="200"></div>
         <button class="btn" id="powLoginBtn" type="button" style="width:100%">LOG IN</button>
+        <button class="btn" id="powPasskeyBtn" type="button" style="width:100%;margin-top:.55rem">🔑 SIGN IN WITH A PASSKEY</button>
         <p style="text-align:center;margin:.6rem 0 0"><button class="linkbtn" id="powForgot" type="button">Forgot your password?</button></p>
         <p style="text-align:center;margin:.35rem 0 0"><button class="linkbtn" id="powOtpLink" type="button">📧 Email me a sign-in code instead</button></p>
         <div id="powOtpPane" style="display:none;border:1px solid var(--line2);border-radius:12px;padding:.8rem .95rem;background:var(--panel2);margin-top:.7rem">
@@ -386,6 +400,13 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
         <div class="fld"><label for="powRecPw2"><b>New password again</b></label><input type="password" id="powRecPw2" autocomplete="new-password" maxlength="200"></div>
         <button class="btn" id="powRecoveryBtn" type="button" style="width:100%">SET NEW PASSWORD</button>
         <button class="btn ghost" id="powRecoverySkip" type="button" style="display:none;width:100%;margin-top:.55rem">SKIP FOR NOW — I'M SIGNED IN</button>
+        <div id="powPasskeyBox" style="display:none;border-top:1px solid var(--line);margin-top:.9rem;padding-top:.8rem">
+          <h3 style="margin:.1rem 0 .35rem">🔑 Passkeys</h3>
+          <p style="color:var(--dim);font-size:.92rem;margin:.1rem 0 .55rem">A passkey signs you in with your face, fingerprint, or device PIN — no password to type. Add one to this device while you're signed in, then use the passkey button on the login form.</p>
+          <button class="btn" id="powAddPasskeyBtn" type="button" style="width:100%">🔑 ADD A PASSKEY TO THIS DEVICE</button>
+          <div id="powPasskeyList" style="margin-top:.35rem"></div>
+          <div class="statusline" id="powPasskeyStatus"></div>
+        </div>
         <div class="statusline" id="powRecoveryStatus"></div>
       </div>
     </div>
@@ -487,7 +508,7 @@ function startPresence() {
    No session → the gate card stays up with doors to /signin and /signup. Nothing is faked. */
 function bootCore(ready) {
   if (!window.supabase || !window.supabase.createClient) { var fp = document.querySelector('#gateView .fineprint'); if (fp) fp.textContent = 'The comms library could not load — check your connection and refresh.'; return; }
-  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb = window.supabase.createClient(SB_URL, SB_KEY, { auth: { experimental: { passkey: true } } });
   sb.auth.getSession().then(function (r) {
     var sess = r && r.data ? r.data.session : null;
     if (!sess || !sess.user) return; /* gate stays visible */
@@ -1318,6 +1339,7 @@ function fetchRoom(room, limit) {
     $('powLoginPane').style.display = 'none';
     $('powSignupPane').style.display = 'none';
     $('powRecoveryPane').style.display = 'block';
+    var pkBox = $('powPasskeyBox'); if (pkBox) { pkBox.style.display = 'block'; refreshPasskeys(); }
     /* bootCore may open the app on the recovery session a breath later —
        while the new password is still unwritten, the gate stands. */
     setTimeout(function () {
@@ -1425,6 +1447,119 @@ function fetchRoom(room, limit) {
     recoveryMode = false;
     $('powRecoveryPane').style.display = 'none';
     enterApp($('powRecoveryStatus'), '✅ You are in — opening your workplace…');
+  });
+
+  /* ---------- Passkeys: sign in with one, add one to this device ----------
+     Dec 6, 2026 (Trevor: "can we add a passkey they can add a passkey to
+     log in?"). Supabase Auth passkeys (Beta, WebAuthn) ride the one client
+     bootCore makes — it now carries the experimental passkey flag. Server
+     side, the project's Passkeys toggle (Supabase dashboard →
+     Authentication → Passkeys) is the owner's one step; until it is on,
+     the API refuses and the refusal is said out loud below, never
+     swallowed. Registering needs a signed-in, confirmed account, so the
+     add-a-passkey door lives in the one signed-in panel this page
+     already shows — set-a-new-password, reached by a reset link or a
+     code sign-in. Sign-in needs no email first: the passkey on the
+     device names the account, and a success runs the exact tail the
+     password road runs — profiles, backfill, enterOrAskPhone. */
+  function passkeyFail(err, mode) {
+    var code = String((err && err.code) || '');
+    var name = String((err && err.name) || '');
+    var causeName = err && err.cause ? String(err.cause.name || '') : '';
+    var msg = String((err && err.message) || '');
+    var all = (code + ' ' + name + ' ' + causeName + ' ' + msg).toLowerCase();
+    if (code === 'passkey_disabled' || code === 'webauthn_disabled' || (/passkey|webauthn/.test(all) && /disabled|not enabled|not turned on/.test(all))) {
+      return 'Passkeys aren\'t turned on for Point of Work yet — that\'s a one-toggle step for the owner in the Supabase dashboard. Password and email code still work below.';
+    }
+    if (/does not support webauthn/.test(all)) {
+      return mode === 'add' ? 'This browser or device can\'t use passkeys.' : 'This browser or device can\'t use passkeys — sign in with your password below.';
+    }
+    if (/no passkeys? (available|found)|no credentials? (available|found)/.test(all)) {
+      return 'No passkey found for this account on this device — sign in with your password, then add a passkey below.';
+    }
+    if (code === 'ERROR_CEREMONY_ABORTED' || name === 'AbortError' || causeName === 'AbortError' ||
+        name === 'NotAllowedError' || causeName === 'NotAllowedError' || /not allowed|timed out|abort/.test(all)) {
+      return mode === 'add' ? 'Adding the passkey was cancelled — tap the button to try again.' : 'Passkey sign-in was cancelled — try again or use your password.';
+    }
+    return friendlyErr(msg);
+  }
+
+  function powPasskeySignIn() {
+    var st = $('powLoginStatus');
+    if (!sb || !sb.auth || typeof sb.auth.signInWithPasskey !== 'function') { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('powPasskeyBtn'); btn.disabled = true;
+    st.textContent = 'Waiting for your passkey…';
+    sb.auth.signInWithPasskey().then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = passkeyFail(res.error, 'signin'); return; }
+      var user = res && res.data ? res.data.user : null;
+      if (!user) { st.textContent = '⚠️ Passkey sign-in did not return an account — try again.'; return; }
+      me = user;
+      sb.from('profiles').select('hero_name').eq('id', user.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (user.email || 'Super Human');
+        backfill(user).then(function (rec) { enterOrAskPhone(user, rec, st); });
+      }, function () {
+        myName = user.email || 'Super Human';
+        backfill(user).then(function (rec) { enterOrAskPhone(user, rec, st); });
+      });
+    }, function (err) { btn.disabled = false; st.textContent = passkeyFail(err, 'signin'); });
+  }
+  $('powPasskeyBtn').addEventListener('click', powPasskeySignIn);
+
+  function renderPasskeyList(items) {
+    var box = $('powPasskeyList');
+    if (!box) return;
+    if (!items.length) {
+      box.innerHTML = '<p class="fineprint" style="margin:.2rem 0 0">No passkeys on this account yet.</p>';
+      return;
+    }
+    var html = '';
+    items.forEach(function (pk) {
+      var nm = pk.friendly_name || pk.friendlyName || 'Passkey';
+      var when = '';
+      try { if (pk.created_at) when = 'Added ' + fmtWhen(new Date(pk.created_at).getTime()); } catch (e) {}
+      html += '<div class="pkrow"><span class="pknm">🔑 ' + esc(nm) + (when ? '<span class="pkmeta">' + esc(when) + '</span>' : '') + '</span>' +
+        '<button class="btn small ghost" type="button" data-pkdel="' + esc(pk.id || '') + '">REMOVE</button></div>';
+    });
+    box.innerHTML = html;
+  }
+  function refreshPasskeys() {
+    var box = $('powPasskeyList');
+    if (!box) return;
+    if (!sb || !sb.auth || !sb.auth.passkey || typeof sb.auth.passkey.list !== 'function') { box.innerHTML = ''; return; }
+    sb.auth.passkey.list().then(function (res) {
+      if (res && res.error) { box.innerHTML = ''; return; }
+      var d = res ? res.data : null, items = [];
+      if (Array.isArray(d)) items = d;
+      else if (d && Array.isArray(d.passkeys)) items = d.passkeys;
+      renderPasskeyList(items);
+    }, function () { box.innerHTML = ''; });
+  }
+  function powAddPasskey() {
+    var st = $('powPasskeyStatus');
+    if (!sb || !sb.auth || typeof sb.auth.registerPasskey !== 'function') { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('powAddPasskeyBtn'); btn.disabled = true;
+    st.textContent = 'Follow your device\'s prompt to save the passkey…';
+    sb.auth.registerPasskey().then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = passkeyFail(res.error, 'add'); return; }
+      st.textContent = '✅ Passkey added — next time, sign in with the passkey button.';
+      refreshPasskeys();
+    }, function (err) { btn.disabled = false; st.textContent = passkeyFail(err, 'add'); });
+  }
+  $('powAddPasskeyBtn').addEventListener('click', powAddPasskey);
+  $('powPasskeyList').addEventListener('click', function (ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-pkdel]') : null;
+    if (!b) return;
+    var id = b.getAttribute('data-pkdel');
+    var st = $('powPasskeyStatus');
+    if (!id || !sb || !sb.auth || !sb.auth.passkey || typeof sb.auth.passkey.delete !== 'function') return;
+    b.disabled = true;
+    sb.auth.passkey.delete({ passkeyId: id }).then(function (res) {
+      if (res && res.error) { if (st) st.textContent = passkeyFail(res.error, 'add'); return; }
+      if (st) st.textContent = '✅ Passkey removed.';
+      refreshPasskeys();
+    }, function (err) { if (st) st.textContent = passkeyFail(err, 'add'); });
   });
 
   /* ---------- SIGN UP ---------- */
