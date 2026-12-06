@@ -215,6 +215,8 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
 .chip.st-new{border-color:#ffffff;color:#ffffff}
 .chip.st-making{color:var(--ink)}
 .chip.st-held{border-color:#ffffff;background:#ffffff;color:#000000}
+.chip.st-ready{border-color:#ffffff;color:#ffffff}
+.chip.st-picked{color:var(--dim)}
 .mrow{display:flex;align-items:baseline;flex-wrap:wrap;gap:.45rem .6rem;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
 .mrow:last-child{border-bottom:none}
 .mrow .mnum{font-size:1.15rem;font-weight:800;color:#fff}
@@ -234,6 +236,7 @@ html.light .btn.ghost{color:#141414}
 html.light .stkrow input[type=checkbox]{accent-color:#000000}
 html.light .chip.st-new{border-color:#000000;color:#000000}
 html.light .chip.st-held{background:#000000;color:#ffffff;border-color:#000000}
+html.light .chip.st-ready{border-color:#000000;color:#000000}
 html.light .bar-os:hover{border-color:#000}
 </style>
 </head>
@@ -1355,6 +1358,11 @@ function bootDashboard(ready) {
     try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
     return null;
   }
+  function parsePickup(body) {
+    if (String(body || '').indexOf('pickup:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
   function openTicketsIn(rows) {
     var statusByOid = {}, paidOid = {}, holderByOid = {};
     rows.forEach(function (r) {
@@ -1380,18 +1388,82 @@ function bootDashboard(ready) {
     out.sort(function (a, b) { return a.placed - b.placed; }); /* oldest first, like the board */
     return out;
   }
+  /* ---------- 🧾 MY ORDERS — my own tracker, grown out of the ticket read ----------
+     Trevor's order (Dec 5, 2026): "Make it so employees can keep track
+     of their orders and what station orders are at." Same law as the
+     tickets above: DERIVED at render from the rooms' own order: /
+     status: / pay: / transfer: / pickup: records — nothing is ever
+     written for the tracker, and a row is never checked off by hand.
+     Where the ticket list lets an order go the moment it reads DONE,
+     my tracker keeps it through its whole life in my hands: MAKING
+     (no DONE yet) → READY (DONE, waiting at its station) → Picked up
+     (a pickup: stands) → gone the moment a pay: close lands, because
+     the tab is closed and the order is finished. The holder rule is
+     the family's: the latest transfer: names who holds the order now;
+     before any transfer, the opener (the order's by) holds it. Only
+     orders I hold stand here — the rest of the floor's orders never
+     appear. The STATION an order is at is its room (orders carry no
+     station field; each room is a station of the workplace), named
+     the way this dashboard already names a kit — est — channel, the
+     picker's own label — with the room's code added only when two of
+     my rooms would otherwise wear the same name (the /orders desk
+     names a room the same way: channel · code). */
+  function myOrdersIn(rows) {
+    var statusByOid = {}, paidOid = {}, holderByOid = {}, pickedOid = {};
+    rows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s; /* newest-first: first seen is the latest word */
+      var p = parsePayClose(r.body);
+      if (p) paidOid[p.oid] = true;
+      var t = parseTransfer(r.body);
+      if (t && !holderByOid[t.oid]) holderByOid[t.oid] = String(t.to); /* the latest transfer names the holder */
+      var u = parsePickup(r.body);
+      if (u) pickedOid[u.oid] = true;
+    });
+    var out = [];
+    if (!myName) return out;
+    var meKey = String(myName).replace(/^\s+|\s+$/g, '').toLowerCase();
+    rows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o) return;
+      if (paidOid[r.id]) return; /* the tab closed — the tracker lets it go */
+      var st = statusByOid[r.id];
+      if (st && st.st === 'VOID') return;
+      var holder = holderByOid[r.id] || o.by || r.hero_name || '';
+      if (String(holder).replace(/^\s+|\s+$/g, '').toLowerCase() !== meKey) return; /* not in my hands */
+      var state = 'MAKING';
+      if (st && st.st === 'DONE') state = pickedOid[r.id] ? 'PICKED' : 'READY';
+      var placed = 0;
+      try { placed = new Date(r.created_at).getTime() || 0; } catch (e) {}
+      if (!placed && o.at) { try { placed = new Date(o.at).getTime() || 0; } catch (e2) {} }
+      out.push({ o: o, placed: placed, holder: holder, state: state });
+    });
+    out.sort(function (a, b) { return a.placed - b.placed; }); /* oldest first, like the ticket list */
+    return out;
+  }
+  function myStationLabel(k, pool) {
+    var base = kitEst(k) + ' — ' + kitChannel(k);
+    var clash = false;
+    (pool || []).forEach(function (o) {
+      if (ordersRoom(o) !== ordersRoom(k) && (kitEst(o) + ' — ' + kitChannel(o)) === base) clash = true;
+    });
+    return clash ? base + ' · code ' + kitCode(k) : base;
+  }
+  var ticketParts = null; /* the latest ticket-load parts, shared with renderMine */
   var ticketSeq = 0;
   function loadTickets() {
     var box = $('ticketBody');
     if (!box || !me) return;
     var pool = plsKits();
-    if (!pool.length) { box.innerHTML = ''; return; }
+    if (!pool.length) { box.innerHTML = ''; ticketParts = []; renderMine(); return; }
     var seq = ++ticketSeq;
     Promise.all(pool.map(function (k) {
-      return fetchRoom(ordersRoom(k), 400).then(function (rows) { return { kit: k, list: openTicketsIn(rows) }; });
+      return fetchRoom(ordersRoom(k), 400).then(function (rows) { return { kit: k, list: openTicketsIn(rows), mine: myOrdersIn(rows) }; });
     })).then(function (parts) {
       if (seq !== ticketSeq) return; /* a newer load already owns the list */
+      ticketParts = parts;
       renderTickets(parts);
+      renderMine();
     });
   }
   function renderTickets(parts) {
@@ -1493,22 +1565,33 @@ function bootDashboard(ready) {
     });
     box.innerHTML = html || '<p class="empty">The board is clear — no open orders right now.</p>';
   }
+  /* 🧾 MY ORDERS — painted from the ticket load's parts (loadTickets):
+     every open order in my hands, across every room this dashboard
+     loads for me, oldest first. Read-only: a row deep-links to its
+     room's register, exactly like a ticket row; nothing here writes. */
   function renderMine() {
     var box = $('mineBody');
     if (!box) return;
-    if (!cur) { box.innerHTML = '<p class="empty">Open your workplace on this device and your orders land here.</p>'; return; }
-    var live = liveOrders();
-    var mine = live.list.filter(function (e) { return String(e.taker).toLowerCase() === String(myName).toLowerCase(); });
-    if (!mine.length) { box.innerHTML = '<p class="empty">You haven\'t taken a live order yet.</p>'; return; }
-    var html = '';
-    mine.forEach(function (e) {
-      html += '<div class="mrow">' +
-        '<span class="mnum">#' + esc(e.o.n) + '</span>' +
-        '<span class="mfor">for ' + esc(e.o.forName || 'the counter') + '</span>' +
-        '<span class="mcount">' + itemCount(e.o) + (itemCount(e.o) === 1 ? ' item' : ' items') + '</span>' +
-        chipHTML(e) +
-        '<span class="scwait" data-wait="' + e.placed + '">⏱ ' + esc(fmtWait(Date.now() - e.placed)) + '</span>' +
-        '</div>';
+    if (!ticketParts) return; /* the ticket load paints this card when the rooms land */
+    var pool = ticketParts.map(function (p) { return p.kit; });
+    var mine = [];
+    ticketParts.forEach(function (p) {
+      var station = myStationLabel(p.kit, pool);
+      (p.mine || []).forEach(function (m) { mine.push({ o: m.o, placed: m.placed, state: m.state, kit: p.kit, station: station }); });
+    });
+    mine.sort(function (a, b) { return a.placed - b.placed; }); /* oldest first, across every room */
+    if (!mine.length) { box.innerHTML = '<p class="empty">No open orders right now.</p>'; return; }
+    var html = '<p class="stkcount">🧾 MY ORDERS — ' + mine.length + (mine.length === 1 ? ' order' : ' orders') + ' in your hands. A row leaves when its tab closes — tap one to open it at the register.</p>';
+    mine.forEach(function (m) {
+      var chip = m.state === 'READY'
+        ? '<span class="chip st-ready">✅ READY at ' + esc(m.station) + '</span>'
+        : (m.state === 'PICKED' ? '<span class="chip st-picked">🚶 Picked up</span>' : '<span class="chip st-making">🟡 MAKING</span>');
+      html += '<a class="stkrow" style="text-decoration:none" href="/pos' + prefill(m.kit) + '">' +
+        '<span class="stktext">🧾 Order #' + esc(m.o.n) + ' — ' + esc(m.o.forName || 'the counter') + ' · $' + (Number(m.o.total) || 0).toFixed(2) + '</span>' +
+        chip +
+        '<span class="stkstation">' + esc(m.station) + '</span>' +
+        '<span class="scwait" data-wait="' + m.placed + '">⏱ ' + esc(fmtWait(Date.now() - m.placed)) + '</span>' +
+        '</a>';
     });
     box.innerHTML = html;
   }
