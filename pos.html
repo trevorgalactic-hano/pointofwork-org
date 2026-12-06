@@ -476,6 +476,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p class="fineprint">Completed orders by the crew member who took them — the honest record a manager's INSPIRE Points decisions feed from.</p>
       <p><a class="btn small ghost" href="/manager">🎛️ Manager's Console</a> <a class="btn small ghost" href="/owner">👑 Owner's Console</a> <button class="btn small ghost" id="posRefresh" type="button">↻ Refresh the board</button> <button class="btn small ghost" id="posMenuBtn" type="button">📋 MENU</button> <a class="btn small ghost" href="/pay">💳 CARD PAYMENT</a></p>
     </div>
+
+    <div class="card" id="posTabMgrCard">
+      <h2>🗂️ TAB MANAGER</h2>
+      <p class="fineprint" style="margin-top:0">Every tab at this workplace, open and closed. Open tabs can be sent, verified and closed right here; a tab leaves the open list the moment it is paid — and lands in the server report, in the receipts desk.</p>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.2rem">
+        <button class="btn small" id="tmViewOpenBtn" type="button">🗂️ Open tabs</button>
+        <button class="btn small ghost" id="tmViewClosedBtn" type="button">✅ Closed tabs</button>
+      </div>
+      <div id="posTabMgr"><p class="empty">Reading the tabs…</p></div>
+    </div>
   </div>
 
 
@@ -876,6 +886,7 @@ function fetchRoom(room, limit) {
     $('posBoard').innerHTML = '<p class="empty">Reading the board…</p>';
     subscribeOrders();
     loadRoom();
+    sfResolveRole();   /* POW-SETTLEFIX: the fix panel's role gate reads this workplace's roster */
   }
   $('posSelect').addEventListener('change', function () { pick(this.value); });
 
@@ -898,6 +909,8 @@ function fetchRoom(room, limit) {
         renderMenu();
       }
       renderBoard();
+      spAutoSendSweep(rows);   /* POW-TABFLOW: DONE + guest contact + nothing sent yet → the tab queues itself */
+      tmRender();   /* POW-TABMANAGER: the tab board rides the same refresh */
       renderMagicPos();
     });
   }
@@ -1391,6 +1404,7 @@ function fetchRoom(room, limit) {
     var doneBy = {}, doneNames = [];
     orders.forEach(function (e) {
       var o = e.o, srec = statusByOid[e.row.id] || null, st = srec ? srec.st : 'NEW';
+      var effT = spEffTotal(o, e.row.id, roomRows);   /* POW-SETTLEFIX: the settle-up total stands on the card */
       if (st === 'DONE') { var by = o.by || e.row.hero_name || ''; if (!doneBy[by]) { doneBy[by] = 0; doneNames.push(by); } doneBy[by]++; }
       var div = document.createElement('div'); div.className = 'ordrow';
       var itemsTxt = o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ');
@@ -1398,10 +1412,11 @@ function fetchRoom(room, limit) {
       var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + st + '</span>' +
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
       var html = '<div class="ohead">' + head + '</div>' +
-        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(o.total) + '</b>' + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
+        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
         (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
         '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
+        (spPayByOid[e.row.id] ? '<div class="onote">✅ CLOSED OUT TAB — ' + money(typeof spPayByOid[e.row.id].total === 'number' ? spPayByOid[e.row.id].total : effT) + ' · ' + esc(spPayByOid[e.row.id].tender || '') + ' · closed ' + esc(fmtWhen(spPayByOid[e.row.id].at || e.row.created_at)) + ((spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) ? ' · server ' + esc(spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) : '') + '</div>' : '') +   /* POW-SETTLEFIX · Amendment 2: a paid tab reads CLOSED OUT on its card */
         (st === 'DONE' && pagedByOid[e.row.id] ? '<div class="onote">' + (pagedByOid[e.row.id].to ? '🍽️ Server paged: ' + esc(pagedByOid[e.row.id].to) + ' — order ready' : '🍽️ No server on record — nobody was paged') + '</div>' : '');
       div.innerHTML = html;
       var act = document.createElement('div'); act.className = 'oact';
@@ -1439,6 +1454,7 @@ function fetchRoom(room, limit) {
       }
       div.appendChild(act);
       if (st === 'DONE') { var spz = spZoneFor(e, spPayByOid, spClaimByOid, spSentByOid); if (spz) div.appendChild(spz); }
+      if (st === 'DONE' && !spPayByOid[e.row.id]) { var sfx = sfPanelFor(e); if (sfx) div.appendChild(sfx); }   /* POW-SETTLEFIX: the manager fix panel rides the unpaid DONE card */
       box.appendChild(div);
     });
     var dc = $('posDoneCounts');
@@ -1627,19 +1643,29 @@ function fetchRoom(room, limit) {
       insertMsg(rm, 'cust:' + JSON.stringify(rec), function () {});
     });
   }
-  function spLinkBody(o, link) {
-    return '💳 ' + spEst() + ' — your bill of ' + money(o.total) + ' for Order #' + o.n + '. Pay here: ' + link +
-      ' — the total to pay is ' + money(o.total) + ' (the link opens our secure checkout; it can\'t carry the amount, so match it there). Thank you!';
+  /* POW-TABFLOW: the link is now the guest TAB WINDOW (Build 2) and the
+     amount is the settle-up total (POW-SETTLEFIX effTotal) — the guest
+     sees the receipt and the payment options inside the window. */
+  function spLinkBody(o, link, oid) {
+    var total = (oid != null) ? spEffTotal(o, oid, roomRows) : round2(Number(o.total) || 0);
+    return '💳 ' + spEst() + ' — your bill of ' + money(total) + ' for Order #' + o.n + '. Your tab window: ' + link +
+      ' — it shows your receipt and your payment options: card on your phone, or pay with your server. The total to pay is ' + money(total) + '. Thank you!';
   }
   function spSendPayment(e) {
-    var o = e.o, oid = e.row.id, link = trim(wpSettings.sqLink);
-    if (!link || !cur || spSending[oid]) return;
+    var o = e.o, oid = e.row.id, link = spTabLink(oid);   /* POW-TABFLOW: the guest tab window, not the raw provider link */
+    if (!cur || spSending[oid]) return;
+    /* a pay-link already standing for this order is never duplicated —
+       the tab link + QR simply stand on the card again (re-show). */
+    for (var sni = 0; sni < roomRows.length; sni++) {
+      var sn = spParseSentLink(roomRows[sni].body);
+      if (sn && (sn.oid === oid || (sn.oids && sn.oids.indexOf(oid) >= 0))) { spShowQr[oid] = true; renderBoard(); return; }
+    }
     spShowQr[oid] = true;
     var cust = spCustFromOrder(o);
-    if (!cust) { renderBoard(); return; }   /* in-person: the link + QR stand on the card; nothing is queued */
+    if (!cust) { renderBoard(); return; }   /* in-person: the tab link + QR stand on the card; nothing is queued */
     spSending[oid] = true;
     var via = cust.email ? 'email' : 'text';
-    var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBody(o, link), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid };
+    var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBody(o, link, oid), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid };
     insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(out), function () { spSending[oid] = false; loadRoom(); });
     spRememberCustomer(ordersRoom(cur), cust, o.forName || '', oid, !!(o.cust && o.cust.mkt === 1));
     renderBoard();
@@ -1650,7 +1676,7 @@ function fetchRoom(room, limit) {
     spClosing[oid] = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Closing…'; }
     var rm = ordersRoom(cur), t = spRouteTender();
-    var rec = { v: 1, oid: oid, confirm: 'server-verified', tender: t.tender, by: myName, at: new Date().toISOString() };
+    var rec = { v: 1, oid: oid, confirm: 'server-verified', tender: t.tender, by: myName, server: (o.by || e.row.hero_name || myName), total: spEffTotal(o, oid, roomRows), tip: ((typeof o.tip === 'number' && isFinite(o.tip)) ? round2(o.tip) : 0), at: new Date().toISOString() }; /* POW-TIPS (Amendment 5): the tip rides the close — the closed tab IS the server's tip record */   /* POW-SETTLEFIX: total is the settle-up total · Amendment 2: server: is the tab's own server — the server report's attribution */
     if (t.sq) rec.sq = t.sq;
     insertMsg(rm, 'pay:' + JSON.stringify(rec), function (row) {
       if (!row) { spClosing[oid] = false; loadRoom(); return; }
@@ -1713,18 +1739,89 @@ function fetchRoom(room, limit) {
   }
   /* POW-THANKS-END */
 
+
+/* POW-TABFLOW-START */
+  /* ---------- 🪟 THE GUEST TAB WINDOW + AUTO-SEND ON DONE (POW-TABFLOW, Dec 5, 2026) ----------
+     Trevor's design: the pay-link a guest receives opens the TAB WINDOW
+     (/pay in guest mode) — the receipt itself, with the payment options
+     on it: card on their phone, pay with their server, pay at the
+     counter. And the tab SENDS ITSELF: the moment an order's latest
+     status becomes DONE, when a guest contact rides the order and no
+     pay-link stands yet and no pay: record stands, exactly ONE
+     pay-link notify queues — by:'auto'. The room scan is the dedupe:
+     reloads, the 20-second poll, a second staff device — none can
+     double-send, because the standing record is the lock. Orders with
+     no guest contact never auto-send: their tab link stands on the
+     register card as a QR for the guest in front of you. */
+  function spTabLink(oid) {
+    var ch = (cur && (cur.channel || cur.name || cur.est)) || '';
+    return location.origin + '/pay?wp=' + encodeURIComponent(spEst()) + '&ch=' + encodeURIComponent(ch) +
+      '&code=' + encodeURIComponent(cur ? trim(cur.code) : '') + '&oid=' + encodeURIComponent(oid);
+  }
+  /* the register's words for a guest's claim — the via read plainly.
+     A claim is the guest's word, never a payment; the server verifies. */
+  function spClaimLabel(claim) {
+    if (!claim) return '⏳ Awaiting guest payment — the ticket closes after the guest pays.';
+    if (claim.via === 'card') return '💳 Guest paid by card on their phone — verify it landed, then close the ticket.';
+    if (claim.via === 'server') return '🙋 Guest will pay you at the table — take the payment, then close the ticket.';
+    if (claim.via === 'counter') return '🏪 Guest will pay at the counter — take the payment, then close the ticket.';
+    return '🙋 Guest says paid — check your payment app, then close the ticket.';
+  }
+  var spAutoLatch = {};
+  function spAutoSendSweep(rows) {
+    if (!cur || !rows || !rows.length) return;
+    var rm = ordersRoom(cur);
+    var statusByOid = {}, payByOid = {}, sentByOid = {}, orders = [];
+    rows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var p = spParsePay(r.body);
+      if (p && !payByOid[p.oid]) payByOid[p.oid] = p;
+      var n = spParseSentLink(r.body);
+      if (n) { var ids = (n.oids && n.oids.length) ? n.oids : [n.oid]; for (var i = 0; i < ids.length; i++) if (ids[i] && !sentByOid[ids[i]]) sentByOid[ids[i]] = n; }
+      var o = parseOrder(r.body);
+      if (o) orders.push({ row: r, o: o });
+    });
+    orders.forEach(function (e) {
+      var oid = e.row.id;
+      var s = statusByOid[oid];
+      if (!s || s.st !== 'DONE') return;
+      if (payByOid[oid] || sentByOid[oid] || spAutoLatch[oid] || spSending[oid]) return;
+      var cust = spCustFromOrder(e.o);
+      if (!cust) return;
+      spAutoLatch[oid] = 1;
+      spSending[oid] = 1;
+      var link = spTabLink(oid);
+      var via = cust.email ? 'email' : 'text';
+      var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBody(e.o, link, oid), link: link, at: new Date().toISOString(), by: 'auto', sent: 0, oid: oid };
+      insertMsg(rm, 'notify:' + JSON.stringify(out), function (row) {
+        spSending[oid] = 0;
+        if (row) loadRoom(); else spAutoLatch[oid] = 0;
+      });
+      spRememberCustomer(rm, cust, e.o.forName || '', oid, !!(e.o.cust && e.o.cust.mkt === 1));
+    });
+  }
+  /* the in-page transition hook: advance() calls this the moment its own
+     DONE write lands, so the tab goes out with the status — the sweep in
+     loadRoom is the second net, for DONEs written by any other door. */
+  function spAutoSendSoon() {
+    if (!cur) return;
+    fetchRoom(ordersRoom(cur), 800).then(function (rows) { spAutoSendSweep(rows); }, function () {});
+  }
+  window.__powTabFlow = { tabLink: spTabLink, claimLabel: spClaimLabel, sweep: spAutoSendSweep, sendSoon: spAutoSendSoon };
+/* POW-TABFLOW-END */
+
   function spZoneFor(e, payMap, claimMap, sentMap) {
     var o = e.o, oid = e.row.id;
     if (payMap[oid]) return null;                        /* already paid — the board stands as it was */
     var sent = sentMap[oid] || null, claim = claimMap[oid] || null;
-    var link = trim(wpSettings.sqLink);
-    if (!sent && !link) return null;                      /* no payment route connected — nothing to send */
+    var link = spTabLink(oid);   /* POW-TABFLOW: the tab window always stands — the zone shows on it, provider link or none */
     var zone = document.createElement('div'); zone.className = 'spzone';
     var btnRow = document.createElement('div');
     btnRow.style.marginTop = '.5rem'; btnRow.style.display = 'flex'; btnRow.style.gap = '.5rem'; btnRow.style.flexWrap = 'wrap';
     if (sent) {
       var line = document.createElement('div'); line.className = 'onote';
-      line.textContent = claim ? '🙋 Guest says paid — check your payment app, then close' : '⏳ Awaiting guest payment — the ticket closes after the guest pays.';
+      line.textContent = spClaimLabel(claim);   /* POW-TABFLOW: the claim's via, read plainly */
       zone.appendChild(line);
       var sBtn = document.createElement('button');
       sBtn.type = 'button'; sBtn.className = 'btn small ghost'; sBtn.textContent = '✓ PAYMENT SENT — awaiting the guest';
@@ -1762,6 +1859,268 @@ function fetchRoom(room, limit) {
     return zone;
   }
 
+
+/* POW-SETTLEFIX-START */
+  /* ---------- 🛠️ MANAGER SETTLE-UP FIX + 🎁 GIFT CARD (POW-SETTLEFIX, Dec 5, 2026) ----------
+     Trevor's words: "a manager can give a discount or remove stuff from
+     the tickets if order was wrong at the end of the tab when they're
+     settling up and then give it so they can send a gift card with the
+     reward programs to come back next time — we don't want to lose our
+     guest if we mess up an order."
+     Adjustments LAYER over the immutable order — the order record never
+     changes (POW ledger style):
+       adjust:{v:1, oid, kind:'remove'|'discount', name?, price?, qty?,
+               pct?, amt?, reason, by, at}
+     effTotal = order.total − Σ removes (price×qty) − Σ discounts, where
+     a pct discount takes its % of the post-removal standing total; the
+     total floors at 0, never negative. The reason is REQUIRED and comes
+     from the house list — every fix carries why, signed by: the fixer.
+     The panel shows only to a manager or owner seat (the workplace
+     roster's lead: records, the same source the pager reads); employees
+     never see it. The gift card mints a gift: record in the room — a
+     code the guest shows next visit — and queues one notify when a
+     guest contact rides the order; without a contact the code stands
+     BIG on the card for the server to hand over. */
+  var SF_REASONS = ['Order was wrong', 'Kitchen mistake', 'Long wait', 'Goodwill — keep our guest'];
+  var SF_GIFT_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';   /* no 0/O/1/I — nothing to misread */
+  function spParseAdjust(body) {
+    if (String(body || '').indexOf('adjust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
+    return null;
+  }
+  function spAdjustmentsFor(oid, rows) {
+    var out = [];
+    (rows || []).forEach(function (r) { var a = spParseAdjust(r.body); if (a && String(a.oid) === String(oid)) out.push(a); });
+    return out;
+  }
+  function spRemovedQty(oid, name, price, rows) {
+    var q = 0;
+    spAdjustmentsFor(oid, rows).forEach(function (a) {
+      if (a.kind === 'remove' && a.name === name && round2(Number(a.price) || 0) === round2(Number(price) || 0)) q += (Number(a.qty) || 0);
+    });
+    return q;
+  }
+  function spAdjustMath(o, oid, rows) {
+    var removed = 0, discs = [];
+    spAdjustmentsFor(oid, rows).forEach(function (a) {
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    dsum = round2(dsum);
+    var eff = round2(post - dsum);
+    if (eff < 0) eff = 0;
+    return { removed: removed, post: post, discounts: dsum, eff: eff };
+  }
+  function spEffTotal(o, oid, rows) { return spAdjustMath(o, oid, rows).eff; }
+  function spParseGift(body) {
+    if (String(body || '').indexOf('gift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.code) return o; } catch (e) {}
+    return null;
+  }
+  /* ---------- the role gate: the roster's lead: seats ---------- */
+  var sfRole = '', sfRoleKey = '';
+  function sfParseLead(body) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.display && o.role) return o; } catch (e) {}
+    return null;
+  }
+  function sfCrewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel || k.name || k.est || ''), 'crew:' + slug(k.est || k.name || k.channel || '')];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function sfResolveRole() {
+    if (!cur) { sfRole = ''; sfRoleKey = ''; return; }
+    var key = ordersRoom(cur);
+    if (sfRoleKey === key) return;
+    sfRoleKey = key; sfRole = '';
+    var rooms = sfCrewRooms(cur), left = rooms.length, found = {};
+    if (!left) return;
+    rooms.forEach(function (rm) {
+      fetchRoom(rm, 300).then(function (rows) {
+        (rows || []).forEach(function (r) {
+          var L = sfParseLead(r.body);
+          if (L) { var kk = String(L.display).toLowerCase(); if (!(kk in found)) found[kk] = L; }
+        });
+        if (--left === 0) {
+          var mine = found[String(myName || '').toLowerCase()];
+          var role = (mine && !mine.left) ? String(mine.role || '') : '';
+          if (role !== sfRole) { sfRole = role; renderBoard(); if (typeof tmRender === 'function') tmRender(); }
+        }
+      }, function () { left--; });
+    });
+  }
+  function sfCanFix() { return sfRole === 'manager' || sfRole === 'owner'; }
+  /* ---------- the writes ---------- */
+  function sfReason(oid) { var s = $('sfReason-' + oid); return s ? trim(s.value) : ''; }
+  function sfNote(oid, text) { var s = $('sfStatus-' + oid); if (s) s.textContent = text; }
+  function sfWriteAdjust(oid, rec) {
+    rec.v = 1; rec.oid = oid; rec.by = myName; rec.at = new Date().toISOString();
+    insertMsg(ordersRoom(cur), 'adjust:' + JSON.stringify(rec), function (row) { if (row) loadRoom(); });
+  }
+  function sfDoRemove(e, it) {
+    var oid = e.row.id, reason = sfReason(oid);
+    if (!reason) { sfNote(oid, 'Pick a reason first — every fix carries its reason.'); return; }
+    var leftQty = it.qty - spRemovedQty(oid, it.name, it.price, roomRows);
+    if (leftQty <= 0) { sfNote(oid, 'All of the ' + it.name + ' is already off this ticket.'); return; }
+    sfWriteAdjust(oid, { kind: 'remove', name: it.name, price: round2(Number(it.price) || 0), qty: 1, reason: reason });
+  }
+  function sfDoDiscountPct(e, pct) {
+    var oid = e.row.id, reason = sfReason(oid);
+    if (!reason) { sfNote(oid, 'Pick a reason first — every fix carries its reason.'); return; }
+    sfWriteAdjust(oid, { kind: 'discount', pct: pct, reason: reason });
+  }
+  function sfDoDiscountAmt(e) {
+    var oid = e.row.id, reason = sfReason(oid);
+    if (!reason) { sfNote(oid, 'Pick a reason first — every fix carries its reason.'); return; }
+    var inp = $('sfDiscAmt-' + oid), amt = round2(Number(inp ? inp.value : 0) || 0);
+    if (!(amt > 0)) { sfNote(oid, 'Type the $ amount to take off first.'); return; }
+    sfWriteAdjust(oid, { kind: 'discount', amt: amt, reason: reason });
+  }
+  function sfGiftCode(taken) {
+    for (var t = 0; t < 40; t++) {
+      var c = '';
+      for (var i = 0; i < 6; i++) c += SF_GIFT_ALPHABET.charAt(Math.floor(Math.random() * SF_GIFT_ALPHABET.length));
+      if (!taken[c]) return c;
+    }
+    return null;
+  }
+  var sfGiftShown = {};   /* oid -> {code, amt} minted on this device, shown big on the card */
+  function sfMintGift(e, amt) {
+    var o = e.o, oid = e.row.id, reason = sfReason(oid);
+    if (!reason) { sfNote(oid, 'Pick a reason first — the gift card carries it too.'); return; }
+    amt = round2(Number(amt) || 0);
+    if (!(amt > 0)) { sfNote(oid, 'Pick or type the gift card amount first.'); return; }
+    if (!cur) return;
+    var rm = ordersRoom(cur);
+    fetchRoom(rm, 800).then(function (rows) {
+      var taken = {};
+      (rows || []).forEach(function (r) { var g = spParseGift(r.body); if (g) taken[g.code] = 1; });
+      var code = sfGiftCode(taken);
+      if (!code) { sfNote(oid, 'Could not mint a fresh code — try once more.'); return; }
+      var rec = { v: 1, code: code, amt: amt, oid: oid, by: myName, reason: reason, at: new Date().toISOString(), redeemed: 0 };
+      insertMsg(rm, 'gift:' + JSON.stringify(rec), function (row) {
+        if (!row) { sfNote(oid, 'The gift card could not be written — check your connection and try again.'); return; }
+        sfGiftShown[oid] = { code: code, amt: amt };
+        var cust = spCustFromOrder(o);
+        if (cust) {
+          var via = cust.email ? 'email' : 'text';
+          var link = spThanksMenuLink();
+          var out = { v: 1, kind: 'gift', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via,
+            body: '🎁 ' + spEst() + ' — we\'re sorry we messed up. Here\'s a ' + money(amt) + ' gift card for next time: code ' + code + '. Show it when you order — we want you back. ' + link,
+            link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid };
+          insertMsg(rm, 'notify:' + JSON.stringify(out), function () { loadRoom(); });
+        } else {
+          loadRoom();
+        }
+      });
+    }, function () { sfNote(oid, 'The room could not be read — check your connection and try again.'); });
+  }
+  /* ---------- the panel ---------- */
+  function sfPanelFor(e) {
+    if (!sfCanFix()) return null;
+    var o = e.o, oid = e.row.id;
+    var zone = document.createElement('div'); zone.className = 'spzone';
+    var head = document.createElement('div'); head.className = 'onote';
+    head.innerHTML = '<b>🛠️ MANAGER FIX</b> — settle-up: take something off, make it right, keep the guest.';
+    zone.appendChild(head);
+    var sel = document.createElement('select');
+    sel.id = 'sfReason-' + oid;
+    sel.style.marginTop = '.45rem'; sel.style.maxWidth = '320px'; sel.style.width = '100%';
+    var ph = document.createElement('option'); ph.value = ''; ph.textContent = 'Pick a reason — required'; sel.appendChild(ph);
+    SF_REASONS.forEach(function (r) { var op = document.createElement('option'); op.value = r; op.textContent = r; sel.appendChild(op); });
+    zone.appendChild(sel);
+    var adj = spAdjustmentsFor(oid, roomRows), math = spAdjustMath(o, oid, roomRows);
+    if (adj.length) {
+      var list = document.createElement('div'); list.style.marginTop = '.45rem';
+      adj.slice().reverse().forEach(function (a) {
+        var line = document.createElement('div'); line.className = 'onote';
+        if (a.kind === 'remove') line.textContent = 'Manager fix — ' + a.name + ' removed · ' + a.reason + ' −' + money(round2((Number(a.price) || 0) * (Number(a.qty) || 0))) + ' · by ' + (a.by || '');
+        else line.textContent = 'Manager fix — ' + a.reason + ' −' + money(typeof a.amt === 'number' ? a.amt : round2(math.post * (Number(a.pct) || 0) / 100)) + ' · by ' + (a.by || '');
+        list.appendChild(line);
+      });
+      var tot = document.createElement('div'); tot.className = 'onote';
+      tot.innerHTML = 'Adjusted total: <b>' + money(math.eff) + '</b>' + (math.eff !== round2(Number(o.total) || 0) ? ' (was ' + money(o.total) + ')' : '');
+      list.appendChild(tot);
+      zone.appendChild(list);
+    }
+    o.items.forEach(function (it) {
+      var row = document.createElement('div');
+      row.style.marginTop = '.4rem'; row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.alignItems = 'center';
+      var leftQty = it.qty - spRemovedQty(oid, it.name, it.price, roomRows);
+      var lab = document.createElement('span'); lab.className = 'onote';
+      lab.textContent = it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty)) + (leftQty < it.qty ? ' (' + leftQty + ' left on the ticket)' : '');
+      row.appendChild(lab);
+      var rb = document.createElement('button');
+      rb.type = 'button'; rb.className = 'btn small ghost'; rb.textContent = '➖ Remove 1';
+      rb.disabled = leftQty <= 0;
+      rb.addEventListener('click', function () { sfDoRemove(e, it); });
+      row.appendChild(rb);
+      zone.appendChild(row);
+    });
+    var drow = document.createElement('div');
+    drow.style.marginTop = '.55rem'; drow.style.display = 'flex'; drow.style.gap = '.5rem'; drow.style.flexWrap = 'wrap'; drow.style.alignItems = 'center';
+    var dl = document.createElement('span'); dl.className = 'onote'; dl.textContent = 'Discount:'; drow.appendChild(dl);
+    [10, 25, 50].forEach(function (pct) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn small ghost'; b.textContent = pct + '% off';
+      b.addEventListener('click', function () { sfDoDiscountPct(e, pct); });
+      drow.appendChild(b);
+    });
+    var din = document.createElement('input');
+    din.type = 'number'; din.min = '0'; din.step = '0.01'; din.id = 'sfDiscAmt-' + oid; din.placeholder = '$ off';
+    din.style.maxWidth = '110px';
+    drow.appendChild(din);
+    var db = document.createElement('button');
+    db.type = 'button'; db.className = 'btn small ghost'; db.textContent = 'Apply $ off';
+    db.addEventListener('click', function () { sfDoDiscountAmt(e); });
+    drow.appendChild(db);
+    zone.appendChild(drow);
+    var grow = document.createElement('div');
+    grow.style.marginTop = '.55rem'; grow.style.display = 'flex'; grow.style.gap = '.5rem'; grow.style.flexWrap = 'wrap'; grow.style.alignItems = 'center';
+    var gl = document.createElement('span'); gl.className = 'onote'; gl.textContent = '🎁 Gift card — we messed up, come back:'; grow.appendChild(gl);
+    [5, 10, 25].forEach(function (amt) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.className = 'btn small'; b.textContent = '🎁 ' + money(amt);
+      b.addEventListener('click', function () { sfMintGift(e, amt); });
+      grow.appendChild(b);
+    });
+    var gin = document.createElement('input');
+    gin.type = 'number'; gin.min = '0'; gin.step = '0.01'; gin.id = 'sfGiftAmt-' + oid; gin.placeholder = '$ amount';
+    gin.style.maxWidth = '110px';
+    grow.appendChild(gin);
+    var gb = document.createElement('button');
+    gb.type = 'button'; gb.className = 'btn small'; gb.textContent = '🎁 SEND A GIFT CARD';
+    gb.addEventListener('click', function () { sfMintGift(e, round2(Number(gin.value) || 0)); });
+    grow.appendChild(gb);
+    zone.appendChild(grow);
+    var shown = sfGiftShown[oid];
+    if (shown) {
+      var big = document.createElement('div');
+      big.style.marginTop = '.5rem'; big.style.fontSize = '1.35rem'; big.style.fontWeight = '800'; big.style.letterSpacing = '.12em';
+      big.textContent = '🎁 ' + shown.code + ' — ' + money(shown.amt);
+      zone.appendChild(big);
+      var bl = document.createElement('div'); bl.className = 'onote';
+      bl.textContent = spCustFromOrder(o) ? 'Queued to the guest and standing here — hand them the code too, so it is never lost.' : 'No guest contact rides this order — show the guest this code, or write it on their receipt.';
+      zone.appendChild(bl);
+    }
+    var st = document.createElement('div'); st.className = 'onote'; st.id = 'sfStatus-' + oid;
+    zone.appendChild(st);
+    var hon = document.createElement('div'); hon.className = 'onote';
+    hon.textContent = 'Fixes layer over the original ticket — the order itself never changes. Every fix is signed and lands in the room, next to the order it fixed.';
+    zone.appendChild(hon);
+    return zone;
+  }
+  window.__powSettleFix = { parseAdjust: spParseAdjust, adjustmentsFor: spAdjustmentsFor, removedQty: spRemovedQty, effTotal: spEffTotal, adjustMath: spAdjustMath, canFix: sfCanFix, getRole: function () { return sfRole; }, resolveRole: sfResolveRole, panelFor: sfPanelFor, mintGift: sfMintGift, giftCode: sfGiftCode, parseGift: spParseGift, giftShown: sfGiftShown, REASONS: SF_REASONS };
+/* POW-SETTLEFIX-END */
+
   function advance(oid, n, next, taker, btn) {
     if (!cur) return;
     if (btn) btn.disabled = true;
@@ -1771,6 +2130,7 @@ function fetchRoom(room, limit) {
       if (row) {
         if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
         if (next === 'DONE') powPageServerOnDone(ordersRoom(cur), oid, n);
+        if (next === 'DONE') spAutoSendSoon();   /* POW-TABFLOW: the tab sends itself the moment DONE lands */
         loadRoom();
       }
     });
@@ -2081,6 +2441,162 @@ function fetchRoom(room, limit) {
       paper.textContent = t + '\n--------------------------------\n🪄 Magic — the shift in words: ' + magicDayWords();
     }
   }, 500);
+
+
+/* POW-TABMANAGER-START */
+  /* ---------- 🗂️ TAB MANAGER (POW-TABMANAGER, Dec 5, 2026) ----------
+     Trevor: "Action for the employees or managers for the open tabs —
+     those tabs they can also see from the Tab Manager." And: "Can also
+     see the closed tabs." One board, two views:
+       OPEN — every order with no pay: record (today's, newest first):
+       number, table/for, status chip, age, the settle-up total, and a
+       claim badge when the guest has claimed. Actions scale by role
+       (the POW-SETTLEFIX roster read): any crew member can 📤 Send tab
+       (the pay-link send), open the 🔗 guest tab link, and ✓ Verify &
+       close when a claim stands; managers and owners ALSO get the 🛠️
+       Manager Fix panel on the card and a direct close. Employees
+       never see fix, discount or gift controls — here or anywhere.
+       CLOSED — today's closed-out tabs from the same pay:-joined
+       source as the receipts server report: order, server, total,
+       tender, close time, each labeled ✅ CLOSED OUT TAB. Read-only
+       for everyone: there is no un-close — the ledger stays honest.
+     A tab leaves OPEN the moment its pay: record stands. A VOID tab
+     is neither open nor closed — it stays on the order board only. */
+  var tmView = 'open';
+  function tmAge(iso) {
+    var ms = Date.now() - new Date(iso).getTime();
+    if (!(ms >= 0)) return '';
+    var m = Math.floor(ms / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + ' min ago';
+    var h = Math.floor(m / 60);
+    if (h < 24) return h + ' h ' + (m % 60) + ' min ago';
+    return fmtWhen(iso);
+  }
+  function tmMaps(rows) {
+    var statusByOid = {}, payByOid = {}, claimByOid = {}, orders = [];
+    (rows || []).forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var p = spParsePay(r.body);
+      if (p && !payByOid[p.oid]) payByOid[p.oid] = p;
+      var c = spParseClaim(r.body);
+      if (c && !claimByOid[c.oid]) claimByOid[c.oid] = c;
+      var o = parseOrder(r.body);
+      if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
+    });
+    return { statusByOid: statusByOid, payByOid: payByOid, claimByOid: claimByOid, orders: orders };
+  }
+  function tmOpenTabs(rows) {
+    var m = tmMaps(rows);
+    return m.orders.filter(function (e) {
+      var s = m.statusByOid[e.row.id];
+      return !m.payByOid[e.row.id] && !(s && s.st === 'VOID');
+    }).map(function (e) {
+      var s = m.statusByOid[e.row.id];
+      return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, total: spEffTotal(e.o, e.row.id, rows) };
+    });
+  }
+  function tmClosedTabs(rows) {
+    var m = tmMaps(rows), out = [];
+    m.orders.forEach(function (e) {
+      var p = m.payByOid[e.row.id];
+      if (!p) return;
+      if (!isToday(p.at || e.row.created_at)) return;
+      out.push({ e: e, pay: p, server: p.server || p.by || e.o.by || e.row.hero_name || '', total: (typeof p.total === 'number') ? p.total : spEffTotal(e.o, e.row.id, rows), tender: p.tender || e.o.tender || '' });
+    });
+    out.sort(function (a, b) { return String(a.pay.at || '') < String(b.pay.at || '') ? 1 : -1; });
+    return out;
+  }
+  function tmTableOf(o) {
+    var by = String((o && o.by) || '');
+    if (by.indexOf('QR · ') === 0) return by.slice(5);
+    return '';
+  }
+  function tmRender() {
+    var box = $('posTabMgr');
+    if (!box || !cur) return;
+    var ob = $('tmViewOpenBtn'), cb = $('tmViewClosedBtn');
+    if (ob) ob.className = 'btn small' + (tmView === 'open' ? '' : ' ghost');
+    if (cb) cb.className = 'btn small' + (tmView === 'closed' ? '' : ' ghost');
+    box.innerHTML = '';
+    if (tmView === 'closed') {
+      var closed = tmClosedTabs(roomRows);
+      if (!closed.length) { box.innerHTML = '<p class="empty">No closed tabs yet today — the first close-out lands here.</p>'; return; }
+      closed.forEach(function (t) {
+        var div = document.createElement('div'); div.className = 'ordrow';
+        div.innerHTML = '<div class="ohead"><span class="onum">#' + t.e.o.n + '</span><span class="chip st-done">✅ CLOSED OUT TAB</span>' +
+          '<span class="ofor">for ' + esc(t.e.o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(t.pay.at || t.e.row.created_at)) + '</span></div>' +
+          '<div class="oitems">' + money(t.total) + (t.tender ? ' · ' + esc(t.tender) : '') + ' · closed ' + esc(fmtTime(t.pay.at || t.e.row.created_at)) + '</div>' +
+          '<div class="oby">Server: ' + esc(t.server || '') + '</div>';
+        box.appendChild(div);
+      });
+      return;
+    }
+    var open = tmOpenTabs(roomRows);
+    if (!open.length) { box.innerHTML = '<p class="empty">No open tabs — every tab is closed out. 🎉</p>'; return; }
+    open.forEach(function (t) {
+      var e = t.e, o = e.o, oid = e.row.id;
+      var div = document.createElement('div'); div.className = 'ordrow';
+      var chipCls = t.st === 'NEW' ? 'st-new' : t.st === 'MAKING' ? 'st-making' : t.st === 'DONE' ? 'st-done' : 'st-void';
+      var table = tmTableOf(o);
+      var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + t.st + '</span>' +
+        '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
+        (table ? '<span class="ofor">🍽️ ' + esc(table) + '</span>' : '') +
+        '<span class="owhen">' + esc(tmAge(e.row.created_at)) + '</span>';
+      div.innerHTML = '<div class="ohead">' + head + '</div>' +
+        '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' +
+        (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '');
+      var act = document.createElement('div'); act.className = 'oact';
+      act.style.display = 'flex'; act.style.gap = '.5rem'; act.style.flexWrap = 'wrap';
+      var sBtn = document.createElement('button');
+      sBtn.type = 'button'; sBtn.className = 'btn small'; sBtn.textContent = '📤 Send tab';
+      sBtn.addEventListener('click', function () { spSendPayment(e); });
+      act.appendChild(sBtn);
+      var lBtn = document.createElement('button');
+      lBtn.type = 'button'; lBtn.className = 'btn small ghost'; lBtn.textContent = '🔗 Guest tab link';
+      lBtn.addEventListener('click', function () { tmShowLink(oid); });
+      act.appendChild(lBtn);
+      var vBtn = document.createElement('button');
+      vBtn.type = 'button'; vBtn.className = 'btn small blue'; vBtn.textContent = '✓ Verify & close';
+      vBtn.disabled = !t.claim;
+      if (!t.claim) vBtn.title = 'Enabled when the guest claims — card, server, or counter.';
+      vBtn.addEventListener('click', function () { spCloseTicket(e, vBtn); });
+      act.appendChild(vBtn);
+      if (sfCanFix()) {
+        var dBtn = document.createElement('button');
+        dBtn.type = 'button'; dBtn.className = 'btn small'; dBtn.textContent = '✓ Close out now';
+        dBtn.addEventListener('click', function () { spCloseTicket(e, dBtn); });
+        act.appendChild(dBtn);
+      }
+      div.appendChild(act);
+      var lk = document.createElement('div');
+      lk.id = 'tmLink-' + oid; lk.className = 'onote'; lk.style.display = 'none'; lk.style.wordBreak = 'break-all';
+      div.appendChild(lk);
+      if (sfCanFix()) { var fx = sfPanelFor(e); if (fx) div.appendChild(fx); }
+      box.appendChild(div);
+    });
+  }
+  function tmShowLink(oid) {
+    var el = $('tmLink-' + oid);
+    if (!el) return;
+    if (el.style.display !== 'none') { el.style.display = 'none'; return; }
+    var link = spTabLink(oid);
+    el.innerHTML = '';
+    var a = document.createElement('a');
+    a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.textContent = link;
+    el.appendChild(a);
+    var note = document.createElement('div');
+    note.textContent = 'The guest opens this and sees the receipt with the payment options on it. Show it, or copy it into your own mail or messages app — POW sends nothing itself.';
+    el.appendChild(note);
+    el.style.display = 'block';
+    try { if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link); } catch (err) {}
+  }
+  var tmOB = $('tmViewOpenBtn'), tmCB = $('tmViewClosedBtn');
+  if (tmOB) tmOB.addEventListener('click', function () { tmView = 'open'; tmRender(); });
+  if (tmCB) tmCB.addEventListener('click', function () { tmView = 'closed'; tmRender(); });
+  window.__powTabManager = { openTabs: tmOpenTabs, closedTabs: tmClosedTabs, render: tmRender, age: tmAge, setView: function (v) { tmView = v; }, getView: function () { return tmView; } };
+/* POW-TABMANAGER-END */
 
   bootCore(function () { renderWorkplace(); sqHandleCallback(); });
 })();

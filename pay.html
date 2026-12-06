@@ -132,6 +132,15 @@ html.light .bigdue{color:#000000}
 html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
+<style>
+/* POW-GUESTTAB — the guest tab window: staff surfaces hide, the tab stands */
+body.pow-guest #payApp,body.pow-guest #payGate{display:none!important}
+#powGuestTab{display:none}
+body.pow-guest #powGuestTab{display:block}
+.gt-total{font-size:1.9rem;font-weight:800;color:var(--ink);text-align:center;margin:.4rem 0}
+.gt-paid{display:inline-block;border:2px solid var(--ink);border-radius:8px;padding:.15rem .6rem;font-weight:800;letter-spacing:.14em;transform:rotate(-4deg)}
+.gt-line{display:flex;justify-content:space-between;gap:1rem;padding:.18rem 0;border-bottom:1px dashed var(--line)}
+.gt-line span:last-child{white-space:nowrap}
 </style>
 </head>
 <body>
@@ -145,6 +154,10 @@ catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
 if(t&&Date.now()-t>6048e5)ok=false;}
 if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
 if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+/* POW-GUESTTAB: a guest tab link (?code=…) opens without sign-in — the
+   tab window IS the guest's receipt + payment options. Staff doors
+   stay walled; this only lets the named tab through. */
+if(!ok){try{var gq=new URLSearchParams(location.search);if(gq.get('code'))ok=true;}catch(e){}}
 if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
 }catch(e){}})();
 </script>
@@ -307,6 +320,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
     </div>
   </div>
+
+  <!-- POW-GUESTTAB: the guest's tab window renders here in guest mode -->
+  <div id="powGuestTab"></div>
 
   <footer class="foot">
     <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
@@ -2064,6 +2080,269 @@ document.body.appendChild(btn);
 }
 label();
 })();
+</script>
+<script>
+/* POW-GUESTTAB-START */
+/* ===== 🧾 THE GUEST TAB WINDOW (POW-GUESTTAB, Dec 5, 2026) =====
+   Trevor's spec: the tab window "needs to show receipt in order to
+   accept payment — the guest should get the receipt and payment
+   options of use card on phone or pay with server." The receipt IS
+   the tab close: the guest opens the link the register sent (or the
+   QR on the card), sees their whole bill under "🧾 YOUR TAB", and
+   closes out their way:
+     💳 Use card on phone — the business's own payment link (the
+        room's settings sqLink) when one is connected; then ✅ I PAID
+        marks the claim.
+     🙋 Pay with server — a claim; the server takes it at the table.
+     🏪 Pay at counter — a claim; the guest settles at the counter.
+   A claim is the guest's word, never a payment: the register reads
+   payclaim: and the server verifies before the ticket closes. When
+   the pay: record lands, this window turns into the paid receipt.
+   Manager fixes (POW-SETTLEFIX adjust: records) fold into the total —
+   the guest always sees the settle-up figure — and gift cards never
+   appear as receipt lines. No sign-in, no device workplace: the link
+   names the room (orders:<slug>:<code>) and the tab (oid). The guest
+   client is anonymous — guest rows carry user_id null, hero = the
+   name on the order. */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function money(n) { return '$' + (Math.round(Number(n || 0) * 100) / 100).toFixed(2); }
+  function round2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function $(id) { return document.getElementById(id); }
+
+  var q = null;
+  try { q = new URLSearchParams(location.search); } catch (e) {}
+  var gtCode = q ? trim(q.get('code') || '') : '';
+  if (!gtCode) return;   /* no kit in the link → the staff screen stands, untouched */
+  var gtWp = q ? trim(q.get('wp') || '') : '';
+  var gtCh = q ? trim(q.get('ch') || '') : '';
+  var gtOid = q ? trim(q.get('oid') || '') : '';
+  var gtRoom = 'orders:' + slug(gtCh || gtWp) + ':' + gtCode;
+  var gtEst = gtWp || gtCh || 'Your workplace';
+
+  document.body.classList.add('pow-guest');
+  var box = $('powGuestTab');
+
+  /* ---------- the guest's own anonymous client ---------- */
+  var gtSb = null;
+  function gtClient() {
+    if (gtSb) return gtSb;
+    if (!window.supabase || !window.supabase.createClient) return null;
+    gtSb = window.supabase.createClient(SB_URL, SB_KEY);
+    return gtSb;
+  }
+  function gtFetch(limit) {
+    return new Promise(function (res) {
+      var c = gtClient();
+      if (!c) { res(null); return; }
+      c.from('chat_messages').select('id,hero_name,body,created_at').eq('room', gtRoom).order('created_at', { ascending: false }).limit(limit || 300)
+        .then(function (r) { res((r && r.data) || []); }, function () { res(null); });
+    });
+  }
+  function gtInsert(body, hero) {
+    return new Promise(function (res) {
+      var c = gtClient();
+      if (!c) { res(null); return; }
+      c.from('chat_messages').insert({ user_id: null, hero_name: hero || 'Guest', body: body, room: gtRoom }).select('id,user_id,hero_name,body,created_at')
+        .then(function (r) { res(r && r.data ? r.data[0] : null); }, function () { res(null); });
+    });
+  }
+
+  /* ---------- record parsing — the family's shapes, mirrored ---------- */
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function gtParseOrder(body) { var o = jparse(body, 'order:'); return (o && typeof o.n === 'number' && Array.isArray(o.items)) ? o : null; }
+  function gtParseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
+  function gtParsePay(body) { var o = jparse(body, 'pay:'); return (o && o.oid) ? o : null; }
+  function gtParseClaim(body) { var o = jparse(body, 'payclaim:'); return (o && o.oid) ? o : null; }
+  function gtParseSettings(body) {
+    var o = jparse(body, 'settings:');
+    if (!o) return null;
+    return { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '' };
+  }
+  function gtParseAdjust(body) { var o = jparse(body, 'adjust:'); return (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) ? o : null; }
+
+  /* the settle-up math — POW-SETTLEFIX's formula, mirrored exactly:
+     total − removes − discounts (a pct takes its % of the post-removal
+     standing total), floored at 0 */
+  function gtAdjustMath(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = gtParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    dsum = round2(dsum);
+    var eff = round2(post - dsum);
+    if (eff < 0) eff = 0;
+    return { removed: removed, post: post, discounts: dsum, eff: eff };
+  }
+  function gtAdjLines(o, oid, rows) {
+    var math = gtAdjustMath(o, oid, rows), out = [];
+    (rows || []).forEach(function (r) {
+      var a = gtParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') out.push({ text: 'Manager fix — ' + a.name + ' removed · ' + (a.reason || ''), amt: round2((Number(a.price) || 0) * (Number(a.qty) || 0)) });
+      else out.push({ text: 'Manager fix — ' + (a.reason || ''), amt: (typeof a.amt === 'number') ? a.amt : round2(math.post * (Number(a.pct) || 0) / 100) });
+    });
+    return out.reverse();
+  }
+
+  /* ---------- picking the tab ---------- */
+  function gtBuildModel(rows) {
+    var statusByOid = {}, payByOid = {}, claimByOid = {}, settings = null, orders = [];
+    (rows || []).forEach(function (r) {
+      var s = gtParseStatus(r.body); if (s && !statusByOid[String(s.oid)]) statusByOid[String(s.oid)] = s;
+      var p = gtParsePay(r.body); if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = p;
+      var c = gtParseClaim(r.body); if (c && !claimByOid[String(c.oid)]) claimByOid[String(c.oid)] = c;
+      if (!settings) settings = gtParseSettings(r.body);
+      var o = gtParseOrder(r.body); if (o) orders.push({ row: r, o: o });
+    });
+    var pick = null;
+    if (gtOid) {
+      for (var i = 0; i < orders.length; i++) if (String(orders[i].row.id) === gtOid) { pick = orders[i]; break; }
+    } else {
+      for (var j = 0; j < orders.length; j++) {
+        var st0 = statusByOid[String(orders[j].row.id)];
+        if (st0 && st0.st === 'DONE' && !payByOid[String(orders[j].row.id)]) { pick = orders[j]; break; }
+      }
+      if (!pick) for (var k = 0; k < orders.length; k++) {
+        var st1 = statusByOid[String(orders[k].row.id)];
+        if (st1 && st1.st === 'DONE' && payByOid[String(orders[k].row.id)]) { pick = orders[k]; break; }
+      }
+    }
+    if (!pick) return { found: false };
+    var oid = pick.row.id, st = statusByOid[String(oid)] || null;
+    return {
+      found: true, entry: pick, o: pick.o, oid: oid,
+      status: st ? st.st : 'NEW',
+      pay: payByOid[String(oid)] || null,
+      claim: claimByOid[String(oid)] || null,
+      settings: settings || { sqApp: '', sqLoc: '', sqLink: '' },
+      math: gtAdjustMath(pick.o, oid, rows),
+      adjLines: gtAdjLines(pick.o, oid, rows)
+    };
+  }
+
+  /* ---------- rendering ---------- */
+  var gtState = { model: null, cardOpened: false, busy: false };
+  function gtReceiptHtml(m) {
+    var o = m.o, L = [];
+    L.push('<h2 style="text-align:center;margin-bottom:.2rem">🧾 YOUR TAB — ' + esc(gtEst.toUpperCase()) + '</h2>');
+    L.push('<p class="fineprint" style="text-align:center;margin-top:0">Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' · for ' + esc(o.forName) : '') + '</p>');
+    if (m.pay) L.push('<p style="text-align:center"><span class="gt-paid">✅ PAID</span></p>');
+    o.items.forEach(function (it) {
+      L.push('<div class="gt-line"><span>' + esc(it.qty + ' × ' + it.name) + '</span><span>' + money(round2((Number(it.price) || 0) * it.qty)) + '</span></div>');
+    });
+    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    L.push('<div class="gt-line"><span>Subtotal</span><span>' + money(sub) + '</span></div>');
+    if (typeof o.tax === 'number' && o.tax > 0) L.push('<div class="gt-line"><span>Tax (' + String(round2(o.taxRate || 0)) + '%)</span><span>' + money(o.tax) + '</span></div>');
+    else if (typeof o.tax === 'number') L.push('<div class="gt-line"><span>Tax</span><span>' + money(0) + '</span></div>');
+    if (typeof o.tip === 'number' && o.tip > 0) L.push('<div class="gt-line"><span>Tip</span><span>' + money(o.tip) + '</span></div>');
+    m.adjLines.forEach(function (al) {
+      L.push('<div class="gt-line"><span>' + esc(al.text) + '</span><span>−' + money(al.amt) + '</span></div>');
+    });
+    L.push('<div class="gt-total">' + money(m.math.eff) + '</div>');
+    return L.join('');
+  }
+  function gtClaimedText(via) {
+    if (via === 'card') return 'You marked this tab as paid by card on your phone — your server will confirm it and close your tab. Thank you!';
+    if (via === 'server') return 'Your server is on it — they\'ll take your payment at the table and close your tab.';
+    if (via === 'counter') return 'Head to the counter when you\'re ready — your tab is marked, they\'ll take your payment there and close you out.';
+    return 'Your server has your word — they\'ll finish the close-out with you.';
+  }
+  function gtRender(m) {
+    gtState.model = m;
+    if (!box) return;
+    if (!m || !m.found) {
+      box.innerHTML = '<div class="card"><h2>🧾 YOUR TAB</h2><p>This tab link couldn\'t find its bill — ask your server and they\'ll resend it.</p></div>';
+      return;
+    }
+    if (m.status === 'VOID') {
+      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<p class="fineprint">This bill was voided — there is nothing to pay. If that looks wrong, ask your server.</p></div>';
+      return;
+    }
+    if (m.pay) {
+      box.innerHTML = '<div class="card">' + gtReceiptHtml(m) + '<h2 style="text-align:center">✅ Paid &amp; closed — thank you for dining with us!</h2></div>';
+      return;
+    }
+    var h = '<div class="card">' + gtReceiptHtml(m);
+    h += '<h2 style="text-align:center;margin-top:1rem">CLOSE OUT YOUR TAB</h2>';
+    if (m.claim) {
+      h += '<p class="fineprint" style="font-size:.98rem">' + esc(gtClaimedText(m.claim.via)) + '</p>';
+    } else {
+      h += '<div id="gtOptions">';
+      if (m.settings.sqLink) {
+        h += '<div class="btnrow"><button class="btn big" id="gtCardBtn" type="button">💳 Use card on phone</button></div>';
+        h += '<div id="gtPaidWrap" style="display:' + (gtState.cardOpened ? 'block' : 'none') + '"><p class="fineprint">When you\'ve finished in the checkout, mark it here — your server confirms every payment before the tab closes.</p><div class="btnrow"><button class="btn" id="gtPaidBtn" type="button">✅ I PAID — tap after paying</button></div></div>';
+      } else {
+        h += '<p class="fineprint">This business hasn\'t connected card payment yet — you can pay with your server.</p>';
+      }
+      h += '<div class="btnrow"><button class="btn" id="gtServerBtn" type="button">🙋 Pay with server</button></div>';
+      h += '<div class="btnrow"><button class="btn" id="gtCounterBtn" type="button">🏪 Pay at counter</button></div>';
+      h += '<div class="statusline" id="gtStatus"></div>';
+      h += '</div>';
+    }
+    h += '<p class="fineprint">POW never sees card numbers — card payment runs in the business\'s own payment system, and your server confirms it before the tab closes.</p>';
+    h += '</div>';
+    box.innerHTML = h;
+    var cb = $('gtCardBtn');
+    if (cb) cb.addEventListener('click', function () {
+      gtState.cardOpened = true;
+      try { window.open(m.settings.sqLink, '_blank'); } catch (e) {}
+      var w = $('gtPaidWrap'); if (w) w.style.display = 'block';
+    });
+    var pb = $('gtPaidBtn');
+    if (pb) pb.addEventListener('click', function () { gtClaim('card'); });
+    var sv = $('gtServerBtn');
+    if (sv) sv.addEventListener('click', function () { gtClaim('server'); });
+    var kb = $('gtCounterBtn');
+    if (kb) kb.addEventListener('click', function () { gtClaim('counter'); });
+  }
+  function gtClaim(via) {
+    var m = gtState.model;
+    if (!m || !m.found || gtState.busy) return;
+    if (m.claim) { gtRender(m); return; }   /* a claim already stands — never a second */
+    gtState.busy = true;
+    var st = $('gtStatus');
+    if (st) st.textContent = 'Marking your tab…';
+    var hero = (m.o.forName && m.o.forName !== 'the counter') ? m.o.forName : 'Guest';
+    gtInsert('payclaim:' + JSON.stringify({ v: 1, oid: m.oid, via: via, at: new Date().toISOString() }), hero).then(function (row) {
+      gtState.busy = false;
+      if (!row) { var s2 = $('gtStatus'); if (s2) s2.textContent = 'That could not be marked — check your connection and try again.'; return; }
+      gtLoad();
+    });
+  }
+  function gtLoad() {
+    gtFetch(300).then(function (rows) {
+      if (rows === null) {
+        if (box && !gtState.model) box.innerHTML = '<div class="card"><h2>🧾 YOUR TAB</h2><p>This tab link couldn\'t find its bill — ask your server and they\'ll resend it.</p></div>';
+        return;
+      }
+      gtRender(gtBuildModel(rows));
+    });
+  }
+  if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
+  gtLoad();
+  setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText };
+})();
+/* POW-GUESTTAB-END */
 </script>
 </body>
 </html>

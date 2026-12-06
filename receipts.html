@@ -421,6 +421,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="rcEmp"><p class="empty">Reading the crew…</p></div>
       <p style="margin-top:.9rem"><a class="btn small ghost" href="/owner">👑 Owner's Console — INSPIRE Points live there</a></p>
     </div>
+
+    <!-- POW-SERVER-REPORT: the day's closed-out tabs, grouped by server -->
+    <div class="card" id="rcServerCard">
+      <h2>🧑‍🍳 Server report — closed-out tabs</h2>
+      <p class="fineprint" style="margin-top:0">The chosen day's closed tabs, grouped by the server whose tab each one was — read from the pay: records the register writes at close. Open tabs never appear here; a tab joins this report the moment it closes.</p>
+      <div id="rcServers"><p class="empty">Reading the room…</p></div>
+    </div>
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, sales, and points, that's all.</div>
@@ -790,6 +797,7 @@ function fetchRoom(room, limit) {
     renderMonitor(d);
     renderLedger(d);
     renderEmp(d);
+    renderServers();   /* POW-SERVER-REPORT */
   }
   function renderMonitor(d) {
     $('rcDayLabel').textContent = dayLabel();
@@ -939,6 +947,99 @@ function fetchRoom(room, limit) {
     });
     box.appendChild(tbl);
   }
+
+
+/* POW-SERVER-REPORT-START */
+  /* ---------- 🧑‍🍳 SERVER REPORT — CLOSED-OUT TABS (POW-SERVER-REPORT, Dec 5, 2026) ----------
+     Trevor: "when tab is closed it goes into the report of the server
+     and is a closed out tab." A closed tab is an order joined with its
+     pay: record — the family's single source of truth for a close. The
+     pay: record carries the attribution: server: (the tab's own
+     server, stamped at close) and total: (the settle-up total). This
+     view groups the chosen day's closed tabs BY SERVER, each labeled
+     ✅ CLOSED OUT TAB with order #, total, tender and close time, and
+     a per-server day total. Open and unpaid tabs NEVER appear — no
+     pay: record, no entry. Records written before the server:/total:
+     stamps fall back to the closer (by:) and the settle-up math read
+     from the room, so every close counts exactly once. Staff-only,
+     like the whole desk: the crew sign-in gate stands in front of it. */
+  function srParsePay(body) {
+    if (String(body || '').indexOf('pay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function srParseAdjust(body) {
+    if (String(body || '').indexOf('adjust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
+    return null;
+  }
+  function srEffTotal(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = srParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    var eff = round2(post - round2(dsum));
+    return eff < 0 ? 0 : eff;
+  }
+  function srBuildReport(rows, day) {
+    var payByOid = {}, orders = {};
+    (rows || []).forEach(function (r) {
+      var p = srParsePay(r.body);
+      if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = { rec: p, row: r };
+      var o = parseOrder(r.body);
+      if (o) orders[String(r.id)] = { row: r, o: o };
+    });
+    var byServer = {}, names = [];
+    Object.keys(payByOid).forEach(function (oid) {
+      var pr = payByOid[oid], p = pr.rec, e = orders[oid];
+      if (!e) return;
+      if (rowDay(p.at || pr.row.created_at) !== day) return;
+      var server = p.server || p.by || e.o.by || e.row.hero_name || '';
+      var total = (typeof p.total === 'number') ? p.total : srEffTotal(e.o, e.row.id, rows);
+      if (!byServer[server]) { byServer[server] = { server: server, tabs: [], total: 0, tips: 0 }; names.push(server); }
+      byServer[server].tabs.push({ oid: e.row.id, n: e.o.n, total: total, tender: p.tender || e.o.tender || '', at: p.at || pr.row.created_at, forName: e.o.forName || '' });
+      byServer[server].total = round2(byServer[server].total + total);
+      /* POW-TIPS (Amendment 5): the day's tips ride the same join — the
+         pay: record's tip: wins; older closes fall back to the order's. */
+      byServer[server].tips = round2(byServer[server].tips + ((typeof p.tip === 'number' && isFinite(p.tip)) ? p.tip : ((typeof e.o.tip === 'number' && isFinite(e.o.tip)) ? e.o.tip : 0)));
+    });
+    names.forEach(function (nm) { byServer[nm].tabs.sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : 1; }); });
+    names.sort(function (a, b) { return byServer[b].total - byServer[a].total; });
+    return names.map(function (nm) { return byServer[nm]; });
+  }
+  function renderServers() {
+    var box = $('rcServers');
+    if (!box) return;
+    var groups = srBuildReport(roomRows, daySel);
+    box.innerHTML = '';
+    if (!groups.length) { box.innerHTML = '<p class="empty">No closed-out tabs on this day yet — a tab lands here the moment its server closes it.</p>'; return; }
+    groups.forEach(function (g) {
+      var head = document.createElement('h3');
+      head.textContent = '🧑‍🍳 ' + (g.server || 'Server') + ' — ' + g.tabs.length + (g.tabs.length === 1 ? ' tab' : ' tabs') + ' · ' + money(g.total) + ' · 💵 Tips ' + money(g.tips || 0) + ' (untaxed)';
+      box.appendChild(head);
+      g.tabs.forEach(function (t) {
+        var div = document.createElement('div'); div.className = 'ordrow';
+        div.innerHTML = '<div class="ohead"><span class="onum">#' + t.n + '</span><span class="chip st-done">✅ CLOSED OUT TAB</span>' +
+          '<span class="ofor">for ' + esc(t.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(t.at)) + '</span></div>' +
+          '<div class="oitems">' + money(t.total) + (t.tender ? ' · ' + esc(t.tender) : '') + ' · closed ' + esc(fmtTime(t.at)) + '</div>' +
+          '<div class="oby">Server: ' + esc(g.server || '') + '</div>';
+        box.appendChild(div);
+      });
+    });
+  }
+  window.__powServerReport = { build: srBuildReport, parsePay: srParsePay, effTotal: srEffTotal };
+/* POW-SERVER-REPORT-END */
 
   bootCore(function () { var pk = kitFromParams(); renderWorkplace(); if (pk) pick(pk.room); });
 })();

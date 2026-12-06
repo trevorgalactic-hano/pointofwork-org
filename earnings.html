@@ -527,6 +527,64 @@ function fetchRoom(room, limit) {
     return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
   }
 
+  /* ===== POW-TIPS (Amendment 5, Trevor Dec 5, 2026): tips are FILED on
+     the pay: record at close (tip: + server:) and read back here from the
+     same orders room. TAX RULE — Trevor's order: "Tips are not taxed
+     right now in America — keep the tips untaxed." Tips NEVER enter
+     estimate(): the FICA + income-tax math runs on WAGES ONLY, exactly
+     as it always has. Tips render gross, on their own line, and are
+     added AFTER the wage take-home — never inside it. ===== */
+  function parsePayTip(body) {
+    if (String(body || '').indexOf('pay:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(4));
+      if (o && o.oid != null) return { oid: o.oid, server: String(o.server || ''), tip: (typeof o.tip === 'number' && isFinite(o.tip)) ? o.tip : null, at: o.at };
+    } catch (e) {}
+    return null;
+  }
+  function tipsFor(heroKey, fromDay, toDay) {
+    var sum = 0;
+    roomRows.forEach(function (r) {
+      var p = parsePayTip(r.body);
+      if (!p || !p.server || p.server.toLowerCase() !== heroKey) return;
+      var atMs = (typeof p.at === 'number') ? p.at : Date.parse(p.at || '');
+      if (!atMs || isNaN(atMs)) return;
+      var d = dayKey(new Date(atMs));
+      if (d < fromDay || d > toDay) return;
+      var t = p.tip;
+      if (t === null) {
+        /* the order row for this oid carries the tip when the close predates tip filing */
+        t = 0;
+        for (var i = 0; i < roomRows.length; i++) {
+          if (String(roomRows[i].body || '').indexOf('order:') !== 0) continue;
+          try { var oo = JSON.parse(String(roomRows[i].body).slice(6)); if (oo && String(oo.id) === String(p.oid)) { t = (typeof oo.tip === 'number' && isFinite(oo.tip)) ? oo.tip : 0; break; } } catch (e) {}
+        }
+      }
+      sum = round2(sum + (t || 0));
+    });
+    return sum;
+  }
+  function weekRangeNow() {
+    var now = new Date();
+    var monday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    var sunday = new Date(monday.getFullYear(), monday.getMonth(), monday.getDate() + 6);
+    return { from: dayKey(monday), to: dayKey(sunday) };
+  }
+  function closedMsFor(heroKey, fromDay, toDay) {
+    var ms = 0;
+    sessionsAll.forEach(function (s) { if (s.key === heroKey && s.closed && s.day >= fromDay && s.day <= toDay) ms += s.netMs; });
+    return ms;
+  }
+  function hourlyGrossFor(p, fromDay, toDay) {
+    var rate = rateByKey[p.key] || null;
+    if (!rate) return null;
+    if (rate.kind === 'salary') return round2(rate.rate / 52);
+    var g = 0;
+    sessionsAll.forEach(function (s) { if (s.key === p.key && s.closed && s.day >= fromDay && s.day <= toDay) g += round2((s.netMs / 3600000) * rate.rate); });
+    return round2(g);
+  }
+  var TIPS_LABEL = 'Tips shown untaxed in this estimate (federal No Tax on Tips).';
   var WP_KEY = 'galaWorkplacesV1';
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
@@ -888,6 +946,31 @@ function fetchRoom(room, limit) {
       h += '<div class="stat"><div class="sl">GROSS PAY</div><div class="sv gold">' + money(f.gross) + '</div></div></div>';
       h += estimateHtml(f.gross);
     }
+    /* POW-TIPS: my tips + hourly + total take-home (tips untaxed, separate) */
+    (function () {
+      var wk = weekRangeNow(), tk = todayKey();
+      var tipsToday = tipsFor(p.key, tk, tk);
+      var tipsWeek = tipsFor(p.key, wk.from, wk.to);
+      var rate2 = rateByKey[p.key] || null;
+      var wkMs = closedMsFor(p.key, wk.from, wk.to);
+      var wkGross = hourlyGrossFor(p, wk.from, wk.to);
+      h += '<h3 style="margin-top:1rem">💵 Tips &amp; take-home — today &amp; this week</h3>';
+      h += '<div class="statgrid"><div class="stat"><div class="sl">💵 TIPS EARNED — TODAY</div><div class="sv gold">' + money(tipsToday) + '</div></div>';
+      h += '<div class="stat"><div class="sl">💵 TIPS EARNED — THIS WEEK</div><div class="sv gold">' + money(tipsWeek) + '</div></div></div>';
+      h += '<p class="fineprint" style="margin:.45rem 0 0">' + TIPS_LABEL + '</p>';
+      if (rate2 && rate2.kind === 'hourly') {
+        h += '<div class="padsum"><span>⏱️ Hourly earned — this week</span><span class="amt">' + money(wkGross) + ' (' + esc(fmtHours(wkMs)) + ' @ ' + money(rate2.rate) + '/hr)</span></div>';
+      } else if (rate2 && rate2.kind === 'salary') {
+        h += '<p class="fineprint" style="margin:.55rem 0 0">⏱️ Salary — your wage estimate is spelled out above; tips ride on top, untaxed.</p>';
+      } else {
+        h += '<p class="fineprint" style="margin:.55rem 0 0">⏱️ Hourly earned — no pay rate set yet; tips above are yours either way.</p>';
+      }
+      if (wkGross !== null) {
+        var wkTake = estimate(wkGross).take;
+        h += '<div class="changeline"><span>Total take-home estimate — this week (wages after tax + tips untaxed)</span><span class="amt">' + money(round2(wkTake + tipsWeek)) + '</span></div>';
+        h += '<p class="fineprint" style="margin:.55rem 0 0">' + HONEST + '</p>';
+      }
+    })();
     h += '<h3 style="margin-top:1rem">My shifts in this window</h3>';
     if (!f.lines.length) h += '<p class="empty">No clock records in this window yet.</p>';
     f.lines.forEach(function (s) { h += shiftLineHtml(s, f.rate); });
