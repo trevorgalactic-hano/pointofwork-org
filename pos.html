@@ -447,7 +447,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <p class="fineprint" id="posSqCardLine" style="margin-top:-.35rem">Cards are taken by Square in Square’s own app. POW only ever sees the total and Square’s transaction number — never a card.</p>
       <div class="fld" id="posSquareBox" style="display:none">
-        <label><b>💳 Square</b> — how this payment runs</label>
+        <label id="posSquareBoxLabel"><b>💳 Square</b> — how this payment runs</label>
         <div id="posSquareBody"></div>
       </div>
       <div class="fld" id="posTenderedFld">
@@ -604,7 +604,20 @@ function fetchRoom(room, limit) {
    Reference) — Square takes the card there and calls back with a
    transaction id, which the order record keeps as `sq`. On desktop an
    optional Square Payment Link opens instead, and the cashier confirms
-   the payment by hand (sq:"link"). ===== */
+   the payment by hand (sq:"link").
+   Payment provider (POWLINK · Dec 5, 2026): the settings: record may
+   also carry provider — "square" | "stripe" | "paypal" | "other" —
+   from the owner desk's 💳 Payments card. sqLink is the ONE link field
+   for every provider. A LINK provider (stripe / paypal / other) runs
+   the register's card tender through the same payment-link close the
+   desktop Square path already uses — open the owner's link, the
+   provider's own page takes the card, the cashier confirms by hand —
+   and the order record carries that provider's tender (STRIPE /
+   PAYPAL / LINK) with sq:"link", the family's link-payment mark.
+   Records from the Square-only era carry no provider: any of sqApp /
+   sqLoc / sqLink standing reads as Square (the owner desk's own parse
+   rule), so every existing workplace behaves exactly as before.
+   ===== */
 (function () {
   'use strict';
   function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
@@ -702,7 +715,7 @@ function fetchRoom(room, limit) {
   }
   function parseSettingsRec(body) {
     if (String(body || '').indexOf('settings:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '' }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '' }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ return s; } } catch (e) {}
     return null;
   }
   function latestShift(rows) {
@@ -726,7 +739,7 @@ function fetchRoom(room, limit) {
   var voidForOid = null;
   var ordCh = null;
   var sending = false;
-  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '' };  /* the owner's settings: record — its Square section */
+  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '' };  /* the owner's settings: record — its payment section (POWLINK: + provider) */
   var SQ_PENDING_KEY = 'powPosSquareV1';                  /* a Square handoff in flight — this device only */
   var sqCallbackDone = false;
 
@@ -767,8 +780,8 @@ function fetchRoom(room, limit) {
     if (!t || !t.getAttribute) return;
     var v = t.getAttribute('data-t');
     if (!v) return;
-    if (v === 'SQUARE' && !sqLinked()) {
-      $('posTenderWarn').textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.';
+    if (v === 'SQUARE' && !cardReady()) {
+      $('posTenderWarn').textContent = cardGateMsg();
       return;
     }
     tender = v;
@@ -1176,8 +1189,44 @@ function fetchRoom(room, limit) {
      when the cashier confirms a payment-link payment by hand). A cancelled
      or failed Square run leaves the order unsent and the pad untouched in
      spirit — the pending snapshot restores it exactly. Card data never
-     touches POW: Square's app takes every card. */
+     touches POW: Square's app takes every card.
+     POWLINK (Dec 5, 2026): the same box serves a LINK provider — the
+     owner connected Stripe / PayPal / another payment link on the
+     Owner desk · 💳 Payments, and the settings: record names it in
+     `provider`. The link close below is the desktop Square-link close,
+     generalized: open the owner's link (the provider's own page takes
+     the card — the register never sees one), confirm by hand, and the
+     order writes with the provider's tender + sq:"link". Square's own
+     flow — app handoff, callback, desktop link — is untouched. */
   function sqLinked() { return !!(wpSettings.sqApp && wpSettings.sqLoc); }
+  /* ---------- 💳 THE PAYMENT PROVIDER — POWLINK · Dec 5, 2026 ---------- */
+  function payProvider() { return wpSettings.provider || ''; }
+  function isLinkProv() { var p = payProvider(); return p === 'stripe' || p === 'paypal' || p === 'other'; }
+  function linkProv() { return isLinkProv() && !!trim(wpSettings.sqLink); }
+  function cardReady() { return sqLinked() || linkProv(); }
+  function provName() { var p = payProvider(); return p === 'stripe' ? 'Stripe' : p === 'paypal' ? 'PayPal' : p === 'other' ? 'Pay by link' : 'Square'; }
+  function provPage() { var p = payProvider(); return p === 'stripe' ? 'Stripe payment page' : p === 'paypal' ? 'PayPal payment page' : 'payment page'; }
+  function provIn() { var p = payProvider(); return (p === 'stripe' || p === 'paypal') ? ' in ' + provName() : ''; }
+  function tenderForProvider() { var p = payProvider(); return p === 'stripe' ? 'STRIPE' : p === 'paypal' ? 'PAYPAL' : 'LINK'; }
+  function sqLabelFor(o) { var t = (o && o.tender) || ''; return t === 'STRIPE' ? 'Stripe' : t === 'PAYPAL' ? 'PayPal' : t === 'LINK' ? 'Payment link' : 'Square'; }
+  function cardGateMsg() {
+    var p = payProvider();
+    if (p === 'stripe' || p === 'paypal') return provName() + ' isn’t connected yet — the owner connects it on the Owner desk · 💳 Payments.';
+    if (p === 'other') return 'Your payment link isn’t connected yet — the owner connects it on the Owner desk · 💳 Payments.';
+    if (p === 'square') return 'Square isn’t linked at this workplace yet — the owner links it in Settings.';
+    return 'No payment system connected yet — the owner connects one on the Owner desk · 💳 Payments.';
+  }
+  function renderPayFurniture() {
+    /* the tender button, the box label and the card line follow the
+       connected provider; Square (or nothing read yet) keeps the exact
+       words the register has always shown */
+    var btn = $('posTenderSquare');
+    if (btn) btn.textContent = '💳 ' + provName();
+    var lbl = $('posSquareBoxLabel');
+    if (lbl) lbl.innerHTML = '<b>💳 ' + provName() + '</b> — how this payment runs';
+    var line = $('posSqCardLine');
+    if (line) line.textContent = isLinkProv() ? (payProvider() === 'other' ? 'Cards are taken by your payment provider on its own payment page. POW only ever sees the total — never a card.' : 'Cards are taken by ' + provName() + ' on its own payment page. POW only ever sees the total — never a card.') : 'Cards are taken by Square in Square’s own app. POW only ever sees the total and Square’s transaction number — never a card.';
+  }
   function sqPlatform() {
     var ua = navigator.userAgent || '';
     if (/android/i.test(ua)) return 'android';
@@ -1191,10 +1240,17 @@ function fetchRoom(room, limit) {
   function renderSquare() {
     var box = $('posSquareBox'), body = $('posSquareBody');
     if (!box || !body) return;
+    renderPayFurniture();
     if (tender !== 'SQUARE' || !cur) { box.style.display = 'none'; return; }
     box.style.display = 'block';
     body.innerHTML = '';
     var note = document.createElement('p'); note.className = 'fineprint'; note.style.marginTop = '0';
+    if (linkProv()) { renderLinkPay(body); return; }
+    if (isLinkProv()) {
+      note.textContent = cardGateMsg();
+      body.appendChild(note);
+      return;
+    }
     if (!sqLinked()) {
       note.textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.';
       body.appendChild(note);
@@ -1270,12 +1326,13 @@ function fetchRoom(room, limit) {
       after(n);
     });
   }
-  function sqWriteOrder(f, sqVal, done) {
-    var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: 'SQUARE', tendered: null, change: null, sq: sqVal };
+  function sqWriteOrder(f, sqVal, done, tenderName) {
+    var tName = tenderName || 'SQUARE';   /* POWLINK: a link provider's close carries its own tender; Square's calls pass nothing */
+    var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: tName, tendered: null, change: null, sq: sqVal };
     if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
-      var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — SQUARE — for ' + f.forName;
+      var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
       insertMsg(f.wt, burst, function () { done(true); });
     });
   }
@@ -1286,7 +1343,12 @@ function fetchRoom(room, limit) {
     renderPad(); renderMenu();
   }
   function squareSend(st) {
-    if (!sqLinked()) { st.textContent = 'Square isn’t linked at this workplace yet — the owner links it in Settings.'; return; }
+    if (linkProv()) {
+      st.textContent = provName() + ' runs through the payment page above — open it, confirm the payment' + provIn() + ', then press ✓ Mark paid.';
+      renderSquare();
+      return;
+    }
+    if (!sqLinked()) { st.textContent = cardGateMsg(); return; }
     var plat = sqPlatform();
     if (plat === 'desktop') {
       st.textContent = wpSettings.sqLink ? 'On this computer, Square runs through the payment page above — open it, confirm the payment in Square, then press ✓ Mark paid — Square.' : 'Square payments run from a phone or tablet at this workplace — this computer has no Square app, and no payment link is set.';
@@ -1318,6 +1380,46 @@ function fetchRoom(room, limit) {
         sqClearPad();
         loadRoom();
       });
+    });
+  }
+  /* ---------- 💳 THE LINK CLOSE — POWLINK · Dec 5, 2026 ----------
+     The desktop Square-link close above, generalized for the provider
+     the owner actually connected (Stripe / PayPal / another payment
+     link). A link opens in a tab on any device — there is no app
+     handoff to hand to — so this branch serves every platform: open
+     the owner's link, the provider's own page takes the card (the
+     register never sees one), the cashier confirms the payment by
+     hand, and the order writes through the same sqWriteOrder with the
+     provider's tender and sq:"link" — exactly the record the family's
+     link close has always written, no new confirmation data. */
+  function renderLinkPay(body) {
+    var note = document.createElement('p'); note.className = 'fineprint'; note.style.marginTop = '0';
+    note.innerHTML = 'Open this workplace’s ' + provPage() + '. <b style="color:var(--ink)">A payment link can’t carry the order total</b>, so the customer pays <b style="color:var(--ink)">' + money(padTotal()) + '</b> there; when you’ve confirmed the payment' + provIn() + ', press Mark paid.';
+    body.appendChild(note);
+    var row = document.createElement('div'); row.className = 'tenderrow';
+    var openB = document.createElement('button'); openB.type = 'button'; openB.className = 'tbtn'; openB.id = 'posLnkOpenLink'; openB.textContent = '🔗 Open the ' + provPage();
+    openB.addEventListener('click', function () { window.open(wpSettings.sqLink, '_blank'); });
+    var markB = document.createElement('button'); markB.type = 'button'; markB.className = 'tbtn'; markB.id = 'posLnkMarkPaid'; markB.textContent = payProvider() === 'other' ? '✓ Mark paid' : '✓ Mark paid — ' + provName();
+    markB.addEventListener('click', function () { linkMarkPaid(markB); });
+    row.appendChild(openB); row.appendChild(markB);
+    body.appendChild(row);
+  }
+  function linkMarkPaid(btn) {
+    var st = $('posSendStatus');
+    if (!cur) return;
+    if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    if (btn) btn.disabled = true;
+    st.textContent = payProvider() === 'other' ? 'Recording the payment…' : 'Recording the ' + provName() + ' payment…';
+    sqPrepare(st, function (n) {
+      var snap = sqSnapshot();
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      sqWriteOrder(f, 'link', function (ok) {
+        if (btn) btn.disabled = false;
+        if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
+        st.textContent = '✅ Order #' + n + ' transmitted — ' + (payProvider() === 'other' ? 'paid by payment link (confirmed by hand).' : 'paid by ' + provName() + ' (payment link, confirmed by hand).');
+        sqClearPad();
+        loadRoom();
+      }, tenderForProvider());
     });
   }
   function sqCleanUrl() {
@@ -2170,7 +2272,7 @@ function fetchRoom(room, limit) {
       L.push('Paid by: ' + o.tender);
       if (typeof o.tendered === 'number') L.push('Tendered: ' + money(o.tendered));
       if (typeof o.change === 'number') L.push('Change: ' + money(o.change));
-      if (o.sq) L.push('Square: ' + (o.sq === 'link' ? 'paid by payment link (confirmed by hand)' : 'transaction ' + o.sq));
+      if (o.sq) L.push(sqLabelFor(o) + ': ' + (o.sq === 'link' ? 'paid by payment link (confirmed by hand)' : 'transaction ' + o.sq));
     }
     if (o.note) L.push('Note: ' + o.note);
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
