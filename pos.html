@@ -3472,6 +3472,69 @@ function fetchRoom(room, limit) {
 /* POW-GIFTSEND-END */
 
 
+/* POW-CLOSETICKET-START */
+  /* ---------- 🧾 CLOSE TICKET — the payment request (Dec 5, 2026) ----------
+     Trevor's order: "Make it a close option on order when it's done and
+     ready for payment — when they click close ticket it sends to payment
+     to request payment; after payment ticket then becomes closed."
+     On the Tab Manager card of a DONE, unpaid tab stands 🧾 CLOSE
+     TICKET. One tap:
+       · writes ONE closereq: {v:1, oid, by, at} to the room — the
+         crew's word that this ticket is called in. A standing closereq
+         is the lock: a second tap (any device, any reload) writes
+         nothing, and the card shows the waiting state instead.
+       · sends the payment request to the guest who ordered: the tab
+         window again, framed as a payment request ("Your tab is
+         ready — tap to pay: <link>"), queued as exactly ONE
+         notify: {kind:'pay-link', ..., sent:0} — the family's outbox
+         shape, the same rail the DONE auto-send and 📤 Send tab ride.
+         The wording is "queued", never "sent": POW has no messaging
+         service of its own.
+       · the card then reads "💳 Payment requested — waiting for the
+         guest" where the button stood.
+     No guest contact rides the order → the closereq still writes, no
+     notify queues, and the card says it plainly: "No guest contact on
+     this order — settle at the register."
+     A closereq never blocks a settle: the register's tenders stay live
+     while a request stands, and a pay: record from ANY path — guest
+     card, gift card, server-verified, counter — closes the ticket
+     (the Tab Manager's own open/closed read: a tab leaves OPEN the
+     moment its pay: stands, and stands in CLOSED). */
+  var tmCloseReqLatch = {};   /* oid -> a close-request tap is mid-write on this device */
+  function tmParseCloseReq(body) {
+    if (String(body || '').indexOf('closereq:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function tmCloseReqBody(o, link, oid) {
+    var total = spEffTotal(o, oid, roomRows);
+    return '💳 ' + spEst() + ' — your tab is ready — tap to pay: ' + link +
+      ' — the tab window shows your receipt and your payment options: card on your phone, pay with your server, or pay at the counter. The total to pay is ' + money(total) + '. Thank you!';
+  }
+  function tmRequestClose(e, btn) {
+    var o = e.o, oid = e.row.id;
+    if (!cur || tmCloseReqLatch[oid]) return;
+    /* a standing closereq is the lock — the room scan, across reloads and devices */
+    for (var ci = 0; ci < roomRows.length; ci++) { var cq = tmParseCloseReq(roomRows[ci].body); if (cq && cq.oid === oid) return; }
+    tmCloseReqLatch[oid] = 1;
+    if (btn) { btn.disabled = true; btn.textContent = 'Requesting…'; }
+    var rm = ordersRoom(cur);
+    var rec = { v: 1, oid: oid, by: myName, at: new Date().toISOString() };
+    insertMsg(rm, 'closereq:' + JSON.stringify(rec), function (row) {
+      tmCloseReqLatch[oid] = 0;
+      if (!row) { loadRoom(); return; }
+      var cust = spCustFromOrder(o);
+      if (!cust) { loadRoom(); return; }   /* no guest contact — the closereq stands; the card's plain line carries it */
+      var link = spTabLink(oid);
+      var via = cust.email ? 'email' : 'text';
+      var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: tmCloseReqBody(o, link, oid), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oid, closeReq: 1 };
+      insertMsg(rm, 'notify:' + JSON.stringify(out), function () { loadRoom(); });
+      spRememberCustomer(rm, cust, o.forName || '', oid, !!(o.cust && o.cust.mkt === 1));
+    });
+  }
+  window.__powCloseTicket = { parse: tmParseCloseReq, request: tmRequestClose, body: tmCloseReqBody };
+/* POW-CLOSETICKET-END */
+
 /* POW-TABMANAGER-START */
   /* ---------- 🗂️ TAB MANAGER (POW-TABMANAGER, Dec 5, 2026) ----------
      Trevor: "Action for the employees or managers for the open tabs —
@@ -3490,7 +3553,11 @@ function fetchRoom(room, limit) {
        tender, close time, each labeled ✅ CLOSED OUT TAB. Read-only
        for everyone: there is no un-close — the ledger stays honest.
      A tab leaves OPEN the moment its pay: record stands. A VOID tab
-     is neither open nor closed — it stays on the order board only. */
+     is neither open nor closed — it stays on the order board only.
+     🧾 CLOSE TICKET (POW-CLOSETICKET, above) stands on every DONE,
+     unpaid card: one tap writes the closereq: and queues the guest's
+     payment request; the card then waits — and any pay:, from any
+     path, closes the ticket. */
   var tmView = 'open';
   function tmAge(iso) {
     var ms = Date.now() - new Date(iso).getTime();
@@ -3503,7 +3570,7 @@ function fetchRoom(room, limit) {
     return fmtWhen(iso);
   }
   function tmMaps(rows) {
-    var statusByOid = {}, payByOid = {}, claimByOid = {}, orders = [];
+    var statusByOid = {}, payByOid = {}, claimByOid = {}, closeReqByOid = {}, orders = [];
     (rows || []).forEach(function (r) {
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
@@ -3511,10 +3578,12 @@ function fetchRoom(room, limit) {
       if (p && !payByOid[p.oid]) payByOid[p.oid] = p;
       var c = spParseClaim(r.body);
       if (c && !claimByOid[c.oid]) claimByOid[c.oid] = c;
+      var q = tmParseCloseReq(r.body);
+      if (q && !closeReqByOid[q.oid]) closeReqByOid[q.oid] = q;
       var o = parseOrder(r.body);
       if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
     });
-    return { statusByOid: statusByOid, payByOid: payByOid, claimByOid: claimByOid, orders: orders };
+    return { statusByOid: statusByOid, payByOid: payByOid, claimByOid: claimByOid, closeReqByOid: closeReqByOid, orders: orders };
   }
   function tmOpenTabs(rows) {
     var m = tmMaps(rows);
@@ -3523,7 +3592,7 @@ function fetchRoom(room, limit) {
       return !m.payByOid[e.row.id] && !(s && s.st === 'VOID');
     }).map(function (e) {
       var s = m.statusByOid[e.row.id];
-      return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, total: spEffTotal(e.o, e.row.id, rows) };
+      return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, closereq: m.closeReqByOid[e.row.id] || null, total: spEffTotal(e.o, e.row.id, rows) };
     });
   }
   function tmClosedTabs(rows) {
@@ -3596,6 +3665,19 @@ function fetchRoom(room, limit) {
       if (!t.claim) vBtn.title = 'Enabled when the guest claims — card, server, or counter.';
       vBtn.addEventListener('click', function () { spCloseTicket(e, vBtn); });
       act.appendChild(vBtn);
+      if (t.st === 'DONE') {   /* POW-CLOSETICKET: the close option stands on a DONE, unpaid tab */
+        if (t.closereq) {
+          var crLine = document.createElement('span');
+          crLine.className = 'onote';
+          crLine.textContent = spCustFromOrder(o) ? '💳 Payment requested — waiting for the guest' : 'No guest contact on this order — settle at the register.';
+          act.appendChild(crLine);
+        } else {
+          var ctBtn = document.createElement('button');
+          ctBtn.type = 'button'; ctBtn.className = 'btn small'; ctBtn.textContent = '🧾 CLOSE TICKET';
+          ctBtn.addEventListener('click', function () { tmRequestClose(e, ctBtn); });
+          act.appendChild(ctBtn);
+        }
+      }
       if (ttCanTransfer(holder)) {
         var tBtn = document.createElement('button');
         tBtn.type = 'button'; tBtn.className = 'btn small ghost'; tBtn.textContent = '⇄ Transfer';
