@@ -995,7 +995,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
-    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {   /* 🧾 POW-TAXLINES: the split stands on the receipt — a line shows when its part is owed (both stand at $0.00 when the split itself is zero) */
+      if (o.taxStateAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('State tax: ' + money(o.taxStateAmt));
+      if (o.taxFedAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('Federal tax: ' + money(o.taxFedAmt));
+    }
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
     if (typeof o.tip === 'number' && o.tip > 0) L.push('Tip: ' + money(o.tip));
     L.push('TOTAL: ' + money(o.total));
@@ -1265,7 +1269,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var b = curBill;
     $('payBillHead').textContent = billTitle(b).replace(/^🧾 |^🍽️ /, function (m) { return m; }) + ' — THE BILL';
     var h = '';
-    var subT = 0, taxT = 0, tipT = 0;
+    var subT = 0, taxT = 0, tipT = 0, taxST = 0, taxFT = 0, splitT = 0;   /* 🧾 POW-TAXLINES: the split sums ride beside taxT */
     b.entries.forEach(function (e) {
       var o = e.o;
       if (b.kind === 'tab') h += '<h3>Order #' + o.n + ' · taken by ' + esc(o.by || e.row.hero_name || '') + '</h3>';
@@ -1279,11 +1283,16 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (o.note) h += '<p class="fineprint" style="margin:.3rem 0 0">📝 ' + esc(o.note) + '</p>';
       subT = round2(subT + ((typeof o.subtotal === 'number') ? o.subtotal : o.total));
       taxT = round2(taxT + ((typeof o.tax === 'number') ? o.tax : 0));
+      if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') { taxST = round2(taxST + o.taxStateAmt); taxFT = round2(taxFT + o.taxFedAmt); splitT = round2(splitT + o.taxStateAmt + o.taxFedAmt); }   /* 🧾 POW-TAXLINES */
       tipT = round2(tipT + ((typeof o.tip === 'number' && o.tip > 0) ? o.tip : 0));
       if (b.kind === 'tab') h += '<div class="totrow"><span>Order #' + o.n + ' total</span><span>' + money(o.total) + '</span></div>';
     });
     h += '<div style="margin-top:.6rem"><div class="totrow"><span>Subtotal</span><span>' + money(subT) + '</span></div>';
-    if (taxT > 0) h += '<div class="totrow"><span>Tax</span><span>' + money(taxT) + '</span></div>';
+    if (taxT > 0 && splitT === taxT) {   /* 🧾 POW-TAXLINES: every taxed order on this bill carries the split — show its two lines */
+      if (taxST > 0 || (taxST === 0 && taxFT === 0)) h += '<div class="totrow"><span>State tax</span><span>' + money(taxST) + '</span></div>';
+      if (taxFT > 0 || (taxST === 0 && taxFT === 0)) h += '<div class="totrow"><span>Federal tax</span><span>' + money(taxFT) + '</span></div>';
+    }
+    else if (taxT > 0) h += '<div class="totrow"><span>Tax</span><span>' + money(taxT) + '</span></div>';
     if (tipT > 0) h += '<div class="totrow"><span>Tip</span><span>' + money(tipT) + '</span></div>';
     h += '<div class="totrow grand"><span>TOTAL DUE</span><span>' + money(b.total) + '</span></div></div>';
     $('payBillBody').innerHTML = h;
@@ -2415,7 +2424,11 @@ label();
     });
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('<div class="gt-line"><span>Subtotal</span><span>' + money(sub) + '</span></div>');
-    if (typeof o.tax === 'number' && o.tax > 0) L.push('<div class="gt-line"><span>Tax (' + String(round2(o.taxRate || 0)) + '%)</span><span>' + money(o.tax) + '</span></div>');
+    if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {   /* 🧾 POW-TAXLINES: the split stands on the tab */
+      if (o.taxStateAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('<div class="gt-line"><span>State tax</span><span>' + money(o.taxStateAmt) + '</span></div>');
+      if (o.taxFedAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('<div class="gt-line"><span>Federal tax</span><span>' + money(o.taxFedAmt) + '</span></div>');
+    }
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('<div class="gt-line"><span>Tax (' + String(round2(o.taxRate || 0)) + '%)</span><span>' + money(o.tax) + '</span></div>');
     else if (typeof o.tax === 'number') L.push('<div class="gt-line"><span>Tax</span><span>' + money(0) + '</span></div>');
     if (typeof o.tip === 'number' && o.tip > 0) L.push('<div class="gt-line"><span>Tip</span><span>' + money(o.tip) + '</span></div>');
     m.adjLines.forEach(function (al) {
@@ -2450,7 +2463,11 @@ label();
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
-    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {   /* 🧾 POW-TAXLINES: the split stands on the receipt — a line shows when its part is owed (both stand at $0.00 when the split itself is zero) */
+      if (o.taxStateAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('State tax: ' + money(o.taxStateAmt));
+      if (o.taxFedAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('Federal tax: ' + money(o.taxFedAmt));
+    }
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
     var tip = (typeof o.tip === 'number') ? o.tip : (m.pay && typeof m.pay.tip === 'number' ? m.pay.tip : null);
     if (typeof tip === 'number' && tip > 0) L.push('Tip: ' + money(tip));
