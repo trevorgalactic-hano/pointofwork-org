@@ -183,6 +183,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h3 style="margin-top:1.2rem">Past updates</h3>
       <div id="ownUpdList"><p class="empty">No updates posted yet.</p></div>
     </div>
+
+    <div class="card">
+      <h2>🎖️ GRANDFATHER PROGRAM</h2>
+      <p class="fineprint" style="margin-top:0">Founding businesses are grandfathered into Point of Work — no payment, ever, and no seat cap. The founding list stands in the front door itself; this book adds more by name.</p>
+      <div id="ownGfList"><p class="empty">Reading the program…</p></div>
+      <label class="flabel" for="ownGfName">Add a business to the Grandfather Program</label>
+      <input type="text" id="ownGfName" maxlength="60" autocomplete="off" placeholder="Business name" style="width:100%;max-width:520px">
+      <div class="btnrow"><button class="btn small" id="ownGfAdd" type="button">🎖️ Grandfather this business</button></div>
+      <div class="statusline" id="ownGfStatus"></div>
+    </div>
   </div>
 
   <footer class="foot">
@@ -235,6 +245,12 @@ function fetchRoom(room, limit) {
                        per entitySlug is its standing.
      hqset:           {v:1, pct, by, at} — the tax set-aside percent
                        (default 25 until one is saved).
+     grandfather:     {v:1, entity, entitySlug, by, at} — a business in
+                       the Grandfather Program: no payment, ever, and
+                       no seat cap. The founding list (Test Bistro,
+                       Galactic Super Corporation) stands in the code
+                       of this page and the front door beside these
+                       records; either source is enough.
    Stripe holds the billing record — this page reads the book POW keeps,
    and says so on its face. ===== */
 (function () {
@@ -253,7 +269,7 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('member:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(7));
-      if (o && typeof o === 'object' && o.entitySlug && TIER_NAMES[String(o.tier || '').toLowerCase()]) return { entity: String(o.entity || ''), entitySlug: String(o.entitySlug), ownerHero: String(o.ownerHero || ''), ownerEmail: String(o.ownerEmail || ''), tier: String(o.tier).toLowerCase(), price: +o.price || 0, grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, at: +o.at || 0 };
+      if (o && typeof o === 'object' && o.entitySlug && TIER_NAMES[String(o.tier || '').toLowerCase()]) return { entity: String(o.entity || ''), entitySlug: String(o.entitySlug), ownerHero: String(o.ownerHero || ''), ownerEmail: String(o.ownerEmail || ''), tier: String(o.tier).toLowerCase(), price: +o.price || 0, grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, at: +o.at || 0, trial: o.trial ? 1 : 0, trialEnds: +o.trialEnds || 0 };
     } catch (e) {}
     return null;
   }
@@ -320,6 +336,7 @@ function fetchRoom(room, limit) {
     (members || []).forEach(function (m) {
       seen[m.entitySlug] = true;
       if (grandBySlug && grandBySlug[m.entitySlug]) out.push({ entity: m.entity, entitySlug: m.entitySlug, owner: m.ownerHero, email: m.ownerEmail, tierKey: 'grandfathered', price: 0, grace: null, at: m.at, standing: 'Grandfathered — no payment' });
+      else if (m.trial) out.push({ entity: m.entity, entitySlug: m.entitySlug, owner: m.ownerHero, email: m.ownerEmail, tierKey: m.tier, price: m.price, grace: m.grace, at: m.at, trial: 1, trialEnds: m.trialEnds, standing: (m.trialEnds > Date.now()) ? ('🎁 Trial — ends ' + fmtDay(m.trialEnds)) : 'Trial ended — unpaid' });
       else out.push({ entity: m.entity, entitySlug: m.entitySlug, owner: m.ownerHero, email: m.ownerEmail, tierKey: m.tier, price: m.price, grace: m.grace, at: m.at, standing: standingText(standings ? standings[m.entitySlug] : null) });
     });
     Object.keys(grandBySlug || {}).forEach(function (s) {
@@ -331,8 +348,8 @@ function fetchRoom(room, limit) {
     return out;
   }
   function registerTotals(reg) {
-    var t = { total: reg.length, mrr: 0, perTier: { starter: 0, business: 0, enterprise: 0, grandfathered: 0 } };
-    reg.forEach(function (e) { if (t.perTier[e.tierKey] != null) t.perTier[e.tierKey]++; if (e.tierKey !== 'grandfathered') t.mrr += e.price || 0; });
+    var t = { total: reg.length, mrr: 0, trial: 0, perTier: { starter: 0, business: 0, enterprise: 0, grandfathered: 0 } };
+    reg.forEach(function (e) { if (t.perTier[e.tierKey] != null) t.perTier[e.tierKey]++; if (e.trial) { t.trial++; return; } if (e.tierKey !== 'grandfathered') t.mrr += e.price || 0; });
     return t;
   }
   function parseUpdate(body) {
@@ -353,8 +370,8 @@ function fetchRoom(room, limit) {
     return 'update:' + JSON.stringify({ v: 1, title: String(title || ''), body: String(body || ''), at: +at || 0, by: String(by || '') });
   }
   function totals(members) {
-    var t = { count: members.length, mrr: 0, annual: 0, perTier: { starter: 0, business: 0, enterprise: 0 } };
-    members.forEach(function (m) { t.mrr += m.price; if (t.perTier[m.tier] != null) t.perTier[m.tier]++; });
+    var t = { count: members.length, mrr: 0, annual: 0, trial: 0, perTier: { starter: 0, business: 0, enterprise: 0 } };
+    members.forEach(function (m) { if (t.perTier[m.tier] != null) t.perTier[m.tier]++; if (m.trial) { t.trial++; return; } t.mrr += m.price; });
     t.annual = t.mrr * 12;
     return t;
   }
@@ -363,10 +380,14 @@ function fetchRoom(room, limit) {
     if (standing.want === 'continue') return 'Behind — continuing (grace ' + standing.grace + 'd)';
     return 'Behind — stopped';
   }
-  window.__powOwnership = { parseMember: parseMember, pickMembers: pickMembers, parseMemberStanding: parseMemberStanding, pickStandings: pickStandings, parseHqset: parseHqset, pickHqset: pickHqset, totals: totals, standingText: standingText, money: money, tierName: tierName, HOUSE_EMAIL: HOUSE_EMAIL, parseGrandfather: parseGrandfather, pickGrandfathers: pickGrandfathers, buildRegister: buildRegister, registerTotals: registerTotals, parseUpdate: parseUpdate, pickUpdates: pickUpdates, buildUpdateBody: buildUpdateBody, FOUNDING: FOUNDING };
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  /* Grandfather branch's book, on the register's own machinery: the
+     founding list seeded into the registry read IS the program book. */
+  function grandfatherBook(rows) { return pickGrandfathers(rows); }
+  window.__powOwnership = { parseMember: parseMember, pickMembers: pickMembers, parseMemberStanding: parseMemberStanding, pickStandings: pickStandings, parseHqset: parseHqset, pickHqset: pickHqset, totals: totals, standingText: standingText, money: money, tierName: tierName, HOUSE_EMAIL: HOUSE_EMAIL, parseGrandfather: parseGrandfather, pickGrandfathers: pickGrandfathers, buildRegister: buildRegister, registerTotals: registerTotals, parseUpdate: parseUpdate, pickUpdates: pickUpdates, buildUpdateBody: buildUpdateBody, FOUNDING: FOUNDING, GF_BUILTIN: FOUNDING, grandfatherBook: grandfatherBook, slug: slug };
 
   var members = [], standings = {}, taxPct = 25, taxLoaded = false;
-  var grandBySlug = {}, updates = [];
+  var grandBySlug = {}, updates = [], grandfathers = {};
 
   function fmtDay(ts) { try { return ts ? new Date(ts).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }) : ''; } catch (e) { return ''; } }
   function renderTax() {
@@ -381,18 +402,47 @@ function fetchRoom(room, limit) {
     $('ownTierCounts').innerHTML = 'Starter ×' + t.perTier.starter + ' · Business ×' + t.perTier.business + ' · Enterprise ×' + t.perTier.enterprise;
     renderRegister();
     renderTax();
+    renderGf();
+  }
+  function renderGf() {
+    var box = $('ownGfList');
+    if (!box) return;
+    var slugs = Object.keys(grandfathers).sort(function (a, b) { return (grandfathers[a].entity || a) < (grandfathers[b].entity || b) ? -1 : 1; });
+    if (!slugs.length) { box.innerHTML = '<p class="empty">No grandfathered businesses on the book.</p>'; return; }
+    box.innerHTML = slugs.map(function (s) {
+      var g = grandfathers[s];
+      return '<div class="lawrow">🎖️ <b>' + esc(g.entity || s) + '</b> — Grandfathered — no payment, ever' + (g.founding ? ' · founding list' : (g.at ? ' · added ' + esc(fmtDay(g.at)) : '')) + (g.by ? ' · by ' + esc(g.by) : '') + '</div>';
+    }).join('');
+  }
+  function addGrandfather() {
+    var st = $('ownGfStatus');
+    var name = String(($('ownGfName') || {}).value || '').replace(/^\s+|\s+$/g, '');
+    if (!name) { if (st) st.textContent = 'Type the business name first.'; return; }
+    var s = slug(name);
+    if (!s) { if (st) st.textContent = 'That name does not leave a usable business name.'; return; }
+    if (grandfathers[s]) { if (st) st.textContent = '🎖️ ' + name + ' is already grandfathered — no payment, ever.'; return; }
+    if (st) st.textContent = 'Writing it into the book…';
+    insertMsg(MEMBERS_ROOM, 'grandfather:' + JSON.stringify({ v: 1, entity: name, entitySlug: s, by: myName, at: Date.now() }), function (row) {
+      if (!row) { if (st) st.textContent = 'The record did not land — check your connection and try again.'; return; }
+      grandfathers[s] = { entity: name, entitySlug: s, by: myName, at: Date.now() };
+      var inp = $('ownGfName'); if (inp) inp.value = '';
+      render();
+      if (st) st.textContent = '🎖️ ' + name + ' is grandfathered — no payment, ever.';
+    });
   }
   function renderRegister() {
     var reg = buildRegister(members, grandBySlug, standings);
     var rt = registerTotals(reg);
     var counts = $('ownSubCounts');
-    if (counts) counts.textContent = rt.total + (rt.total === 1 ? ' subscriber' : ' subscribers') + ' · Starter ×' + rt.perTier.starter + ' · Business ×' + rt.perTier.business + ' · Enterprise ×' + rt.perTier.enterprise + ' · 🎖️ Grandfathered ×' + rt.perTier.grandfathered + ' · MRR ' + money(rt.mrr) + '/mo';
+    if (counts) counts.textContent = rt.total + (rt.total === 1 ? ' subscriber' : ' subscribers') + ' · Starter ×' + rt.perTier.starter + ' · Business ×' + rt.perTier.business + ' · Enterprise ×' + rt.perTier.enterprise + ' · 🎖️ Grandfathered ×' + rt.perTier.grandfathered + ' · 🎁 On trial ×' + rt.trial + ' · MRR ' + money(rt.mrr) + '/mo';
     var box = $('ownMemberList');
     if (!box) return;
     var house = '<div class="lawrow"><b>Point of Work Systems</b> — Trevor John Hanold<br>🏠 House · no membership payment — the house built the place.</div>';
     if (!reg.length) { box.innerHTML = house + '<p class="empty">No subscriber businesses yet — the register fills as owners subscribe on /pricing.</p>'; return; }
     box.innerHTML = house + reg.map(function (e) {
       if (e.tierKey === 'grandfathered') return '<div class="lawrow"><b>' + esc(e.entity || e.entitySlug) + '</b>' + (e.owner ? ' — ' + esc(e.owner) : '') + (e.email ? ' · ' + esc(e.email) : '') + '<br>🎖️ Grandfathered · $0/mo — no payment, ever · Standing: <b>Grandfathered — no payment</b>' + (e.at ? ' · since ' + esc(fmtDay(e.at)) : '') + '</div>';
+      if (e.trial) return '<div class="lawrow"><b>' + esc(e.entity || e.entitySlug) + '</b> — ' + esc(e.owner || 'Owner') + (e.email ? ' · ' + esc(e.email) : '') + '<br>' +
+        '🎁 Trial · ' + esc(tierName(e.tierKey)) + ' · $0/mo during the trial · Standing: <b>' + esc(e.standing) + '</b>' + (e.at ? ' · since ' + esc(fmtDay(e.at)) : '') + '</div>';
       return '<div class="lawrow"><b>' + esc(e.entity || e.entitySlug) + '</b> — ' + esc(e.owner || 'Owner') + (e.email ? ' · ' + esc(e.email) : '') + '<br>' +
         esc(tierName(e.tierKey)) + ' · ' + money(e.price) + '/mo · grace ' + e.grace + 'd · Standing: <b>' + esc(e.standing) + '</b>' + (e.at ? ' · since ' + esc(fmtDay(e.at)) : '') + '</div>';
     }).join('');
@@ -419,11 +469,14 @@ function fetchRoom(room, limit) {
       if (st) st.textContent = '📣 Posted — subscribed owners see it on their POW desk the next time they sign in.';
     });
   }
+  window.__powOwnership.addGrandfather = addGrandfather;
+  window.__powOwnership.book = function () { return { members: members, standings: standings, grandfathers: grandfathers }; };
   function loadBook() {
     fetchRoom(MEMBERS_ROOM, 800).then(function (rows) {
       members = pickMembers(rows);
       standings = pickStandings(rows);
       grandBySlug = pickGrandfathers(rows);
+      grandfathers = grandBySlug;
       updates = pickUpdates(rows);
       var h = pickHqset(rows);
       if (h) taxPct = h.pct;
@@ -472,6 +525,7 @@ function fetchRoom(room, limit) {
   document.addEventListener('DOMContentLoaded', function () {
     var sv = $('ownTaxSave'); if (sv) sv.addEventListener('click', saveTax);
     var ub = $('ownUpdSend'); if (ub) ub.addEventListener('click', sendUpdate);
+    var ga = $('ownGfAdd'); if (ga) ga.addEventListener('click', addGrandfather);
     bootOwnership(loadBook);
   });
 })();

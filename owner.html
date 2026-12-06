@@ -303,8 +303,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   <div class="card" id="gateView">
     <h2>👑 The Owner's Console</h2>
-    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Commanding a crew rides on your free account. One account, every POW door.</p>
-    <a class="btn" href="/signup">Sign Up Free</a>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">Commanding a crew rides on your workplace account. One account, every POW door.</p>
+    <a class="btn" href="/signup">Join your workplace</a>
     <a class="btn blue" href="/signin">Sign In</a>
     <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
   </div>
@@ -2314,6 +2314,16 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
    reads as the house, with no subscribe ask and no standing section,
    and Add-an-Owner is always eligible for the house. No sub: or
    member: record is ever required or written for the house.
+   THE GRANDFATHER PROGRAM (Trevor, Dec 5, 2026) stands beside the
+   house: founding businesses (the built-in list — Test Bistro,
+   Galactic Super Corporation — plus grandfather: records in
+   pow:members) never pay and carry no seat cap; their card reads the
+   grandfathered line, with no subscribe ask and no standing section,
+   and Add-an-Owner treats them like the house. And the tiers are now
+   HARD CAPS (Trevor, same day): the crew line states the seats used
+   on the standing tier, and names the step up when the crew is full —
+   the stop itself is enforced at the front door, where accounts are
+   made.
    Self-contained: it reads through the desk's own signed-in client
    (the global sb/me bootCore leaves behind) and touches nothing else. */
 (function () {
@@ -2324,10 +2334,52 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
   var HOUSE_EMAIL = 'trevorgalactic@gmail.com';
   function isHouse() { try { return !!me && String(me.email || '').toLowerCase() === HOUSE_EMAIL; } catch (e) { return false; } }
   var MEM_TIERS = { starter: 'Starter', business: 'Business', enterprise: 'Enterprise' };
+  var MEM_LINKS = { starter: 'https://buy.stripe.com/test_5kQ9AU4NP6ZY3QOaMN1VK00', business: 'https://buy.stripe.com/test_6oU4gA5RTgAy8745st1VK01', enterprise: 'https://buy.stripe.com/test_14AeVecgh1FEfzw6wx1VK02' };
+  /* The free first month, read off the sub: record: trial:1 stands
+     until the paid stamp replaces it (latest wins). Active → the
+     countdown; ended → the ask. Neither state locks a single page. */
+  function memTrialState(sub) {
+    if (!sub || !sub.trial) return null;
+    var ends = Date.parse(sub.trialEnds || '');
+    if (!isFinite(ends)) return null;
+    var left = ends - Date.now();
+    return { ends: ends, active: left > 0, daysLeft: Math.max(0, Math.ceil(left / 86400000)) };
+  }
   function memTierName(key) { return MEM_TIERS[String(key || '').toLowerCase()] || ''; }
+  /* THE SEAT CAPS (Trevor, Dec 5, 2026): a tier's headcount is a hard
+     cap — Starter holds 10 people, Business 50, Enterprise as many as
+     the business needs. The cap itself is enforced where accounts are
+     made (the front door); this desk only shows the count honestly. */
+  var MEM_CAPS = { starter: 10, business: 50 };
+  var MEM_NEXT = { starter: 'business', business: 'enterprise' };
+  /* THE GRANDFATHER PROGRAM (Trevor, Dec 5, 2026): founding businesses
+     never pay and carry no cap — the founding list built in below
+     (Trevor's own test businesses), plus grandfather: records in
+     pow:members {v:1, entity, entitySlug, by, at}, the latest per
+     entitySlug wins. A grandfathered business reads its own line on
+     this card, shows no subscribe ask and no standing section, and
+     adds owners the way the house does. */
+  var GF_BUILTIN = { 'test-bistro': 'Test Bistro', 'galactic-super-corporation': 'Galactic Super Corporation' };
+  var gfRegistry = {}, gfLoaded = false, curGrandfathered = false;
+  function memParseGrandfather(body) {
+    if (String(body || '').indexOf('grandfather:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(12)); if (o && (o.entitySlug || o.entity)) return { entity: String(o.entity || ''), entitySlug: String(o.entitySlug || slug(o.entity || '')), by: String(o.by || ''), at: Number(o.at) || 0 }; } catch (e) {}
+    return null;
+  }
+  function memPickGrandfathered(rows) {
+    var seen = {}, out = {};
+    (rows || []).forEach(function (r) { var g = memParseGrandfather(r && r.body); if (g && g.entitySlug && !seen[g.entitySlug]) { seen[g.entitySlug] = true; out[g.entitySlug] = g; } });
+    return out;
+  }
+  function isGrandfatheredSlug(s) { return !!(s && (GF_BUILTIN[s] || gfRegistry[s])); }
+  function loadGrandfathered(done) {
+    if (gfLoaded) { done(); return; }
+    sb.from('chat_messages').select('body,created_at').eq('room', 'pow:members').order('created_at', { ascending: false }).limit(300)
+      .then(function (r) { gfRegistry = memPickGrandfathered((r && r.data) || []); gfLoaded = true; done(); }, function () { gfLoaded = true; done(); });
+  }
   function memParseSub(body) {
     if (String(body || '').indexOf('sub:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(4)); if (o && typeof o === 'object' && MEM_TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, by: typeof o.by === 'string' ? o.by : '', at: typeof o.at === 'string' ? o.at : '' }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(4)); if (o && typeof o === 'object' && MEM_TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), grace: [7, 14, 30].indexOf(+o.grace) >= 0 ? +o.grace : 14, by: typeof o.by === 'string' ? o.by : '', at: typeof o.at === 'string' ? o.at : '', trial: o.trial ? 1 : 0, trialEnds: typeof o.trialEnds === 'string' ? o.trialEnds : '' }; } catch (e) {}
     return null;
   }
   /* rows arrive newest-first: the first matching record stands (latest wins) */
@@ -2376,7 +2428,7 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
     if (!sub) return { band: band, state: 'none' };
     return { band: band, state: TIER_RANK[band] > TIER_RANK[sub.tier] ? 'outgrow' : 'fits' };
   }
-  window.__powMembership = { parseSub: memParseSub, pickSub: memPickSub, parseStanding: memParseStanding, pickStanding: memPickStanding, tierName: memTierName, ordersRoom: memOrdersRoom, crewRooms: memCrewRooms, latestLogins: memLatestLogins, buildPromotion: memBuildPromotion, isHouse: isHouse, HOUSE_EMAIL: HOUSE_EMAIL, bandFor: bandFor, fitState: fitState };
+  window.__powMembership = { trialState: memTrialState, links: MEM_LINKS, parseSub: memParseSub, pickSub: memPickSub, parseStanding: memParseStanding, pickStanding: memPickStanding, tierName: memTierName, ordersRoom: memOrdersRoom, crewRooms: memCrewRooms, latestLogins: memLatestLogins, buildPromotion: memBuildPromotion, isHouse: isHouse, HOUSE_EMAIL: HOUSE_EMAIL, bandFor: bandFor, fitState: fitState, parseGrandfather: memParseGrandfather, pickGrandfathered: memPickGrandfathered, isGrandfatheredSlug: isGrandfatheredSlug, GF_BUILTIN: GF_BUILTIN, MEM_CAPS: MEM_CAPS, MEM_NEXT: MEM_NEXT, isGrandfatheredNow: function () { return curGrandfathered; } };
 
   var WP_KEY = 'galaWorkplacesV1';
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
@@ -2409,8 +2461,25 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
       var sbx = $('owStandingBox'); if (sbx) sbx.style.display = 'none';
       return;
     }
+    if (curGrandfathered && curKit) {
+      line.textContent = '🎖️ ' + kitEst(curKit) + ' is grandfathered into Point of Work — no membership payment, ever.';
+      door.setAttribute('href', '/POW/OS');
+      if (btn) btn.textContent = '⌂ Open POW OS →';
+      var sbx3 = $('owStandingBox'); if (sbx3) sbx3.style.display = 'none';
+      return;
+    }
     var sbx2 = $('owStandingBox'); if (sbx2) sbx2.style.display = 'block';
-    if (sub) {
+    var ts = memTrialState(sub);
+    if (sub && ts && ts.active) {
+      line.innerHTML = '🎁 <b>FREE TRIAL</b> — <b>' + memTierName(sub.tier) + '</b> · ' + ts.daysLeft + (ts.daysLeft === 1 ? ' day' : ' days') + ' left (ends ' + fmtDay(new Date(ts.ends).toISOString()) + '). Your system is open — start your membership any time.';
+      door.setAttribute('href', MEM_LINKS[sub.tier] || '/pricing');
+      if (btn) btn.textContent = 'Start my membership →';
+      var sbxT = $('owStandingBox'); if (sbxT) sbxT.style.display = 'none'; /* no payment to be behind on during the trial */
+    } else if (sub && ts) {
+      line.innerHTML = '🎁 Your free trial of <b>' + memTierName(sub.tier) + '</b> ended ' + fmtDay(new Date(ts.ends).toISOString()) + ' — start your membership to keep your system official.';
+      door.setAttribute('href', MEM_LINKS[sub.tier] || '/pricing');
+      if (btn) btn.textContent = 'Start my membership →';
+    } else if (sub) {
       line.innerHTML = '✓ <b>' + memTierName(sub.tier) + '</b> — your system is open.';
       door.setAttribute('href', '/POW/OS');
       if (btn) btn.textContent = '⌂ Open POW OS →';
@@ -2424,20 +2493,33 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
   function renderCrew(count) {
     var cl = $('owCrewLine'), fl = $('owFitLine');
     if (!cl || !fl) return;
-    if (isHouse() || !curKit) { cl.textContent = ''; fl.style.display = 'none'; return; }
-    var fs = fitState(count, curSub);
+    if (isHouse() || curGrandfathered || !curKit) { cl.textContent = ''; fl.style.display = 'none'; return; }
+    if (curSub) {
+      /* The seat count, stated plainly (Trevor, Dec 5, 2026): how many
+         of the tier's seats the crew already fills. At the cap the
+         line names the step up — a notice for the owner; the hard
+         stop itself lives at join time, at the door. */
+      var cap = MEM_CAPS[curSub.tier];
+      cl.textContent = 'Your crew: ' + count + ' of ' + (cap ? cap : 'unlimited') + ' seats used on ' + memTierName(curSub.tier) + '.';
+      if (cap && count >= cap) {
+        fl.innerHTML = 'Your crew is full on ' + memTierName(curSub.tier) + ' — step up to ' + memTierName(MEM_NEXT[curSub.tier]) + ' to add more people → <a href="/pricing">/pricing</a>';
+        fl.style.display = 'block';
+      } else {
+        fl.textContent = '✓ ' + memTierName(curSub.tier) + ' fits your crew of ' + count + '.';
+        fl.style.display = 'block';
+      }
+      return;
+    }
+    var fs = fitState(count, null);
     cl.textContent = 'Your crew: ' + count + (count === 1 ? ' person' : ' people') + ' → your tier: ' + memTierName(fs.band) + '.';
-    if (fs.state === 'outgrow') {
-      fl.innerHTML = 'Your crew has outgrown ' + memTierName(curSub.tier) + ' (' + count + ' people) — step up to ' + memTierName(fs.band) + ' when you\'re ready → <a href="/pricing">/pricing</a>';
-      fl.style.display = 'block';
-    } else if (fs.state === 'fits') {
-      fl.textContent = '✓ ' + memTierName(curSub.tier) + ' fits your crew of ' + count + '.';
-      fl.style.display = 'block';
-    } else fl.style.display = 'none';
+    fl.style.display = 'none';
   }
   function renderStanding(standing, sub) {
     var line = $('owStandingLine'), cb = $('owStandContinueBtn');
     if (!line) return;
+    var tsS = memTrialState(sub);
+    if (tsS && !tsS.active) { line.textContent = 'Your standing: trial ended ' + fmtDay(new Date(tsS.ends).toISOString()) + ' — unpaid. Nothing is locked and nothing was deleted; start your membership when you\'re ready.'; return; }
+    if (tsS) { line.textContent = 'Your standing: on your free trial — no payment due.'; return; }
     var grace = sub ? sub.grace : (standing ? standing.grace : 14);
     if (cb) cb.textContent = '▶️ Keep our services running (inside our ' + grace + '-day grace)';
     if (!standing) { line.textContent = 'Your standing: current — no behind notice on file.'; return; }
@@ -2447,13 +2529,13 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
   function renderAddOwner(sub) {
     var noTier = $('owAddOwnerNoTier'), main = $('owAddOwnerMain');
     if (!noTier || !main) return;
-    if (!isHouse() && !sub) { noTier.style.display = 'block'; main.style.display = 'none'; return; }
+    if (!isHouse() && !curGrandfathered && !sub) { noTier.style.display = 'block'; main.style.display = 'none'; return; }
     noTier.style.display = 'none'; main.style.display = 'block';
     var sel = $('owAddOwnerSel');
     sel.innerHTML = '';
     var list = members.filter(function (m) { return String(m.role || '') !== 'owner'; });
     if (!list.length) {
-      var o = document.createElement('option'); o.value = ''; o.textContent = 'No other members yet — your crew joins free'; sel.appendChild(o);
+      var o = document.createElement('option'); o.value = ''; o.textContent = 'No other members yet — your crew joins under your membership'; sel.appendChild(o);
       return;
     }
     list.forEach(function (m) {
@@ -2482,13 +2564,16 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
       else renderAddOwner(null);
       return;
     }
-    if (!kit) { render(null); renderStanding(null, null); renderAddOwner(null); renderCrew(0); return; }
-    fetchOrders(kit).then(function (rows) {
-      curSub = memPickSub(rows);
-      curStanding = memPickStanding(rows);
-      render(curSub);
-      renderStanding(curStanding, curSub);
-      loadMembers(kit, function () { renderCrew(members.length); renderAddOwner(curSub); });
+    if (!kit) { curGrandfathered = false; render(null); renderStanding(null, null); renderAddOwner(null); renderCrew(0); return; }
+    loadGrandfathered(function () {
+      curGrandfathered = isGrandfatheredSlug(slug(kitEst(kit)));
+      fetchOrders(kit).then(function (rows) {
+        curSub = memPickSub(rows);
+        curStanding = memPickStanding(rows);
+        render(curSub);
+        renderStanding(curStanding, curSub);
+        loadMembers(kit, function () { renderCrew(members.length); renderAddOwner(curSub); });
+      });
     });
   }
   window.__powMembership.refresh = refresh;
@@ -2496,6 +2581,7 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
   function writeStanding(want) {
     var st = $('owStandStatus');
     if (isHouse()) { if (st) st.textContent = 'The house has no payment to be behind on.'; return; }
+    if (curGrandfathered) { if (st) st.textContent = 'Grandfathered — no payment to be behind on.'; return; }
     if (!curKit) { if (st) st.textContent = 'Pick your workplace first.'; return; }
     var grace = curSub ? curSub.grace : (curStanding ? curStanding.grace : 14);
     var out = { v: 1, want: want, grace: grace, by: myName, at: new Date().toISOString() };
@@ -2516,8 +2602,9 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
     if (!curKit || !uid) { if (st) st.textContent = 'Pick a member first.'; return; }
     var finish = function (sub) {
       /* THE GATE, re-checked fresh at the write: no standing tier (and
-         not the house) → nothing is written, ever. */
-      if (!isHouse() && !sub) { if (st) st.textContent = 'Owners can be added once your business has its membership — nothing was written.'; renderAddOwner(null); return; }
+         not the house, and not grandfathered) → nothing is written,
+         ever. Grandfathered businesses add owners like the house. */
+      if (!isHouse() && !curGrandfathered && !sub) { if (st) st.textContent = 'Owners can be added once your business has its membership — nothing was written.'; renderAddOwner(null); return; }
       var rec = null;
       members.forEach(function (m) { if (String(m.uid) === uid) rec = m; });
       if (!rec) { if (st) st.textContent = 'That member is no longer on the books — refresh and try again.'; return; }
@@ -2533,7 +2620,7 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
         });
       });
     };
-    if (isHouse()) { finish(curSub); return; }
+    if (isHouse() || curGrandfathered) { finish(curSub); return; }
     fetchOrders(curKit).then(function (rows) { curSub = memPickSub(rows); finish(curSub); });
   }
   window.__powMembership.writeStanding = writeStanding;
