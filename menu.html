@@ -36,6 +36,7 @@ header.top{text-align:center;padding:1.4rem 0 .4rem}
 h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
 .byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
 .byline b{color:var(--gold);font-weight:600}
+.bizlogo{display:block;margin:0 auto .5rem;max-height:72px;max-width:70%;object-fit:contain}
 .purpose{color:var(--ink);font-size:1.02rem;font-weight:700;letter-spacing:.06em;margin:.15rem 0}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
 .card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
@@ -109,6 +110,7 @@ html.light .totrow.grand{color:#000000}
 html.light .codebig{color:#000000;border-color:#141414}
 html.light header.bar{background:#ffffff}
 html.light.pow-fs body{background:#ffffff}
+html.light .btn:not(.ghost):not(.blue){color:#ffffff}
 .pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
 .pow-theme-btn:active{opacity:.65}
 .pow-theme-btn + .pow-mark{margin-left:0}
@@ -141,6 +143,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     </button>
   </header>
   <header class="top">
+    <img class="bizlogo" id="gmLogo" alt="" style="display:none">
     <h1>🍽️ Menu</h1>
     <p class="purpose" id="gmPurpose">🍽️ THE MENU — order right from your table.</p>
     <p class="byline" id="gmBiz">A guest menu of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
@@ -387,6 +390,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var bizEse = 0;         /* POW-MENULOGIN: this business's settings: ese flag (pos.html's read — 1/true only) */
   var bizTabLimit = 1000;   /* 🧾 POW-TABLIMIT: this room's settings: tabLimit — the owner's standing tab cap per customer, dollars; absent = 1000 */
   var bizTaxState = null, bizTaxFed = null;   /* 🧾 POW-TAXLINES: the settings: split — State tax % / Federal tax %; null = not set (the menu's single tax stands) */
+  var bizLogo = '';   /* 🖼️ POW-MENULOGO: the settings: logo the owner set in the POS Menu manager — an https URL or a data:image; '' = none, and the menu renders exactly as it did before logos */
   var acctUser = null, acctEmail = '', acctProfile = null;   /* POW-MENULOGIN: the signed-in customer + their customer: record */
   var pad = [];           /* [{name, price, qty}] */
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
@@ -758,6 +762,20 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     }
   }
 
+  /* 🖼️ POW-MENULOGO: the business's own logo crowns its guest menu —
+     set by the owner in the POS Menu manager, carried on settings: logo.
+     No logo: the image stays hidden and the page is exactly as it was.
+     A logo that fails to load hides itself — the menu never breaks. */
+  function renderLogo() {
+    var lg = $('gmLogo');
+    if (!lg) return;
+    if (!bizLogo) { lg.style.display = 'none'; return; }
+    lg.onerror = function () { lg.style.display = 'none'; };
+    lg.alt = bizName;
+    lg.src = bizLogo;
+    lg.style.display = 'block';
+  }
+
   function loadRoom() {
     $('gmRetry').style.display = 'none';
     fetchRoom(300).then(function (rows) {
@@ -782,6 +800,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           bizTabLimit = (typeof st.tabLimit === 'number' && isFinite(st.tabLimit) && st.tabLimit > 0) ? round2(st.tabLimit) : 1000;   /* 🧾 POW-TABLIMIT */
           bizTaxState = (typeof st.taxState === 'number' && isFinite(st.taxState) && st.taxState >= 0) ? round2(st.taxState) : null;   /* 🧾 POW-TAXLINES */
           bizTaxFed = (typeof st.taxFed === 'number' && isFinite(st.taxFed) && st.taxFed >= 0) ? round2(st.taxFed) : null;   /* 🧾 POW-TAXLINES */
+          bizLogo = (typeof st.logo === 'string' && (/^https?:\/\//i.test(st.logo) || st.logo.indexOf('data:image/') === 0)) ? st.logo : '';   /* 🖼️ POW-MENULOGO */
           if (taxSplitStands()) taxRate = round2(taxStateRate() + taxFedRate());   /* 🧾 POW-TAXLINES: the order's taxRate carries the combined rate */
           break;
         }
@@ -790,6 +809,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) todayOrders++; });
       menuSeen = true;
       renderMenu(); renderPayLine(); renderTicket(); renderAcct();
+      renderLogo();   /* 🖼️ POW-MENULOGO */
       renderOrders(); refreshStatuses();
     });
   }
