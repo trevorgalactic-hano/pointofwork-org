@@ -445,6 +445,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <p class="fineprint" style="margin-top:0">The clock starts when you log in for work and stops when you clock out — it records your shift, never your location.</p>
         <div id="ctClock"><p class="empty">Reading the work clock…</p></div>
         <p class="fineprint" id="ctClockCount" style="margin:.5rem 0 0"></p>
+        <div id="ctPageBox" style="display:none;margin-top:.9rem;border-top:1px solid var(--line);padding-top:.85rem">
+          <h3 style="margin-top:0">📟 Page <span id="ctPageName"></span> — on the clock now</h3>
+          <div class="fld" style="margin-top:0">
+            <label for="ctPageText"><b>Your page</b> — it lands on their pager screen, sent from the pager</label>
+            <input type="text" id="ctPageText" maxlength="160" placeholder="Write a short page…" autocomplete="off">
+          </div>
+          <p style="margin:.2rem 0 0"><button class="btn small" id="ctPageSend" type="button">📟 Send page</button> <button class="btn small ghost" id="ctPageClose" type="button">✕ Close</button></p>
+          <div class="statusline" id="ctPageStatus"></div>
+        </div>
       </div>
     </div>
 
@@ -1354,16 +1363,173 @@ function fetchRoom(room, limit) {
     on.sort(function (a, b) { return a.in - b.in; });
     if (!on.length) {
       box.innerHTML = '<p class="empty">Nobody is on the clock right now.</p>';
+      ctPageForget();
       $('ctClockCount').textContent = 'A name appears here the moment their clock record for today carries a clock-in and no clock-out yet.';
       return;
     }
     var h = '';
+    var leadNow = (myStanding() === 'owner' || myStanding() === 'manager');
     on.forEach(function (c) {
-      h += '<div class="sysrow"><span class="sk" style="color:var(--ink)"><b>' + esc(c.hero) + '</b> ' + empNoChip(c.hero) + '</span><span class="sv2">clocked in at ' + esc(fmtClockTime(c.in)) + ' · <b style="color:var(--gold)">' + esc(fmtDurMs(now - c.in)) + '</b> so far</span></div>';
+      h += '<div class="sysrow"><span class="sk" style="color:var(--ink)"><b>' + esc(c.hero) + '</b> ' + empNoChip(c.hero) + '</span><span class="sv2">clocked in at ' + esc(fmtClockTime(c.in)) + ' · <b style="color:var(--gold)">' + esc(fmtDurMs(now - c.in)) + '</b> so far' +
+        (leadNow ? ' <button type="button" class="btn small" data-page="' + esc(c.hero) + '">📟 Page</button>' : '') + '</span></div>';
     });
     box.innerHTML = h;
+    if (ctPageHero && !on.some(function (c) { return c.hero.toLowerCase() === ctPageHero.toLowerCase(); })) ctPageForget();
     $('ctClockCount').textContent = on.length + (on.length === 1 ? ' person' : ' people') + ' on the clock now — counted from today\'s clock records in the orders room, refreshed as this desk refreshes.';
   }
+
+  /* ---------- 📟 page someone on the clock (On the Clock paging · Dec 6, 2026) ----------
+     Trevor's order: from Controls, pick a person who is on the clock and
+     send them a page — from the pager. The send mirrors /pager's own
+     sendPage EXACTLY: one plain-text record into the recipient's pager
+     room (pager:<encodeURIComponent(hero)> — the only room the pager's
+     writers write), then ONE kind:'page' notify: outbox record under
+     the TXTALERTS rules — the recipient's ONE selected channel (text
+     only when text is the lone 🔔 switch on; email the default), the
+     destination on file for that channel (the other channel marked
+     fallback:1 when the chosen one has no contact; nothing queued when
+     neither is on file) — through the CLOCKGATE: the gate reads the
+     recipient's clock in this workplace's orders room, latest word per
+     hero|sid; on the clock the record goes out as written, off the
+     clock (or unreadable) it carries held:1. Everyone on this board IS
+     on the clock, so a page sent from here goes now. The kit is the
+     workplace on screen (cur) — the same scope this desk counts from.
+     Only a lead seat (owner or manager — this desk's myStanding) is
+     offered the button: the same standing that carries this page's
+     other write, the roster removal. */
+  var ctPageHero = '';
+  function ctParseLoginFull(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null, at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* rows arrive newest first: the first in-scope hit is the member's
+     standing record; the first hit of any scope is the fallback —
+     the TXTALERTS pickRec, scoped to the workplace on screen */
+  function ctPickRec(recs, hero) {
+    if (!recs || !cur) return null;
+    var want = slug(cur.est || ''), any = null;
+    for (var i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      if (!rec || rec.hero.toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (!any) any = rec;
+      if (want && rec.entitySlug === want) return rec;
+    }
+    return any;
+  }
+  function ctPrefChannel(rec) {
+    var n = rec && rec.notify ? rec.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  function ctAlertDest(rec) {
+    var email = trim(rec && rec.email), phone = trim(rec && rec.phone);
+    if (ctPrefChannel(rec) === 'text') {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  function ctCgParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in; /* early records: the in-time is the shift id */
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function ctCgOnClock(rows, hero) {
+    var today = dayKey(new Date());
+    var latest = {};
+    rows.forEach(function (r) {
+      var c = ctCgParseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* newest first: the first seen is the latest word */
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+  /* an ok-aware room read (the pager's readRoom semantics): a failed
+     read must never look like an empty room */
+  function ctReadRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !me) { res({ ok: false, rows: [] }); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res({ ok: true, rows: r.data }); else res({ ok: false, rows: [] }); },
+              function () { res({ ok: false, rows: [] }); });
+    });
+  }
+  function ctGateWrite(hero, out) {
+    ctReadRoom(ordersRoom(cur), 400).then(function (r) {
+      if (!r.ok || !ctCgOnClock(r.rows, hero)) out.held = 1;
+      insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(out), function () {});
+    });
+  }
+  function ctQueuePageAlert(hero, body, link, after) {
+    function done(st) { if (after) { try { after(st); } catch (e) {} } }
+    if (!hero || !cur || !sb || !me || (myName && hero.toLowerCase() === myName.toLowerCase())) { done('none'); return; }
+    ctReadRoom('pow:logins', 800).then(function (r) {
+      if (!r.ok) { done('nocontact'); return; }
+      var recs = [];
+      r.rows.forEach(function (row) { var rec = ctParseLoginFull(row.body); if (rec && rec.hero) recs.push(rec); });
+      var rec = ctPickRec(recs, hero);
+      if (!rec) { done('nocontact'); return; }
+      var d = ctAlertDest(rec);
+      if (!d) { done('nocontact'); return; }
+      var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: rec.hero, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: body, link: link, at: Date.now(), by: 'POW', sent: 0 };
+      if (d.fallback) out.fallback = 1;
+      ctGateWrite(rec.hero, out);
+      done('queued');
+    });
+  }
+  function ctPageForget() {
+    ctPageHero = '';
+    var box = $('ctPageBox'); if (box) box.style.display = 'none';
+  }
+  function ctOpenPage(hero) {
+    ctPageHero = hero;
+    $('ctPageName').textContent = hero;
+    $('ctPageBox').style.display = 'block';
+    $('ctPageStatus').textContent = hero + ' is on the clock — this page goes now, and the email/text alert rides the channel they chose.';
+    var inp = $('ctPageText'); inp.value = ''; inp.focus();
+  }
+  function ctSendPage() {
+    var st = $('ctPageStatus');
+    var hero = ctPageHero;
+    var text = trim($('ctPageText').value);
+    if (!hero) { st.textContent = 'Pick a person on the clock first.'; return; }
+    if (myName && hero.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick someone else.'; return; }
+    if (!text) { st.textContent = 'Write a short page first.'; return; }
+    st.textContent = 'Sending…';
+    insertMsg('pager:' + encodeURIComponent(hero), text, function (row) {
+      if (row) {
+        st.textContent = '📟 Page sent to ' + hero + '. It lands on their pager screen.';
+        $('ctPageText').value = '';
+        ctQueuePageAlert(hero, text, location.origin + '/dashboard?page=' + row.id, function (ast) {
+          if (ast === 'nocontact') { var s2 = $('ctPageStatus'); if (s2 && s2.textContent.indexOf('📟 Page sent') === 0) s2.textContent += ' No alert contact on file for ' + hero + ' — no email/text alert was queued.'; }
+        });
+      } else st.textContent = 'The page could not be sent — check your connection and try again.';
+    });
+  }
+  $('ctClock').addEventListener('click', function (ev) {
+    var t = ev.target;
+    var name = t && t.getAttribute ? t.getAttribute('data-page') : null;
+    if (name) ctOpenPage(name);
+  });
+  $('ctPageSend').addEventListener('click', ctSendPage);
+  $('ctPageClose').addEventListener('click', function () { ctPageForget(); });
+  $('ctPageText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') ctSendPage(); });
 
   function renderAll() {
     computeEmpNos();
