@@ -192,7 +192,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       <div id="gmTicketBox"><p class="empty">Nothing yet — tap a dish above and it lands here.</p></div>
       <div id="gmTotals" style="display:none">
         <div class="totrow"><span>Subtotal</span><span id="gmSub">$0.00</span></div>
-        <div class="totrow"><span>Tax</span><span id="gmTax">$0.00</span></div>
+        <div class="totrow" id="gmTaxRow"><span>Tax</span><span id="gmTax">$0.00</span></div>
+        <div class="totrow" id="gmTaxStateRow" style="display:none"><span id="gmTaxStateLab">State tax</span><span id="gmTaxState">$0.00</span></div>
+        <div class="totrow" id="gmTaxFedRow" style="display:none"><span id="gmTaxFedLab">Federal tax</span><span id="gmTaxFed">$0.00</span></div>
         <div class="totrow" id="gmTipTotRow" style="display:none"><span>Tip</span><span id="gmTipAmt">$0.00</span></div>
         <div class="totrow grand"><span>Total</span><span id="gmTotal">$0.00</span></div>
       </div>
@@ -377,6 +379,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var guestPay = 'after', sqLink = '', sqApp = '', sqLoc = '';
   var bizEse = 0;         /* POW-MENULOGIN: this business's settings: ese flag (pos.html's read — 1/true only) */
   var bizTabLimit = 1000;   /* 🧾 POW-TABLIMIT: this room's settings: tabLimit — the owner's standing tab cap per customer, dollars; absent = 1000 */
+  var bizTaxState = null, bizTaxFed = null;   /* 🧾 POW-TAXLINES: the settings: split — State tax % / Federal tax %; null = not set (the menu's single tax stands) */
   var acctUser = null, acctEmail = '', acctProfile = null;   /* POW-MENULOGIN: the signed-in customer + their customer: record */
   var pad = [];           /* [{name, price, qty}] */
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
@@ -418,7 +421,17 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   }
 
   function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
-  function padTax() { return round2(padSubtotal() * taxRate / 100); }
+  /* 🧾 POW-TAXLINES: when the owner's split stands on settings:, it
+     REPLACES the menu's single tax for new orders — each part figured
+     on the subtotal (a tip is figured on the subtotal too and is never
+     taxed), and the order's tax stays the two parts' sum, so every
+     reader of tax / taxRate / total keeps working unchanged. */
+  function taxSplitStands() { return bizTaxState != null || bizTaxFed != null; }
+  function taxStateRate() { return bizTaxState == null ? 0 : bizTaxState; }
+  function taxFedRate() { return bizTaxFed == null ? 0 : bizTaxFed; }
+  function padTaxStateAmt() { return round2(padSubtotal() * taxStateRate() / 100); }
+  function padTaxFedAmt() { return round2(padSubtotal() * taxFedRate() / 100); }
+  function padTax() { return taxSplitStands() ? round2(padTaxStateAmt() + padTaxFedAmt()) : round2(padSubtotal() * taxRate / 100); }
   function padTip() {
     if (guestPay !== 'first') return 0;   /* pay-after guests tip their server at the counter, not here */
     if (tipCustom != null) return round2(Math.max(0, tipCustom));
@@ -635,6 +648,16 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       $('gmTotals').style.display = 'block';
       $('gmSub').textContent = money(padSubtotal());
       $('gmTax').textContent = money(padTax());
+      var splitNow = taxSplitStands();
+      $('gmTaxRow').style.display = splitNow ? 'none' : 'flex';
+      $('gmTaxStateRow').style.display = (splitNow && taxStateRate() > 0) ? 'flex' : 'none';
+      $('gmTaxFedRow').style.display = (splitNow && taxFedRate() > 0) ? 'flex' : 'none';
+      if (splitNow) {
+        $('gmTaxStateLab').textContent = 'State tax (' + String(round2(taxStateRate())) + '%)';
+        $('gmTaxState').textContent = money(padTaxStateAmt());
+        $('gmTaxFedLab').textContent = 'Federal tax (' + String(round2(taxFedRate())) + '%)';
+        $('gmTaxFed').textContent = money(padTaxFedAmt());
+      }
       var tipNow = padTip();
       $('gmTipTotRow').style.display = tipNow > 0 ? 'flex' : 'none';
       $('gmTipAmt').textContent = money(tipNow);
@@ -711,6 +734,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           sqLoc = (typeof st.sqLoc === 'string') ? st.sqLoc : '';
           bizEse = (st.ese === 1 || st.ese === true) ? 1 : 0;
           bizTabLimit = (typeof st.tabLimit === 'number' && isFinite(st.tabLimit) && st.tabLimit > 0) ? round2(st.tabLimit) : 1000;   /* 🧾 POW-TABLIMIT */
+          bizTaxState = (typeof st.taxState === 'number' && isFinite(st.taxState) && st.taxState >= 0) ? round2(st.taxState) : null;   /* 🧾 POW-TAXLINES */
+          bizTaxFed = (typeof st.taxFed === 'number' && isFinite(st.taxFed) && st.taxFed >= 0) ? round2(st.taxFed) : null;   /* 🧾 POW-TAXLINES */
+          if (taxSplitStands()) taxRate = round2(taxStateRate() + taxFedRate());   /* 🧾 POW-TAXLINES: the order's taxRate carries the combined rate */
           break;
         }
       }
@@ -738,7 +764,12 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     rec.items.forEach(function (i) { h += '<div class="confitem"><span>' + esc(i.qty) + ' × ' + esc(i.name) + '</span><span>' + money(i.price * i.qty) + '</span></div>'; });
     if (rec.note) h += '<p class="fineprint" style="margin:.6rem 0 0">📝 Note: ' + esc(rec.note) + '</p>';
     h += '<div class="totrow" style="margin-top:.5rem"><span>Subtotal</span><span>' + money(rec.subtotal) + '</span></div>';
-    h += '<div class="totrow"><span>Tax</span><span>' + money(rec.tax) + '</span></div>';
+    if (typeof rec.taxStateAmt === 'number' && typeof rec.taxFedAmt === 'number' && (taxStateRate() > 0 || taxFedRate() > 0)) {   /* 🧾 POW-TAXLINES */
+      if (taxStateRate() > 0) h += '<div class="totrow"><span>State tax (' + String(round2(taxStateRate())) + '%)</span><span>' + money(rec.taxStateAmt) + '</span></div>';
+      if (taxFedRate() > 0) h += '<div class="totrow"><span>Federal tax (' + String(round2(taxFedRate())) + '%)</span><span>' + money(rec.taxFedAmt) + '</span></div>';
+    } else {
+      h += '<div class="totrow"><span>Tax</span><span>' + money(rec.tax) + '</span></div>';
+    }
     if (typeof rec.tip === 'number' && rec.tip > 0) h += '<div class="totrow"><span>Tip</span><span>' + money(rec.tip) + '</span></div>';
     h += '<div class="totrow grand"><span>Total</span><span>' + money(rec.total) + '</span></div>';
     h += '<p class="fineprint" style="margin:.5rem 0 0">For: <b style="color:var(--ink)">' + esc(rec.forName) + '</b> · taken as <b style="color:var(--ink)">' + esc(rec.by) + '</b></p>';
@@ -1076,6 +1107,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     }
     var tipAmt = padTip();
     if (tipAmt > 0) rec.tip = tipAmt;
+    if (taxSplitStands()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES: tax above is their sum; taxRate the combined rate */
     return rec;
   }
 
