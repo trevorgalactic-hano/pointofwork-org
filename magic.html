@@ -824,22 +824,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ---------- identity: one line each, with the POWS stamp ---------- */
   var IDENTITY = [
     { re: /who (made|created|built) (you|magic)/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic 🪄 was created by HANO — Trevor John Hanold — for Point of Work Systems. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" },
+      text: "Magic 🪄 was created by HANO — Trevor John Hanold — for Point of Work Systems." },
     { re: /who is hano|what is hano/, doors: [['/', 'pointofwork.org →']],
-      text: "HANO is Trevor John Hanold — Genius — AI, the inventor behind POW: Magic 🪄 AI by HANO. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" },
+      text: "HANO is Trevor John Hanold — Genius — AI, the inventor behind POW: Magic 🪄 AI by HANO." },
     { re: /what (is|does) (pow|point of work)(?! os)/, doors: [['/', 'pointofwork.org →']],
-      text: "POW — Point of Work, the Power Operating Workspace — is one system for the whole workplace: register, guest tabs, crew pager and walkie-talkie, time clock, schedules, and reports, running on the devices you already own. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" }
+      text: "POW — Point of Work, the Power Operating Workspace — is one system for the whole workplace: register, guest tabs, crew pager and walkie-talkie, time clock, schedules, and reports, running on the devices you already own." }
   ];
   /* ===== IDENTITY — training pass 2 additions ===== */
   var IDENTITY_EXTRA = [
     { re: /who trained you|who teaches you|trained by/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic 🪄 is trained by Muse, pass by pass — a Genie knowledge base of how POW works, kept on-device in this page so answers are instant. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" },
+      text: "Magic 🪄 is trained by Muse, pass by pass — a Genie knowledge base of how POW works, kept on-device in this page so answers are instant." },
     { re: /what is magic/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic 🪄 is Point of Work's instant intelligence: it answers owners' questions on the spot — from the workplace's own records and from Genie intelligence — right here on pointofwork.org. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" },
+      text: "Magic 🪄 is Point of Work's instant intelligence: it answers owners' questions on the spot — from the workplace's own records and from Genie intelligence — right here on pointofwork.org." },
     { re: /are you (an )?ai|are you a robot|are you real/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic is an AI built into Point of Work — software, not a person — trained by Muse to answer workplace questions instantly and honestly. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" },
+      text: "Magic is an AI built into Point of Work — software, not a person — trained by Muse to answer workplace questions instantly and honestly." },
     { re: /who owns (pow|point of work)|who runs pow/, doors: [['/', 'pointofwork.org →']],
-      text: "Point of Work Systems is HANO's — created by Trevor John Hanold, under Totally New Technologies. POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO" }
+      text: "Point of Work Systems is HANO's — created by Trevor John Hanold, under Totally New Technologies." }
   ];
   IDENTITY.push.apply(IDENTITY, IDENTITY_EXTRA);
 
@@ -1097,7 +1097,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 (function () {
   'use strict';
   if (window.powComms) return;
-  window.powComms = { v: 1, refresh: function () { try { evaluateHeld(true); pollRoom(); } catch (e) {} } };
+  window.powComms = { v: 1, refresh: function () { try { pruneExpiredPages(); evaluateHeld(true); pollRoom(); } catch (e) {} } };
 
   var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
   var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
@@ -1181,11 +1181,27 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   /* ----- the pager's own inbox (galaPagerV1), in the pager's own shapes ----- */
   function loadInbox() { try { var r = JSON.parse(localStorage.getItem(PAGER_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function saveInbox(box) { try { localStorage.setItem(PAGER_KEY, JSON.stringify(box)); } catch (e) {} }
+  /* ----- pages expire after 24 hours (Trevor, Dec 6, 2026) -----
+     A page lives for 24 hours from when it was sent — the row's
+     created_at, which is exactly the ts a merged inbox entry carries.
+     Past 24 hours it is gone from everywhere a page shows on this layer:
+     it never merges, never pops, and a copy that merged while young
+     drops out of the inbox on the next poll/merge cycle. The server
+     row is never deleted — this is display expiry only. */
+  var PAGE_TTL_MS = 24 * 60 * 60 * 1000;
+  function pageTsExpired(ts) { return typeof ts === 'number' && isFinite(ts) && (Date.now() - ts > PAGE_TTL_MS); }
+  function pageRowExpired(r) { var ts = Date.parse(r && r.created_at); return isFinite(ts) && (Date.now() - ts > PAGE_TTL_MS); }
   /* merge one network page row exactly as /pager's mergeRows does; markRead
-     stands it read — the only "received" the pager machinery has. */
+     stands it read — the only "received" the pager machinery has.
+     An expired row merges nothing and returns null; a standing copy of it
+     that aged out since it merged leaves the inbox here too. */
   function mergePageRow(r, markRead) {
     var box = loadInbox(), id = 'srv' + r.id, found = null;
     for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) { found = box[i]; break; } }
+    if (pageRowExpired(r)) {
+      if (found) { box.splice(box.indexOf(found), 1); saveInbox(box); }
+      return null;
+    }
     if (!found) {
       found = { id: id, from: r.hero_name || 'A Super', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
       box.push(found);
@@ -1745,8 +1761,28 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       return h;
     });
   }
+  /* sweep every place this layer holds a page — the merged inbox, the pop
+     queue, the clock-gate waiting list, and a pop standing on screen —
+     and drop whatever has crossed 24 hours. Runs on the pager poll and on
+     powComms.refresh(), so a page that ages out while the site stands
+     open disappears on the next cycle, same as a fresh read. */
+  function pruneExpiredPages() {
+    var box = loadInbox(), kept = [], changed = false;
+    box.forEach(function (e) { if (e && pageTsExpired(e.ts)) changed = true; else kept.push(e); });
+    if (changed) saveInbox(kept);
+    popQueue = popQueue.filter(function (e) { return !(e && pageTsExpired(e.ts)); });
+    heldPages = heldPages.filter(function (e) { return !(e && pageTsExpired(e.ts)); });
+    if (currentPop && pageTsExpired(currentPop.ts)) {
+      currentPop = null;
+      var pop = $('powcPop'); if (pop) pop.style.display = 'none';
+      var next = popQueue.shift();
+      if (next) showPop(next);
+    }
+    paintPopMore();
+  }
   function onPageRow(r) {
     var entry = mergePageRow(r, false);
+    if (!entry) return; /* past 24 hours — it never pops */
     var popped = loadPopped();
     if (popped.map['srv' + r.id]) return;
     if (entry.read) { popped.map['srv' + r.id] = 1; savePopped(popped.map); return; }
@@ -1759,6 +1795,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     });
   }
   function queuePop(entry) {
+    if (!entry || pageTsExpired(entry.ts)) return; /* a page past 24 hours never pops */
     if (currentPop && currentPop.id === entry.id) return;
     if (popQueue.some(function (e) { return e.id === entry.id; })) return;
     if (currentPop) { popQueue.push(entry); paintPopMore(); return; }
@@ -1826,6 +1863,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var popped = loadPopped();
     fetchRoom(myPagerRoom(), 60, false).then(function (rows) {
       rows.forEach(function (r) { mergePageRow(r, false); });
+      pruneExpiredPages();
       if (popped.first) {
         var box = loadInbox();
         box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
@@ -1835,6 +1873,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
         pageCh = sb.channel('powc-pager-' + myPagerRoom()).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + myPagerRoom() }, function (p) { if (p && p.new) onPageRow(p.new); }).subscribe();
       } catch (e) {}
       pagePoll = setInterval(function () {
+        pruneExpiredPages();
         fetchRoom(myPagerRoom(), 30, false).then(function (rows2) {
           var box2 = loadInbox(), have = {};
           box2.forEach(function (e) { if (e) have[e.id] = true; });
