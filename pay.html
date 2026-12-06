@@ -1561,7 +1561,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (idx >= steps.length) {
         spClosingBills[b.key] = false;
         if (isCur && curBill && curBill.key === b.key) { finConfirm = ''; finishComplete(); }
-        else { setTxt('payBillsStatus', '✅ Ticket closed — ' + billTitle(b) + ' — payment verified by ' + myName + '.'); loadRoom(); }
+        else { setTxt('payBillsStatus', '✅ Ticket closed — ' + billTitle(b) + ' — payment verified by ' + myName + '.'); queueThanksForBill(b); loadRoom(); }
         return;
       }
       var st = steps[idx++];
@@ -1576,6 +1576,69 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       });
     })();
   }
+
+  /* ---------- 🍽️ THANK YOU FOR DINING WITH US (Dec 5, 2026) ----------
+     Trevor's order: "send a thank you for dining with us after I close
+     out and pay the receipt." When a bill CLOSES with payment standing
+     — finishBill's finish, or the server-verified close (svCloseBill),
+     on the open bill or from the list — each order on the bill queues
+     exactly ONE notify: {kind:'thanks'} in the workplace orders room,
+     addressed to the guest contact riding that order (order.cust),
+     when one stands. No contact → nothing queues, no error (the
+     receipt itself carries the house thank-you line). Exactly-once
+     per order: a standing thanks record for the oid suppresses any
+     second, across reloads and devices, and a session latch covers
+     the same-tap race. Queued, never "sent" — the workplace's
+     messaging service sends when one is connected.
+     POW-THANKS-START */
+  var thanksLatched = {};
+  function thanksMenuLink() {
+    return location.origin + '/menu?wp=' + encodeURIComponent(kitEst(kit) || kitChannel(kit)) + '&ch=' + encodeURIComponent(kitChannel(kit)) + '&code=' + encodeURIComponent(trim(kit.code));
+  }
+  function thanksContactFor(e, billCust) {
+    var c = (e && e.o && e.o.cust) || billCust || null;
+    if (!c) return null;
+    var email = trim(c.email || '').toLowerCase(), phone = trim(c.phone || '');
+    var out = {};
+    if (email && email.indexOf('@') > 0) out.email = email;
+    if (phone && phone.replace(/[^0-9]/g, '').length >= 7) out.phone = phone;
+    return (out.email || out.phone) ? out : null;
+  }
+  function thanksNameFor(e, billCust) {
+    var c = (e && e.o && e.o.cust) || billCust || null;
+    return trim((e && e.o && e.o.forName) || (c && c.name) || '') || 'Guest';
+  }
+  function queueThanksForBill(b) {
+    if (!b || !b.entries || !b.entries.length) return;
+    var rm = room(), billCust = custOfBill(b), link = thanksMenuLink(), est = kitEst(kit);
+    var jobs = [];
+    b.entries.forEach(function (e) {
+      if (thanksLatched[e.row.id]) return;
+      var contact = thanksContactFor(e, billCust);
+      if (!contact) return;
+      thanksLatched[e.row.id] = 1;
+      jobs.push({ e: e, contact: contact, name: thanksNameFor(e, billCust) });
+    });
+    if (!jobs.length) return;
+    fetchRoom(rm, 800).then(function (rows) {
+      var thanked = {};
+      (rows || []).forEach(function (r) {
+        var o = jparse(r.body, 'notify:');
+        if (o && o.kind === 'thanks' && o.oid) thanked[o.oid] = 1;
+      });
+      jobs.forEach(function (j) {
+        var oid = j.e.row.id;
+        if (thanked[oid]) return;
+        thanked[oid] = 1;
+        var via = j.contact.email ? 'email' : 'text';
+        var rec = { v: 1, kind: 'thanks', to: j.name, email: j.contact.email || '', phone: j.contact.phone || '', via: via,
+          body: '🍽️ Thank you for dining with us at ' + est + '! Your order #' + j.e.o.n + ' is paid and closed. Come back soon.',
+          link: link, at: new Date().toISOString(), by: 'POW', sent: 0, oid: oid };
+        insertMsg(rm, 'notify:' + JSON.stringify(rec), function () {});
+      });
+    }, function () {});
+  }
+  /* POW-THANKS-END */
 
   /* ---------- 📨 send the pay link ---------- */
   function payLinkBody() {
@@ -1855,6 +1918,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
   function finishComplete() {
     finishing = false; finishedBill = true;
+    queueThanksForBill(curBill);
     sqClearPending();
     setTxt('payFinStatus', '✅ Bill finished — the receipt is open below.');
     showReceiptLanding();
