@@ -79,6 +79,10 @@ textarea{resize:vertical}
 /* the confirmation */
 .codebig{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:clamp(2rem,9vw,3rem);font-weight:800;letter-spacing:.12em;text-align:center;color:#fff;border:2px solid #fff;border-radius:16px;padding:.7rem .5rem;margin:.8rem 0;background:var(--panel2)}
 .confitem{display:flex;justify-content:space-between;gap:1rem;padding:.3rem 0;border-bottom:1px solid var(--line);font-size:1rem}
+.confmods{color:var(--gold);font-weight:700;font-size:.92rem;padding:.05rem 0 .3rem;border-bottom:1px solid var(--line)}
+.tmods{color:var(--gold);font-weight:700;font-size:.92rem;padding:.1rem 0 .35rem;border-bottom:1px solid var(--line)}
+#gmModList label{display:flex;align-items:center;gap:.6rem;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:1rem;cursor:pointer}
+#gmModList input{width:1.3rem;height:1.3rem;flex:0 0 auto}
 .confitem:last-of-type{border-bottom:none}
 </style>
 <style id="pow-osd-style">
@@ -188,6 +192,16 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       <div id="gmMenuBox"><p class="empty">Reading the menu…</p></div>
       <div class="statusline" id="gmLoadStatus"></div>
       <button class="btn small ghost" id="gmRetry" type="button" style="display:none">↻ Try reading the menu again</button>
+    </div>
+
+    <div class="card" id="gmModCard" style="display:none">
+      <h2 id="gmModTitle">🧂 Make it your way</h2>
+      <p class="fineprint" style="margin-top:0">Ticked comes on it. Untick anything you don't want, tick anything you'd like added — the kitchen sees it on your ticket. It never changes the price.</p>
+      <div id="gmModList"></div>
+      <div style="margin-top:.7rem;display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn" id="gmModOk" type="button">✓ Add to my order</button>
+        <button class="btn ghost" id="gmModCancel" type="button">Cancel</button>
+      </div>
     </div>
 
     <div class="card" id="gmTicketCard">
@@ -407,9 +421,43 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     ? 'You are ordering for <span class="chip">🍽️ ' + esc(table) + '</span> — your order goes to the crew under this table.'
     : 'Ordering to pick up at the counter — your order goes to the crew as a QR guest order.';
 
+  /* 🧂 POW-MODS (Dec 6, 2026): an item may carry ing (everything that can
+     be on it) + on (what comes on it standard) from the menu record — the
+     same shape the register reads. Tapping such an item opens the build
+     panel: untick = NO, tick an extra = ADD, and the diffs ride the guest
+     order line as mods {removed:[names], added:[{name}]} — build
+     instructions only, never a price. Items without ing add as always. */
+  function cleanIngList(v) {
+    if (!Array.isArray(v)) return null;
+    var out = [], seen = {};
+    v.forEach(function (x) {
+      var t = trim(String(x == null ? '' : x)).slice(0, 40), k = t.toLowerCase();
+      if (t && !seen[k]) { seen[k] = 1; out.push(t); }
+    });
+    return out.length ? out.slice(0, 24) : null;
+  }
+  function itemIng(it) { return it ? cleanIngList(it.ing) : null; }
+  function itemOn(it, ing) {
+    if (!ing) return [];
+    var named = cleanIngList(it && it.on);
+    if (!named) return ing.slice();
+    var low = {}, out = [];
+    ing.forEach(function (g) { low[g.toLowerCase()] = g; });
+    named.forEach(function (g) { var c = low[g.toLowerCase()]; if (c && out.indexOf(c) < 0) out.push(c); });
+    return out;
+  }
+  function modsOf(line) { return (line && line.mods && ((line.mods.removed || []).length || (line.mods.added || []).length)) ? line.mods : null; }
+  function modsSig(m) { return m ? ('R:' + (m.removed || []).join('|') + ' A:' + (m.added || []).map(function (a) { return a.name; }).join('|')) : ''; }
+  function modsText(m) {
+    if (!m) return '';
+    var p = [];
+    (m.removed || []).forEach(function (n) { p.push('NO ' + n); });
+    (m.added || []).forEach(function (a) { p.push('ADD ' + a.name); });
+    return p.join(' · ');
+  }
   function parseMenuRec(body) {
     if (String(body || '').indexOf('menu:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; var ing = cleanIngList(i.ing); if (ing) { it.ing = ing; it.on = itemOn(i, ing); } return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
     return null;
   }
   function parseSettingsRec(body) {
@@ -663,13 +711,54 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       b.type = 'button'; b.className = 'mrow';
       b.innerHTML = itemImgHtml(it) + '<span class="mname">' + esc(it.name) + '</span><span class="mprice">' + money(it.price) + '</span><span class="madd">+ ADD</span>';
       b.addEventListener('click', function () {
-        for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name) { pad[i].qty++; renderTicket(); return; }
-        pad.push({ name: it.name, price: it.price, qty: 1 });
-        renderTicket();
+        if (itemIng(it)) { openModPanel(it); return; }
+        addToTicket(it);
       });
       box.appendChild(b);
     });
   }
+
+  function addToTicket(it) {
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name && !modsOf(pad[i])) { pad[i].qty++; renderTicket(); return; }
+    pad.push({ name: it.name, price: it.price, qty: 1 });
+    renderTicket();
+  }
+  /* ---------- 🧂 the build panel (POW-MODS, guest side) ---------- */
+  var modItem = null;
+  function openModPanel(it) {
+    modItem = it;
+    var ing = itemIng(it), on = itemOn(it, ing);
+    $('gmModTitle').textContent = '🧂 ' + it.name + ' — make it your way';
+    var box = $('gmModList'); box.innerHTML = '';
+    ing.forEach(function (g) {
+      var lab = document.createElement('label');
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = g; cb.checked = on.indexOf(g) >= 0;
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(g + (on.indexOf(g) >= 0 ? '' : ' — not on it normally')));
+      box.appendChild(lab);
+    });
+    $('gmModCard').style.display = 'block';
+    try { $('gmModCard').scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+  function closeModPanel() { modItem = null; var c = $('gmModCard'); if (c) c.style.display = 'none'; $('gmModList').innerHTML = ''; }
+  $('gmModCancel').addEventListener('click', closeModPanel);
+  $('gmModOk').addEventListener('click', function () {
+    if (!modItem) { closeModPanel(); return; }
+    var it = modItem, ing = itemIng(it), on = itemOn(it, ing);
+    var removed = [], added = [];
+    var cbs = $('gmModList').querySelectorAll('input[type=checkbox]');
+    for (var ci = 0; ci < cbs.length; ci++) {
+      var wasOn = on.indexOf(cbs[ci].value) >= 0;
+      if (wasOn && !cbs[ci].checked) removed.push(cbs[ci].value);
+      if (!wasOn && cbs[ci].checked) added.push({ name: cbs[ci].value });
+    }
+    closeModPanel();
+    if (!removed.length && !added.length) { addToTicket(it); return; }
+    var mods = { removed: removed, added: added }, sig = modsSig(mods);
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name && modsSig(pad[i].mods) === sig) { pad[i].qty++; renderTicket(); return; }
+    pad.push({ name: it.name, price: it.price, qty: 1, mods: mods });
+    renderTicket();
+  });
 
   function renderTicket() {
     var box = $('gmTicketBox');
@@ -694,6 +783,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         rm.addEventListener('click', function () { pad.splice(idx, 1); renderTicket(); });
         row.appendChild(nm); row.appendChild(qty); row.appendChild(amt); row.appendChild(rm);
         box.appendChild(row);
+        var mt = modsText(l.mods);
+        if (mt) { var md = document.createElement('div'); md.className = 'tmods'; md.textContent = '🧂 ' + mt; box.appendChild(md); }
       });
       $('gmTotals').style.display = 'block';
       $('gmSub').textContent = money(padSubtotal());
@@ -827,7 +918,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 
   function confItemsHtml(rec) {
     var h = '';
-    rec.items.forEach(function (i) { h += '<div class="confitem"><span>' + esc(i.qty) + ' × ' + esc(i.name) + '</span><span>' + money(i.price * i.qty) + '</span></div>'; });
+    rec.items.forEach(function (i) { h += '<div class="confitem"><span>' + esc(i.qty) + ' × ' + esc(i.name) + '</span><span>' + money(i.price * i.qty) + '</span></div>'; var mt = modsText(i.mods); if (mt) h += '<div class="confmods">🧂 ' + esc(mt) + '</div>'; });
     if (rec.note) h += '<p class="fineprint" style="margin:.6rem 0 0">📝 Note: ' + esc(rec.note) + '</p>';
     h += '<div class="totrow" style="margin-top:.5rem"><span>Subtotal</span><span>' + money(rec.subtotal) + '</span></div>';
     if (typeof rec.taxStateAmt === 'number' && typeof rec.taxFedAmt === 'number' && (taxStateRate() > 0 || taxFedRate() > 0)) {   /* 🧾 POW-TAXLINES */
@@ -1134,7 +1225,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function buildRecord() {
     var rec = {
       v: 2, n: todayOrders + 1,
-      items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }),
+      items: pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; return o; }),
       subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), total: padTotal(),
       forName: forName(), note: trim($('gmNote').value), by: takenBy(),
       at: new Date().toISOString(), via: 'qr'
