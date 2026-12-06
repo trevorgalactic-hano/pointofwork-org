@@ -888,11 +888,16 @@ function fetchRoom(room, limit) {
     var sel = $('posSelect');
     sel.innerHTML = '';
     var list = plsKits();
+    if (!list.length && kits.length) list = kits.slice();   /* POW-TABFIX: the login business matched no kit saved on this device — fall back to every saved kit (the pre-scoping behavior) instead of stranding the register on its Reading… placeholders; the scoping chooses the OPENING kit, it was never a lock on the door */
     if (dlKit) { var dlIn = false; list.forEach(function (k) { if (k.room === dlKit.room) dlIn = true; }); if (!dlIn) list = list.concat([dlKit]); }
     if (!list.length) {
       $('posNoKit').style.display = 'block';
       $('posKitBox').style.display = 'none';
       cur = null;
+      /* POW-TABFIX: no room is loaded, so the board and the Tab Manager
+         say so in plain words — never a "Reading…" that never ends */
+      $('posBoard').innerHTML = '<p class="empty">Pick a workplace above to load this room.</p>';
+      $('posTabMgr').innerHTML = '<p class="empty">Pick a workplace above to load this room.</p>';
       return;
     }
     $('posNoKit').style.display = 'none';
@@ -903,7 +908,7 @@ function fetchRoom(room, limit) {
       o.textContent = k.est + ' — channel "' + k.channel + '"';
       sel.appendChild(o);
     });
-    pick(dlKit ? dlKit.room : defaultKit().room);
+    pick(dlKit ? dlKit.room : (defaultKit() || list[0]).room);   /* POW-TABFIX: (defaultKit() || list[0]) — defaultKit() returns null exactly when the fallback above engaged; the first kit of the list opens, exactly as a matched register loads its kit */
   }
   function pick(room) {
     cur = null;
@@ -3713,7 +3718,11 @@ function fetchRoom(room, limit) {
      Trevor: "Action for the employees or managers for the open tabs —
      those tabs they can also see from the Tab Manager." And: "Can also
      see the closed tabs." One board, two views:
-       OPEN — every order with no pay: record (today's, newest first):
+       OPEN — every order with no pay: record, newest first, WHATEVER
+       day it was opened (POW-TABFIX): open means open until paid — a
+       bar tab opened before midnight is still owed at 12:30 AM, so it
+       stands here until its pay: record lands. CLOSED stays scoped to
+       today's closes; the receipts desk carries the older history.
        number, table/for, status chip, age, the settle-up total, and a
        claim badge when the guest has claimed. Actions scale by role
        (the POW-SETTLEFIX roster read): any crew member can 📤 Send tab
@@ -3754,7 +3763,7 @@ function fetchRoom(room, limit) {
       var q = tmParseCloseReq(r.body);
       if (q && !closeReqByOid[q.oid]) closeReqByOid[q.oid] = q;
       var o = parseOrder(r.body);
-      if (o && isToday(r.created_at)) orders.push({ row: r, o: o });
+      if (o) orders.push({ row: r, o: o, today: isToday(r.created_at) });   /* POW-TABFIX: every order is collected, its day riding along as a flag — tmOpenTabs ignores the flag (open until paid, across midnight); tmClosedTabs keeps its own today filter on the close below */
     });
     return { statusByOid: statusByOid, payByOid: payByOid, claimByOid: claimByOid, closeReqByOid: closeReqByOid, orders: orders };
   }
@@ -3785,7 +3794,35 @@ function fetchRoom(room, limit) {
     if (by.indexOf('QR · ') === 0) return by.slice(5);
     return '';
   }
+  /* POW-TABFIX hardening (Dec 6, 2026): the render is wrapped so it
+     can never die silently again. A throw inside it paints the snag
+     state with a working retry; rows that have simply not arrived yet
+     keep the Reading words but gain the same retry; and no room picked
+     yet (cur null — the freeze of Dec 5, 23:58) paints plain words
+     instead of leaving "Reading the tabs…" standing forever. */
+  function tmRetryBtn() {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'btn small'; b.textContent = '↻ Try again';
+    b.setAttribute('data-tm-retry', '1');
+    b.addEventListener('click', function () { try { loadRoom(); } catch (e) {} tmRender(); });
+    return b;
+  }
+  function tmNote(box, msg, retry) {
+    box.innerHTML = '';
+    var p = document.createElement('p');
+    p.className = 'empty'; p.textContent = msg;
+    box.appendChild(p);
+    if (retry) box.appendChild(tmRetryBtn());
+  }
   function tmRender() {
+    var box = $('posTabMgr');
+    if (!box) return;
+    if (!cur) { tmNote(box, 'Pick a workplace above to load this room.', false); return; }
+    if (!roomRows || !roomRows.length) { tmNote(box, 'Reading the tabs…', true); return; }
+    try { tmRenderInner(); }
+    catch (err) { tmNote(box, 'The tabs hit a snag reading this room.', true); }
+  }
+  function tmRenderInner() {
     var box = $('posTabMgr');
     if (!box || !cur) return;
     var ob = $('tmViewOpenBtn'), cb = $('tmViewClosedBtn');
