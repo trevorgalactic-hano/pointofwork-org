@@ -249,6 +249,13 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .mgflag{padding:.45rem 0;border-bottom:1px solid var(--line);font-size:.97rem}
 .mgflag:last-child{border-bottom:none}
 @media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:none;border-radius:0}}
+/* ===== POSFIX (Dec 6, 2026): the offline outbox banner + the menu importer rows ===== */
+#posOutboxBanner{display:none;border:1px solid var(--gold);background:rgba(255,255,255,.10);color:var(--ink);border-radius:12px;padding:.65rem .95rem;font-weight:700;font-size:.97rem;line-height:1.5;margin-top:1.1rem;text-align:center}
+html.light #posOutboxBanner{background:rgba(0,0,0,.08)}
+.improw{display:flex;justify-content:space-between;gap:.8rem;padding:.38rem .15rem;border-bottom:1px solid var(--line);font-size:.95rem}
+.improw:last-child{border-bottom:none}
+.improw .impprice{color:var(--gold);font-weight:700;white-space:nowrap}
+.impbad{color:var(--dim)}
 </style>
 <style id="pow-qr-style">
 /* POWQR · guest-menu QR cards — the generator on /layout + the register door */
@@ -333,6 +340,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   <div class="scope">🧾 <b>POW POS records the sale and relays the order.</b> Card processing stays with your payment provider — POW never touches card numbers. The order itself flies to the whole crew the moment it is rung up.</div>
 
+  <div id="posOutboxBanner" role="status"></div>
+
   <div class="card" id="gateView">
     <h2>Crew sign-in</h2>
     <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">The Point of Sale rides on your workplace account. One account, every POW door.</p>
@@ -404,6 +413,30 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <button type="button" data-q="Sandwich">Sandwich</button>
         <button type="button" data-q="Pizza Slice">Pizza Slice</button>
         <button type="button" data-q="Cookie">Cookie</button>
+      </div>
+      <div class="fld" style="margin-top:1rem">
+        <label for="posImportText"><b>📥 Import a menu</b> — paste the list here, one item per line, like <i>Taco Pizza Slice — 4.50</i> (a hyphen, a comma, or a $ price works too), or pick a CSV file with name,price rows. Nothing saves until you preview it and choose how it lands.</label>
+        <textarea id="posImportText" rows="6" placeholder="Taco Pizza Slice — 4.50&#10;Coffee - 2.00&#10;Garden Salad, 6.00&#10;Cookie $1.50" autocomplete="off"></textarea>
+      </div>
+      <div>
+        <button class="btn small ghost" id="posImportFileBtn" type="button">📄 Choose a CSV file</button>
+        <button class="btn small" id="posImportPreviewBtn" type="button">👁️ Preview the import</button>
+        <input type="file" id="posImportFile" accept=".csv,text/csv,text/plain" style="display:none">
+      </div>
+      <div id="posImportPreview" style="margin-top:.6rem"></div>
+      <p class="statusline" id="posImportStatus"></p>
+      <div class="fld" style="margin-top:1rem">
+        <label><b>🎨 Customize guest menu</b> — your business logo, shown to guests</label>
+        <div id="posLogoPreview" style="margin:.4rem 0"></div>
+        <input type="text" id="posLogoUrl" maxlength="2000" placeholder="Paste an image link — https://…" autocomplete="off">
+        <div style="margin-top:.5rem">
+          <button class="btn small ghost" id="posLogoFileBtn" type="button">🖼️ Upload an image</button>
+          <button class="btn small" id="posLogoSave" type="button">💾 Save logo</button>
+          <button class="btn small ghost" id="posLogoRemove" type="button">✕ Remove</button>
+          <input type="file" id="posLogoFile" accept="image/*" style="display:none">
+        </div>
+        <p class="statusline" id="posLogoStatus"></p>
+        <p class="fineprint" id="posLogoNote">Your logo appears at the top of the menu your guests see.</p>
       </div>
       <div class="fld" style="max-width:280px;margin-top:.8rem">
         <label for="posTaxRate"><b>Tax rate %</b> — set your local rate; it saves with the menu, so every crew phone charges the same tax</label>
@@ -581,10 +614,80 @@ function bootCore(ready) {
     });
   });
 }
+/* ===== POSFIX · OFFLINE OUTBOX (Dec 6, 2026 — the POS-replacement audit's
+   Blocker #2: a write that failed on a dead connection used to vanish —
+   insertMsg called after(null) and the record was simply gone). Now the
+   register's insert path keeps an on-device outbox:
+   · A write queues ONLY on a definite failure signal: (a) the browser
+     reports navigator.onLine === false before the send is even tried, or
+     (b) the insert promise REJECTS — the fetch never got a response
+     (offline, connection dropped). A write the server ANSWERED is never
+     queued: a resolved response carrying an error means the server
+     refused it (it did not land, and retrying a refusal forever would
+     jam the queue behind it), and a resolved response with a row is a
+     landed write, which is never sent twice.
+   · The queue is localStorage (powPosOutboxV1), FIFO, and survives the
+     page closing. The caller's flow continues exactly as before — a
+     queued write still calls after(null), the same as a lost write did;
+     the banner is the one new surface, and it counts honestly.
+   · Flush: on the browser 'online' event, on page load (with a short
+     retry while the sign-in boots), and after any landed write. Entries
+     send in order; a send that fails again stops the flush, and that
+     entry — with everything behind it — stays queued. ===== */
+var POS_OUTBOX_KEY = 'powPosOutboxV1';
+var posOutboxFlushing = false;
+function posOutboxLoad() { try { var q = JSON.parse(localStorage.getItem(POS_OUTBOX_KEY) || '[]'); return Array.isArray(q) ? q : []; } catch (e) { return []; } }
+function posOutboxSave(q) { try { localStorage.setItem(POS_OUTBOX_KEY, JSON.stringify(q)); } catch (e) {} posOutboxPaint(); }
+function posOutboxPaint() {
+  var b = document.getElementById('posOutboxBanner');
+  if (!b) return;
+  var n = posOutboxLoad().length;
+  if (n > 0) { b.textContent = '📴 Offline — ' + n + ' orders waiting to send'; b.style.display = 'block'; }
+  else { b.textContent = ''; b.style.display = 'none'; }
+}
+function posOutboxAdd(room, body) { var q = posOutboxLoad(); q.push({ room: room, body: body, at: Date.now() }); posOutboxSave(q); }
+function posRawInsert(room, body, done) {
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) {
+    if (r && r.data && r.data[0]) done(r.data[0], 'ok');
+    else done(null, 'refused');
+  }, function () { done(null, 'network'); });
+}
+function posOutboxFlush() {
+  if (posOutboxFlushing) return;
+  if (!sb || !me) return;
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { posOutboxPaint(); return; }
+  if (!posOutboxLoad().length) { posOutboxPaint(); return; }
+  posOutboxFlushing = true;
+  (function next() {
+    var q = posOutboxLoad();
+    if (!q.length) { posOutboxFlushing = false; posOutboxPaint(); return; }
+    posRawInsert(q[0].room, q[0].body, function (row, outcome) {
+      if (outcome === 'ok') { var q2 = posOutboxLoad(); q2.shift(); posOutboxSave(q2); next(); }
+      else { posOutboxFlushing = false; posOutboxPaint(); }
+    });
+  })();
+}
+function posOutboxBoot(tries) {
+  posOutboxPaint();
+  if (!posOutboxLoad().length) return;
+  if (sb && me) { posOutboxFlush(); return; }
+  if (tries >= 40) return;
+  setTimeout(function () { posOutboxBoot(tries + 1); }, 1500);
+}
 function insertMsg(room, body, after) {
   if (!sb || !me) { if (after) after(null); return; }
-  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) { posOutboxAdd(room, body); if (after) after(null); return; }
+  posRawInsert(room, body, function (row, outcome) {
+    if (outcome === 'network') { posOutboxAdd(room, body); if (after) after(null); return; }
+    if (after) after(row);
+    if (outcome === 'ok') posOutboxFlush();
+  });
 }
+if (typeof window !== 'undefined' && window.addEventListener) {
+  window.addEventListener('online', function () { posOutboxFlush(); });
+  window.addEventListener('load', function () { posOutboxBoot(0); });
+}
+posOutboxPaint();
 function fetchRoom(room, limit) {
   return new Promise(function (res) {
     if (!sb || !me) { res([]); return; }
@@ -1141,6 +1244,266 @@ function fetchRoom(room, limit) {
       loadRoom();
     });
   });
+
+  /* ---------- 📥 the menu importer (POSFIX · Dec 6, 2026 — the audit's
+     Blocker #1: the only menu editor used to add one item at a time).
+     Paste a list (or read a CSV file into the same box), preview it, then
+     land it with Replace menu / Add to menu. The save writes the EXACT
+     menu: record the Save button writes — {v:2, items, tax, by, at} —
+     through the same insertMsg path, so every crew phone loads it the
+     same way. Parsed items keep the manager's own fields: name + price,
+     no image. A line with no price never lands; it is named in the
+     result line instead. ---------- */
+  var impParsed = [], impSkipped = [];
+  function impParseLine(raw) {
+    var line = trim(raw);
+    if (!line) return null;
+    var pats = [
+      /^(.*?)\s*(?:—|–)\s*"?\s*\$?\s*([0-9]+(?:\.[0-9]{1,2})?)"?\s*$/,
+      /^(.*)\s+-\s+"?\s*\$?\s*([0-9]+(?:\.[0-9]{1,2})?)"?\s*$/,
+      /^(.*),\s*"?\s*\$?\s*([0-9]+(?:\.[0-9]{1,2})?)"?\s*$/,
+      /^(.*\S)\s+"?\$\s*([0-9]+(?:\.[0-9]{1,2})?)"?\s*$/
+    ];
+    var m = null;
+    for (var i = 0; i < pats.length; i++) { m = line.match(pats[i]); if (m) break; }
+    if (!m) return { bad: line };
+    var name = trim(m[1]).replace(/^"+|"+$/g, '');
+    var price = parseFloat(m[2]);
+    if (!name || isNaN(price) || price < 0) return { bad: line };
+    if (name.length > 48) name = name.slice(0, 48);
+    return { name: name, price: round2(price) };
+  }
+  function impParse(text) {
+    var items = [], skipped = [], byName = {};
+    var first = true;
+    String(text == null ? '' : text).split(/\r?\n/).forEach(function (raw) {
+      if (!trim(raw)) return;
+      var r = impParseLine(raw);
+      if (first) {
+        first = false;
+        if (r && r.bad && /name|item/i.test(raw) && /price|cost|amount/i.test(raw)) return; /* a CSV header row */
+      }
+      if (!r) return;
+      if (r.bad) { skipped.push(r.bad); return; }
+      var key = r.name.toLowerCase();
+      if (byName[key]) byName[key].price = r.price; /* a repeated name keeps the last price, like Add item */
+      else { byName[key] = r; items.push(r); }
+    });
+    return { items: items, skipped: skipped };
+  }
+  function impRenderPreview() {
+    var box = $('posImportPreview');
+    var st = $('posImportStatus');
+    box.innerHTML = '';
+    if (!impParsed.length && !impSkipped.length) { st.textContent = 'Paste a list or choose a CSV file first — then preview it here.'; return; }
+    if (!impParsed.length) st.textContent = 'Nothing here I can save — every line is missing a price. The flagged lines below show why.';
+    else st.textContent = impParsed.length + (impParsed.length === 1 ? ' item' : ' items') + ' ready — choose Replace menu or Add to menu to save for the crew.';
+    impParsed.forEach(function (it) {
+      var row = document.createElement('div'); row.className = 'improw';
+      row.innerHTML = '<span>' + esc(it.name) + '</span><span class="impprice">' + money(it.price) + '</span>';
+      box.appendChild(row);
+    });
+    impSkipped.forEach(function (s) {
+      var row = document.createElement('div'); row.className = 'improw impbad';
+      row.innerHTML = '<span>⚠️ ' + esc(s) + '</span><span>no price — skipped</span>';
+      box.appendChild(row);
+    });
+    if (impParsed.length) {
+      var btns = document.createElement('div');
+      btns.style.marginTop = '.6rem';
+      btns.innerHTML = '<button class="btn small" id="posImportReplace" type="button">Replace menu</button> <button class="btn small ghost" id="posImportAdd" type="button">Add to menu</button>';
+      box.appendChild(btns);
+      $('posImportReplace').addEventListener('click', function () { impSave(false); });
+      $('posImportAdd').addEventListener('click', function () { impSave(true); });
+    }
+  }
+  function impSave(addMode) {
+    var st = $('posImportStatus');
+    if (!cur) { st.textContent = 'Pick your workplace first — then the import has a menu to land on.'; return; }
+    if (!impParsed.length) { st.textContent = 'Preview an import first — there is nothing to save yet.'; return; }
+    var items, i, k;
+    if (addMode) {
+      items = menuItems.slice();
+      var pos = {};
+      items.forEach(function (it, ix) { pos[it.name.toLowerCase()] = ix; });
+      impParsed.forEach(function (it) {
+        k = it.name.toLowerCase();
+        if (k in pos) { var c = {}; for (var f in items[pos[k]]) c[f] = items[pos[k]][f]; c.price = it.price; items[pos[k]] = c; }
+        else { pos[k] = items.length; items.push({ name: it.name, price: it.price }); }
+      });
+    } else {
+      items = impParsed.map(function (it) { return { name: it.name, price: it.price }; });
+    }
+    st.textContent = 'Saving the menu to the crew…';
+    var rec = { v: 2, items: items, tax: taxRate, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'menu:' + JSON.stringify(rec), function (row) {
+      if (!row) { st.textContent = 'The menu could not be saved — check your connection and try again.'; return; }
+      menuItems = items;
+      menuDirty = false;
+      taxDirty = false;
+      cacheMenu(ordersRoom(cur), menuItems, taxRate);
+      var msg = '✅ ' + impParsed.length + (impParsed.length === 1 ? ' item' : ' items') + ' saved';
+      if (impSkipped.length) msg += ' · ' + impSkipped.length + (impSkipped.length === 1 ? ' line' : ' lines') + ' skipped (no price): ' + impSkipped.map(function (s) { return '"' + s + '"'; }).join(', ');
+      st.textContent = msg;
+      $('posImportPreview').innerHTML = '';
+      $('posImportText').value = '';
+      impParsed = []; impSkipped = [];
+      renderMenu();
+      loadRoom();
+    });
+  }
+  $('posImportPreviewBtn').addEventListener('click', function () {
+    var r = impParse($('posImportText').value);
+    impParsed = r.items; impSkipped = r.skipped;
+    impRenderPreview();
+  });
+  $('posImportFileBtn').addEventListener('click', function () { $('posImportFile').click(); });
+  $('posImportFile').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    this.value = '';
+    if (!file) return;
+    var rd = new FileReader();
+    rd.onload = function () {
+      $('posImportText').value = String(rd.result == null ? '' : rd.result);
+      var r = impParse($('posImportText').value);
+      impParsed = r.items; impSkipped = r.skipped;
+      impRenderPreview();
+    };
+    rd.onerror = function () { $('posImportStatus').textContent = 'That file could not be read — try pasting the list instead.'; };
+    rd.readAsText(file);
+  });
+
+  /* ---------- 🎨 customize the guest menu: the business logo (POSFIX ·
+     Dec 6, 2026 — Trevor's follow-up: the option lives in the POS).
+     The logo rides the workplace's settings: record as ONE additive
+     field, logo: '<url-or-dataURL>'. A save fetches the room fresh,
+     clones the freshest standing settings record WHOLE (the owner
+     desk's own rule — no field the desk set is ever dropped), sets or
+     deletes just the logo, and writes it back through insertMsg; the
+     latest record stands, exactly as settings always worked. An upload
+     is downscaled right here to at most 256px on its long edge (PNG
+     stays PNG so a logo's clear background survives; anything else
+     lands as JPEG) so the record stays light. The guest menu itself
+     reads the field — that rendering is menu.html's own build. ------ */
+  var logoCur = null;        /* the standing logo: null = not read yet, '' = none stands */
+  var logoCandidate = null;  /* a pasted/uploaded logo waiting on Save */
+  var logoRoomSeen = '';
+  function logoScan() {
+    for (var i = 0; i < roomRows.length; i++) {
+      if (String(roomRows[i].body || '').indexOf('settings:') !== 0) continue;
+      try { var o = JSON.parse(String(roomRows[i].body).slice(9)); return (o && typeof o.logo === 'string') ? o.logo : ''; } catch (e) { return ''; }
+    }
+    return '';
+  }
+  function logoRender() {
+    var pv = $('posLogoPreview');
+    if (!pv) return;
+    var show = logoCandidate != null ? logoCandidate : (logoCur || '');
+    if (show) pv.innerHTML = '<img src="' + esc(show) + '" alt="Your business logo" style="max-width:220px;max-height:80px;border:1px solid var(--line);border-radius:8px;padding:4px">';
+    else pv.innerHTML = '<p class="empty" style="margin:.2rem 0">No logo yet — the guest menu tops with your business name.</p>';
+    var note = $('posLogoNote');
+    if (note) {
+      if (cur) { var u = spThanksMenuLink(); note.innerHTML = 'Your logo appears at the top of the menu your guests see: <a href="' + esc(u) + '" target="_blank" rel="noopener">' + esc(u) + '</a>'; }
+      else note.textContent = 'Your logo appears at the top of the menu your guests see.';
+    }
+  }
+  function logoSync() {
+    if (!cur) { if (logoRoomSeen !== '') { logoRoomSeen = ''; logoCur = null; logoRender(); } return; }
+    var room = ordersRoom(cur);
+    var v = logoScan();
+    if (room !== logoRoomSeen || v !== logoCur) { logoRoomSeen = room; logoCur = v; if (logoCandidate == null) logoRender(); }
+  }
+  function logoWrite(mutate, done) {
+    var room = ordersRoom(cur);
+    fetchRoom(room, 800).then(function (rows) {
+      var base = null;
+      (rows || []).forEach(function (r) {
+        if (base !== null) return;
+        if (String(r.body || '').indexOf('settings:') !== 0) return;
+        try { var o = JSON.parse(String(r.body).slice(9)); if (o && typeof o === 'object') base = o; } catch (e) {}
+      });
+      if (!base) base = { sqApp: wpSettings.sqApp || '', sqLoc: wpSettings.sqLoc || '', sqLink: wpSettings.sqLink || '', provider: wpSettings.provider || '', ese: wpSettings.ese ? 1 : 0, taxState: wpSettings.taxState, taxFed: wpSettings.taxFed };
+      mutate(base);
+      insertMsg(room, 'settings:' + JSON.stringify(base), function (row) { done(!!row); });
+    });
+  }
+  function logoDownscale(file, done) {
+    var url = null;
+    try { url = URL.createObjectURL(file); } catch (e) { done(''); return; }
+    var img = new Image();
+    img.onload = function () {
+      var w = img.naturalWidth || img.width || 0, h = img.naturalHeight || img.height || 0, out = '';
+      if (w && h) {
+        var scale = Math.min(1, 256 / Math.max(w, h));
+        var cv = document.createElement('canvas');
+        cv.width = Math.max(1, Math.round(w * scale));
+        cv.height = Math.max(1, Math.round(h * scale));
+        try {
+          var cx = cv.getContext('2d');
+          cx.drawImage(img, 0, 0, cv.width, cv.height);
+          out = cv.toDataURL(file.type === 'image/png' ? 'image/png' : 'image/jpeg', 0.85);
+        } catch (e) { out = ''; }
+      }
+      try { URL.revokeObjectURL(url); } catch (e) {}
+      done(out && out.indexOf('data:image/') === 0 ? out : '');
+    };
+    img.onerror = function () { try { URL.revokeObjectURL(url); } catch (e) {} done(''); };
+    img.src = url;
+  }
+  $('posLogoUrl').addEventListener('input', function () {
+    var v = trim(this.value);
+    logoCandidate = v ? v : null;
+    logoRender();
+  });
+  $('posLogoSave').addEventListener('click', function () {
+    var st = $('posLogoStatus');
+    if (!cur) { st.textContent = 'Pick your workplace first — then the logo has a menu to top.'; return; }
+    var cand = logoCandidate != null ? logoCandidate : trim($('posLogoUrl').value);
+    if (!cand) { st.textContent = 'Paste an image link or upload an image first.'; return; }
+    if (cand.indexOf('data:image/') !== 0 && !/^https?:\/\//i.test(cand)) { st.textContent = 'That does not look like an image link — it should start with http.'; return; }
+    st.textContent = 'Saving your logo…';
+    logoWrite(function (o) { o.logo = cand; }, function (ok) {
+      if (!ok) { st.textContent = 'The logo could not be saved — check your connection and try again.'; return; }
+      logoCur = cand; logoCandidate = null;
+      $('posLogoUrl').value = '';
+      st.textContent = '💾 Logo saved — it now tops the guest menu.';
+      logoRender();
+      loadRoom();
+    });
+  });
+  $('posLogoRemove').addEventListener('click', function () {
+    var st = $('posLogoStatus');
+    if (!cur) { st.textContent = 'Pick your workplace first.'; return; }
+    if (!logoCur && logoCandidate == null) { st.textContent = 'There is no logo to remove.'; return; }
+    logoCandidate = null;
+    $('posLogoUrl').value = '';
+    if (!logoCur) { logoRender(); st.textContent = 'Cleared — nothing was saved, so nothing to remove.'; return; }
+    st.textContent = 'Removing your logo…';
+    logoWrite(function (o) { delete o.logo; }, function (ok) {
+      if (!ok) { st.textContent = 'The logo could not be removed — check your connection and try again.'; return; }
+      logoCur = '';
+      st.textContent = 'Logo removed — the guest menu tops with your business name again.';
+      logoRender();
+      loadRoom();
+    });
+  });
+  $('posLogoFileBtn').addEventListener('click', function () { $('posLogoFile').click(); });
+  $('posLogoFile').addEventListener('change', function () {
+    var file = this.files && this.files[0];
+    this.value = '';
+    if (!file) return;
+    var st = $('posLogoStatus');
+    st.textContent = '🖼️ Shrinking the image for the menu…';
+    logoDownscale(file, function (dataUrl) {
+      if (!dataUrl) { st.textContent = 'That image could not be read — try a different one.'; return; }
+      logoCandidate = dataUrl;
+      $('posLogoUrl').value = '';
+      logoRender();
+      st.textContent = 'That is the logo, shrunk to fit — tap Save logo to put it on the guest menu.';
+    });
+  });
+  setInterval(logoSync, 2000);
+  logoSync();
 
   /* ---------- the register pad ---------- */
   function addToPad(name, price) {
