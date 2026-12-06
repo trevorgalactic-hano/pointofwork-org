@@ -904,9 +904,14 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
 
   /* ---------- the bills — derived exactly the family's way ----------
-     Rows arrive newest-first. The latest status: per order decides (the
-     X-off rule): no status record → NEW; DONE / VOID → settled, off this
-     list. A table's tab IS its live orders (the /layout rule): today's
+     Rows arrive newest-first. The latest status: per order decides the
+     work state (the X-off rule): no status record → NEW; VOID → annulled,
+     off this list. A FINISHED order (DONE) STAYS on this list until its
+     pay: record lands (POW-ORDERTAB — Trevor's invariant, Dec 6, 2026:
+     a finished order needs payment to close out; finishing never closes
+     a tab, only payment received does — the register's Tab Manager reads
+     it the same way). A table's tab IS its live orders (the /layout
+     rule): today's
      open orders whose For names a table on the floor plan group into ONE
      tab bill under that label; every other open order stands alone. */
   function statusByOid(rows) {
@@ -916,6 +921,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
   function buildBills(rows) {
     var stMap = statusByOid(rows);
+    var payMap = payByOid(rows);   /* POW-ORDERTAB: a standing pay: is the only close */
     var lay = null;
     for (var i = 0; i < rows.length; i++) { var L = parseLayout(rows[i].body); if (L) { lay = L; break; } }
     var tableLabels = {};
@@ -926,7 +932,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (!o || !isToday(r.created_at)) return;
       var s = stMap[r.id] || null;
       var st = s ? s.st : 'NEW';
-      if (st === 'DONE' || st === 'VOID') return;
+      if (st === 'VOID') return;   /* annulled — never owed */
+      if (payMap[r.id]) return;   /* POW-ORDERTAB: payment received — this tab is closed */
       open.push({ row: r, o: o, st: st, held: !!(s && s.hold) });
     });
     open.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); }); /* oldest first — longest waiting */
@@ -2236,6 +2243,19 @@ label();
   function gtParseAdjust(body) { var o = jparse(body, 'adjust:'); return (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) ? o : null; }
   function gtParseGift(body) { var o = jparse(body, 'gift:'); return (o && typeof o.code === 'string' && trim(o.code)) ? o : null; }
   function gtParseTransfer(body) { var o = jparse(body, 'transfer:'); return (o && o.oid && o.to) ? o : null; }
+  /* POW-ORDERTAB: the workplace's station line — stations: {v:1,
+     stations:[{name, action}|<name>…]} in this room; entries parse
+     tolerantly, exactly as the Screen reads them */
+  function gtParseStations(body) {
+    var o = jparse(body, 'stations:');
+    if (!o || !Array.isArray(o.stations)) return null;
+    var names = [];
+    o.stations.forEach(function (s) {
+      var nm = trim(typeof s === 'string' ? s : ((s && s.name) || ''));
+      if (nm) names.push(nm);
+    });
+    return names.length ? names : null;
+  }
   /* the tab's holder — rows arrive newest-first, so the first
      transfer: seen for the tab is the latest: its to: holds the
      tab; with no transfer, the order's own by: (the register's
@@ -2371,9 +2391,10 @@ label();
 
   /* ---------- picking the tab ---------- */
   function gtBuildModel(rows) {
-    var statusByOid = {}, payByOid = {}, claimByOid = {}, guestTipByOid = {}, settings = null, orders = [];
+    var statusByOid = {}, payByOid = {}, claimByOid = {}, guestTipByOid = {}, settings = null, orders = [], stationsLine = null;
     (rows || []).forEach(function (r) {
       var s = gtParseStatus(r.body); if (s && !statusByOid[String(s.oid)]) statusByOid[String(s.oid)] = s;
+      if (!stationsLine) stationsLine = gtParseStations(r.body);   /* POW-ORDERTAB: the room's station line — rows arrive newest-first, so the first one seen stands */
       var p = gtParsePay(r.body); if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = p;
       var c = gtParseClaim(r.body); if (c && !claimByOid[String(c.oid)]) claimByOid[String(c.oid)] = c;
       var gt2 = gtParseGuestTip(r.body); if (gt2 && !guestTipByOid[String(gt2.oid)]) guestTipByOid[String(gt2.oid)] = gt2;
@@ -2410,6 +2431,7 @@ label();
     return {
       found: true, entry: pick, o: pick.o, oid: oid,
       status: st ? st.st : 'NEW',
+      statusRec: st || null, stations: stationsLine || [], place: gtPlace(st, stationsLine || []),   /* POW-ORDERTAB: the order's journey, for the watch block */
       pay: payByOid[String(oid)] || null,
       claim: claimByOid[String(oid)] || null,
       guestTip: guestTipByOid[String(oid)] || null,
@@ -2711,6 +2733,69 @@ label();
     if (via === 'counter') return 'Head to the counter when you\'re ready — your tab is marked, they\'ll take your payment there and close you out.';
     return 'Your server has your word — they\'ll finish the close-out with you.';
   }
+  /* POW-ORDERTAB: where this order stands on the line — the Screen's own
+     resolution (screen.html's orderPlace), mirrored: a station NAME the
+     line still carries wins, then sname, then the written index (sidx, or
+     a numeric station), clamped; a bare MAKING with none of them stands
+     at the first station; DONE and VOID stand at no station. */
+  function gtPlace(st, stations) {
+    if (!st) return { idx: 0, st: 'NEW', hold: false };
+    if (st.st === 'DONE') return { idx: -1, st: 'DONE', hold: false };
+    if (st.st === 'VOID') return { idx: -1, st: 'VOID', hold: false };
+    var held = (st.hold === 1 || st.hold === true);
+    var word = (st.st === 'NEW') ? 'NEW' : 'MAKING';
+    var idx = -1;
+    if (typeof st.station === 'string' && stations.indexOf(st.station) >= 0) idx = stations.indexOf(st.station);
+    else if (typeof st.sname === 'string' && stations.indexOf(st.sname) >= 0) idx = stations.indexOf(st.sname);
+    else if (typeof st.sidx === 'number' && isFinite(st.sidx)) idx = Math.floor(st.sidx);
+    else if (typeof st.station === 'number' && isFinite(st.station)) idx = Math.floor(st.station);
+    if (idx < 0 || !stations.length) idx = 0;
+    if (stations.length) idx = Math.max(0, Math.min(stations.length - 1, idx));
+    return { idx: idx, st: word, hold: held };
+  }
+  function gtProgBox(head, line) {
+    return '<div style="border:1px solid var(--line);background:var(--panel2);border-radius:10px;padding:.65rem .8rem;margin:.8rem 0;text-align:center">' +
+      '<p style="margin:0;font-weight:800;letter-spacing:.04em">' + head + '</p>' +
+      '<p class="fineprint" style="margin:.35rem 0 0;font-size:.95rem">' + line + '</p></div>';
+  }
+  /* ---------- 🍳 WATCH YOUR ORDER (POW-ORDERTAB, Dec 6, 2026) ----------
+     Trevor: "they can watch the order go through the different stations
+     when finished send pager to server that order is ready." The journey
+     stands on the guest's tab, driven by the same status: records the
+     station board writes (read through gtPlace, the Screen's resolution)
+     and the room's own stations: line — and it refreshes on this page's
+     standing gtLoad poll, no new timers. Guest-safe: only THIS order's
+     records and the workplace's own station names are ever shown — no
+     crew names, no other orders. With no station line (or a one-station
+     line) the words degrade to the plain status: received → being made
+     → ready. The delivery leg (dstep records) speaks its own words. */
+  function gtProgressHtml(m) {
+    if (!m || !m.found || m.pay) return '';
+    var srec = m.statusRec || null;
+    if (srec && srec.dstep === 'DELIVERED') return gtProgBox('✅ DELIVERED', 'Your order has been delivered — enjoy!');
+    if (srec && srec.dstep === 'OUT') return gtProgBox('🛣️ OUT FOR DELIVERY', 'Your order is on its way to you.');
+    if (srec && srec.dstep === 'CLAIMED') return gtProgBox('🚗 YOUR DRIVER HAS IT', 'Your order is with your driver — it leaves with them shortly.');
+    if (m.status === 'DONE') return gtProgBox('✅ YOUR ORDER IS READY', 'Order #' + m.o.n + ' is DONE and ready for pickup.');
+    var stations = m.stations || [], p = m.place || { idx: 0, st: m.status, hold: false };
+    var head = (p.st === 'NEW') ? '🆕 ORDER RECEIVED' : '👨‍🍳 BEING MADE';
+    var line;
+    if (stations.length >= 2) {
+      var parts = [];
+      for (var i = 0; i < stations.length; i++) {
+        if (i < p.idx) parts.push(esc(stations[i]) + ' ✓ done');
+        else if (i === p.idx) parts.push(esc(stations[i]) + ' — ' + (p.st === 'NEW' ? 'your order is here' : 'being made'));
+        else if (i === p.idx + 1) parts.push(esc(stations[i]) + ' — next');
+        else parts.push(esc(stations[i]));
+      }
+      line = parts.join(' · ') + ' · then ready for pickup';
+    } else if (stations.length === 1) {
+      line = (p.st === 'NEW') ? ('The kitchen has your order — it starts at ' + esc(stations[0]) + '.') : ('Being made at ' + esc(stations[0]) + ' — then ready for pickup.');
+    } else {
+      line = (p.st === 'NEW') ? 'The kitchen has your order.' : 'Your order is being made — then ready for pickup.';
+    }
+    if (p.hold) line += ' ⏸ Held for a moment — the crew will set it moving again.';
+    return gtProgBox(head, line);
+  }
   function gtRender(m) {
     gtState.model = m;
     if (!box) return;
@@ -2736,6 +2821,7 @@ label();
       return;
     }
     var h = '<div class="card">' + gtReceiptHtml(m);
+    h += gtProgressHtml(m);   /* POW-ORDERTAB: watch the order move through the stations */
     var zg = gtZeroGift(m);
     if (zg) {
       /* POW-TIPASK: a tip already picked in the tip row preselects here —
@@ -2891,7 +2977,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, giftState: gtGiftState, giftRecs: gtGiftRecs, giftFindWp: gtGiftFindWp, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer, parseGuestTip: gtParseGuestTip, pickTip: gtPickTip, tipRowHtml: gtTipRowHtml };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, giftState: gtGiftState, giftRecs: gtGiftRecs, giftFindWp: gtGiftFindWp, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer, parseGuestTip: gtParseGuestTip, pickTip: gtPickTip, tipRowHtml: gtTipRowHtml, parseStations: gtParseStations, place: gtPlace, progressHtml: gtProgressHtml };
 })();
 /* POW-GUESTTAB-END */
 </script>
