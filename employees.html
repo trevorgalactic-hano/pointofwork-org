@@ -219,6 +219,17 @@ textarea.instr{width:100%;min-height:96px;resize:vertical;margin-top:.55rem;font
 select{max-width:100%}
 .cisline{color:var(--gold);font-weight:600;font-size:.98rem;margin:.15rem auto 0;max-width:680px}
 </style>
+<style id="pow-invlinks-style">
+/* Invite Links patch · Dec 6, 2026 — seat invite links for owners & managers */
+.invlinkcard{border:1px solid var(--line);border-radius:12px;padding:.85rem .95rem;margin-top:.8rem;background:var(--panel2)}
+.invlinkbadge{display:inline-block;background:var(--gold);color:#111111;font-weight:800;font-size:.78rem;letter-spacing:.06em;border-radius:999px;padding:.18rem .65rem}
+.invlinkbadge.mgr{background:transparent;color:var(--ink);border:1px solid var(--gold)}
+.invlinkbadge.emp{background:transparent;color:var(--ink);border:1px solid var(--line)}
+.invlinkbadge.it{background:transparent;color:var(--ink);border:1px dashed var(--line)}
+.invlinkdesc{color:var(--dim);font-size:.9rem;line-height:1.5;margin:.35rem 0 .55rem}
+input.invlinkbox{width:100%;box-sizing:border-box;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem}
+.invlinkrow{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.55rem}
+</style>
 <style id="pow-seamless-style">
 /* POW Seamless Pass · Dec 4, 2026 — one console strip on every desk: every seat one tap away */
 .powstrip{margin-top:.55rem;align-items:center}
@@ -389,6 +400,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div id="emInvRecent"></div>
       </div>
       <p class="fineprint" id="emInvGate" style="margin:.2rem 0 0">✉️ Pick your workplace first — build one at /deep if the list is empty — and invites stand up here.</p>
+    </div>
+
+    <div class="card" id="emInvLinksCard" style="display:none">
+      <h2>🔗 Invite links — bring your crew in</h2>
+      <p class="fineprint" style="margin-top:0">One link for each seat at <b id="emInvLinksWp"></b> — send each seat its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their seat of your POW, already pointed at your business.</p>
+      <div id="emInvLinks"></div>
+      <div class="statusline" id="emInvLinksStatus"></div>
+      <p class="fineprint" style="margin:.8rem 0 0">Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the seat it belongs to.</p>
     </div>
 
     <div class="card" id="emClockCard" style="display:none">
@@ -1605,6 +1624,136 @@ function insertMsg(room, body, after) {
     if (cur && (myLeadRole() === 'owner' || myLeadRole() === 'manager')) invLoadRecent();
   }, 1200);
   invGate();
+  /* ---------- 🔗 Invite links — bring your crew in (Invite Links patch · Dec 6, 2026) ----------
+     Trevor's order: the links to invite new employees stand in the
+     Employees dashboard, for the owners and managers. The links are
+     built with the EXACT construction POW OS's inviteLink builds —
+     same seat paths, same wp/ch/code params, same invite words —
+     mirrored here so both desks hand out identical links. Standing
+     is the page's own: myLeadRole (the lead: seats), with the
+     account's own session role never outranked by a seat it should
+     not hold (the isOwnerSeat rule). An owner sees all four seats;
+     a manager sees manager, employee, and IT — never the owner
+     link: a manager must not be able to hand out the owner seat.
+     Any other seat: once standing is known, the card is removed
+     outright and no link is ever built into the page. */
+  var INVL_LEVELS = [
+    { key: 'owner', badge: '👑 OWNER', cls: '', base: location.origin + '/owner',
+      desc: "For a co-owner or partner — the owner's console: command the team, post orders to the whole crew, award INSPIRE Points." },
+    { key: 'manager', badge: '🗂️ MANAGER', cls: ' mgr', base: location.origin + '/manager',
+      desc: 'For your managers — broadcast to every employee at once, manage the media systems, and recognize good work with points.' },
+    { key: 'employee', badge: '🧑‍💼 EMPLOYEE', cls: ' emp', base: location.origin + '/employee',
+      desc: 'For your crew — register your name + workplace, join the crew channel, and carry the pager.' },
+    { key: 'it', badge: '🛠️ IT TECHNICIAN', cls: ' it', base: location.origin + '/', asRole: 'it', who: 'IT technician',
+      desc: 'For your IT technician — the Deep dashboard. They sign up through this link and land on the Deep desk, standing on this workplace’s IT team.' }
+  ];
+  function invlLink(k, lv) {
+    var u = lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
+    if (lv.key === 'manager' || lv.key === 'employee') u += '&role=' + lv.key; /* role-bound invites: the manager and employee links carry their seat as role=, which the /login sign-up presets and locks; the owner and IT links never carry it — an invite link cannot mint those seats */
+    if (lv.asRole) u += '&as=' + encodeURIComponent(lv.asRole); /* the IT seat has no seat page of its own — the front door presets its role from as= (the door's documented invite form) */
+    return u;
+  }
+  function invlInviter(k) { var o = leadOwnerSeat(); return o ? o.name : ('The team at ' + k.est); }
+  function invlBody(k, lv) {
+    var link = invlLink(k, lv);
+    var head = 'Hi! ' + invlInviter(k) + ' invites you to join ' + k.est + ' on POW — the Point of Work system by INSPIRE (Totally New Technologies). It works on your phone — no app to buy, nothing to install. ';
+    if (lv.key === 'owner') {
+      return head + 'Your level: OWNER. Open the Owner’s Console: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can post orders to the whole crew, page a member, and award INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
+    if (lv.key === 'manager') {
+      return head + 'Your level: MANAGER. Open the Manager desk: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can broadcast to every employee, manage the media systems, and recognize good work with INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
+    if (lv.key === 'it') {
+      return head + 'Your level: IT TECHNICIAN — the Deep dashboard. Open the POW front door: ' + link + ' — sign up there (your role is already set to IT) and POW lands you on the Deep dashboard, standing on the IT team for ' + k.est + '. The workplace, channel, and code ride along in the link. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
+    }
+    return head + 'Your level: EMPLOYEE. 1) Register here: ' + link + ' (channel: ' + k.channel + ', code: ' + k.code + ') 2) Join the crew channel: ' + location.origin + '/walkietalkie 3) Your pager: ' + location.origin + '/pager — See you on the crew! 🇺🇸';
+  }
+  function invlSubject(k, lv) {
+    var names = { owner: 'Owner', manager: 'Manager', employee: 'Employee', it: 'IT Technician' };
+    return "You're invited to join " + k.est + ' on POW — ' + names[lv.key] + ' level';
+  }
+  function invlSmsSep() { return /iphone|ipad|ipod/i.test(navigator.userAgent || '') ? '&' : '?'; }
+  function invlStatus(t) { var el = $('emInvLinksStatus'); if (el) el.textContent = t || ''; }
+  function invlCopy(text, inputEl, doneMsg) {
+    function done() { invlStatus(doneMsg); }
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).then(done, function () {
+        if (inputEl) { inputEl.focus(); inputEl.select(); try { document.execCommand('copy'); } catch (e) {} }
+        done();
+      });
+    } else if (inputEl) {
+      inputEl.focus(); inputEl.select();
+      try { document.execCommand('copy'); } catch (e) {}
+      done();
+    }
+  }
+  function invlRole() {
+    var r = myLeadRole();
+    if (r !== 'owner' && r !== 'manager') return '';
+    var sr = mySessionRole();
+    if (sr && sr !== r) return ''; /* the account's own role outranks a seat it should not hold */
+    return r;
+  }
+  function invlSeatsKnown() {
+    /* leadSeats is replaced wholesale when the crew room's seats land;
+       until a seat of this workplace stands on the page, standing is
+       not known yet — the card waits, hidden and empty. */
+    return Object.keys(leadSeats).length > 0;
+  }
+  function renderInvLinks() {
+    var card = $('emInvLinksCard'); if (!card) return;
+    var role = invlRole();
+    var k = cur ? { est: kitEst(cur), channel: kitChannel(cur), code: cur.code } : null;
+    if (role && k) {
+      var wp = $('emInvLinksWp'); if (wp) wp.textContent = k.est;
+      var box = $('emInvLinks'); if (!box) return;
+      box.innerHTML = '';
+      INVL_LEVELS.forEach(function (lv) {
+        if (role === 'manager' && lv.key === 'owner') return; /* a manager never hands out the owner seat */
+        var link = invlLink(k, lv);
+        var lc = document.createElement('div'); lc.className = 'invlinkcard';
+        lc.innerHTML = '<div><span class="invlinkbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
+          '<p class="invlinkdesc">' + esc(lv.desc) + '</p>';
+        var inp = document.createElement('input');
+        inp.type = 'text'; inp.className = 'invlinkbox'; inp.readOnly = true; inp.value = link;
+        inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
+        lc.appendChild(inp);
+        var row = document.createElement('div'); row.className = 'invlinkrow';
+        var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
+        cp.addEventListener('click', function () { invlCopy(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
+        row.appendChild(cp);
+        var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
+        em.href = 'mailto:?subject=' + encodeURIComponent(invlSubject(k, lv)) + '&body=' + encodeURIComponent(invlBody(k, lv));
+        row.appendChild(em);
+        var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
+        sm.href = 'sms:' + invlSmsSep() + 'body=' + encodeURIComponent(invlBody(k, lv));
+        row.appendChild(sm);
+        lc.appendChild(row);
+        box.appendChild(lc);
+      });
+      card.style.display = '';
+      return;
+    }
+    /* Not a lead's page: once standing is known and this viewer holds
+       no lead seat here — or the account's own role is employee/IT —
+       the card is removed outright; no link was ever built into it. */
+    var sr = mySessionRole();
+    if ((invlSeatsKnown() && myName) || sr === 'employee' || sr === 'it') {
+      if (card.parentNode) card.parentNode.removeChild(card);
+      return;
+    }
+    card.style.display = 'none';
+    var bx = $('emInvLinks'); if (bx) bx.innerHTML = '';
+  }
+  var invlTickKey = '__init__';
+  setInterval(function () {
+    if (!$('emInvLinksCard')) return;
+    var key = (cur ? kitRoom(cur) : 'none') + '|' + invlRole() + '|' + invlSeatsKnown();
+    if (key === invlTickKey) return;
+    invlTickKey = key;
+    renderInvLinks();
+  }, 1200);
+  renderInvLinks();
   /* ---------- 🕐 On the clock now — the contact board (Clock Board patch · Dec 5, 2026) ----------
      Trevor's order: on the Employees page, a dashboard of who is on the
      clock and working right now, with a way to click a person to page
@@ -3137,12 +3286,30 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     if (!tkTasks[tkWinId]) { tkWinClose(); return; }
     tkWinRender();
   }
+  /* ----- fill-request tasks open the Request page (Dec 6, 2026):
+     Trevor: "When they click the task it should open in request
+     dashboard." A "📦 Fill inventory request" task's work stands on
+     /requests, so clicking the task goes there — this surface's own
+     workplace riding along in the link, the exact link the Inventory
+     page's Request-page door builds — instead of opening the task
+     window. Every other task keeps its window. The row's own controls
+     (the checkbox, ▶ Start) never navigate: the guard above returns
+     before this point whenever the tap lands on one. ----- */
+  function tkIsFillReq(t) { return !!t && String(t.text || '').indexOf('📦 Fill inventory request') === 0; }
+  function tkGoRequests() {
+    if (!tkKit) return;
+    location.href = '/requests?wp=' + encodeURIComponent(kitEst(tkKit)) + '&ch=' + encodeURIComponent(kitChannel(tkKit)) + '&code=' + encodeURIComponent(tkKit.code || '');
+  }
   function tkWinOnClick(ev) {
     var el = ev && ev.target;
     if (!el || !el.closest) return;
     if (el.closest('button') || el.closest('input')) return;
     var open = el.closest('[data-tkopen]');
-    if (open) tkWinOpen(open.getAttribute('data-tkopen'));
+    if (open) {
+      var t = tkTasks[open.getAttribute('data-tkopen')];
+      if (t && tkIsFillReq(t)) { tkGoRequests(); return; }
+      tkWinOpen(open.getAttribute('data-tkopen'));
+    }
   }
   function tkWinOnAct(ev) {
     var el = ev && ev.target;
