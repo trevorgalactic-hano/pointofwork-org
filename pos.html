@@ -1487,12 +1487,14 @@ function fetchRoom(room, limit) {
   /* ---------- the order board ---------- */
   function renderBoard() {
     var box = $('posBoard');
-    var statusByOid = {}, orders = [], pagedByOid = {}, spPayByOid = {}, spClaimByOid = {}, spSentByOid = {};
+    var statusByOid = {}, orders = [], pagedByOid = {}, spPayByOid = {}, spClaimByOid = {}, spSentByOid = {}, guestReadyByOid = {};
     roomRows.forEach(function (r) {
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
       var pg = powParsePaged(r.body);
       if (pg && !pagedByOid[pg.oid]) pagedByOid[pg.oid] = pg;
+      var gr = spParseOrderReady(r.body);
+      if (gr && !guestReadyByOid[gr.oid]) guestReadyByOid[gr.oid] = gr;
       var spp = spParsePay(r.body);
       if (spp && !spPayByOid[spp.oid]) spPayByOid[spp.oid] = spp;
       var spc = spParseClaim(r.body);
@@ -1520,7 +1522,7 @@ function fetchRoom(room, limit) {
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
         '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
         (spPayByOid[e.row.id] ? '<div class="onote">✅ CLOSED OUT TAB — ' + money(typeof spPayByOid[e.row.id].total === 'number' ? spPayByOid[e.row.id].total : effT) + ' · ' + esc(spPayByOid[e.row.id].tender || '') + ' · closed ' + esc(fmtWhen(spPayByOid[e.row.id].at || e.row.created_at)) + ((spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) ? ' · server ' + esc(spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) : '') + '</div>' : '') +   /* POW-SETTLEFIX · Amendment 2: a paid tab reads CLOSED OUT on its card */
-        (st === 'DONE' && pagedByOid[e.row.id] ? '<div class="onote">' + (pagedByOid[e.row.id].to ? '🍽️ Server paged: ' + esc(pagedByOid[e.row.id].to) + ' — order ready' : '🍽️ No server on record — nobody was paged') + '</div>' : '');
+        (st === 'DONE' && (pagedByOid[e.row.id] || guestReadyByOid[e.row.id]) ? '<div class="onote">' + (pagedByOid[e.row.id] ? (pagedByOid[e.row.id].to ? '🍽️ Server paged: ' + esc(pagedByOid[e.row.id].to) + ' — order ready' : '🍽️ No server on record — nobody was paged') : '') + (guestReadyByOid[e.row.id] ? (pagedByOid[e.row.id] ? ' · ' : '') + '📟 Guest paged' : '') + '</div>' : '');
       div.innerHTML = html;
       var act = document.createElement('div'); act.className = 'oact';
       if (voidForOid === e.row.id) {
@@ -1656,6 +1658,58 @@ function fetchRoom(room, limit) {
     }
   }
 
+  /* ---------- 📟 DRINKS READY — DONE pages the GUEST (POW-DRINKSREADY, Dec 5, 2026) ----------
+     Trevor's order: "when it gets made send a page to Trevor on the
+     pager that his drinks are ready." When the crew marks a GUEST
+     order (via:'qr' — rung from the guest menu) DONE, the guest is
+     paged that their order is ready, exactly once per order:
+       · a notify: {kind:'order-ready', oid, n, to, sent:0} queues in
+         the orders room for the workplace's messaging — queued, never
+         "sent" (POW has no messaging service of its own) — addressed
+         to the contact the guest put on their own order;
+       · when the guest left an email, the same words also land as a
+         plain page in pager:<email>, the guest's own pager room.
+     Both DONE doors — the board's advance() and the Tab Manager's
+     server-verified close (spCloseTicket) — call the one helper
+     below, and the standing notify: record is the latch: a DONE
+     re-mark, a second device, a reload — none page the guest twice
+     (an in-page fired set covers the same-tap race). Register / crew
+     orders (no via:'qr') never page a guest. The page text uses only
+     what the guest put on their own order.
+     POW-DRINKSREADY-START */
+  var guestReadyFired = {};   /* oid -> paged on this device; the room's standing record is the cross-device latch */
+  function spParseOrderReady(body) {
+    if (String(body || '').indexOf('notify:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.kind === 'order-ready' && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function powOrderRowById(oid) {
+    for (var i = 0; i < roomRows.length; i++) if (String(roomRows[i].id) === String(oid)) return roomRows[i];
+    return null;
+  }
+  function pageGuestReady(orderRow) {
+    if (!cur || !orderRow || !orderRow.id) return;
+    var oid = orderRow.id;
+    if (guestReadyFired[oid]) return;
+    var o = parseOrder(orderRow.body);
+    if (!o || o.via !== 'qr') return;              /* guests only — register / crew orders never page a guest */
+    var cust = spCustFromOrder(o);
+    if (!cust) return;                             /* no guest contact on the order → nothing to page */
+    for (var i = 0; i < roomRows.length; i++) {
+      var ex = spParseOrderReady(roomRows[i].body);
+      if (ex && String(ex.oid) === String(oid)) { guestReadyFired[oid] = true; return; }
+    }
+    guestReadyFired[oid] = true;
+    var rec = { kind: 'order-ready', oid: oid, n: o.n, to: cust.email || cust.phone, sent: 0, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(rec), function () {});
+    if (cust.email) {
+      var who = trim(o.forName || (o.cust && o.cust.name) || '') || 'Guest';
+      var itemsTxt = (o.items || []).map(function (it) { return it.name + ' ×' + it.qty; }).join(', ');
+      insertMsg('pager:' + encodeURIComponent(cust.email), who + ' — your order is ready at ' + spEst() + '! ' + itemsTxt + ' · Order #' + o.n, function () {});
+    }
+  }
+  /* POW-DRINKSREADY-END */
+
 
   /* ---------- 💳 SEND PAYMENT TO GUEST + the close-out gate (Dec 5, 2026) ----------
      Trevor's flow: the meal is finished (the order stands DONE) → the
@@ -1790,6 +1844,7 @@ function fetchRoom(room, limit) {
           var taker = o.by || e.row.hero_name || '';
           if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + o.n + ' is DONE — thank you!', function () {});
           powPageServerOnDone(rm, oid, o.n);
+          pageGuestReady(e.row);
           spQueueThanks(e);
         }
         loadRoom();
@@ -2233,6 +2288,7 @@ function fetchRoom(room, limit) {
       if (row) {
         if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
         if (next === 'DONE') powPageServerOnDone(ordersRoom(cur), oid, n);
+        if (next === 'DONE') pageGuestReady(powOrderRowById(oid));
         if (next === 'DONE') spAutoSendSoon();   /* POW-TABFLOW: the tab sends itself the moment DONE lands */
         loadRoom();
       }
