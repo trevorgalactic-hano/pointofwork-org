@@ -415,6 +415,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div class="fineprint" style="margin-top:.45rem"><span id="pgCount">0 / 160</span> · Your page lands on their pager screen — at /pager, and nowhere else.</div>
       <div class="statusline" id="pgStatus"></div>
+      <div class="fineprint" id="pgAlertPref" style="margin-top:.45rem">Page alerts reach me by: <button class="btn small ghost" id="pgPrefEmail" type="button">Email</button> <button class="btn small ghost" id="pgPrefText" type="button">Text</button><span id="pgPrefNote"></span></div>
       <h3>🦸 Friends &amp; supers online</h3>
       <div id="pgOnline"><p class="empty">Looking for supers online…</p></div>
     </div>
@@ -730,7 +731,7 @@ function insertMsg(room, body, after) {
     if (!text) { st.textContent = 'Write a short page first.'; return; }
     st.textContent = 'Sending…';
     insertMsg('pager:' + encodeURIComponent(to), text, function (row) {
-      if (row) { st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen.'; $('pgText').value = ''; $('pgCount').textContent = '0 / 160'; if (!isFriend(to)) addFriend(to); if (window.powQueueAlert) window.powQueueAlert(to, 'page', text, location.origin + '/dashboard?page=' + row.id); }
+      if (row) { st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen.'; $('pgText').value = ''; $('pgCount').textContent = '0 / 160'; if (!isFriend(to)) addFriend(to); if (window.powQueueAlert) window.powQueueAlert(to, 'page', text, location.origin + '/dashboard?page=' + row.id, function (ast) { if (ast === 'nocontact') { var s2 = $('pgStatus'); if (s2 && s2.textContent.indexOf('📟 Page sent') === 0) s2.textContent += ' No alert contact on file for ' + to + ' — no email/text alert was queued.'; } }); }
       else st.textContent = 'The page could not be sent — check your connection and try again.';
     });
   }
@@ -1403,13 +1404,23 @@ function insertMsg(room, body, after) {
   }
 
   function pageAll(list, body, st, okMsg, clearEl) {
-    var pending = list.length, ok = 0;
+    var pending = list.length, ok = 0, noContact = [], alertPending = 0, finished = false;
+    function maybeNote() {
+      if (finished && alertPending === 0 && noContact.length) st.textContent += ' No alert contact on file for ' + noContact.join(', ') + ' — no email/text alert was queued for them.';
+    }
     list.forEach(function (name) {
       insertMsg('pager:' + encodeURIComponent(name), body, function (row) {
-        if (row) { ok++; if (window.powQueueAlert) window.powQueueAlert(name, 'page', body, location.origin + '/dashboard?page=' + row.id); }
+        if (row) {
+          ok++;
+          if (window.powQueueAlert) {
+            alertPending++;
+            window.powQueueAlert(name, 'page', body, location.origin + '/dashboard?page=' + row.id, function (ast) { if (ast === 'nocontact') noContact.push(name); alertPending--; maybeNote(); });
+          }
+        }
         if (--pending === 0) {
           st.textContent = ok ? okMsg(ok) : 'It could not be sent — check your connection and try again.';
           if (ok && clearEl) clearEl.value = '';
+          finished = true; maybeNote();
         }
       });
     });
@@ -1427,7 +1438,7 @@ function insertMsg(room, body, after) {
       pageAll(managers.slice(), body, st, function (ok) { return '↩️ Reply sent to your managers (' + ok + ') — it lands on their pagers.'; }, $('pgReplyText'));
     } else if (target) {
       insertMsg('pager:' + encodeURIComponent(target), body, function (row) {
-        if (row && window.powQueueAlert) window.powQueueAlert(target, 'page', body, location.origin + '/dashboard?page=' + row.id);
+        if (row && window.powQueueAlert) window.powQueueAlert(target, 'page', body, location.origin + '/dashboard?page=' + row.id, function (ast) { if (ast === 'nocontact') { var s2 = $('pgReplyStatus'); if (s2 && s2.textContent.indexOf('↩️ Reply sent') === 0) s2.textContent += ' No alert contact on file for ' + target + ' — no email/text alert was queued.'; } });
         st.textContent = row ? '↩️ Reply sent to ' + target + ' — it lands on their pager.' : 'The reply could not be sent — check your connection and try again.';
         if (row) $('pgReplyText').value = '';
       });
@@ -1763,12 +1774,18 @@ function insertMsg(room, body, after) {
    email/text — through the member's own 🔔 NOTIFY ME switches (the notify
    {byEmail, byText} + phone on their powlogin: record in pow:logins, the
    dashboard's one preference). This block is the trigger wiring only:
-     window.powQueueAlert(hero, kind, body, link)
+     window.powQueueAlert(hero, kind, body, link[, after])
        — resolve the member's record in this workplace's entity scope;
-         neither channel on (or no record, or no workplace on this
-         device) → write nothing; otherwise write exactly ONE notify:
-         outbox record {v:1, kind, to, email, phone, via, body, link,
-         at, by:"POW", sent:0} into the workplace's orders room.
+         no workplace on this device → write nothing; otherwise write
+         exactly ONE notify: outbox record into the workplace's orders
+         room. PAGE alerts (kind 'page') carry the recipient's ONE
+         selected channel — see writePageAlert: email the default,
+         text only when the member selected it, the other channel as
+         a marked fallback, and NOTHING queued when the member has no
+         email or phone on file (the sender's screen shows a quiet
+         note; after(status) reports 'queued' / 'nocontact' / 'none').
+         wt-alert records keep the via shape {v:1, kind, to, email,
+         phone, via, body, link, at, by:"POW", sent:0}.
      window.powQueueWtAlerts(job {room, body, link, members})
        — the radio fan-out: ONE wt-alert per OTHER member of the
          channel, at most one per member per channel per 10 minutes.
@@ -1867,7 +1884,54 @@ function insertMsg(room, body, after) {
     }
     return any;
   }
+  /* Trevor's rule (Dec 5, 2026): a PAGE alerts on the ONE channel the
+     recipient selected — "send either a text or an email message
+     depending on what they selected to receive updates with." The
+     selection is the member's 🔔 NOTIFY ME switches (notify
+     {byEmail, byText} on their powlogin: record — the dashboard's one
+     preference, edited on this page by the POW-ALERTPREF picker):
+     TEXT only when text is the lone switch on; EMAIL otherwise —
+     email is the default (Trevor: "Keep the email as how it's
+     default set up"), so no preference on file, or both switches
+     on, still means email. */
+  function prefChannel(rec) {
+    var n = rec && rec.notify ? rec.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  /* the chosen channel resolved to a destination on file; a chosen
+     channel with no contact falls back to the other channel and is
+     marked fallback; neither contact on file → null: queue NOTHING —
+     never guess a destination */
+  function alertDest(rec) {
+    var email = trim(rec && rec.email), phone = trim(rec && rec.phone);
+    if (prefChannel(rec) === 'text') {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  /* ★ THE PAGE-ALERT WRITE — the single place a kind:'page' notify:
+     outbox record is written:
+       {v:1, kind:'page', channel, to:<the destination for that
+       channel>, hero, email, phone, via:channel, body, link,
+       at, by:'POW', sent:0 [, fallback:1]}
+     The follow-on on-clock gating pass (on-clock → send now,
+     off-clock → hold until next clock-in) wraps THIS function.
+     Returns true when a record was queued. */
+  function writePageAlert(kit, rec, body, link, extra) {
+    var d = alertDest(rec);
+    if (!d) return false;
+    var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: rec.hero, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: body, link: link, at: Date.now(), by: 'POW', sent: 0 };
+    if (d.fallback) out.fallback = 1;
+    if (extra) Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
+    insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () {});
+    return true;
+  }
   function writeAlert(kit, rec, kind, body, link, extra) {
+    if (kind === 'page') return writePageAlert(kit, rec, body, link, extra);
     var n = rec.notify ? rec.notify : { byEmail: true, byText: false }; /* no notify field → email ON, text OFF — the family's semantics */
     var via = viaFor(n, rec.phone, rec.email);
     if (!via) return;
@@ -1877,17 +1941,24 @@ function insertMsg(room, body, after) {
   }
   function isSelf(hero) { return !!(window.myName && String(hero).toLowerCase() === String(window.myName).toLowerCase()); }
 
-  /* one alert for one member — the pager trigger calls this */
-  window.powQueueAlert = function (hero, kind, body, link) {
+  /* one alert for one member — the pager trigger calls this. The
+     optional after(status) reports PAGE alerts only: 'queued',
+     'nocontact' (no record, or no email or phone on file — nothing
+     was queued), or 'none'; the sender's screen shows the quiet
+     no-contact note, and nowhere else does. */
+  window.powQueueAlert = function (hero, kind, body, link, after) {
+    function done(st) { if (after) { try { after(st); } catch (e) {} } }
     try {
-      if (!hero || !window.sb || !window.me || isSelf(hero)) return;
+      if (!hero || !window.sb || !window.me || isSelf(hero)) { done('none'); return; }
       var kit = pickKit();
-      if (!kit) return; /* no workplace on this device → no outbox to queue in */
+      if (!kit) { done('none'); return; } /* no workplace on this device → no outbox to queue in */
       readLogins().then(function (recs) {
         var rec = pickRec(recs, hero, kit);
-        if (rec) writeAlert(kit, rec, kind, body, link, null);
+        if (!rec) { done(kind === 'page' ? 'nocontact' : 'none'); return; }
+        var wrote = writeAlert(kit, rec, kind, body, link, null);
+        done(kind === 'page' ? (wrote ? 'queued' : 'nocontact') : 'none');
       });
-    } catch (e) {}
+    } catch (e) { done('none'); }
   };
 
   /* the radio fan-out — one alert per other member of the channel,
@@ -1927,6 +1998,142 @@ function insertMsg(room, body, after) {
   };
 })();
 /* POW-TXTALERTS-END */
+</script>
+<script>
+/* POW-ALERTPREF-BEGIN */
+/* ===== 🔔 PAGE ALERTS REACH ME BY… — POW ALERTPREF 1.0 (Dec 5, 2026)
+   The picker for Trevor's rule: a page alerts a member by EMAIL or by
+   TEXT — whichever THEY selected. The selection is the member's own
+   🔔 NOTIFY ME switches: the notify {byEmail, byText} field on their
+   powlogin: record in pow:logins — the SAME one preference the
+   dashboard edits and POW-TXTALERTS reads, never a parallel store.
+   EMAIL is the default (Trevor: "Keep the email as how it's default
+   set up"): the picker shows TEXT only when text is the lone switch
+   on. A tap writes a FRESH powlogin: record carrying the flipped
+   switches — latest stands (the tombstone law) — with every other
+   field of the member's standing record preserved untouched. No
+   record on file → the picker shows the default and saves nothing;
+   it never invents a partial record. */
+(function () {
+  'use strict';
+  var DB_ROOM = 'pow:logins', WP_KEY = 'galaWorkplacesV1';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { return JSON.parse(String(body).slice(prefix.length)); } catch (e) { return null; }
+  }
+  /* the channel a record selects — the TXTALERTS rule, copied: text
+     only when it is the lone switch on; email otherwise (the default) */
+  function channelOf(o) {
+    var n = o && o.notify ? o.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  /* ---------- the workplace kit, resolved the family's own way ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function pickKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q) {
+      var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+      if (wp || ch || code) {
+        for (var i = 0; i < kits.length; i++) {
+          var k = kits[i];
+          if (ch && slug(kitChannel(k)) !== slug(ch)) continue;
+          if (code && trim(k.code) !== code) continue;
+          if (!ch && !code && wp && slug(kitEst(k)) !== slug(wp)) continue;
+          return k;
+        }
+      }
+    }
+    var want = '';
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    if (want) { for (var j = 0; j < kits.length; j++) { if (slug(kitEst(kits[j])) === want || slug(kitChannel(kits[j])) === want) return kits[j]; } }
+    return kits[0];
+  }
+  function readLoginsRaw() {
+    return new Promise(function (res) {
+      if (!window.sb || !window.me) { res(null); return; }
+      window.sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', DB_ROOM).order('created_at', { ascending: false }).limit(800)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res(r.data); else res(null); },
+              function () { res(null); });
+    });
+  }
+  /* my standing record: my account's rows (uid, then email, then hero —
+     the PAGERDROP matching), this workplace's scope preferred; rows
+     arrive newest first, so the first hit stands. Returns the RAW
+     record object, so a save preserves every field it carries. */
+  function findMine(rows, kit) {
+    if (!rows || !window.me) return null;
+    var uid = String(window.me.id || ''), email = String(window.me.email || '').toLowerCase(), hero = String(window.myName || '');
+    var want = kit ? slug(kitEst(kit)) : '';
+    var any = null;
+    for (var i = 0; i < rows.length; i++) {
+      var o = jparse(rows[i].body, 'powlogin:');
+      if (!o || !o.uid) continue;
+      var mine = (uid && String(o.uid) === uid) || (email && String(o.email || '').toLowerCase() === email) || (hero && String(o.hero || '') === hero);
+      if (!mine) continue;
+      if (!any) any = o;
+      if (want && (String(o.entitySlug || '') === want || slug(o.entity || '') === want)) return o;
+    }
+    return any;
+  }
+  var myRec = null, cur = 'email', loaded = false;
+  function setNote(t) { var n = $('pgPrefNote'); if (n) n.textContent = t ? ' ' + t : ''; }
+  function render() {
+    var bE = $('pgPrefEmail'), bT = $('pgPrefText');
+    if (!bE || !bT) return;
+    bE.className = 'btn small' + (cur === 'email' ? '' : ' ghost');
+    bT.className = 'btn small' + (cur === 'text' ? '' : ' ghost');
+    bE.setAttribute('aria-pressed', cur === 'email' ? 'true' : 'false');
+    bT.setAttribute('aria-pressed', cur === 'text' ? 'true' : 'false');
+    if (!loaded) setNote('Reading your preference…');
+  }
+  function save(channel) {
+    if (loaded && channel === cur) return;
+    if (!myRec) { setNote('— join your workplace first; the choice saves to your workplace record.'); return; }
+    var obj = {};
+    Object.keys(myRec).forEach(function (k) { obj[k] = myRec[k]; });
+    obj.notify = channel === 'text' ? { byEmail: false, byText: true } : { byEmail: true, byText: false };
+    obj.at = Date.now();
+    setNote('Saving…');
+    insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(obj), function (row) {
+      if (row) { myRec = obj; cur = channel; loaded = true; render(); setNote('Saved ✓'); }
+      else setNote('Could not save — check your connection and try again.');
+    });
+  }
+  function load() {
+    var kit = pickKit();
+    readLoginsRaw().then(function (rows) {
+      myRec = rows ? findMine(rows, kit) : null;
+      cur = myRec ? channelOf(myRec) : 'email';
+      loaded = true;
+      render();
+      setNote(myRec ? '' : '— the default; join your workplace to save a choice.');
+    });
+  }
+  function wire() {
+    var bE = $('pgPrefEmail'), bT = $('pgPrefText');
+    if (!bE || !bT) return;
+    bE.addEventListener('click', function () { save('email'); });
+    bT.addEventListener('click', function () { save('text'); });
+    render();
+    load();
+  }
+  window.__powAlertPref = { load: load, save: save, channelOf: channelOf, findMine: findMine, state: function () { return { cur: cur, loaded: loaded, hasRec: !!myRec }; } };
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.sb && window.me && window.myName) { clearInterval(iv); wire(); }
+    else if (tries > 60) clearInterval(iv);
+  }, 500);
+})();
+/* POW-ALERTPREF-END */
 </script>
 <script>
 /* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
