@@ -1437,7 +1437,7 @@ function insertMsg(room, body, after) {
   var stgOpenFlag = false;
 
   function stgOrdersRoom() { return 'orders:' + slug(cur.channel) + ':' + trim(cur.code); }
-  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', bizIcon: '', by: '', at: 0 }; }
+  function stgDefaults() { return { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', bizIcon: '', tabLimit: 1000, by: '', at: 0 }; }
   function stgParseSettings(rows) {
     var s = stgDefaults();
     for (var i = 0; i < rows.length; i++) {
@@ -1457,6 +1457,7 @@ function insertMsg(room, body, after) {
           if (!s.provider && (s.sqApp || s.sqLoc || s.sqLink)) s.provider = 'square'; /* a record from the Square-only era */
           if (j.guestPay === 'first' || j.guestPay === 'after') s.guestPay = j.guestPay;
           if (typeof j.bizIcon === 'string' && j.bizIcon.indexOf('data:image/') === 0 && j.bizIcon.length <= 300000) s.bizIcon = j.bizIcon;
+          if (typeof j.tabLimit === 'number' && isFinite(j.tabLimit) && j.tabLimit > 0) s.tabLimit = Math.round(j.tabLimit * 100) / 100;   /* 🧾 POW-TABLIMIT: the owner's per-customer tab cap, dollars */
           s.by = j.by || rows[i].hero_name || ''; s.at = j.at || 0;
         }
       } catch (e) {}
@@ -1565,6 +1566,7 @@ function insertMsg(room, body, after) {
     next.sqLoc = s.sqLoc || '';
     next.sqLink = s.sqLink || '';
     next.provider = s.provider || '';
+    next.tabLimit = (typeof s.tabLimit === 'number' && isFinite(s.tabLimit) && s.tabLimit > 0) ? Math.round(s.tabLimit * 100) / 100 : 1000;   /* 🧾 POW-TABLIMIT */
     next.guestPay = s.guestPay === 'first' ? 'first' : 'after';
     next.market = s.market || '';
     next.by = myName;
@@ -1577,13 +1579,14 @@ function insertMsg(room, body, after) {
     if (patch.sqLoc != null) next.sqLoc = String(patch.sqLoc).replace(/^\s+|\s+$/g, '');
     if (patch.sqLink != null) next.sqLink = String(patch.sqLink).replace(/^\s+|\s+$/g, '');
     if (patch.provider != null && (patch.provider === '' || stgProviderOk(patch.provider))) next.provider = patch.provider;
+    if (patch.tabLimit != null) { var ntl = Number(patch.tabLimit); if (isFinite(ntl) && ntl > 0) next.tabLimit = Math.round(ntl * 100) / 100; }   /* 🧾 POW-TABLIMIT */
     if (patch.guestPay === 'first' || patch.guestPay === 'after') next.guestPay = patch.guestPay;
     if (!s.bizIcon) delete next.bizIcon; /* the parse guard's word stands: an image it rejected never rides the clone */
     if (s.bizIcon) next.bizIcon = s.bizIcon;
     if (patch.bizIcon != null) { if (patch.bizIcon) next.bizIcon = patch.bizIcon; else delete next.bizIcon; }
     insertMsg(stgOrdersRoom(), 'settings:' + JSON.stringify(next), function (row) {
       if (row) {
-        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
+        if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, tabLimit: next.tabLimit, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
         if (stg) stg.raw = next; /* the record just written is the freshest standing record */
         window.__powThemeDefault = next.themeDefault;
         window.__powRadioDefault = next.radioStyle;
@@ -1815,6 +1818,43 @@ function insertMsg(room, body, after) {
       stgWriteSettings({ guestPay: v }, function (row) { stgStatus(row ? '✓ Guest pay order is now ' + (v === 'first' ? 'pay first.' : 'pay after.') : 'That could not be saved — check your connection and try again.'); stgRender(); });
     }));
     sec.appendChild(guestWrap);
+    body.appendChild(sec);
+    /* 🧾 Tab limit (POW-TABLIMIT, Dec 5, 2026): the owner's standing
+       pre-approval — how big a tab a customer may run at this business
+       before a manager must approve more. Saved as tabLimit on the
+       settings: record through this desk's clone-whole writer, so it
+       rides beside every other field untouched; absent reads as
+       $1,000 on the menu and the register. Owner seat only — this
+       whole render is the owner's. */
+    sec = stgEl('div', 'powst-sec');
+    sec.id = 'powTabLimitSettings';
+    sec.appendChild(stgEl('h4', '', '🧾 Tab limit'));
+    sec.appendChild(stgEl('p', 'powst-note', 'The biggest tab a customer can run before a manager must approve more. A tab at the limit must be paid before a new one opens.'));
+    var tlLab = stgEl('label', 'powst-lab', 'Tab limit per customer (US $)');
+    var tlInp = document.createElement('input');
+    tlInp.type = 'text';
+    tlInp.setAttribute('inputmode', 'decimal');
+    tlInp.className = 'powst-inp';
+    tlInp.id = 'powTabLimitInp';
+    tlInp.value = String(s.tabLimit);
+    tlInp.placeholder = '1000';
+    tlInp.autocomplete = 'off';
+    tlInp.spellcheck = false;
+    tlInp.setAttribute('data-stg-tablimit', '1');
+    tlLab.appendChild(tlInp);
+    sec.appendChild(tlLab);
+    sec.appendChild(stgEl('p', 'powst-note', 'Standing limit now: $' + (Math.round(Number(s.tabLimit) * 100) / 100).toFixed(2) + ' per customer, across every room of this business. Under it, tabs run freely — the limit is your standing approval. Over it takes a manager’s live ✓ Approve over-limit on the register’s Tab Manager.'));
+    var tlSaveBtn = stgEl('button', 'powst-mini ok', '💾 Save tab limit');
+    tlSaveBtn.type = 'button';
+    tlSaveBtn.setAttribute('data-stg-tablimit-save', '1');
+    tlSaveBtn.addEventListener('click', function () {
+      var v = Number(String(tlInp.value).replace(/[^0-9.]/g, ''));
+      if (!(isFinite(v) && v > 0)) { stgStatus('Type the tab limit as a dollar amount — like 250 or 1000.'); return; }
+      v = Math.round(v * 100) / 100;
+      stgStatus('Saving…');
+      stgWriteSettings({ tabLimit: v }, function (row) { stgStatus(row ? '✓ Tab limit is now $' + v.toFixed(2) + ' per customer.' : 'That could not be saved — check your connection and try again.'); stgRender(); });
+    });
+    sec.appendChild(tlSaveBtn);
     body.appendChild(sec);
     sec = stgEl('div', 'powst-sec');
     sec.appendChild(stgEl('h4', '', '📨 Manager requests'));
