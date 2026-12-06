@@ -341,31 +341,454 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   })();
   </script>
 
-  <!-- Establish -->
-  <div class="card" id="powEstablishCard">
-    <h2 id="powEstablishHead">🏢 Establish your business</h2>
-    <p style="margin-top:0">Put in your company name and POW stands up your workplace: your crew channel, your join code, and invite links for the owner, manager, and employee seats. No sales call, no account needed to start, nothing to install.</p>
-    <label class="flabel" for="powCompany">Your company name — the business or corporation</label>
-    <input type="text" id="powCompany" maxlength="60" placeholder="e.g. Delta Cafe" autocomplete="off">
-    <label class="flabel" for="powOwner">Your name — the owner establishing it</label>
-    <input type="text" id="powOwner" maxlength="40" placeholder="e.g. Dana" autocomplete="off">
+  <!-- ===== ✅ ASSIGN TASK — the lead seats' card (Trevor, Dec 6, 2026) =====
+       The Establish card stood here until today. Establishing a business
+       is the front door's and the sign-up's act now; in its place the
+       desktop carries the lead seats' writer: pick the whole crew or
+       one person off this workplace's own roster, write the task, and
+       the save is the send — the same shift lists the Task Manager
+       writes, in the same records, from the OS's own desk. -->
+  <div class="card" id="powAssignCard">
+    <h2>✅ Assign task</h2>
+    <p style="margin-top:0">Write the task once — for the whole crew, or for one person. Saving <b>is</b> the send: each person is paged, and the task waits on their shift card the moment they clock in.</p>
+    <p class="fineprint" id="powAssignLeadLine" style="margin-top:0"></p>
+    <label class="flabel" for="powAssignWho"><b>Assign to</b> — the whole crew, or one person from this workplace's roster</label>
+    <select id="powAssignWho" style="font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%">
+      <option value="__crew__">👥 Whole crew</option>
+    </select>
+    <label class="flabel" for="powAssignText"><b>The task</b> — in plain words, the way you'd say it across the counter</label>
+    <input type="text" id="powAssignText" maxlength="140" placeholder="e.g. Restock the rail before the rush" autocomplete="off">
+    <label class="flabel" for="powAssignDay"><b>Day</b> — the shift's day</label>
+    <input type="date" id="powAssignDay" style="font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%">
     <div class="btnrow">
-      <button class="btn" id="powBuild" type="button">🏢 Establish your business</button>
+      <button class="btn" id="powAssignBtn" type="button">✅ ASSIGN TASK</button>
     </div>
-    <div class="statusline" id="powStatus"></div>
-    <p class="fineprint" style="margin-bottom:0">Your workplace is built on this device — the invite links are how it travels to every other phone.</p>
+    <div class="statusline" id="powAssignStatus"></div>
+    <p class="fineprint" style="margin-bottom:0">One task per person — they check it off, a lead signs it off, and the work report counts it. The full day's lists live on the Task Manager.</p>
   </div>
   <script>
-  /* ===== ESTABLISH — OWNERS ONLY (Trevor, Dec 6, 2026) =====
-     Establishing a business is the owner's act. Anyone but the owner
-     loses the whole Establish card here — removed from the page as it
-     parses, not hidden — and buildPow() below refuses the same way, so
-     for every other seat the card and the build are never there at all
-     (fail closed). */
+  /* ===== ASSIGN TASK — OWNERS + MANAGERS ONLY (Trevor, Dec 6, 2026) =====
+     Assigning is a lead seat's act, under the delegation law: an owner
+     assigns to managers or employees, and a manager assigns to
+     employees or other managers. Anyone else loses the whole Assign
+     card here — removed from the page as it parses, not hidden — and
+     the assign module below re-reads the seat from this workplace's
+     own crew records before every write, so for every other seat the
+     card and the write are never there at all (fail closed). */
   (function () {
-    if (window.__powRole === 'owner') return;
-    var c = document.getElementById('powEstablishCard');
+    if (window.__powRole === 'owner' || window.__powRole === 'manager') return;
+    var c = document.getElementById('powAssignCard');
     if (c && c.parentNode) c.parentNode.removeChild(c);
+  })();
+  </script>
+  <script id="pow-assign">
+  /* ===== ✅ ASSIGN TASK — the module (Trevor, Dec 6, 2026) =====
+     The writer behind the card above. It writes EXACTLY what the Task
+     Manager (/tasks) writes — the same records, in the same rooms:
+       task: {v:1, id, hero, text, day, by, at} into the workplace's
+             orders room (orders:<slug>:<code>) — one record per
+             person. A whole-crew assign writes one per roster member
+             except the assigner, so each person's check-off and
+             sign-off stands on its own — plus the same pager page
+             /tasks sends ("✅ TASKS — your shift list is ready on
+             /login …") into that person's pager: room.
+     The roster is built the family's way from the workplace's crew
+     rooms (lead: seats + crew: entries) and the orders room's empno:
+     heroes, sorted owner → manager → employee, then name; a task's
+     hero is the person's canonical hero — the hero on their powlogin:
+     record (the QUIRK FIX rule). The workplace is the OS's own current
+     business: the standing kit under the desktop's scoping (the task
+     bar's resolveKit, followed across the business switcher). The
+     seat, the roster and the day's counts are re-read fresh at write
+     time — a render alone never grants the write (fail closed). */
+  (function () {
+    'use strict';
+    var cardEl = document.getElementById('powAssignCard');
+    if (!cardEl) return; /* the gate took the card — this seat never writes */
+
+    var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+    var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+
+    function $(id) { return document.getElementById(id); }
+    function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+    function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+    function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+    function pad2(n) { return (n < 10 ? '0' : '') + n; }
+    function dayKey(d) { return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+    function parseKey(key) { var p = String(key).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2])); }
+    function todayKey() { return dayKey(new Date()); }
+    function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+    function fmtDayFull(d) { try { return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return dayKey(d); } }
+    function newId(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+
+    /* ---------- session + workplace kits (the desktop's own scoping) ---------- */
+    var SES = null;
+    try { SES = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+    var mySlug = SES ? (SES.entitySlug || (SES.entity ? slug(SES.entity) : '')) : '';
+    var WP_KEY = 'galaWorkplacesV1';
+    function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+    function kitEst(k) { return k.est || k.name || ''; }
+    function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+    function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
+    function crewRooms(k) {
+      var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+      return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+    }
+    var preferredEst = ''; /* follows the desktop's business switcher */
+    function resolveKit() {
+      var list = loadKits();
+      var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+      var pick = null, i;
+      if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
+      if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
+      if (!pick && view.length) pick = view[view.length - 1];
+      return pick;
+    }
+
+    /* ---------- record parsing (tolerant, the family's way — /tasks' own) ---------- */
+    function jparse(body, prefix) {
+      if (String(body || '').indexOf(prefix) !== 0) return null;
+      try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+      return null;
+    }
+    function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
+    function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
+    function parseEmpno(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
+    function parseLead(body) {
+      var o = jparse(body, 'lead:');
+      return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
+    }
+    function parseCrew(body, heroName) {
+      if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
+      var out = { hero: heroName || '', display: '', left: false };
+      body = String(body == null ? '' : body);
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      if (j && typeof j === 'object') {
+        out.hero = j.hero || j.hero_name || out.hero;
+        out.display = j.display || j.display_name || j.name || '';
+        out.left = !!j.left;
+        return out;
+      }
+      if (body.indexOf('crew:') === 0) {
+        var parts = body.split(':');
+        out.hero = parts[1] || out.hero;
+        try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+        out.display = parts[2] || '';
+        try { out.display = decodeURIComponent(out.display); } catch (e) {}
+        return out;
+      }
+      out.display = body;
+      return out;
+    }
+
+    /* ---------- live state ---------- */
+    var sb = null, me = null, myName = '';
+    /* Canonical identity (QUIRK FIX, Dec 5, 2026): myEmail is my account
+       email — the legacy alias tasks were once keyed by — and loginCanon
+       maps this business's members' emails (and heroes) to their
+       canonical hero, the hero on their powlogin: record. Built by
+       resolveHero from the same pow:logins read that names me. */
+    var myEmail = '';
+    var loginCanon = {};
+    function canonOf(key) {
+      var k = String(key || '').toLowerCase();
+      return (k && loginCanon[k]) ? loginCanon[k] : '';
+    }
+    var cur = null, room = '';
+    var loaded = false;
+    var tasksById = {};   /* id -> live task record (the day's counts ride on it) */
+    var roster = [];      /* [{name, role}] role: 'owner'|'manager'|'' */
+    var myLeadRole = '';
+
+    function tasksFor(hero, day) {
+      var out = [];
+      Object.keys(tasksById).forEach(function (id) {
+        var t = tasksById[id];
+        if (t.day === day && sameName(t.hero, hero)) out.push(t);
+      });
+      out.sort(function (a, b) {
+        var d = (a.at || 0) - (b.at || 0);
+        if (d) return d;
+        return String(a.id) < String(b.id) ? -1 : 1;
+      });
+      return out;
+    }
+
+    /* ---------- the wire (the family's own calls) ---------- */
+    function fetchRoom(r, limit) {
+      return new Promise(function (res) {
+        if (!sb || !me) { res([]); return; }
+        sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', r).order('created_at', { ascending: false }).limit(limit || 60)
+          .then(function (x) { res((x && x.data) || []); }, function () { res([]); });
+      });
+    }
+    function insertMsg(r, body, after) {
+      if (!sb || !me) { if (after) after(null); return; }
+      sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: r }).select('id,user_id,hero_name,body,created_at')
+        .then(function (x) { if (after) after(x && x.data ? x.data[0] : null); }, function () { if (after) after(null); });
+    }
+    function writeRec(prefix, rec, after) { insertMsg(room, prefix + JSON.stringify(rec), after); }
+    function pageTo(name, text) {
+      if (!name || sameName(name, myName)) return;
+      insertMsg('pager:' + encodeURIComponent(name), text, function () {});
+    }
+    function pageTasksReady(hero, day, count) {
+      var when = day === todayKey() ? 'today' : ('on ' + fmtDayFull(parseKey(day)));
+      pageTo(hero, '✅ TASKS — your shift list is ready on /login · ' + count + (count === 1 ? ' task' : ' tasks') + ' for ' + when + ' at ' + kitEst(cur) + '. Clock in and it is waiting on your shift card.');
+    }
+
+    function collect(ordersRows, crewRows) {
+      /* orders room: newest first — the first word per id is the truth */
+      var decided = {}, empHeroes = {};
+      ordersRows.forEach(function (r) {
+        var d = parseTaskDel(r.body);
+        if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+        var t = parseTask(r.body);
+        if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
+        var en = parseEmpno(r.body);
+        if (en) empHeroes[String(en.hero)] = 1;
+      });
+      tasksById = {};
+      Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
+      /* canonical identity: a task keyed by a member's account email (the
+         legacy alias) stands under their canonical hero */
+      Object.keys(tasksById).forEach(function (id) {
+        var t = tasksById[id];
+        var c = canonOf(t.hero);
+        if (c && !sameName(c, t.hero)) t.hero = c;
+      });
+
+      /* crew rooms: the roster + the leadership seats (the family's read) */
+      var leadByName = {}, leadSeen = {}, crewByName = {};
+      crewRows.forEach(function (r) {
+        var ld = parseLead(r.body);
+        if (ld) {
+          var lk = String(ld.display).toLowerCase();
+          if (!leadSeen[lk]) { leadSeen[lk] = 1; if (!ld.left) leadByName[lk] = { name: String(ld.display), role: ld.role }; }
+          return;
+        }
+        var c = parseCrew(r.body, r.hero_name);
+        var name = c.display || c.hero;
+        if (!name) return;
+        var ck = String(name).toLowerCase();
+        if (!(ck in crewByName)) crewByName[ck] = { name: String(name), left: !!c.left };
+      });
+      var names = {}, list = [];
+      Object.keys(leadByName).forEach(function (k) { names[k] = 1; list.push({ name: leadByName[k].name, role: leadByName[k].role }); });
+      Object.keys(crewByName).forEach(function (k) {
+        if (crewByName[k].left || names[k]) return;
+        names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
+      });
+      Object.keys(empHeroes).forEach(function (n) {
+        var k = n.toLowerCase();
+        if (names[k]) return;
+        names[k] = 1; list.push({ name: n, role: '' });
+      });
+      list.sort(function (a, b) {
+        var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
+        var rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
+        if (ra !== rb) return ra - rb;
+        return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+      });
+      roster = list;
+
+      /* my own seat: the newest lead word on my name decides */
+      myLeadRole = leadRoleIn(crewRows, myName);
+    }
+    function leadRoleIn(crewRows, name) {
+      for (var i = 0; i < crewRows.length; i++) {
+        var ld = parseLead(crewRows[i].body);
+        if (!ld) continue;
+        if (!sameName(ld.display, name)) continue;
+        return ld.left ? '' : ld.role;
+      }
+      return '';
+    }
+
+    function loadAll(after) {
+      if (!cur || !me) { renderAssign(); if (after) after(false); return; }
+      var r = room;
+      var jobs = [fetchRoom(r, 800)];
+      crewRooms(cur).forEach(function (cr) { jobs.push(fetchRoom(cr, 300)); });
+      Promise.all(jobs).then(function (lists) {
+        if (!cur || room !== r) { if (after) after(false); return; }
+        var crewRows = [];
+        for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+        crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+        collect(lists[0], crewRows);
+        loaded = true;
+        renderAssign();
+        if (after) after(true);
+      });
+    }
+    function bindKit() {
+      var k = resolveKit();
+      var r = k ? ordersRoom(k) : '';
+      if (r !== room) {
+        cur = k; room = r;
+        loaded = false;
+        tasksById = {}; roster = []; myLeadRole = '';
+      } else {
+        cur = k;
+      }
+    }
+
+    /* ---------- the form ---------- */
+    function setStatus(t) { var el = $('powAssignStatus'); if (el) el.textContent = t || ''; }
+    function renderAssign() {
+      var sel = $('powAssignWho'), lead = $('powAssignLeadLine'), dayEl = $('powAssignDay');
+      if (!sel) return;
+      if (lead) {
+        if (!cur) lead.textContent = 'No workplace on this device yet — the roster lands here once your workplace is set up.';
+        else if (myLeadRole) lead.innerHTML = '👑 You hold the <b>' + esc(myLeadRole) + '</b> seat at ' + esc(kitEst(cur)) + ' — you write this workplace\'s shift lists.';
+        else if (loaded) lead.textContent = 'Shift lists are written by the owner and managers of this workplace.';
+        else lead.textContent = 'Reading this workplace\u2019s roster\u2026';
+      }
+      var keep = sel.value;
+      sel.innerHTML = '';
+      var co = document.createElement('option');
+      co.value = '__crew__'; co.textContent = '👥 Whole crew';
+      sel.appendChild(co);
+      roster.forEach(function (r) {
+        var o = document.createElement('option');
+        o.value = r.name;
+        o.textContent = r.name + (r.role ? (r.role === 'owner' ? ' · 👑 owner' : ' · 🗂️ manager') : '');
+        sel.appendChild(o);
+      });
+      if (keep) { for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === keep) { sel.value = keep; break; } }
+      if (dayEl && !trim(dayEl.value)) dayEl.value = todayKey();
+    }
+    function isMe(name) {
+      if (sameName(name, myName)) return true;
+      var c = canonOf(name);
+      if (c && sameName(c, myName)) return true;
+      if (myEmail && sameName(name, myEmail)) return true;
+      return false;
+    }
+
+    /* ---------- the act — /tasks' own write, from this desk ---------- */
+    var assigning = false;
+    function doAssign() {
+      if (assigning) return;
+      bindKit();
+      if (!cur) { setStatus('No workplace on this device yet — the roster lands here once your workplace is set up.'); return; }
+      if (!sb || !me) { setStatus('Sign in first — assigning rides your own seat.'); return; }
+      var sel = $('powAssignWho'), dayEl = $('powAssignDay'), textEl = $('powAssignText');
+      var who = sel ? sel.value : '__crew__';
+      var day = dayEl ? trim(dayEl.value) : '';
+      var text = textEl ? trim(textEl.value) : '';
+      assigning = true;
+      setStatus('Reading this workplace\u2019s roster\u2026');
+      /* the seat, the roster and the day's lists are re-read fresh at
+         write time — the write never rides a stale render */
+      loadAll(function () {
+        if (!myLeadRole) { assigning = false; setStatus('Shift lists are written by the owner and managers of this workplace.'); return; }
+        var targets = [];
+        if (who === '__crew__') {
+          if (!roster.length) { assigning = false; setStatus('The roster is empty — crew land here as they join this workplace.'); return; }
+          targets = roster.filter(function (r) { return !isMe(r.name); });
+          if (!targets.length) { assigning = false; setStatus('You are the only one on this roster — a whole-crew task would land on your own list.'); return; }
+        } else {
+          var found = null;
+          roster.forEach(function (r) { if (r.name === who) found = r; });
+          if (!found) { assigning = false; renderAssign(); setStatus('The roster changed — pick again.'); return; }
+          targets = [found];
+        }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { assigning = false; setStatus('Pick the shift\'s day first.'); return; }
+        if (!text) { assigning = false; setStatus('Write the task first — plain words, the way you\'d say it.'); if (textEl) textEl.focus(); return; }
+        writeAssign(targets, day, text, who === '__crew__');
+      });
+    }
+    function writeAssign(targets, day, text, wholeCrew) {
+      setStatus('Saving — and sending\u2026');
+      var pending = targets.length, failed = 0, written = [];
+      targets.forEach(function (r, i) {
+        var hero = canonOf(r.name) || r.name;
+        var rec = { v: 1, id: newId('tk'), hero: hero, text: text, day: day, by: myName, at: Date.now() + i };
+        writeRec('task:', rec, function (row) {
+          if (!row) failed++; else written.push(hero);
+          pending--;
+          if (pending) return;
+          assigning = false;
+          if (failed) {
+            setStatus('Some tasks could not be written (' + failed + ' of ' + targets.length + ') — check your connection and try again.');
+          } else {
+            written.forEach(function (h) { pageTasksReady(h, day, tasksFor(h, day).length + 1); });
+            var ti = $('powAssignText'); if (ti) ti.value = '';
+            setStatus(wholeCrew ? ('✅ Assigned to the whole crew (' + written.length + ' people)') : ('✅ Assigned to ' + written[0]));
+          }
+          loadAll();
+        });
+      });
+    }
+
+    /* ---------- events ---------- */
+    var assignBtn = $('powAssignBtn');
+    if (assignBtn) assignBtn.addEventListener('click', doAssign);
+    var assignText = $('powAssignText');
+    if (assignText) assignText.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); doAssign(); } });
+    /* follow the desktop's business switcher to the newly standing kit */
+    document.addEventListener('click', function (ev) {
+      var el = ev && ev.target;
+      if (!el) return;
+      var row = $('powSwitchRow');
+      if (!row || !row.contains || !row.contains(el)) return;
+      preferredEst = String(el.textContent || '');
+      setTimeout(function () { bindKit(); loadAll(); }, 80);
+    });
+
+    /* ---------- boot: the sign-in library loads at the foot of this page;
+       wait for it the way the task bar does, then read the member's own
+       login record for their name (pow:logins, by uid — the OS's own
+       read), with the profiles name and the session as fallbacks. ---------- */
+    var tries = 0;
+    var bootTimer = setInterval(function () {
+      tries++;
+      if (tries > 24) { clearInterval(bootTimer); if (!me) setStatus('The roster could not be reached — check your connection.'); return; }
+      if (!(window.supabase && window.supabase.createClient)) return;
+      clearInterval(bootTimer);
+      try {
+        sb = window.supabase.createClient(SB_URL, SB_KEY);
+        sb.auth.getSession().then(function (r) {
+          var sess = r && r.data ? r.data.session : null;
+          if (!sess || !sess.user) { setStatus('Sign in first — assigning rides your own seat.'); renderAssign(); return; }
+          me = sess.user;
+          resolveHero().then(function (hero) {
+            myName = hero;
+            bindKit();
+            loadAll();
+          });
+        }, function () { renderAssign(); });
+      } catch (e) { renderAssign(); }
+    }, 250);
+    function resolveHero() {
+      return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (r) {
+        var hero = '';
+        ((r && r.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('powlogin:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(9));
+            if (!o || !o.hero) return;
+            if (o.uid === me.id) { hero = String(o.hero); if (o.email) myEmail = String(o.email); }
+            /* the identity map: this business's members only (an unstamped
+               record, or my own, always counts) — email and hero keys both
+               resolve to the canonical hero */
+            if (!o.entitySlug || !mySlug || o.entitySlug === mySlug || o.uid === me.id) {
+              loginCanon[String(o.hero).toLowerCase()] = String(o.hero);
+              if (o.email) loginCanon[String(o.email).toLowerCase()] = String(o.hero);
+            }
+          } catch (e) {}
+        });
+        if (hero) return hero;
+        return sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+          return (p && p.data && p.data.hero_name) ? String(p.data.hero_name) : (SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'));
+        }, function () { return SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'); });
+      }, function () { return me.email || 'Super Human'; });
+    }
+
+    renderAssign();
   })();
   </script>
 
@@ -374,12 +797,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <footer class="foot">
-    <p><b style="color:#fff">POW OS opens with a membership — Starter $29 · Business $79 · Enterprise $199 a month, first month free when you sign up — for corporations and small businesses alike. Establish your business and work.</b><br>
-    <span class="stamp">POW v1 · Super Intelligence Workplace System · Created by HANO</span><br>
-    POWS — Point of Work Systems · by GALA Infinity · Totally New Technologies · HANO<br>
-    POW by INSPIRE · created by Totally New Technologies<br>
-    POW tracks work, never people.<br>
-    Made with a human and Muse AI.</p>
+    <p>Point of Work by Totally New Technologies</p>
   </footer>
 </div>
 
