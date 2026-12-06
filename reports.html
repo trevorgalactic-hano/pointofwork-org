@@ -2387,6 +2387,36 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     } catch (e) {}
   }
 
+  /* ----- crew gate (Dec 6, 2026 — Trevor's rule): THE RADIO IS CREW-ONLY.
+     A customer account never wakes this layer — no strip, no bubble, on any
+     page, in any state. Crew means a powlogin: seat on record in pow:logins
+     (owner, manager or employee) for THIS account; customer accounts hold a
+     customer: record in pow:customers and no powlogin seat. The seat read
+     runs before any channel, button or pop-up work; no seat — or a failed
+     read — and the layer stays dark, so a customer can never see the radio
+     because a lookup hiccuped. ----- */
+  function crewGate(next) {
+    var uid = (me && me.id) ? String(me.id) : '';
+    var email = (me && me.email) ? String(me.email).toLowerCase() : '';
+    function seatOnRecord(rows) {
+      if (!rows) return false;
+      for (var i = 0; i < rows.length; i++) {
+        var b = String((rows[i] && rows[i].body) || '');
+        if (b.indexOf('powlogin:') !== 0) continue;
+        var o = null; try { o = JSON.parse(b.slice(9)); } catch (e) { o = null; }
+        if (!o) continue;
+        var role = String(o.role || '').toLowerCase();
+        if (role !== 'owner' && role !== 'manager' && role !== 'employee') continue;
+        if ((uid && String(o.uid || '') === uid) || (email && String(o.email || '').toLowerCase() === email)) return true;
+      }
+      return false;
+    }
+    try {
+      sb.from('chat_messages').select('body').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(400)
+        .then(function (r) { if (seatOnRecord(r && r.data)) next(); }, function () { /* read failed → stay dark */ });
+    } catch (e) { /* no client → stay dark */ }
+  }
+
   /* ================= boot — the messengers' gate, mirrored from bootCore ================= */
   function boot() {
     if (!window.supabase || !window.supabase.createClient) return;
@@ -2397,7 +2427,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       me = sess.user;
       sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
         myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
-        resolveChannels(function () {
+        crewGate(function () { resolveChannels(function () {
           var saved = loadStation();
           station = saved || { room: 'wt:home', label: 'Home', tag: 'CH 1', on: 1, offSince: null };
           var c = chanByRoom(station.room);
@@ -2410,7 +2440,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
           if (station.on) joinRoom();
           else paintStation();
           if (!IS_PAGER) { buildPop(); pagerBoot(); }
-        });
+        }); });
       });
     });
   }
