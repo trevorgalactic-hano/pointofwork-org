@@ -540,6 +540,85 @@ function fetchRoom(room, limit) {
     var left = ends - Date.now();
     return { ends: ends, active: left > 0, daysLeft: Math.max(0, Math.ceil(left / 86400000)) };
   }
+
+/* POW-TRIALEND-START */
+/* ===== THE SEND AT TRIAL END (Dec 5, 2026) ============================
+   Trevor's order: "after the month trial ends send them the price tiers
+   and see if they still want to continue our services at Point of Work
+   Systems." This page already carries the ended-trial line and the tier
+   cards with their Subscribe buttons — what it adds here is only the
+   queue hook, the twin of the owner desk's: when the signed-in OWNER's
+   own business (their powlogin: record names this kit, owner role —
+   or their standing owner seat in the crew room) has a standing sub:
+   that is a trial whose month has ENDED (the latest sub: wins — a
+   paid stamp standing means no send), queue exactly ONE notify: outbox
+   record {v:1, kind:"trial-end", to, hero, entity, tier, tiers, link,
+   msg, at, by:"POW", sent:0} into that business's orders room. Dedup,
+   two deep: the hook re-reads the orders room fresh and scans it first
+   — an existing trial-end notify: for this business / owner means
+   queue nothing — and an in-session latch per orders room stops
+   repeat renders double-queueing. Delivery honesty: POW has no mail
+   server, so the record is QUEUED (sent:0) in the outbox; nothing on
+   this page ever claims it was sent. */
+  var teLatch = {};
+  var TE_MSG = 'Your free month at Point of Work Systems has ended — here are the price tiers. Want to keep our services? Pick your tier: Starter $29/mo (1–10 people) · Business $79/mo (11–50) · Enterprise $199/mo (51+). Nothing is locked and nothing was deleted.';
+  var TE_LINK = 'https://www.pointofwork.org/pricing';
+  function teParseNotify(body) {
+    if (String(body || '').indexOf('notify:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function teHasTrialEnd(rows, email, hero, entity) {
+    var em = String(email || '').toLowerCase(), hr = String(hero || '').toLowerCase();
+    for (var i = 0; i < (rows || []).length; i++) {
+      var o = teParseNotify(rows[i] && rows[i].body);
+      if (o && o.kind === 'trial-end' && String(o.entity || '') === String(entity || '') && (String(o.to || '').toLowerCase() === em || String(o.hero || '').toLowerCase() === hr)) return true;
+    }
+    return false;
+  }
+  function teBuildNotify(email, hero, entity, tier) {
+    return { v: 1, kind: 'trial-end', to: email, hero: hero, entity: entity, tier: tier, tiers: { starter: 2900, business: 7900, enterprise: 19900 }, link: TE_LINK, msg: TE_MSG, at: new Date().toISOString(), by: 'POW', sent: 0 };
+  }
+  /* the standing trial, ended — or null: no sub:, a paid stamp
+     standing (the latest sub: is not a trial), or a trial still running */
+  function teEndedTrialSub(rows) {
+    var sub = pickSub(rows || []);
+    if (!sub || !sub.trial) return null;
+    var ts = trialStateOf(sub);
+    if (!ts || ts.active) return null;
+    return sub;
+  }
+  /* the signed-in account must be an OWNER of THIS business: their own
+     powlogin: record (owner role, this business's slug) — or their
+     standing owner seat in this workplace's crew room */
+  function teIsOwnerForKit() {
+    if (!kit) return false;
+    if (myLogin && String(myLogin.role || '') === 'owner') {
+      var es = String(myLogin.entitySlug || slug(myLogin.entity || ''));
+      if (es && (es === slug(kitEst(kit)) || es === slug(kitChannel(kit)))) return true;
+    }
+    return myRole === 'owner';
+  }
+  function teMaybeQueue() {
+    try {
+      if (!kit || !me) return;
+      if (String(me.email || '').toLowerCase() === 'trevorgalactic@gmail.com') return; /* the house never pays \u2014 no trial-end send */
+      var room = ordersRoom(kit);
+      if (teLatch[room]) return;
+      fetchRoom(room, 200).then(function (rows) {
+        if (teLatch[room]) return;
+        var sub = teEndedTrialSub(rows);
+        if (!sub) return;
+        if (!teIsOwnerForKit()) return;
+        var email = String((myLogin && myLogin.email) || me.email || ''), hero = String((myLogin && myLogin.hero) || myName || ''), entity = kitEst(kit);
+        if (teHasTrialEnd(rows, email, hero, entity)) { teLatch[room] = true; return; }
+        teLatch[room] = true;
+        insertMsg(room, 'notify:' + JSON.stringify(teBuildNotify(email, hero, entity, sub.tier)), function () {});
+      });
+    } catch (e) {}
+  }
+  window.__powPricing.trialEnd = { parseNotify: teParseNotify, hasTrialEnd: teHasTrialEnd, buildNotify: teBuildNotify, endedTrialSub: teEndedTrialSub, isOwnerForKit: teIsOwnerForKit, maybeQueue: teMaybeQueue, latch: teLatch, MSG: TE_MSG, LINK: TE_LINK };
+/* POW-TRIALEND-END */
   function fmtDayMs(ms) { try { return new Date(ms).toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; } }
   function renderTier() {
     if (kit && subRec) {
@@ -632,7 +711,7 @@ function fetchRoom(room, limit) {
   function loadAll() {
     if (!kit) return;
     fetchRoom(ordersRoom(kit), 200).then(function (rows) { subRec = pickSub(rows); renderTier(); });
-    refreshRole(function () { welcomeFlow(); });
+    refreshRole(function () { welcomeFlow(); teMaybeQueue(); });
   }
 
   function pickKit() {
