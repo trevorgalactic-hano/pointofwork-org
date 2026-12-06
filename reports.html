@@ -273,9 +273,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <h3>📏 How the grade is figured — the rubric, in the open</h3>
         <div class="rubric">
           <p style="margin:.2rem 0">Every report card is graded by the same three measures, all read from this workplace's own records:</p>
-          <p style="margin:.2rem 0"><b>✅ Task completion — 50%.</b> Of the tasks the employee was given in the scope, the share they checked off. No tasks given in the scope → this measure sits out and the other two carry more weight; nobody is graded down for work they were never handed.</p>
+          <p style="margin:.2rem 0"><b>✅ Task completion — 50%.</b> Of the tasks the employee was given in the scope, the share they completed — checked off and signed off by a manager. A task checked off but not yet signed off is awaiting sign-off; it does not count as completed work. No tasks given in the scope → this measure sits out and the other two carry more weight; nobody is graded down for work they were never handed.</p>
           <p style="margin:.2rem 0"><b>🕐 Shift completeness — 30%.</b> Of the shifts the employee started in the scope, the share with a recorded clock-out. A shift still open today is still in progress and sits out. A shift with no clock-out reads "clock-out not recorded" — its hours are never invented, and it counts as incomplete.</p>
-          <p style="margin:.2rem 0"><b>📦 Work volume — 20%.</b> Finished orders taken plus tasks checked off, measured against the crew's own average for the same scope (the average of everyone who worked in it). Matching the crew average scores 100 on this measure; above it stays 100.</p>
+          <p style="margin:.2rem 0"><b>📦 Work volume — 20%.</b> Finished orders taken plus tasks completed (signed off), measured against the crew's own average for the same scope (the average of everyone who worked in it). Matching the crew average scores 100 on this measure; above it stays 100.</p>
           <p style="margin:.2rem 0"><b>The letter:</b> A ≥ 90 · B ≥ 80 · C ≥ 70 · D ≥ 60 · F under 60, on the weighted score of whichever measures have data. An employee with <b>no work recorded</b> in the scope gets no grade at all — the card says so, plainly. Absence of data is never a failing grade.</p>
         </div>
       </div>
@@ -335,8 +335,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
               counts ONLY when its LATEST status: is DONE — the X-off
               rule; VOID never counts. A tip rides the order record as
               `tip` when one was added; absent reads as $0.
-     tasks    task: / task-del: / task-done: — the newest word per id
-              decides standing; the latest task-done: decides checked-off
+     tasks    task: / task-del: / task-done: / task-sign: — the newest
+              word per id decides standing; the latest task-done:
+              decides checked-off; a standing task-sign: makes the
+              task COMPLETED work in these reports (work-report
+              logging, Dec 6, 2026) — checked off without a sign-off
+              reads as awaiting sign-off, never as completed
      points   points:<slug>:<code> — pts:<hero>:<delta>:<reason>; a
               point's day is the day its row landed in the room
      shelf    inv: / inv-del: / inv-move: / inv-check: in the orders
@@ -526,6 +530,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
   function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
   function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
+  function parseTaskSign(body) { var o = jparse(body, 'task-sign:'); return (o && o.id) ? o : null; }
   function parsePts(body) {
     body = String(body || '');
     if (body.indexOf('pts:') !== 0) return null;
@@ -703,8 +708,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       });
     });
     /* tasks: the newest word per id decides standing; latest done wins */
-    var taskSeen = {}, taskById = {}, doneById = {};
+    var taskSeen = {}, taskById = {}, doneById = {}, signById = {};
     ordRows.forEach(function (r) {
+      var sg = parseTaskSign(r.body);
+      if (sg && !signById[sg.id]) signById[sg.id] = sg;
       var d = parseTaskDone(r.body);
       if (d && !doneById[d.id]) doneById[d.id] = d;
       var del = parseTaskDel(r.body);
@@ -715,7 +722,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     allTasks = [];
     Object.keys(taskById).forEach(function (id) {
       var t = taskById[id], d = doneById[id];
-      allTasks.push({ id: id, hero: t.hero, heroKey: String(t.hero).toLowerCase(), text: t.text, day: t.day, station: t.station || '', by: t.by || '', done: !!(d && (d.done === 1 || d.done === true || d.done === '1')), doneBy: d ? (d.by || '') : '' });
+      allTasks.push({ id: id, hero: t.hero, heroKey: String(t.hero).toLowerCase(), text: t.text, day: t.day, station: t.station || '', by: t.by || '', done: !!(d && (d.done === 1 || d.done === true || d.done === '1')), doneBy: d ? (d.by || '') : '', signed: !!signById[id], signBy: signById[id] ? (signById[id].by || '') : '' });
     });
     /* points: balance (all time) + dated events for scoped figures */
     var ptsByKey = {};
@@ -1190,8 +1197,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       else if (s.day < today) { eligible++; missed++; }
       /* a shift still open today is in progress — it sits out of the count */
     });
-    var given = 0, doneT = 0;
-    p.tasks.forEach(function (t) { if (inRange(t.day, r)) { given++; if (t.done) doneT++; } });
+    var given = 0, checkedT = 0, signedT = 0, awaitT = 0;
+    p.tasks.forEach(function (t) { if (inRange(t.day, r)) { given++; if (t.done) checkedT++; if (t.signed) signedT++; if (t.done && !t.signed) awaitT++; } });
     var ordN = 0, sales = 0, tips = 0;
     p.orders.forEach(function (o) { if (o.st === 'DONE' && inRange(o.day, r)) { ordN++; sales += o.total; tips += o.tip; } });
     var pts = 0;
@@ -1200,9 +1207,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return {
       shifts: sess.length, closed: closed, eligible: eligible, missed: missed, hrsMs: hrsMs,
       daysWorked: Object.keys(daysSet).length,
-      given: given, tasksDone: doneT, tasksOpen: given - doneT,
+      given: given, tasksDone: signedT, tasksChecked: checkedT, tasksAwaiting: awaitT, tasksOpen: given - signedT,
       ordN: ordN, sales: round2(sales), tips: round2(tips), points: pts,
-      units: ordN + doneT, active: active
+      units: ordN + signedT, active: active
     };
   }
   /* The rubric, exactly as printed on the page:
@@ -1230,7 +1237,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     /* 1 — the facts, only the clauses the records carry */
     var clauses = [];
     if (f.shifts > 0) clauses.push('worked ' + fmtHrs(f.hrsMs) + ' across ' + f.daysWorked + (f.daysWorked === 1 ? ' day' : ' days'));
-    if (f.given > 0) clauses.push('checked off ' + f.tasksDone + ' of ' + f.given + (f.given === 1 ? ' task' : ' tasks'));
+    if (f.given > 0) { clauses.push('completed ' + f.tasksDone + ' of ' + f.given + (f.given === 1 ? ' task' : ' tasks') + ' — signed off'); if (f.tasksAwaiting > 0) clauses.push(f.tasksAwaiting + ' more checked off, awaiting sign-off'); }
     if (f.ordN > 0) clauses.push('took ' + f.ordN + (f.ordN === 1 ? ' finished order' : ' finished orders') + ' for ' + money(f.sales));
     if (f.points !== 0) clauses.push('earned ' + f.points + (Math.abs(f.points) === 1 ? ' point' : ' points'));
     if (clauses.length) s.push(nm + ' ' + clauses.join(' · ') + ' ' + scopeLabel + '.');
@@ -1238,15 +1245,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     /* 2 — the strongest measure, named with its number */
     var strong = g.parts[0], weak = g.parts[0];
     g.parts.forEach(function (pt) { if (pt.score > strong.score) strong = pt; if (pt.score < weak.score) weak = pt; });
-    if (strong.key === 'tasks') s.push('Task follow-through led the way — ' + f.tasksDone + ' of ' + f.given + ' checked off (' + Math.round(strong.score) + '%).');
+    if (strong.key === 'tasks') s.push('Task follow-through led the way — ' + f.tasksDone + ' of ' + f.given + ' completed — signed off (' + Math.round(strong.score) + '%).');
     else if (strong.key === 'shifts') s.push('Every shift on the record was closed out cleanly — ' + f.closed + ' of ' + f.eligible + ' with a recorded clock-out.');
     else if (strong.key === 'volume') s.push('Work volume ran ' + (f.units >= crewAvgUnits ? 'at or above' : 'with') + ' the crew pace — ' + f.units + ' finished orders and tasks against a crew average of ' + round1(crewAvgUnits) + '.');
     /* 3 — the weakest measure gets one concrete line, or a clean record gets its credit */
     if (weak.key !== strong.key || g.parts.length === 1) {
       if (weak.score >= 100) s.push('No gaps in the record — every measure came in full. Keep doing exactly this.');
-      else if (weak.key === 'tasks') s.push('The clearest room to grow is open tasks — ' + f.tasksOpen + (f.tasksOpen === 1 ? ' task' : ' tasks') + ' still unchecked at the end of the scope.');
+      else if (weak.key === 'tasks') s.push('The clearest room to grow is open tasks — ' + f.tasksOpen + (f.tasksOpen === 1 ? ' task' : ' tasks') + ' still open at the end of the scope.');
       else if (weak.key === 'shifts') s.push('One thing to tighten: ' + f.missed + (f.missed === 1 ? ' shift' : ' shifts') + ' without a recorded clock-out — the record can only credit what it can see.');
-      else if (weak.key === 'volume') s.push('Volume sat below the crew average (' + f.units + ' against ' + round1(crewAvgUnits) + ') — more finished orders or checked-off tasks would lift it.');
+      else if (weak.key === 'volume') s.push('Volume sat below the crew average (' + f.units + ' against ' + round1(crewAvgUnits) + ') — more finished orders or signed-off tasks would lift it.');
     } else if (weak.score >= 100) s.push('No gaps in the record — every measure came in full. Keep doing exactly this.');
     return s.join(' ');
   }
@@ -1290,7 +1297,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       h += '<div class="kv">' +
         '<div>🕐 Hours (closed shifts): <b>' + fmtHrs(f.hrsMs) + '</b></div>' +
         '<div>Shifts closed out: <b>' + f.closed + ' of ' + f.eligible + '</b>' + (f.missed ? ' · <b>' + f.missed + '</b> clock-out not recorded' : '') + '</div>' +
-        '<div>✅ Tasks: <b>' + f.tasksDone + ' of ' + f.given + '</b> checked off</div>' +
+        '<div>✅ Tasks: <b>' + f.tasksDone + ' of ' + f.given + '</b> completed — signed off' + (f.tasksAwaiting ? ' · <b>' + f.tasksAwaiting + '</b> checked off awaiting sign-off' : '') + '</div>' +
         '<div>🧾 Finished orders: <b>' + f.ordN + '</b> · Sales: <b>' + money(f.sales) + '</b>' + (f.tips > 0 ? ' · Tips: <b>' + money(f.tips) + '</b>' : '') + '</div>' +
         '<div>⭐ Points in scope: <b>' + f.points + '</b></div>' +
         '</div>';
