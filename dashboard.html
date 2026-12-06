@@ -216,6 +216,7 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
 .chip.st-making{color:var(--ink)}
 .chip.st-held{border-color:#ffffff;background:#ffffff;color:#000000}
 .chip.st-ready{border-color:#ffffff;color:#ffffff}
+.chip.st-payreq{border-color:#ffffff;color:#ffffff}
 .chip.st-picked{color:var(--dim)}
 .mrow{display:flex;align-items:baseline;flex-wrap:wrap;gap:.45rem .6rem;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
 .mrow:last-child{border-bottom:none}
@@ -237,6 +238,7 @@ html.light .stkrow input[type=checkbox]{accent-color:#000000}
 html.light .chip.st-new{border-color:#000000;color:#000000}
 html.light .chip.st-held{background:#000000;color:#ffffff;border-color:#000000}
 html.light .chip.st-ready{border-color:#000000;color:#000000}
+html.light .chip.st-payreq{border-color:#000000;color:#000000}
 html.light .bar-os:hover{border-color:#000}
 </style>
 </head>
@@ -1363,6 +1365,11 @@ function bootDashboard(ready) {
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid) return o; } catch (e) {}
     return null;
   }
+  function parseCloseReq(body) {
+    if (String(body || '').indexOf('closereq:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
   function openTicketsIn(rows) {
     var statusByOid = {}, paidOid = {}, holderByOid = {};
     rows.forEach(function (r) {
@@ -1396,8 +1403,11 @@ function bootDashboard(ready) {
      written for the tracker, and a row is never checked off by hand.
      Where the ticket list lets an order go the moment it reads DONE,
      my tracker keeps it through its whole life in my hands: MAKING
-     (no DONE yet) → READY (DONE, waiting at its station) → Picked up
-     (a pickup: stands) → gone the moment a pay: close lands, because
+     (no DONE yet) → READY (DONE, waiting at its station) → 💳 Payment
+     requested (DONE and a closereq: stands — the crew called the
+     ticket in from the register's 🧾 CLOSE TICKET and the guest's
+     payment request is out) → Picked up (a pickup: stands) → gone
+     the moment a pay: close lands, because
      the tab is closed and the order is finished. The holder rule is
      the family's: the latest transfer: names who holds the order now;
      before any transfer, the opener (the order's by) holds it. Only
@@ -1409,7 +1419,7 @@ function bootDashboard(ready) {
      my rooms would otherwise wear the same name (the /orders desk
      names a room the same way: channel · code). */
   function myOrdersIn(rows) {
-    var statusByOid = {}, paidOid = {}, holderByOid = {}, pickedOid = {};
+    var statusByOid = {}, paidOid = {}, holderByOid = {}, pickedOid = {}, closeReqOid = {};
     rows.forEach(function (r) {
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s; /* newest-first: first seen is the latest word */
@@ -1419,6 +1429,8 @@ function bootDashboard(ready) {
       if (t && !holderByOid[t.oid]) holderByOid[t.oid] = String(t.to); /* the latest transfer names the holder */
       var u = parsePickup(r.body);
       if (u) pickedOid[u.oid] = true;
+      var q = parseCloseReq(r.body);
+      if (q) closeReqOid[q.oid] = true;
     });
     var out = [];
     if (!myName) return out;
@@ -1432,7 +1444,7 @@ function bootDashboard(ready) {
       var holder = holderByOid[r.id] || o.by || r.hero_name || '';
       if (String(holder).replace(/^\s+|\s+$/g, '').toLowerCase() !== meKey) return; /* not in my hands */
       var state = 'MAKING';
-      if (st && st.st === 'DONE') state = pickedOid[r.id] ? 'PICKED' : 'READY';
+      if (st && st.st === 'DONE') state = pickedOid[r.id] ? 'PICKED' : (closeReqOid[r.id] ? 'PAYREQ' : 'READY');
       var placed = 0;
       try { placed = new Date(r.created_at).getTime() || 0; } catch (e) {}
       if (!placed && o.at) { try { placed = new Date(o.at).getTime() || 0; } catch (e2) {} }
@@ -1583,9 +1595,11 @@ function bootDashboard(ready) {
     if (!mine.length) { box.innerHTML = '<p class="empty">No open orders right now.</p>'; return; }
     var html = '<p class="stkcount">🧾 MY ORDERS — ' + mine.length + (mine.length === 1 ? ' order' : ' orders') + ' in your hands. A row leaves when its tab closes — tap one to open it at the register.</p>';
     mine.forEach(function (m) {
-      var chip = m.state === 'READY'
+      var chip = m.state === 'PAYREQ'
+        ? '<span class="chip st-payreq">💳 Payment requested</span>'
+        : (m.state === 'READY'
         ? '<span class="chip st-ready">✅ READY at ' + esc(m.station) + '</span>'
-        : (m.state === 'PICKED' ? '<span class="chip st-picked">🚶 Picked up</span>' : '<span class="chip st-making">🟡 MAKING</span>');
+        : (m.state === 'PICKED' ? '<span class="chip st-picked">🚶 Picked up</span>' : '<span class="chip st-making">🟡 MAKING</span>'));
       html += '<a class="stkrow" style="text-decoration:none" href="/pos' + prefill(m.kit) + '">' +
         '<span class="stktext">🧾 Order #' + esc(m.o.n) + ' — ' + esc(m.o.forName || 'the counter') + ' · $' + (Number(m.o.total) || 0).toFixed(2) + '</span>' +
         chip +
