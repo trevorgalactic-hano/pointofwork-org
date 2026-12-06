@@ -682,6 +682,30 @@ function fetchRoom(room, limit) {
 
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
 
+  /* POW-DEEPLINK (Dec 5, 2026): an explicit ?wp=&ch=&code= in the URL names
+     the room for THIS session and wins over the device's saved kits — a
+     station board or a shared link must open the room it names (Trevor's
+     bar-back link opened his saved HQ kit instead, Dec 5, 22:36). The
+     saved kits and their default are never rewritten; with no params —
+     or only some — dlKit stays null and the saved-kit flow runs exactly
+     as before. A param room with no kit on this device still opens: the
+     kit is built in memory from the params alone (rooms are just room
+     strings), its crew room following the family's own wt:u:<slug>:<code>
+     pattern and its name the wp value as given. When a saved kit already
+     names the same orders room, that kit stands — its real name and
+     rooms win. */
+  var dlKit = null;
+  try {
+    var dlQ = new URLSearchParams(window.location.search);
+    var dlWp = trim(dlQ.get('wp') || ''), dlCh = trim(dlQ.get('ch') || ''), dlCode = trim(dlQ.get('code') || '');
+    if (dlWp && dlCh && dlCode) {
+      var dlRoom = 'orders:' + slug(dlCh) + ':' + dlCode;
+      for (var dli = 0; dli < kits.length; dli++) { if (ordersRoom(kits[dli]) === dlRoom) { dlKit = kits[dli]; break; } }
+      if (!dlKit) dlKit = { est: dlWp, channel: dlCh, code: dlCode, room: 'wt:u:' + slug(dlCh) + ':' + dlCode, dl: 1 };
+    }
+  } catch (e) { dlKit = null; }
+  window.__powPosDlKit = dlKit;
+
   /* ---------- the menu cache: ONE on-device key (v1's key, unchanged). The orders
      room is the source of truth; the cache only paints the menu instantly on open
      and holds it steady if the room read is slow. Keyed by orders room. v2 stores
@@ -862,6 +886,7 @@ function fetchRoom(room, limit) {
     var sel = $('posSelect');
     sel.innerHTML = '';
     var list = plsKits();
+    if (dlKit) { var dlIn = false; list.forEach(function (k) { if (k.room === dlKit.room) dlIn = true; }); if (!dlIn) list = list.concat([dlKit]); }
     if (!list.length) {
       $('posNoKit').style.display = 'block';
       $('posKitBox').style.display = 'none';
@@ -876,11 +901,12 @@ function fetchRoom(room, limit) {
       o.textContent = k.est + ' — channel "' + k.channel + '"';
       sel.appendChild(o);
     });
-    pick(defaultKit().room);
+    pick(dlKit ? dlKit.room : defaultKit().room);
   }
   function pick(room) {
     cur = null;
     kits.forEach(function (k) { if (k.room === room) cur = k; });
+    if (dlKit && dlKit.room === room) cur = dlKit;
     if (!cur) return;
     $('posSelect').value = cur.room;
     $('posKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
@@ -3267,6 +3293,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     } catch (e) { return ''; }
   }
   function currentKit() {
+    var dl = window.__powPosDlKit;
+    var sel0 = $('posSelect');
+    if (dl && sel0 && sel0.value === dl.room) return dl;
     var kits = loadKits(); if (!kits.length) return null;
     var sel = $('posSelect');
     if (sel && sel.value) {
