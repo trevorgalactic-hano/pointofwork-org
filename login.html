@@ -418,7 +418,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       <div id="empNoLine"></div>
       <div id="clockBody"><p class="empty">Pick your workplace above and the clock wakes up.</p></div>
       <div class="statusline" id="clockStatus"></div>
-      <p class="fineprint">🚪 <b style="color:var(--ink)">Closing this page clocks you out.</b> If a close ever misses, your Clock Out button is the sure punch — and your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
+      <p class="fineprint">🚪 <b style="color:var(--ink)">You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</b> Your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
     </div>
 
     <div class="card">
@@ -590,7 +590,6 @@ function fetchRoom(room, limit) {
   var empnoTried = '';      /* the room this session already wrote (or tried to write) my empno: into */
   var clockBusy = false;
   var outSent = false;      /* the standing shift's out-punch has been written/sent */
-  var dashGo = false;       /* leaving for the Dashboard after a clock-in: not a page close */
   var accessToken = '';
   var liveCh = null;
 
@@ -695,7 +694,7 @@ function fetchRoom(room, limit) {
     if (myOpen) {
       html = '<div class="clockstate">⏱ ON THE CLOCK — since ' + esc(fmtClock(myOpen.in)) + ' · ' + esc(cur.est) + '</div>' +
         '<div class="elapsed" id="elapsedEl">' + esc(fmtElapsed(Date.now() - myOpen.in)) + '</div>' +
-        '<p class="shiftline">Your shift clock is running in <b>' + esc(cur.est) + '</b>\'s login database. Closing this page clocks you out.</p>' +
+        '<p class="shiftline">Your shift clock is running in <b>' + esc(cur.est) + '</b>\'s login database. You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</p>' +
         '<button class="btn bigclock" id="clockOutBtn" type="button"' + (clockBusy ? ' disabled' : '') + '>🔴 CLOCK OUT — end the shift</button>';
     } else if (myShifts.length) {
       html = '<div class="clockstate">✅ Today at ' + esc(cur.est) + '</div>';
@@ -730,10 +729,9 @@ function fetchRoom(room, limit) {
       $('clockStatus').textContent = '⏱ You are on the clock at ' + cur.est + ' — since ' + fmtClock(now) + '. Have a great shift!';
       /* Trevor's order, Dec 5, 2026: a clock-in sends the employee straight
          to their Dashboard, carrying this workplace — the same ?wp/&ch/&code=
-         the seat doors carry. dashGo stands the pagehide punch down first:
-         leaving for the Dashboard is not closing the page, and must never
-         clock the brand-new shift back out. */
-      dashGo = true;
+         the seat doors carry. The shift stands through the trip:
+         leaving for the Dashboard is not a clock-out — a page close
+         never is (see the clock law below). */
       location.href = '/dashboard?wp=' + encodeURIComponent(cur.est) + '&ch=' + encodeURIComponent(cur.channel) + '&code=' + encodeURIComponent(cur.code);
     });
   }
@@ -752,35 +750,10 @@ function fetchRoom(room, limit) {
     });
   }
 
-  /* ---------- close = clock out: the best-effort unload punch ----------
-     A keepalive fetch straight to the REST endpoint the comms core uses —
-     the one write a browser will still deliver while the page is going
-     away. If fetch itself is unavailable, the client's own insert is raced
-     as the fallback. Best-effort by nature: the page says so, out loud. */
-  function beaconClockOut(rec) {
-    var room = ordersRoom(cur);
-    var payload = JSON.stringify({ user_id: me.id, hero_name: myName, body: clockBody(rec), room: room });
-    try {
-      if (window.fetch) {
-        fetch(SB_URL + '/rest/v1/chat_messages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + (accessToken || SB_KEY), 'Prefer': 'return=minimal' },
-          body: payload,
-          keepalive: true
-        }).then(function () {}, function () {});
-        return true;
-      }
-    } catch (e) {}
-    try { insertMsg(room, clockBody(rec), null); return true; } catch (e) {}
-    return false;
-  }
-  window.addEventListener('pagehide', function () {
-    if (dashGo) return; /* on our way to the Dashboard — the shift stands */
-    if (!cur || !myOpen || outSent) return;
-    outSent = true;
-    var open = myOpen;
-    beaconClockOut({ v: 1, hero: open.hero, day: open.day, in: open.in, out: Date.now(), auto: true, sid: open.sid });
-  });
+  /* ---------- the clock law (Trevor, Dec 5, 2026) ----------
+     A shift closes ONLY on the CLOCK OUT tap. There is no page-close
+     punch: closing this page or the browser leaves the shift standing,
+     and the clock card says so, out loud. */
 
   /* ---------- the elapsed ticker ---------- */
   setInterval(function () {
