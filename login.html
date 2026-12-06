@@ -369,7 +369,8 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
         <div class="statusline" id="powLoginStatus"></div>
       </div>
       <div id="powSignupPane" style="display:none">
-        <div class="fld"><label for="powSuName"><b>Your name at work</b> — the hero name your crew knows</label><input type="text" id="powSuName" autocomplete="name" maxlength="60" placeholder="e.g. Emma"></div>
+        <div class="fld"><label for="powSuFirst"><b>First name</b> — your name at work, the name your crew sees</label><input type="text" id="powSuFirst" autocomplete="given-name" maxlength="60" placeholder="e.g. Emma"></div>
+        <div class="fld"><label for="powSuLast"><b>Last name</b></label><input type="text" id="powSuLast" autocomplete="family-name" maxlength="60" placeholder="e.g. Johnson"></div>
         <div class="fld"><label for="powSuEmail"><b>Email</b></label><input type="email" id="powSuEmail" autocomplete="email" maxlength="120" placeholder="you@work.example"></div>
         <div class="fld"><label for="powSuPhone"><b>Phone</b> — for text notifications, optional</label><input type="tel" id="powSuPhone" autocomplete="tel" maxlength="24" placeholder="e.g. 920-555-0100"></div>
         <div class="fld"><label for="powSuPw"><b>Password</b></label><input type="password" id="powSuPw" autocomplete="new-password" maxlength="200"></div>
@@ -1085,12 +1086,23 @@ function fetchRoom(room, limit) {
     return { byEmail: o.byEmail !== false, byText: o.byText === true };
   }
 
+  /* ---------- FIRST + LAST NAME (Dec 6, 2026) ----------
+     Trevor's order: the sign-up tab asks FIRST NAME and LAST NAME, and
+     both are required — a new sign-up with either one empty stops with
+     a clear message and makes no account. The two are stored on the
+     powlogin: record as firstName / lastName, and the member's hero —
+     the display name the roster, the assign lists, the pager and the
+     tasks read — is the two composed: "First Last". Like phone and
+     tag, the names are carried through this page's rewrites word for
+     word, so a later write never drops them. Sign-in asks nothing:
+     existing accounts are never asked and never blocked. */
+
   /* ---------- the POW LOGIN DATABASE records ---------- */
   function parsePowLogin(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), remind: o.remind ? o.remind : null, tag: String(o.tag || ''), at: Number(o.at) || 0 };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), firstName: String(o.firstName || ''), lastName: String(o.lastName || ''), notify: parseNotify(o.notify), remind: o.remind ? o.remind : null, tag: String(o.tag || ''), at: Number(o.at) || 0 };
     } catch (e) {}
     return null;
   }
@@ -1100,6 +1112,8 @@ function fetchRoom(room, limit) {
       if (rec.entity) { out.entity = rec.entity; out.entitySlug = rec.entitySlug || slug(rec.entity); }
       if (rec.band) out.band = rec.band;
       if (rec.phone) out.phone = rec.phone;
+      if (rec.firstName) out.firstName = rec.firstName;
+      if (rec.lastName) out.lastName = rec.lastName;
       if (rec.notify) out.notify = { byEmail: rec.notify.byEmail !== false, byText: rec.notify.byText === true };
       if (rec.remind) out.remind = rec.remind;
       if (rec.tag) out.tag = rec.tag;
@@ -1284,7 +1298,7 @@ function fetchRoom(room, limit) {
     $('powPhoneSave').onclick = function () {
       var pv = cleanPhone(val('powLiPhone'));
       if (!pv) { finish('✅ You are in — opening your workplace…'); return; }
-      writePowLogin({ uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, entity: rec.entity, entitySlug: rec.entitySlug, band: rec.band, phone: pv, notify: rec.notify, remind: rec.remind, tag: rec.tag }, function () { finish('✅ Phone saved — you are in. Opening your workplace…'); });
+      writePowLogin({ uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, entity: rec.entity, entitySlug: rec.entitySlug, band: rec.band, phone: pv, firstName: rec.firstName, lastName: rec.lastName, notify: rec.notify, remind: rec.remind, tag: rec.tag }, function () { finish('✅ Phone saved — you are in. Opening your workplace…'); });
     };
     $('powPhoneSkip').onclick = function () { finish('✅ You are in — opening your workplace…'); };
   }
@@ -1711,14 +1725,17 @@ function fetchRoom(room, limit) {
   /* ---------- SIGN UP ---------- */
   function powSignup() {
     var st = $('powSignupStatus');
-    var name = trim(val('powSuName')), email = trim(val('powSuEmail'));
+    var first = trim(val('powSuFirst')), last = trim(val('powSuLast'));
+    var name = first && last ? first + ' ' + last : '';
+    var email = trim(val('powSuEmail'));
     var phone = cleanPhone(val('powSuPhone'));
     var pw = val('powSuPw'), pw2 = val('powSuPw2');
     var inv = inviteRole();
     var roleEl = document.querySelector('input[name="powRole"]:checked');
     var role = inv ? inv.role : (roleEl ? roleEl.value : 'employee');
     var age = val('powSuAge');
-    if (!name) { st.textContent = 'Your name at work goes in the first box — it is the name your crew sees.'; return; }
+    if (!first) { st.textContent = 'Your first name goes in the first box — it is part of the name your crew sees.'; return; }
+    if (!last) { st.textContent = 'Your last name goes in the second box — it is part of the name your crew sees.'; return; }
     if (!/.+@.+\..+/.test(email)) { st.textContent = 'That email does not look complete.'; return; }
     if (pw.length < 6) { st.textContent = 'Passwords need at least 6 characters.'; return; }
     if (pw !== pw2) { st.textContent = 'The two passwords do not match.'; return; }
@@ -1742,7 +1759,7 @@ function fetchRoom(room, limit) {
         var up = sb.from('profiles').upsert({ id: user.id, hero_name: name });
         if (up && typeof up.then === 'function') up.then(function () {}, function () {});
       } catch (e) {}
-      var newRec = { uid: user.id, email: email, hero: name, role: role, phone: phone };
+      var newRec = { uid: user.id, email: email, hero: name, role: role, phone: phone, firstName: first, lastName: last };
       if (inv) { newRec.entity = inv.wp; newRec.entitySlug = slug(inv.wp); }
       writePowLogin(newRec, function () {
         enterApp(st, '✅ Your POW account is ready — signing you in…');
