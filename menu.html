@@ -295,9 +295,11 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
    register's own tip rule) and a 💳 PAY button opening the business's
    OWN payment route (settings: sqLink, or the Square app handoff /pay
    builds from sqApp + sqLoc). POW still never touches the money and
-   never marks anything paid: the guest's ✅ I PAID writes NOTHING —
-   it only shows the line telling them to show their payment screen
-   to their server, who closes the ticket. A workplace with no
+   never marks anything paid: the guest's ✅ I PAID writes exactly
+   ONE thing — the payclaim: signal {v:1, oid, n, at}, the guest's
+   claim that they paid, never a payment record. It shows the line
+   telling them to tell their server, who checks their own payment
+   app and closes the ticket. A workplace with no
    payment route connected gets words, not a dead button: pay at the
    counter. The after-path tip lives in the panel's shown total only —
    the register writes a tip onto an order at creation (rec.tip) and
@@ -405,8 +407,14 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   }
   /* the register's rememberCustomer, mirrored: one record per guest in
      this room, keyed by email-or-phone, visits counted, the newest
-     standing. A menu opt-in is always a fresh yes (mkt:1, stamped now). */
-  function rememberGuest(cust) {
+     standing:
+       cust: {v:1, email?, phone?, name?, at, visits, mkt?, mktAt?,
+              rewards?, rewardsAt?, offers?, offersAt?, points?}
+     mkt is the specials yes; rewards:1 the Rewards membership stamp;
+     offers the member's own offers consent; points the banked balance.
+     Each consent's newest stamp wins for its own channel, and every
+     writer carries the standing decisions forward. */
+  function rememberGuest(cust, orderTotal) {
     if (!cust || !sb) return;
     fetchRoom(300).then(function (rows) {
       if (!rows) return;
@@ -422,9 +430,107 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (phone) rec.phone = phone;
       var nm = cust.name || (found && found.name) || '';
       if (nm) rec.name = nm;
-      rec.mkt = 1; rec.mktAt = cust.mktAt || rec.at;
+      /* specials consent: a fresh decision riding this write wins;
+         otherwise the standing decision carries forward untouched —
+         a plain contact grab never silently joins or leaves the list. */
+      if (typeof cust.mkt === 'number') { rec.mkt = cust.mkt; rec.mktAt = cust.mktAt || rec.at; }
+      else if (found && typeof found.mkt === 'number') { rec.mkt = found.mkt; if (found.mktAt) rec.mktAt = found.mktAt; }
+      /* ⭐ Rewards (Dec 5, 2026): membership, the member offers consent
+         and the points bank ride this same record, each carried forward
+         unless this write carries a fresher stamp. Points accrue HERE —
+         on a verified order write — floor(total) when membership
+         already stands; a join never earns retroactively. */
+      if (cust.rewards) { rec.rewards = 1; rec.rewardsAt = cust.rewardsAt || rec.at; }
+      else if (found && found.rewards) { rec.rewards = 1; if (found.rewardsAt) rec.rewardsAt = found.rewardsAt; }
+      if (typeof cust.offers === 'number') { rec.offers = cust.offers; rec.offersAt = cust.offersAt || rec.at; }
+      else if (found && typeof found.offers === 'number') { rec.offers = found.offers; if (found.offersAt) rec.offersAt = found.offersAt; }
+      if (rec.rewards || (found && typeof found.points === 'number')) {
+        var pts = (found && typeof found.points === 'number') ? found.points : 0;
+        if (orderTotal != null && found && found.rewards) pts += Math.floor(Math.max(0, Number(orderTotal) || 0));
+        rec.points = pts;
+      }
       try { sb.from('chat_messages').insert({ hero_name: takenBy(), body: 'cust:' + JSON.stringify(rec), room: room }).then(function () {}, function () {}); } catch (e) {}
     });
+  }
+
+  /* ---------- ⭐ REWARDS — the ask at payment (Dec 5, 2026) ----------
+     Trevor's goal: every guest invited in. The ask's own words say
+     what membership means — points for every $1, and this business's
+     offers by email/text, stoppable anytime, points kept — so joining
+     writes rewards:1 AND offers:1 onto the guest's cust: record.
+     Specials (mkt) stay a separate yes; joining never touches it.
+     The device remembers the answer (powRewardsV1:<room>): the ask
+     shows once per guest per device, and a member sees their points
+     line instead. Points bank through rememberGuest above — on the
+     NEXT verified order after the join, never retroactively. */
+  var RW_KEY = 'powRewardsV1';
+  function rwLoad() {
+    try { var r = localStorage.getItem(RW_KEY + ':' + room); var o = r ? JSON.parse(r) : null; if (o && typeof o === 'object') return o; } catch (e) {}
+    return { a: 0, m: 0, email: '', phone: '', name: '', points: 0 };
+  }
+  var rwState = rwLoad();
+  function rwSave() { try { localStorage.setItem(RW_KEY + ':' + room, JSON.stringify(rwState)); } catch (e) {} }
+  function rwContact() {
+    var c = {};
+    var em = rwState.email || trim(($('gmEmail') || {}).value || '').toLowerCase();
+    var ph = rwState.phone || trim(($('gmPhone') || {}).value || '');
+    if (em && em.indexOf('@') > 0) c.email = em;
+    if (ph && gmCustDigits(ph).length >= 7) c.phone = ph;
+    var nm = rwState.name || trim(($('gmName') || {}).value || '');
+    if (nm) c.name = nm;
+    return (c.email || c.phone) ? c : null;
+  }
+  function joinRewards(contact) {
+    if (!contact || !sb) return;
+    fetchRoom(300).then(function (rows) {
+      var found = null;
+      if (rows) for (var i = 0; i < rows.length; i++) {
+        var c = parseCustRec(rows[i].body);
+        if (!c) continue;
+        if ((contact.email && c.email && String(c.email).toLowerCase() === contact.email) || (contact.phone && c.phone && gmCustDigits(c.phone) === gmCustDigits(contact.phone))) { found = c; break; }
+      }
+      var now = new Date().toISOString();
+      var rec = { v: 1, at: now, visits: (found && typeof found.visits === 'number') ? found.visits : 1 };
+      var email = contact.email || (found && found.email) || '', phone = contact.phone || (found && found.phone) || '';
+      if (email) rec.email = email;
+      if (phone) rec.phone = phone;
+      var nm = contact.name || (found && found.name) || '';
+      if (nm) rec.name = nm;
+      if (found && typeof found.mkt === 'number') { rec.mkt = found.mkt; if (found.mktAt) rec.mktAt = found.mktAt; }
+      rec.rewards = 1; rec.rewardsAt = now;
+      rec.offers = 1; rec.offersAt = now;
+      rec.points = (found && typeof found.points === 'number') ? found.points : 0;
+      try { sb.from('chat_messages').insert({ hero_name: takenBy(), body: 'cust:' + JSON.stringify(rec), room: room }).then(function () {}, function () {}); } catch (e) {}
+      rwState.a = 1; rwState.m = 1;
+      rwState.email = rec.email || ''; rwState.phone = rec.phone || ''; rwState.name = rec.name || '';
+      rwState.points = rec.points;
+      rwSave(); renderOrders();
+    });
+  }
+  function syncRewardsFromRows(rows) {
+    if (!rwState.m || (!rwState.email && !rwState.phone) || !rows) return;
+    for (var i = 0; i < rows.length; i++) {
+      var c = parseCustRec(rows[i].body);
+      if (!c) continue;
+      var hit = (rwState.email && c.email && String(c.email).toLowerCase() === rwState.email) || (rwState.phone && c.phone && gmCustDigits(c.phone) === gmCustDigits(rwState.phone));
+      if (!hit) continue;
+      var pts = (typeof c.points === 'number') ? c.points : 0;
+      if (pts !== rwState.points) { rwState.points = pts; rwSave(); renderOrders(); }
+      return;
+    }
+  }
+  function rewardsHtml(e) {
+    if (rwState.m) return '<div class="houserule" style="margin-top:.7rem">⭐ You\'re in ' + esc(bizName) + ' Rewards — <b>' + (rwState.points || 0) + ' points</b>. Members get this business\'s offers by email/text — stop offers anytime; your points stay.</div>';
+    if (rwState.a) return '';
+    return '<div class="fld" style="margin-top:.7rem;border-top:1px solid var(--line);padding-top:.7rem"><label><b>⭐ Join ' + esc(bizName) + ' Rewards?</b> Earn 1 point for every $1 — and members get this business\'s offers by email/text. Stop offers anytime; your points stay.</label>' +
+      '<div data-rfields="' + e.oid + '" style="display:none;margin-top:.45rem">' +
+      '<input type="text" data-remail="' + e.oid + '" maxlength="80" placeholder="Email — where your points live" autocomplete="off" inputmode="email" style="margin-bottom:.4rem">' +
+      '<input type="text" data-rphone="' + e.oid + '" maxlength="24" placeholder="Phone (optional)" autocomplete="off" inputmode="tel">' +
+      '<p class="fineprint" style="margin:.35rem 0 0">Add an email or phone so ' + esc(bizName) + ' can keep your points.</p></div>' +
+      '<div class="tiprow" style="margin-top:.5rem">' +
+      '<button type="button" class="tipbtn" data-rjoin="' + e.oid + '" data-oid="' + e.oid + '">⭐ JOIN REWARDS</button>' +
+      '<button type="button" class="tipbtn" data-rno="' + e.oid + '" data-oid="' + e.oid + '">No thanks</button>' +
+      '</div></div>';
   }
 
   /* item photos (Dec 5, 2026): an item may carry ONE photo on the menu record
@@ -624,8 +730,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
      Session-only: the entries live in sessionStorage on THIS device for
      THIS visit. The panel reads the room's own records on a light poll —
      status: walks the order, a crew-written pay: closes it. The guest's
-     own taps write nothing here: the panel tip lives in the shown total,
-     and ✅ I PAID writes nothing at all. */
+     own taps write nothing here but one: ✅ I PAID writes the payclaim:
+     signal {v:1, oid, n, at} — a claim, never a payment — and the panel
+     tip lives in the shown total. */
   var SES_KEY = 'powGuestOrdersV1';
   function sesLoad() { try { var r = sessionStorage.getItem(SES_KEY + ':' + room); var a = r ? JSON.parse(r) : []; return Array.isArray(a) ? a : []; } catch (e) { return []; } }
   function sesSave() { try { sessionStorage.setItem(SES_KEY + ':' + room, JSON.stringify(myOrders)); } catch (e) {} }
@@ -723,12 +830,12 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function payBlockFor(e) {
     var div = document.createElement('div');
     if (e.iPaid) {
-      div.innerHTML = '<div class="houserule" style="margin-top:.7rem">Show your payment screen to your server — they\'ll close your ticket.</div>';
+      div.innerHTML = '<div class="houserule" style="margin-top:.7rem">Tell your server you paid ✓ — they\'ll verify and close your ticket.</div>';
       return div;
     }
     var route = payRouteFor(e);
     if (!route) {
-      div.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">Pay at the counter — this business hasn\'t connected online payment yet.</p>';
+      div.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">Pay at the counter — this business hasn\'t connected online payment yet.</p>' + rewardsHtml(e);
       return div;
     }
     var tip = panelTip(e);
@@ -744,6 +851,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     h += '<a class="btn big" data-paybtn="' + e.oid + '" href="' + esc(route.href) + '"' + (route.kind === 'link' ? ' target="_blank" rel="noopener"' : '') + ' style="display:block;text-align:center;text-decoration:none">💳 PAY <span data-payamt="' + e.oid + '">' + money(payTotalFor(e)) + '</span></a>';
     h += '<p class="fineprint">That button opens ' + esc(bizName) + '\'s own payment page — their payment system, their money; POW never touches it. Your total is <b style="color:var(--ink)" data-payamt2="' + e.oid + '">' + money(payTotalFor(e)) + '</b> — enter it on the payment page if it asks.</p>';
     h += '<button type="button" class="btn ghost" data-ipaid="' + e.oid + '" data-oid="' + e.oid + '" style="width:100%">✅ I PAID</button>';
+    h += rewardsHtml(e);
     div.innerHTML = h;
     return div;
   }
@@ -781,6 +889,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           var p = parsePayRec(r.body);
           if (p && p.oid != null) np[String(p.oid)] = true;
         });
+        syncRewardsFromRows(rows);
         var before = JSON.stringify([statusByOid, paidOids]);
         statusByOid = ns; paidOids = np;
         if (JSON.stringify([statusByOid, paidOids]) !== before) renderOrders();
@@ -808,11 +917,40 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   }
   $('gmOrdersBox').addEventListener('click', function (ev) {
     var t = ev.target;
-    while (t && t !== this && !(t.getAttribute && (t.getAttribute('data-ipaid') || t.getAttribute('data-ptip')))) t = t.parentNode;
+    while (t && t !== this && !(t.getAttribute && (t.getAttribute('data-ipaid') || t.getAttribute('data-ptip') || t.getAttribute('data-rjoin') || t.getAttribute('data-rno')))) t = t.parentNode;
     if (!t || !t.getAttribute) return;
     var e = findEntry(t.getAttribute('data-oid'));
     if (!e) return;
-    if (t.getAttribute('data-ipaid') != null) { e.iPaid = 1; sesSave(); renderOrders(); return; }
+    if (t.getAttribute('data-ipaid') != null) {
+      if (!e.iPaid) {
+        e.iPaid = 1; sesSave();
+        /* ONE honest write: the payclaim: signal {v:1, oid, n, at} — the
+           guest's claim, never a payment. The server sees it, checks
+           their own payment app, and closes the ticket themselves. */
+        if (sb) { try { sb.from('chat_messages').insert({ hero_name: takenBy(), body: 'payclaim:' + JSON.stringify({ v: 1, oid: e.oid, n: e.n, at: new Date().toISOString() }), room: room }).then(function () {}, function () {}); } catch (err) {} }
+      }
+      renderOrders(); return;
+    }
+    if (t.getAttribute('data-rno') != null) { rwState.a = 1; rwSave(); renderOrders(); return; }
+    if (t.getAttribute('data-rjoin') != null) {
+      var contact = rwContact();
+      if (!contact) {
+        var emEl = document.querySelector('input[data-remail="' + e.oid + '"]'), phEl = document.querySelector('input[data-rphone="' + e.oid + '"]');
+        var c2 = {};
+        var em2 = trim(emEl ? emEl.value : '').toLowerCase(), ph2 = trim(phEl ? phEl.value : '');
+        if (em2 && em2.indexOf('@') > 0) c2.email = em2;
+        if (ph2 && gmCustDigits(ph2).length >= 7) c2.phone = ph2;
+        var nm2 = trim(($('gmName') || {}).value || ''); if (nm2) c2.name = nm2;
+        if (c2.email || c2.phone) contact = c2;
+      }
+      if (!contact) {
+        var f = document.querySelector('[data-rfields="' + e.oid + '"]');
+        if (f) { f.style.display = 'block'; var ei = document.querySelector('input[data-remail="' + e.oid + '"]'); if (ei) ei.focus(); }
+        return;
+      }
+      joinRewards(contact);
+      return;
+    }
     var tp = t.getAttribute('data-ptip');
     if (tp != null) {
       if (tp === 'custom') { if (e.tipCustom == null) e.tipCustom = 0; }
@@ -854,6 +992,16 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
     var gc = formCust();
     if (gc) rec.cust = gc;
+    if (!gc && rwState.m && (rwState.email || rwState.phone)) {
+      /* a Rewards member on this device: their contact rides the order
+         — with NO mkt field on it, specials stay a separate yes — so
+         the verified write can bank this order's points. */
+      var mc = {};
+      if (rwState.email) mc.email = rwState.email;
+      if (rwState.phone) mc.phone = rwState.phone;
+      if (rwState.name) mc.name = rwState.name;
+      rec.cust = mc;
+    }
     var tipAmt = padTip();
     if (tipAmt > 0) rec.tip = tipAmt;
     return rec;
@@ -867,7 +1015,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var rec = buildRecord();
     var done = function (row) {
       placing = false;
-      if (row && rec.cust) rememberGuest(rec.cust);
+      if (row && rec.cust) rememberGuest(rec.cust, rec.total);
       if (row) trackOrder(rec, row);
       showConfirmation(rec, row);
     };

@@ -228,6 +228,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
             <input type="checkbox" id="payLinkMkt" style="width:1.2rem;height:1.2rem;margin-top:.1rem;flex:0 0 auto">
             <span>📣 <b style="color:var(--ink)">Yes — email/text me this business's specials.</b> The customer's own yes, asked out loud at the counter; it rides their guest-book record for this business only.</span>
           </label>
+          <div id="payRewardsAsk" style="margin-top:.8rem">
+            <p class="fineprint" style="margin:.2rem 0">⭐ <b style="color:var(--ink)">Join <span class="payRewardsBiz">this business</span> Rewards?</b> Earn 1 point for every $1 — and members get this business's offers by email/text. Stop offers anytime; your points stay. Asked out loud at the counter, like the specials box above.</p>
+            <div class="btnrow">
+              <button class="tbtn" id="payRewardsJoin" type="button">⭐ JOIN REWARDS</button>
+              <button class="tbtn" id="payRewardsNo" type="button">No thanks</button>
+            </div>
+            <div class="statusline" id="payRewardsStatus"></div>
+          </div>
+          <div id="payRewardsMember" class="fineprint" style="display:none;margin-top:.8rem"></div>
           <div class="statusline" id="payLinkStatus"></div>
         </div>
         <div id="payAltZone">
@@ -238,6 +247,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           </div>
         </div>
         <div class="statusline" id="payPayStatus"></div>
+      </div>
+
+      <div class="card" id="payGateCard" style="display:none">
+        <h2>📨 PAYMENT SENT TO THE GUEST</h2>
+        <div class="statusline" id="payGateLine" style="font-size:1.02rem"></div>
+        <div class="btnrow"><button class="btn big" id="payGateCloseBtn" type="button">✓ PAYMENT RECEIVED — CLOSE TICKET</button></div>
+        <p class="fineprint">POW sends the payment link and records the close — the money itself lands in your own payment account; check it there.</p>
       </div>
 
       <div class="card" id="payMarkCard">
@@ -775,7 +791,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- 📇 customers — the register's contacts flow, mirrored ----------
      One cust: record per person in THIS workplace's orders room, keyed by
      email-or-phone, visits counted, the latest visit standing:
-       cust: {v:1, email?, phone?, name?, at, visits, lastOrder?, mkt?, mktAt?}
+       cust: {v:1, email?, phone?, name?, at, visits, lastOrder?, mkt?, mktAt?, rewards?, rewardsAt?, offers?, offersAt?, points?}
      mkt is the Guest Book consent stamp (Dec 5, 2026): 1 = this guest
      said yes to specials from THIS business, stamped at mktAt. A capture
      with no fresh decision carries the standing decision forward — a
@@ -804,7 +820,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (cust.phone && rec.phone && custDigits(rec.phone) === custDigits(cust.phone)) return true;
     return false;
   }
-  function rememberCustomer(room, cust, name, oid, mktYes) {
+  function rememberCustomer(room, cust, name, oid, mktYes, rewardsYes, orderTotal) {
     if (!cust) return;
     fetchRoom(room, 300).then(function (rows) {
       var found = null;
@@ -819,6 +835,21 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (oid) rec.lastOrder = oid;
       if (mktYes) { rec.mkt = 1; rec.mktAt = rec.at; }
       else if (found && typeof found.mkt === 'number') { rec.mkt = found.mkt; if (found.mktAt) rec.mktAt = found.mktAt; }
+      /* ⭐ Rewards (Dec 5, 2026): a join at this screen sets rewards:1
+         AND offers:1 — the ask's own words promise members this
+         business's offers, and stopping offers never costs points.
+         Both ride forward untouched on plain grabs; points accrue on
+         a verified order write when membership already stands. */
+      if (rewardsYes) { rec.rewards = 1; rec.rewardsAt = rec.at; rec.offers = 1; rec.offersAt = rec.at; }
+      else {
+        if (found && found.rewards) { rec.rewards = 1; if (found.rewardsAt) rec.rewardsAt = found.rewardsAt; }
+        if (found && typeof found.offers === 'number') { rec.offers = found.offers; if (found.offersAt) rec.offersAt = found.offersAt; }
+      }
+      if (rec.rewards || (found && typeof found.points === 'number')) {
+        var pts = (found && typeof found.points === 'number') ? found.points : 0;
+        if (orderTotal != null && found && found.rewards) pts += Math.floor(Math.max(0, Number(orderTotal) || 0));
+        rec.points = pts;
+      }
       insertMsg(room, 'cust:' + JSON.stringify(rec), function () {});
     });
   }
@@ -1093,6 +1124,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       roomRows = rows;
       wpSettings = pickSettings(rows);
       bills = buildBills(rows);
+      spPayMap = payByOid(rows);
+      spClaimMap = spClaimByOid(rows);
+      spSentMap = spSentByOid(rows);
       renderBills();
       if (curBill && !finishedBill) {
         var still = null;
@@ -1100,6 +1134,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         if (!still && !finishing) closeBill('That bill was finished or voided elsewhere — the list is current.');
         else if (still && !tenderArm && !finishing) { curBill = still; renderBillBody(); renderPayStep(); }
       }
+      renderGate();
       if (!sqTried) { sqTried = true; sqHandleCallback(); }
     });
   }
@@ -1134,6 +1169,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var meta = b.items + (b.items === 1 ? ' item' : ' items') + ' · since ' + when + ' · ' + chip + (b.kind === 'tab' ? ' · ' + b.entries.length + (b.entries.length === 1 ? ' order' : ' orders') : '') + (e0.o.by ? ' · taken by ' + e0.o.by : '');
       btn.innerHTML = '<span class="bname">' + esc(billTitle(b)) + '<span class="bmeta">' + esc(meta) + '</span></span><span class="bdue">' + money(b.total) + '</span>';
       box.appendChild(btn);
+      var spz = spBillZone(b);
+      if (spz) box.appendChild(spz);
     });
   }
   $('payBills').addEventListener('click', function (ev) {
@@ -1160,6 +1197,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     $('payStepCard').style.display = 'block';
     $('payView').style.display = 'block';
     setTxt('payPayStatus', ''); setTxt('payFinStatus', ''); setTxt('payLinkStatus', ''); setTxt('payPassMsg', '');
+    payRewardsReset();
     $('paySigWrap').style.display = 'block';
     $('payPassWrap').style.display = 'none';
     $('payPassInput').value = '';
@@ -1167,6 +1205,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     renderBillBody();
     renderPayStep();
     updateGate();
+    renderGate();
     try { $('payView').scrollIntoView({ block: 'start' }); } catch (e) {}
   }
   function closeBill(note) {
@@ -1339,6 +1378,205 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     renderTenderBtns(); updateGate();
   }
 
+
+  /* ---------- 💳 SEND PAYMENT TO GUEST + the close-out gate (Dec 5, 2026) ----------
+     Trevor's flow, on this page: the meal is finished → the server sends
+     the guest the payment from the bills list → the guest pays on their
+     own phone → the ticket closes only after the server verifies.
+       SEND (the list's 💳 SEND PAYMENT TO GUEST) runs this page's
+       send-a-pay-link machinery for the bill: the business's own
+       payment link with its QR on screen for the guest standing here;
+       when the bill's orders carry a guest contact (custOfBill) the
+       send also runs the family's cust: capture (rememberCustomer) and
+       queues exactly ONE notify: {kind:'pay-link'} outbox record for
+       the bill. The record carries the bill's order ids (oid + oids —
+       extra fields the family's readers ignore) so the sent state
+       reads back from the room itself and survives reloads. The
+       wording is "queued", never "sent". (The in-bill send under ✍️
+       keeps its own shape and does NOT arm this gate — that road
+       finishes with the customer's mark, as it always has.)
+       THE GATE: while a link stands sent for a bill and no pay:
+       record stands for it, the bill's Finish locks — "⏳ Awaiting
+       guest payment — the ticket closes after the guest pays." 🙋 The
+       guest's payclaim: signal (their ✅ I PAID on the menu writes
+       exactly that — a claim, never a payment) swaps the line for the
+       verify prompt, here and on the list. ✓ PAYMENT RECEIVED — CLOSE
+       TICKET is the server's own verification, claim or no claim: it
+       writes the family's pay: {confirm:'server-verified',
+       tender:<the payment route>} and the closing status: DONE per
+       entry (and tab-close: for a tab) — exactly the writes
+       finishBill makes. No link sent → no gate; every road that stood
+       before stands unchanged.
+       POW sends the link and records the close — the money itself
+       lands in the business's own payment account; check it there. */
+  var spPayMap = {}, spClaimMap = {}, spSentMap = {};
+  var spListQr = {};        /* bill key -> the link + QR stand open on the list (this device) */
+  var spSendingBills = {};  /* bill key -> a list send is mid-write on this device */
+  var spClosingBills = {};  /* bill key -> a server-verified close is mid-write on this device */
+  function spParseClaim(body) {
+    var o = jparse(body, 'payclaim:');
+    return (o && o.oid) ? o : null;
+  }
+  function spParseSentLink(body) {
+    var o = jparse(body, 'notify:');
+    return (o && o.kind === 'pay-link' && (o.oid || (o.oids && o.oids.length))) ? o : null;
+  }
+  function spClaimByOid(rows) {
+    var m = {};
+    rows.forEach(function (r) { var c = spParseClaim(r.body); if (c && !m[c.oid]) m[c.oid] = c; });
+    return m;
+  }
+  function spSentByOid(rows) {
+    var m = {};
+    rows.forEach(function (r) {
+      var nt = spParseSentLink(r.body);
+      if (!nt) return;
+      var ids = (nt.oids && nt.oids.length) ? nt.oids : [nt.oid];
+      ids.forEach(function (id) { if (id && !m[id]) m[id] = nt; });
+    });
+    return m;
+  }
+  function spBillPaid(b) { return !!b && b.entries.every(function (e) { return !!spPayMap[e.row.id]; }); }
+  function spBillGate(b) {
+    if (!b || spBillPaid(b)) return null;
+    for (var i = 0; i < b.entries.length; i++) { var e = b.entries[i]; if (!spPayMap[e.row.id] && spSentMap[e.row.id]) return spSentMap[e.row.id]; }
+    return null;
+  }
+  function spBillClaim(b) {
+    if (!b) return null;
+    for (var i = 0; i < b.entries.length; i++) { var c = spClaimMap[b.entries[i].row.id]; if (c) return c; }
+    return null;
+  }
+  function spGateOn() { return !!(curBill && spBillGate(curBill)); }
+  function spRouteTender() {
+    if (trim(wpSettings.sqLink)) return { tender: 'SQUARE', sq: 'link' };
+    if (sqLinked()) return { tender: 'SQUARE' };
+    return { tender: 'CARD' };
+  }
+  function spLinkBodyFor(b) {
+    var what = b.kind === 'tab' ? ('the ' + b.label + ' tab') : ('Order #' + b.entries[0].o.n);
+    return '💳 ' + kitEst(kit) + ' — your bill of ' + money(b.total) + ' for ' + what + '. Pay here: ' + wpSettings.sqLink +
+      ' — the total to pay is ' + money(b.total) + ' (the link opens our secure checkout; it can\'t carry the amount, so match it there). Thank you!';
+  }
+  function spSendBillPayment(b) {
+    if (!b || spSendingBills[b.key]) return;
+    var link = trim(wpSettings.sqLink);
+    if (!link) return;
+    spListQr[b.key] = true;
+    var cust = custOfBill(b);
+    if (!cust) { renderBills(); return; }   /* in-person: the link + QR stand on the list; nothing is queued */
+    spSendingBills[b.key] = true;
+    if (cust.email) grabbed.email = cust.email;
+    if (cust.phone) grabbed.phone = cust.phone;
+    rememberCustomer(room(), cust, billForName(b), b.entries[0].row.id, !!(cust.mkt === 1));
+    var via = cust.email ? 'email' : 'text';
+    var oids = b.entries.map(function (e) { return e.row.id; });
+    var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBodyFor(b), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oids[0], oids: oids };
+    insertMsg(room(), 'notify:' + JSON.stringify(out), function () { spSendingBills[b.key] = false; loadRoom(); });
+    renderBills();
+  }
+  function spBillZone(b) {
+    if (spBillPaid(b)) return null;
+    var link = trim(wpSettings.sqLink);
+    var gate = spBillGate(b);
+    if (!gate && !link) return null;
+    var zone = document.createElement('div');
+    zone.style.margin = '.1rem 0 .8rem';
+    if (gate) {
+      var line = document.createElement('div'); line.className = 'statusline';
+      line.textContent = spBillClaim(b) ? '🙋 Guest says paid — check your payment app, then close' : '⏳ Awaiting guest payment — the ticket closes after the guest pays.';
+      zone.appendChild(line);
+      var row = document.createElement('div'); row.className = 'btnrow';
+      var sBtn = document.createElement('button'); sBtn.type = 'button'; sBtn.className = 'btn ghost small'; sBtn.textContent = '✓ PAYMENT SENT — awaiting the guest';
+      sBtn.addEventListener('click', function () { spListQr[b.key] = !spListQr[b.key]; renderBills(); });
+      var cBtn = document.createElement('button'); cBtn.type = 'button'; cBtn.className = 'btn small'; cBtn.textContent = '✓ PAYMENT RECEIVED — CLOSE TICKET';
+      cBtn.addEventListener('click', function () { svCloseBill(b); });
+      row.appendChild(sBtn); row.appendChild(cBtn); zone.appendChild(row);
+    } else {
+      var row2 = document.createElement('div'); row2.className = 'btnrow';
+      var gBtn = document.createElement('button'); gBtn.type = 'button'; gBtn.className = 'btn small'; gBtn.textContent = '💳 SEND PAYMENT TO GUEST';
+      gBtn.addEventListener('click', function () { spSendBillPayment(b); });
+      row2.appendChild(gBtn); zone.appendChild(row2);
+    }
+    if (spListQr[b.key] && link) {
+      var qz = document.createElement('div'); qz.style.textAlign = 'center'; qz.style.marginTop = '.5rem';
+      var cv = document.createElement('canvas'); cv.width = 222; cv.height = 222; cv.style.background = '#fff'; cv.style.borderRadius = '8px';
+      qz.appendChild(cv);
+      var lk = document.createElement('div'); lk.style.marginTop = '.35rem';
+      var a = document.createElement('a');
+      a.href = link; a.target = '_blank'; a.rel = 'noopener'; a.style.wordBreak = 'break-all'; a.style.fontSize = '.9rem'; a.textContent = link;
+      lk.appendChild(a); qz.appendChild(lk);
+      zone.appendChild(qz);
+      try { if (!drawQR(cv, link)) cv.style.display = 'none'; } catch (e) { cv.style.display = 'none'; }
+      var st = document.createElement('div'); st.className = 'statusline';
+      st.textContent = gate ? ('Pay link queued to send to ' + (gate.to || 'the guest') + ' — the workplace\'s messaging service sends it when connected. It stands here too, for the guest in front of you.') : 'No guest contact rides this bill — the link + QR stand here for the guest in front of you; nothing was queued.';
+      zone.appendChild(st);
+    }
+    var hon = document.createElement('p'); hon.className = 'fineprint';
+    hon.textContent = 'POW sends the payment link and records the close — the money itself lands in your own payment account; check it there.';
+    zone.appendChild(hon);
+    return zone;
+  }
+  function renderGate() {
+    var card = $('payGateCard');
+    if (!card) return;
+    if (!curBill || finishedBill || !spBillGate(curBill)) { card.style.display = 'none'; updateGate(); return; }
+    card.style.display = 'block';
+    setTxt('payGateLine', spBillClaim(curBill) ? '🙋 Guest says paid — check your payment app, then close' : '⏳ Awaiting guest payment — the ticket closes after the guest pays.');
+    updateGate();
+  }
+  $('payGateCloseBtn').addEventListener('click', function () { if (curBill) svCloseBill(curBill); });
+  function svCloseBill(b) {
+    if (!b || spClosingBills[b.key]) return;
+    spClosingBills[b.key] = true;
+    var rm = room(), t = spRouteTender(), isCur = !!(curBill && curBill.key === b.key);
+    var steps = [];
+    b.entries.forEach(function (e) {
+      if (spPayMap[e.row.id]) return;
+      steps.push({ run: function (done) {
+        var rec = { v: 1, oid: e.row.id, confirm: 'server-verified', tender: t.tender, by: myName, at: new Date().toISOString() };
+        if (t.sq) rec.sq = t.sq;
+        insertMsg(rm, 'pay:' + JSON.stringify(rec), function (row) { done(!!row); });
+      } });
+      steps.push({ run: function (done) {
+        var rec = { v: 1, n: e.o.n, oid: e.row.id, st: 'DONE', by: myName, at: new Date().toISOString() };
+        insertMsg(rm, 'status:' + JSON.stringify(rec), function (row) {
+          if (row) {
+            var taker = e.o.by || e.row.hero_name || '';
+            if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + e.o.n + ' is DONE — thank you!', function () {});
+            powPageServerOnDone(rm, e.row.id, e.o.n);
+          }
+          done(!!row);
+        });
+      } });
+    });
+    if (b.kind === 'tab') {
+      steps.push({ run: function (done) {
+        var rec = { v: 1, table: b.label, by: myName, at: Date.now() };
+        insertMsg(rm, 'tab-close:' + JSON.stringify(rec), function (row) { done(!!row); });
+      } });
+    }
+    var idx = 0;
+    (function next() {
+      if (idx >= steps.length) {
+        spClosingBills[b.key] = false;
+        if (isCur && curBill && curBill.key === b.key) { finConfirm = ''; finishComplete(); }
+        else { setTxt('payBillsStatus', '✅ Ticket closed — ' + billTitle(b) + ' — payment verified by ' + myName + '.'); loadRoom(); }
+        return;
+      }
+      var st = steps[idx++];
+      st.run(function (ok) {
+        if (!ok) {
+          spClosingBills[b.key] = false;
+          if (isCur) setTxt('payFinStatus', 'The close didn\'t fully land — check your connection and tap close again. What\'s already written stands.');
+          loadRoom();
+          return;
+        }
+        next();
+      });
+    })();
+  }
+
   /* ---------- 📨 send the pay link ---------- */
   function payLinkBody() {
     var what = curBill.kind === 'tab' ? ('the ' + curBill.label + ' tab') : ('Order #' + curBill.entries[0].o.n);
@@ -1355,7 +1593,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     if (cust.email) grabbed.email = cust.email;
     if (cust.phone) grabbed.phone = cust.phone;
-    rememberCustomer(room(), cust, billForName(curBill), curBill.entries[0].row.id, !!($('payLinkMkt') && $('payLinkMkt').checked));
+    rememberCustomer(room(), cust, billForName(curBill), curBill.entries[0].row.id, !!($('payLinkMkt') && $('payLinkMkt').checked), false, curBill.total);
     var to = via === 'email' ? cust.email : cust.phone;
     var out = { v: 1, kind: 'pay-link', to: to, email: cust.email || '', phone: cust.phone || '', via: via, body: payLinkBody(), link: wpSettings.sqLink, at: new Date().toISOString(), by: myName, sent: 0 };
     insertMsg(room(), 'notify:' + JSON.stringify(out), function () {});
@@ -1363,6 +1601,41 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     renderTenderBtns(); updateGate();
     setTxt('payLinkStatus', (via === 'email' ? '📧' : '📱') + ' Pay link queued to send to ' + to + ' — the workplace\'s messaging service sends it when connected. It\'s also on this screen right now (link + QR above) if they\'re standing here. When they\'ve paid, get their mark below and finish.');
   }
+  /* ---------- ⭐ Rewards — the ask at the pay screen (Dec 5, 2026) ----------
+     Beside the specials box, asked out loud at the counter. Joining
+     rides the pay-link contact fields — never a dead end: no contact
+     yet, no write; the crew adds an email or phone above first. The
+     join write sets rewards:1 + offers:1 and banks NO points: points
+     start with the member's next verified order. */
+  var rewardsAnswered = false;
+  function payRewardsReset() {
+    rewardsAnswered = false;
+    var ask = $('payRewardsAsk'), mem = $('payRewardsMember');
+    if (ask) ask.style.display = 'block';
+    if (mem) mem.style.display = 'none';
+    setTxt('payRewardsStatus', '');
+    var biz = document.querySelectorAll('.payRewardsBiz');
+    for (var i = 0; i < biz.length; i++) biz[i].textContent = kitEst(kit);
+  }
+  $('payRewardsJoin').addEventListener('click', function () {
+    if (!curBill || rewardsAnswered) return;
+    var cust = custFromValues($('payLinkEmail').value, $('payLinkPhone').value);
+    if (!cust) { setTxt('payRewardsStatus', 'Add the customer\'s email or phone above first — Rewards keeps their points by contact. Nothing was written.'); return; }
+    if (cust.email) grabbed.email = cust.email;
+    if (cust.phone) grabbed.phone = cust.phone;
+    rememberCustomer(room(), cust, billForName(curBill), curBill.entries[0].row.id, false, true);
+    rewardsAnswered = true;
+    var ask = $('payRewardsAsk'), mem = $('payRewardsMember');
+    if (ask) ask.style.display = 'none';
+    if (mem) { mem.style.display = 'block'; mem.textContent = '⭐ They\'re in ' + kitEst(kit) + ' Rewards — offers on; points start with their next order.'; }
+  });
+  $('payRewardsNo').addEventListener('click', function () {
+    if (rewardsAnswered) return;
+    rewardsAnswered = true;
+    var ask = $('payRewardsAsk');
+    if (ask) ask.style.display = 'none';
+    setTxt('payRewardsStatus', '');
+  });
   $('payLinkEmailBtn').addEventListener('click', function () { sendPayLink('email'); });
   $('payLinkTextBtn').addEventListener('click', function () { sendPayLink('text'); });
 
@@ -1402,7 +1675,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function markOk() { return markMode === 'sig' ? sigInk : passOk; }
   function updateGate() {
     var btn = $('payFinishBtn');
-    if (btn) btn.disabled = !(!!tenderArm && markOk() && !finishing && !finishedBill);
+    if (btn) btn.disabled = !(!!tenderArm && markOk() && !finishing && !finishedBill && !spGateOn());
   }
   $('paySigClear').addEventListener('click', sigClear);
   $('payPassToggle').addEventListener('click', function () {
@@ -1522,6 +1795,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   $('payFinishBtn').addEventListener('click', finishBill);
   function finishBill() {
     if (!curBill || finishing || finishedBill) return;
+    if (spGateOn()) { setTxt('payFinStatus', '⏳ Awaiting guest payment — the ticket closes after the guest pays.'); return; }
     if (!tenderArm) { setTxt('payFinStatus', 'Take the payment above first — then the customer\'s mark, then finish.'); return; }
     if (!markOk()) { setTxt('payFinStatus', 'The customer\'s mark comes first — a signature or a passcode must stand before the bill can finish. There is no skip.'); return; }
     if (markMode === 'sig') {
