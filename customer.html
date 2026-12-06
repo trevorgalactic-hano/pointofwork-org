@@ -75,6 +75,14 @@ input:focus,select:focus{outline:none;border-color:var(--gold)}
 .giftrow.used{opacity:.55}
 .offrow{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.7rem .9rem;margin-top:.6rem}
 .ptsline{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);font-size:.98rem;margin-top:.6rem}
+/* POW-OPENTABS: my open tabs */
+.tabrow{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.7rem .85rem;margin-top:.55rem}
+.tabrow .tabtop{display:flex;justify-content:space-between;align-items:baseline;gap:.8rem}
+.tabrow .tabsub{color:var(--dim);font-size:.86rem}
+.tabrow .tabamt{font-weight:800;white-space:nowrap}
+.tabrow .tabitems{color:var(--dim);font-size:.88rem;margin-top:.15rem}
+.tabrow .tabfoot{display:flex;justify-content:space-between;align-items:center;gap:.8rem;margin-top:.6rem}
+.tabrow .tabstatus{font-weight:700;font-size:.92rem}
 </style>
 <style id="pow-osd-style">
 header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
@@ -153,10 +161,16 @@ html.light.pow-fs body{background:#ffffff}
     <p class="fineprint" style="text-align:center;margin:.7rem 0 0">Free forever for customers — never a tier, never a card. Your password lives only with the sign-in system; POW never stores it.</p>
   </div>
 
-  <!-- ============ the customer home: exactly two sections ============ -->
+  <!-- ============ the customer home: open tabs first, then receipts + rewards ============ -->
   <div id="cuHome" style="display:none">
     <p style="text-align:center;margin:1rem 0 0"><span class="fineprint">Signed in as <b id="cuWho" style="color:var(--ink)"></b></span><br>
     <button class="btn small ghost" id="cuSignOut" type="button" style="margin-top:.45rem">Sign out</button></p>
+
+    <div class="card" id="cuTabsCard">
+      <h2>🧾 MY OPEN TABS</h2>
+      <p class="fineprint" style="margin-top:0">Tabs still open in your name at Point of Work businesses — when the crew closes a ticket to your tab, it waits right here. Pay whenever you're ready; the tab moves to your receipts the moment it closes.</p>
+      <div id="cuTabs"><p class="empty">Reading your tabs…</p></div>
+    </div>
 
     <div class="card" id="cuReceiptsCard">
       <h2>🧾 MY RECEIPTS</h2>
@@ -204,6 +218,13 @@ html.light.pow-fs body{background:#ffffff}
    Scope (Trevor, Dec 5, 19:12): the customer home is EXACTLY two
    sections — 🧾 My Receipts and 🎁 Rewards & Offers. Points live
    inside Rewards (they are part of rewards), never a third section.
+   POW-OPENTABS (Trevor, Dec 5, 23:54): "Close ticket to tab of
+   customer — customer can log in and pay tab at convenience." The
+   🧾 My Open Tabs card stands ABOVE My Receipts: my orders with NO
+   pay: record, their effective totals, a plain-words status (a
+   standing closereq: — the crew's CLOSE TICKET record — reads
+   "💳 Payment requested"), and a PAY TAB door into the guest tab
+   window. Read-only, like the rest of this door: no writes.
    No profile-editing panels: the one optional phone line rides the
    sign-up form because tab matching needs it.
    Records (all pre-existing family shapes — nothing invented here):
@@ -256,6 +277,8 @@ html.light.pow-fs body{background:#ffffff}
   function parseCustomer(body) { var o = jparse(body, 'customer:'); return (o && o.uid) ? o : null; }
   function parseOrder(body) { var o = jparse(body, 'order:'); return (o && typeof o.n === 'number' && Array.isArray(o.items)) ? o : null; }
   function parsePay(body) { var o = jparse(body, 'pay:'); return (o && o.oid) ? o : null; }
+  function parseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
+  function parseCloseReq(body) { var o = jparse(body, 'closereq:'); return (o && o.oid) ? o : null; }
   function parseAdjust(body) { var o = jparse(body, 'adjust:'); return (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) ? o : null; }
   function parseGift(body) { var o = jparse(body, 'gift:'); return (o && o.code) ? o : null; }
   /* POW-GIFTBALANCE: the ONE balance law — a card's balance is
@@ -423,6 +446,27 @@ html.light.pow-fs body{background:#ffffff}
       receipts.push({ biz: place.est, n: e.o.n, at: p.at || pr.row.created_at, total: total, tender: p.tender || e.o.tender || '', order: e.o, oid: e.row.id, adj: adjustmentsFor(e.row.id, rows), tip: (typeof p.tip === 'number' && isFinite(p.tip)) ? p.tip : ((typeof e.o.tip === 'number' && isFinite(e.o.tip)) ? e.o.tip : 0) });
     });
     receipts.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
+    /* 🧾 my open tabs — my orders with NO pay: record (POW-OPENTABS).
+       The crew's CLOSE TICKET sends the ticket to this tab; the
+       customer pays it here whenever they're ready. The moment a
+       pay: record lands, the order leaves this list and stands in
+       receipts above — the same pay: join, read from the other side. */
+    var statusByOid = {}, closeReqByOid = {};
+    (rows || []).forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[String(s.oid)]) statusByOid[String(s.oid)] = s;   /* rows arrive newest-first — the first stands */
+      var cq = parseCloseReq(r.body);
+      if (cq) closeReqByOid[String(cq.oid)] = cq;
+    });
+    var openTabs = [];
+    Object.keys(myIds).forEach(function (id) {
+      if (payByOid[id]) return;   /* paid → closed → a receipt, not an open tab */
+      var e = orders[id], s = statusByOid[id];
+      if (s && s.st === 'VOID') return;   /* a voided tab is not an open tab — nothing is owed */
+      var st = closeReqByOid[id] ? 'payreq' : (s && s.st === 'DONE' ? 'ready' : 'making');
+      openTabs.push({ biz: place.est, place: place, n: e.o.n, at: e.o.at || e.row.created_at, oid: e.row.id, order: e.o, total: effTotal(e.o, e.row.id, rows), st: st });
+    });
+    openTabs.sort(function (a, b) { return String(b.at).localeCompare(String(a.at)); });
     /* 🎁 gifts — one entry per card minted against my orders in
        this room, carrying its LIVE balance (POW-GIFTBALANCE) */
     var giftRecsAll = [];
@@ -475,10 +519,28 @@ html.light.pow-fs body{background:#ffffff}
       var st = giftStates[K];
       if (st && st.def && typeof st.def.ese === 'number' && myEmail && String(st.def.email || '').toLowerCase() === myEmail) eseGifts.push(giftView(st));
     });
-    return { place: place, receipts: receipts, gifts: gifts, coupons: coupons, points: points, member: member, eseEnabled: eseEnabled, eseGifts: eseGifts };
+    return { place: place, receipts: receipts, openTabs: openTabs, gifts: gifts, coupons: coupons, points: points, member: member, eseEnabled: eseEnabled, eseGifts: eseGifts };
   }
 
   /* ---------- rendering ---------- */
+  /* POW-OPENTABS: one open tab's short items line */
+  function tabItemsLine(o) {
+    var parts = [], items = o.items || [];
+    items.forEach(function (it, i) { if (i < 3) parts.push(esc(it.qty) + ' × ' + esc(it.name)); });
+    if (items.length > 3) parts.push('+' + (items.length - 3) + ' more');
+    return parts.join(' · ');
+  }
+  function tabStatusWord(st) {
+    if (st === 'payreq') return '💳 Payment requested';
+    if (st === 'ready') return 'Ready';
+    return 'Being made';
+  }
+  /* the guest tab window for one exact order — the register's own
+     spTabLink shape: /pay?wp=<est>&ch=<channel>&code=<code>&oid=<row id> */
+  function tabPayLink(t) {
+    return location.origin + '/pay?wp=' + encodeURIComponent(t.place.est) + '&ch=' + encodeURIComponent(t.place.channel) +
+      '&code=' + encodeURIComponent(t.place.code) + '&oid=' + encodeURIComponent(t.oid);
+  }
   function receiptDetail(rc) {
     var o = rc.order, h = '';
     o.items.forEach(function (it) {
@@ -498,10 +560,23 @@ html.light.pow-fs body{background:#ffffff}
     return h;
   }
   function renderHome(built) {
-    var rBox = $('cuReceipts'), wBox = $('cuRewards');
-    rBox.innerHTML = ''; wBox.innerHTML = '';
-    var anyReceipt = false, anyReward = false;
+    var rBox = $('cuReceipts'), wBox = $('cuRewards'), tBox = $('cuTabs');
+    rBox.innerHTML = ''; wBox.innerHTML = ''; if (tBox) tBox.innerHTML = '';
+    var anyReceipt = false, anyReward = false, anyTab = false;
     built.forEach(function (b) {
+      if (tBox && b.openTabs && b.openTabs.length) {
+        anyTab = true;
+        var thead = document.createElement('div'); thead.className = 'bizhead';
+        thead.textContent = '🏢 ' + b.place.est;
+        tBox.appendChild(thead);
+        b.openTabs.forEach(function (tb) {
+          var d = document.createElement('div'); d.className = 'tabrow';
+          d.innerHTML = '<div class="tabtop"><span><b>Order #' + esc(tb.n) + '</b> <span class="tabsub">' + esc(fmtDate(tb.at)) + ' · ' + esc(fmtTime(tb.at)) + '</span></span><span class="tabamt">' + money(tb.total) + '</span></div>' +
+            '<div class="tabitems">' + tabItemsLine(tb.order) + '</div>' +
+            '<div class="tabfoot"><span class="tabstatus">' + tabStatusWord(tb.st) + '</span><a class="btn" href="' + esc(tabPayLink(tb)) + '">💳 PAY TAB</a></div>';
+          tBox.appendChild(d);
+        });
+      }
       if (b.receipts.length) {
         anyReceipt = true;
         var head = document.createElement('div'); head.className = 'bizhead';
@@ -550,6 +625,7 @@ html.light.pow-fs body{background:#ffffff}
         });
       }
     });
+    if (tBox && !anyTab) tBox.innerHTML = '<p class="empty">No open tabs — you\'re all settled.</p>';
     if (!anyReceipt) rBox.innerHTML = '<p class="empty">No receipts yet — when you close a tab at a Point of Work business with this email or phone on the order, it lands here.</p>';
     if (!anyReward) wBox.innerHTML = '<p class="empty">No rewards or offers yet — gift cards, points, and offers from the places you visit will gather here.</p>';
   }
@@ -783,7 +859,7 @@ html.light.pow-fs body{background:#ffffff}
   function leaveHome() {
     me = null; myEmail = ''; myPhone = '';
     $('cuHome').style.display = 'none';
-    $('cuReceipts').innerHTML = ''; $('cuRewards').innerHTML = ''; var eg = $('eseGiftResult'); if (eg) eg.innerHTML = ''; eseRows = []; eseBuilt = [];
+    $('cuReceipts').innerHTML = ''; $('cuRewards').innerHTML = ''; var tb0 = $('cuTabs'); if (tb0) tb0.innerHTML = ''; var eg = $('eseGiftResult'); if (eg) eg.innerHTML = ''; eseRows = []; eseBuilt = [];
     $('cuGate').style.display = 'block';
   }
 
