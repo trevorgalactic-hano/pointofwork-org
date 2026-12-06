@@ -619,6 +619,23 @@ function bootDashboard(ready) {
     return null;
   }
   function clockBody(rec) { return 'clock:' + JSON.stringify(rec); }
+  function parseClockEdit(body) {
+    if (String(body || '').indexOf('clockedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(10));
+      if (o && typeof o.sid === 'number' && o.reason) {
+        return {
+          sid: o.sid,
+          in: (typeof o.in === 'number') ? o.in : null,
+          outSet: Object.prototype.hasOwnProperty.call(o, 'out'),
+          out: (typeof o.out === 'number') ? o.out : null,
+          reason: String(o.reason), by: String(o.by || ''), at: (typeof o.at === 'number') ? o.at : 0
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function clockEditBody(rec) { return 'clockedit:' + JSON.stringify(rec); }
   function parseBreak(body) {
     if (String(body || '').indexOf('break:') !== 0) return null;
     try {
@@ -737,18 +754,48 @@ function bootDashboard(ready) {
   var myRole = '';          /* my lead: seat at the picked workplace: 'owner', 'manager', or '' — an employee */
   var myAcctRole = '';      /* 🔒 Role lock: my powlogin: role — my seat stands only when it matches this */
   var leadRowsCache = [];   /* the picked workplace's crew-room rows, scanned for lead: seats */
+  var crewShifts = [];      /* ✏️ POW-CLOCKEDIT: every shift standing in the room (today's + still-open older), effective times */
+  var editBySid = {};       /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid — append-only corrections, layered at read */
+  var clockEditFor = null;  /* ✏️ POW-CLOCKEDIT: the sid whose editor is open, or null */
+  var clockEditBusy = false;
 
+  /* ✏️ POW-CLOCKEDIT: one shift with its correction layered over the base
+     record — the base record itself is never modified. */
+  function layerClock(c) {
+    var e = editBySid[String(c.sid)];
+    if (!e) return c;
+    var o = {};
+    for (var k in c) o[k] = c[k];
+    if (typeof e.in === 'number') o.in = e.in;
+    if (e.outSet) o.out = e.out;
+    o.edit = e;
+    return o;
+  }
   function analyze() {
     var today = dayStr(Date.now());
+    /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid stands (rows arrive
+       newest-first, first seen wins — the family's rule). A correction
+       never rewrites the base clock: record; it layers over it at read,
+       and the effective times below are what every list, duration and
+       total on this page uses. */
+    editBySid = {};
+    roomRows.forEach(function (r) {
+      var e = parseClockEdit(r.body);
+      if (e && !editBySid[String(e.sid)]) editBySid[String(e.sid)] = e;
+    });
     var latest = {};
     roomRows.forEach(function (r) {
       var c = parseClock(r.body);
-      if (!c || c.day !== today) return;
+      if (!c) return;
       var key = c.hero + '|' + c.sid;
       if (!latest[key]) latest[key] = c; /* rows arrive newest-first: first seen is the latest word */
     });
-    var all = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
-    myShifts = all.filter(function (c) { return c.hero === myName; });
+    var all = Object.keys(latest).map(function (k) { return layerClock(latest[k]); }).sort(function (a, b) { return a.in - b.in; });
+    /* the crew clock: today's shifts, plus any older shift still standing
+       open — a forgotten clock-out stays visible here until it is fixed */
+    crewShifts = all.filter(function (c) { return c.day === today || c.out == null; });
+    var todays = all.filter(function (c) { return c.day === today; });
+    myShifts = todays.filter(function (c) { return c.hero === myName; });
     myOpen = null;
     myShifts.forEach(function (c) { if (c.out == null) myOpen = c; });
     /* my break state on the standing shift, as the toggle pages walk it */
@@ -955,7 +1002,7 @@ function bootDashboard(ready) {
       var total = 0;
       myShifts.forEach(function (c) {
         total += (c.out - c.in);
-        html += '<p class="shiftline">Shift: <b>' + esc(fmtClock(c.in)) + ' → ' + esc(fmtClock(c.out)) + '</b> · ' + esc(fmtHrs(c.out - c.in)) + (c.auto ? ' · closed the page' : '') + '</p>';
+        html += '<p class="shiftline">Shift: <b>' + esc(fmtClock(c.in)) + ' → ' + esc(fmtClock(c.out)) + '</b> · ' + esc(fmtHrs(c.out - c.in)) + (c.auto ? ' · closed the page' : '') + (c.edit ? ' · <span title="' + esc('Corrected by ' + c.edit.by + (c.edit.reason ? ' — ' + c.edit.reason : '')) + '">✏️ edited by ' + esc(c.edit.by) + '</span>' : '') + '</p>';
       });
       html += '<p class="shiftline">Total on the clock today: <b>' + esc(fmtHrs(total)) + '</b> at <b>' + esc(kitEst(cur)) + '</b>.</p>' +
         '<button class="btn bigclock" id="shiftBtn" data-stage="in" type="button"' + dis + '>🟢 CLOCK IN — a second shift</button>';
@@ -964,10 +1011,97 @@ function bootDashboard(ready) {
         '<p class="shiftline">Ready when you are, ' + esc(myName) + '. Clocking in starts your shift at <b>' + esc(kitEst(cur)) + '</b> — and puts you in the Point of Work system for the day.</p>' +
         '<button class="btn bigclock" id="shiftBtn" data-stage="in" type="button"' + dis + '>🟢 CLOCK IN — start the shift</button>';
     }
+    if (myRole === 'owner' || myRole === 'manager') html += crewClockHtml();
     box.innerHTML = html;
     var btn = $('shiftBtn');
     if (btn) btn.addEventListener('click', shiftToggle);
+    var ebs = box.querySelectorAll('[data-cedit]');
+    for (var ei = 0; ei < ebs.length; ei++) ebs[ei].addEventListener('click', function () { openClockEdit(Number(this.getAttribute('data-cedit'))); });
+    var svb = box.querySelector('[data-cedit-save]');
+    if (svb) svb.addEventListener('click', function () { saveClockEdit(Number(this.getAttribute('data-cedit-save'))); });
+    var cxb = box.querySelector('[data-cedit-cancel]');
+    if (cxb) cxb.addEventListener('click', function () { clockEditFor = null; renderClock(); });
   }
+  /* ---------- ✏️ CREW CLOCK — the owner/manager shift list + corrections ----------
+     Trevor's order (Dec 5, 2026): "How do I get into time clock and edit
+     clock." Every shift standing in this workplace's room is listed for
+     the owner and managers in the MY SHIFT card, each row with its
+     ✏️ Edit. A correction is ONE append-only clockedit: record — signed,
+     with its reason — layered over the base record at read (analyze);
+     the base clock: record is never rewritten, the employee sees their
+     corrected shift with its ✏️ edited marker, and the editor itself is
+     rendered for owner/manager seats only. Setting a clock-out here is
+     the fix for a forgotten clock-out; the clockstay law is untouched —
+     a page close still writes nothing, and an edit is a separate,
+     signed act by an owner or manager, never a self punch. */
+  function dtLocal(ts) {
+    var d = new Date(ts);
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()) + 'T' + pad2(d.getHours()) + ':' + pad2(d.getMinutes());
+  }
+  function dtParse(v) {
+    if (!v) return null;
+    var t = new Date(v).getTime();
+    return isNaN(t) ? null : t;
+  }
+  function crewClockHtml() {
+    var html = '<h3 style="margin:1rem 0 .3rem">👥 CREW CLOCK — today</h3>';
+    if (!crewShifts.length) {
+      html += '<p class="shiftline">No crew clock records today yet.</p>';
+      return html;
+    }
+    crewShifts.forEach(function (c) {
+      var stale = c.day !== dayStr(Date.now());
+      html += '<p class="shiftline"><b>' + esc(c.hero) + '</b> · <b>' + esc(fmtClock(c.in)) + ' → ' + (c.out != null ? esc(fmtClock(c.out)) : '…') + '</b>';
+      if (c.out != null) html += ' · ' + esc(fmtHrs(c.out - c.in));
+      else html += ' · still on the clock';
+      if (stale) html += ' · ⚠️ clock-out never recorded (' + esc(c.day) + ')';
+      if (c.edit) html += ' · <span title="' + esc('Corrected by ' + c.edit.by + (c.edit.reason ? ' — ' + c.edit.reason : '')) + '">✏️ edited by ' + esc(c.edit.by) + '</span>';
+      html += ' <button class="btn ghost small" type="button" data-cedit="' + c.sid + '">✏️ Edit</button></p>';
+      if (clockEditFor === c.sid) html += clockEditFormHtml(c);
+    });
+    return html;
+  }
+  function clockEditFormHtml(c) {
+    var dis = clockEditBusy ? ' disabled' : '';
+    return '<div class="ceditbox" style="border:1px solid var(--line);border-radius:.6rem;padding:.7rem;margin:.4rem 0 .8rem">' +
+      '<p class="shiftline" style="margin-top:0">Correcting <b>' + esc(c.hero) + '</b>\'s shift — the original record stays untouched; this correction is added on top of it, signed with your name and its reason.</p>' +
+      '<label class="shiftline" style="display:block;margin:.4rem 0">Clock-in<br><input type="datetime-local" id="ceIn" value="' + dtLocal(c.in) + '" style="width:100%"></label>' +
+      '<label class="shiftline" style="display:block;margin:.4rem 0">Clock-out<br><input type="datetime-local" id="ceOut" value="' + (c.out != null ? dtLocal(c.out) : '') + '" style="width:100%"></label>' +
+      '<p class="fineprint" style="margin:.2rem 0">Leave clock-out empty to keep the shift open. Setting it here is how a forgotten clock-out gets fixed.</p>' +
+      '<label class="shiftline" style="display:block;margin:.4rem 0">Reason (required)<br><input type="text" id="ceReason" placeholder="e.g. Forgot to clock out — verified with the crew" style="width:100%"></label>' +
+      '<p style="margin:.5rem 0 0"><button class="btn" type="button" data-cedit-save="' + c.sid + '"' + dis + '>💾 SAVE CORRECTION</button> ' +
+      '<button class="btn ghost" type="button" data-cedit-cancel' + dis + '>✕ Cancel</button></p></div>';
+  }
+  function openClockEdit(sid) {
+    if (myRole !== 'owner' && myRole !== 'manager') return;
+    clockEditFor = sid;
+    renderClock();
+  }
+  function saveClockEdit(sid) {
+    if (clockEditBusy || !cur) return;
+    if (myRole !== 'owner' && myRole !== 'manager') return;
+    var inEl = $('ceIn'), outEl = $('ceOut'), rsEl = $('ceReason');
+    var reason = rsEl ? trim(rsEl.value) : '';
+    if (!reason) { $('clockStatus').textContent = '✏️ A reason is required — every clock correction is signed with its why. Nothing was saved.'; return; }
+    var ein = inEl ? dtParse(inEl.value) : null;
+    if (ein == null) { $('clockStatus').textContent = '✏️ The clock-in time could not be read — check it and try again. Nothing was saved.'; return; }
+    var eout = null;
+    if (outEl && trim(outEl.value)) {
+      eout = dtParse(outEl.value);
+      if (eout == null) { $('clockStatus').textContent = '✏️ The clock-out time could not be read — check it and try again. Nothing was saved.'; return; }
+    }
+    if (eout != null && eout < ein) { $('clockStatus').textContent = '✏️ Clock-out is before clock-in — check the times. Nothing was saved.'; return; }
+    var rec = { v: 1, sid: sid, in: ein, out: eout, reason: reason, by: myName, at: Date.now() };
+    clockEditBusy = true;
+    insertMsg(ordersRoom(cur), clockEditBody(rec), function (row) {
+      clockEditBusy = false;
+      if (!row) { $('clockStatus').textContent = 'The correction could not be saved — check your connection and try again.'; renderClock(); return; }
+      clockEditFor = null;
+      $('clockStatus').textContent = '✏️ Correction saved — the shift now reads with the corrected times, signed by ' + myName + '.';
+      loadRoom();
+    });
+  }
+
   /* ---------- ⛶ the screen takeover ----------
      The same tap that clocks you in also asks the browser for the whole
      screen (Trevor's order, Dec 5, 2026) — requested inside the tap itself,
