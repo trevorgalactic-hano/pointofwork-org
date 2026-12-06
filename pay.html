@@ -168,6 +168,9 @@ html.pow-guest #powGuestTab,body.pow-guest #powGuestTab{display:block}
 .gt-giftrow input{flex:1 1 170px;max-width:290px;padding:.55rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink);text-transform:uppercase}
 .gt-zero{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
 .gt-tiprow{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin:.5rem 0}
+.gt-tipask{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
+.gt-tiprrow{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:center;margin-top:.5rem}
+.gt-tiprrow input{flex:1 1 140px;max-width:220px;padding:.55rem .7rem;font-size:1rem;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:var(--ink)}
 .btn.ghost.gt-on{background:var(--ink);color:#000;border-color:var(--ink)}
 </style>
 </head>
@@ -353,8 +356,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div id="powGuestTab"></div>
 
   <footer class="foot">
-    <p>POW by Totally New Technologies · Made with a human and Muse AI.<br>
-    <span class="heart">❤️🤍💙</span></p>
+    <p>Point of Work by Totally New Technologies</p>
   </footer>
 </div>
 
@@ -2220,6 +2222,9 @@ label();
   function gtParseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
   function gtParsePay(body) { var o = jparse(body, 'pay:'); return (o && o.oid) ? o : null; }
   function gtParseClaim(body) { var o = jparse(body, 'payclaim:'); return (o && o.oid) ? o : null; }
+  /* POW-TIPASK: the guest's own tip pick — tip: {v:1, oid, amt, pct?, by, at};
+     rows arrive newest-first, so the first one seen for the tab stands */
+  function gtParseGuestTip(body) { var o = jparse(body, 'tip:'); return (o && o.oid && typeof o.amt === 'number' && isFinite(o.amt)) ? o : null; }
   function gtParseSettings(body) {
     var o = jparse(body, 'settings:');
     if (!o) return null;
@@ -2363,11 +2368,12 @@ label();
 
   /* ---------- picking the tab ---------- */
   function gtBuildModel(rows) {
-    var statusByOid = {}, payByOid = {}, claimByOid = {}, settings = null, orders = [];
+    var statusByOid = {}, payByOid = {}, claimByOid = {}, guestTipByOid = {}, settings = null, orders = [];
     (rows || []).forEach(function (r) {
       var s = gtParseStatus(r.body); if (s && !statusByOid[String(s.oid)]) statusByOid[String(s.oid)] = s;
       var p = gtParsePay(r.body); if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = p;
       var c = gtParseClaim(r.body); if (c && !claimByOid[String(c.oid)]) claimByOid[String(c.oid)] = c;
+      var gt2 = gtParseGuestTip(r.body); if (gt2 && !guestTipByOid[String(gt2.oid)]) guestTipByOid[String(gt2.oid)] = gt2;
       if (!settings) settings = gtParseSettings(r.body);
       var o = gtParseOrder(r.body); if (o) orders.push({ row: r, o: o });
     });
@@ -2403,6 +2409,7 @@ label();
       status: st ? st.st : 'NEW',
       pay: payByOid[String(oid)] || null,
       claim: claimByOid[String(oid)] || null,
+      guestTip: guestTipByOid[String(oid)] || null,
       settings: settings || { sqApp: '', sqLoc: '', sqLink: '' },
       gifts: gtGiftByCode(rows),
       math: math,
@@ -2413,7 +2420,7 @@ label();
   }
 
   /* ---------- rendering ---------- */
-  var gtState = { model: null, cardOpened: false, busy: false, giftMsg: '', giftBusy: false, zeroTipPct: null, zeroBusy: false, zeroClosed: false, zeroQueue: false };
+  var gtState = { model: null, cardOpened: false, busy: false, giftMsg: '', giftBusy: false, zeroTipPct: null, zeroBusy: false, zeroClosed: false, zeroQueue: false, tipBusy: false, tipCustomOpen: false, zeroTipCustom: null };
   function gtReceiptHtml(m) {
     var o = m.o, L = [];
     L.push('<h2 style="text-align:center;margin-bottom:.2rem">🧾 YOUR TAB — ' + esc(gtEst.toUpperCase()) + '</h2>');
@@ -2430,11 +2437,17 @@ label();
     }
     else if (typeof o.tax === 'number' && o.tax > 0) L.push('<div class="gt-line"><span>Tax (' + String(round2(o.taxRate || 0)) + '%)</span><span>' + money(o.tax) + '</span></div>');
     else if (typeof o.tax === 'number') L.push('<div class="gt-line"><span>Tax</span><span>' + money(0) + '</span></div>');
-    if (typeof o.tip === 'number' && o.tip > 0) L.push('<div class="gt-line"><span>Tip</span><span>' + money(o.tip) + '</span></div>');
+    /* POW-TIPASK: a standing guest pick is the tab's tip — its line stands
+       here and the total due below carries it (eff + tip). No pick → the
+       order's own tip line and total, exactly as before. A paid tab keeps
+       its base face: the close already filed the final tip on the pay:. */
+    var gTip = (!m.pay && m.guestTip && typeof m.guestTip.amt === 'number') ? round2(m.guestTip.amt) : null;
+    if (gTip !== null) { if (gTip > 0) L.push('<div class="gt-line"><span>Tip</span><span>' + money(gTip) + '</span></div>'); }
+    else if (typeof o.tip === 'number' && o.tip > 0) L.push('<div class="gt-line"><span>Tip</span><span>' + money(o.tip) + '</span></div>');
     m.adjLines.forEach(function (al) {
       L.push('<div class="gt-line"><span>' + esc(al.text) + '</span><span>−' + money(al.amt) + '</span></div>');
     });
-    L.push('<div class="gt-total">' + money(m.math.eff) + '</div>');
+    L.push('<div class="gt-total">' + money(round2(m.math.eff + (gTip ? gTip : 0))) + '</div>');
     return L.join('');
   }
   /* ---------- 🧾 GET YOUR RECEIPT (POW-GUESTRECEIPT, Dec 5, 2026) ----------
@@ -2470,9 +2483,11 @@ label();
     else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
     var tip = (typeof o.tip === 'number') ? o.tip : (m.pay && typeof m.pay.tip === 'number' ? m.pay.tip : null);
+    var gTipT = (!m.pay && m.guestTip && typeof m.guestTip.amt === 'number') ? round2(m.guestTip.amt) : null;   /* POW-TIPASK: the standing pick, as on the tab's face */
+    if (gTipT !== null) tip = gTipT;
     if (typeof tip === 'number' && tip > 0) L.push('Tip: ' + money(tip));
     m.adjLines.forEach(function (al) { L.push(al.text + ': −' + money(al.amt)); });
-    L.push('TOTAL: ' + money(m.math.eff));
+    L.push('TOTAL: ' + money(round2(m.math.eff + (gTipT ? gTipT : 0))));
     if (m.pay) L.push('✅ Paid & closed — thank you!');
     L.push('Your tab: ' + location.href);
     L.push('Powered by POW — Point of Work Systems');
@@ -2639,6 +2654,7 @@ label();
     });
     h += '<button class="btn ghost' + (gtState.zeroTipPct === 0 ? ' gt-on' : '') + '" id="gtTip0" type="button">No tip</button>';
     h += '</div>';
+    if (gtState.zeroTipCustom != null) h += '<p class="fineprint" style="text-align:center">💚 Your picked tip: ' + money(gtState.zeroTipCustom) + ' — it rides this close; tap a tip above to change it.</p>';
     h += '<div class="btnrow"><button class="btn big" id="gtZeroClose" type="button">CLOSE MY TAB</button></div>';
     h += '<div class="statusline" id="gtZeroStatus"></div></div>';
     return h;
@@ -2646,7 +2662,7 @@ label();
   function gtWireZero(m, zg) {
     [10, 15, 20, 0].forEach(function (p) {
       var b = $('gtTip' + p);
-      if (b) b.addEventListener('click', function () { gtState.zeroTipPct = p; gtRender(gtState.model); });
+      if (b) b.addEventListener('click', function () { gtState.zeroTipPct = p; gtState.zeroTipCustom = null; gtRender(gtState.model); });
     });
     var cb = $('gtZeroClose');
     if (cb) cb.addEventListener('click', function () { gtZeroClose(); });
@@ -2666,8 +2682,13 @@ label();
       var zg = gtZeroGift(fresh);
       if (!zg) { gtState.zeroBusy = false; gtLoad(); return; }          /* no longer a gift-zeroed tab — stand down */
       var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
-      var pct = (typeof gtState.zeroTipPct === 'number') ? gtState.zeroTipPct : 0;
-      var tip = round2(zg.preGift * pct / 100);
+      /* POW-TIPASK: the panel's own pick wins; untouched, the guest's
+         standing pick from the tip row rides (custom $ included) */
+      var tip;
+      if (typeof gtState.zeroTipPct === 'number') tip = round2(zg.preGift * gtState.zeroTipPct / 100);
+      else if (gtState.zeroTipCustom != null) tip = round2(gtState.zeroTipCustom);
+      else if (fresh.guestTip && typeof fresh.guestTip.amt === 'number') tip = round2(fresh.guestTip.amt);
+      else tip = 0;
       var payRec = { oid: fresh.oid, confirm: 'gift-card', server: gtHolder(fresh, rows), total: 0, tip: tip, at: new Date().toISOString() };
       gtInsert('pay:' + JSON.stringify(payRec), hero).then(function (r1) {
         if (!r1) { fail('That could not be closed — check your connection and try again.'); return; }
@@ -2714,6 +2735,14 @@ label();
     var h = '<div class="card">' + gtReceiptHtml(m);
     var zg = gtZeroGift(m);
     if (zg) {
+      /* POW-TIPASK: a tip already picked in the tip row preselects here —
+         a % pick lights its button, No tip lights No tip, a custom $ rides
+         as the close's tip (shown on the panel) — never asked cold twice */
+      if (gtState.zeroTipPct === null && gtState.zeroTipCustom === null && m.guestTip) {
+        if (typeof m.guestTip.pct === 'number' && (m.guestTip.pct === 10 || m.guestTip.pct === 15 || m.guestTip.pct === 20)) gtState.zeroTipPct = m.guestTip.pct;
+        else if (m.guestTip.amt === 0) gtState.zeroTipPct = 0;
+        else if (m.guestTip.amt > 0) gtState.zeroTipCustom = round2(m.guestTip.amt);
+      }
       h += gtZeroPanelHtml(m, zg);
     } else {
     h += '<h2 style="text-align:center;margin-top:1rem">CLOSE OUT YOUR TAB</h2>';
@@ -2728,6 +2757,7 @@ label();
       h += '<p class="fineprint" style="font-size:.98rem">' + esc(gtClaimedText(m.claim.via)) + '</p>';
       h += '<p class="fineprint" style="text-align:center">Changed your mind? Pick another way below — your server follows your latest word.</p>';
     }
+    if (m.math.eff > 0) h += gtTipRowHtml(m);
     h += '<div id="gtOptions">';
       if (m.settings.sqLink) {
         h += '<div class="btnrow"><button class="btn big" id="gtCardBtn" type="button">💳 PAY WITH PHONE</button></div>';
@@ -2758,9 +2788,76 @@ label();
     if (sv) sv.addEventListener('click', function () { gtClaim('server'); });
     var kb = $('gtCounterBtn');
     if (kb) kb.addEventListener('click', function () { gtClaim('counter'); });
+    gtWireTip(m);
     gtWireReceipt(m);
     gtWireGift();
     if (zg) gtWireZero(m, zg);
+  }
+  /* ---------- 💚 ASK FOR A TIP (POW-TIPASK, Dec 6, 2026) ----------
+     Trevor's order, after settling his own test bill: "Awesome great
+     work it need to ask for tip tho!" The ask now stands on EVERY
+     payment path, not only the gift-card zero-close: in the CLOSE OUT
+     block of an open tab with a due, a 💚 Add a tip? row — 10% / 15% /
+     20% (figured on the pre-tax subtotal, never taxed) / Custom $ /
+     No tip, the family's options. Picking is optional and never blocks
+     the payment choices below it. A pick writes ONE tip: record
+     {v:1, oid, amt, pct?, by, at} in the tab's room — the latest pick
+     stands, a re-pick supersedes, No tip writes amt 0, and nothing
+     writes before the first pick. The standing pick shows as the tab's
+     Tip line, the due everywhere becomes total + tip, the claims
+     written after it carry it, and the register's close files it. */
+  function gtTipBase(m) { var o = (m && m.o) || {}; return (typeof o.subtotal === 'number') ? o.subtotal : (Number(o.total) || 0); }
+  function gtTipRowHtml(m) {
+    var sub = gtTipBase(m), pick = m.guestTip || null;
+    var h = '<div class="gt-tipask"><p class="fineprint" style="text-align:center;font-size:.98rem;margin:.2rem 0">💚 Add a tip?</p>';
+    h += '<div class="gt-tiprow">';
+    [10, 15, 20].forEach(function (p) {
+      var on = !!(pick && typeof pick.pct === 'number' && pick.pct === p);
+      h += '<button class="btn ghost' + (on ? ' gt-on' : '') + '" id="gtAskTip' + p + '" type="button">' + p + '% · ' + money(round2(sub * p / 100)) + '</button>';
+    });
+    var custOn = !!(pick && typeof pick.pct !== 'number' && pick.amt > 0);
+    h += '<button class="btn ghost' + (custOn ? ' gt-on' : '') + '" id="gtAskTipCustom" type="button">Custom $' + (custOn ? ' · ' + money(pick.amt) : '') + '</button>';
+    h += '<button class="btn ghost' + (pick && pick.amt === 0 ? ' gt-on' : '') + '" id="gtAskTip0" type="button">No tip</button>';
+    h += '</div>';
+    if (pick) h += '<p class="fineprint" style="text-align:center">💚 Tip picked: ' + money(pick.amt) + ' — thank you! Tap another to change it.</p>';
+    if (gtState.tipCustomOpen) {
+      h += '<div class="gt-tiprrow"><input id="gtTipCustomAmt" type="number" min="0" step="0.01" placeholder="$ tip" aria-label="Custom tip in dollars"><button class="btn" id="gtTipCustomSet" type="button">Set tip</button></div>';
+    }
+    h += '<div class="statusline" id="gtTipStatus"></div></div>';
+    return h;
+  }
+  function gtWireTip(m) {
+    [10, 15, 20].forEach(function (p) {
+      var b = $('gtAskTip' + p);
+      if (b) b.addEventListener('click', function () { gtPickTip({ pct: p, amt: round2(gtTipBase(m) * p / 100) }); });
+    });
+    var nb = $('gtAskTip0');
+    if (nb) nb.addEventListener('click', function () { gtPickTip({ amt: 0 }); });
+    var cb = $('gtAskTipCustom');
+    if (cb) cb.addEventListener('click', function () { gtState.tipCustomOpen = !gtState.tipCustomOpen; gtRender(gtState.model); });
+    var sb = $('gtTipCustomSet');
+    if (sb) sb.addEventListener('click', function () {
+      var inp = $('gtTipCustomAmt'), v = inp ? Number(inp.value) : NaN;
+      if (isNaN(v) || v < 0) { var st = $('gtTipStatus'); if (st) st.textContent = 'Type the tip amount first — dollars and cents.'; return; }
+      gtPickTip({ amt: round2(v) });
+    });
+  }
+  function gtPickTip(pick) {
+    var m = gtState.model;
+    if (!m || !m.found || m.pay || gtState.tipBusy) return;
+    gtState.tipBusy = true;
+    var st = $('gtTipStatus'); if (st) st.textContent = 'Adding your tip…';
+    var hero = (m.o.forName && m.o.forName !== 'the counter') ? m.o.forName : 'Guest';
+    var rec = { v: 1, oid: m.oid, amt: round2(Number(pick.amt) || 0) };
+    if (typeof pick.pct === 'number') rec.pct = pick.pct;
+    rec.by = hero;
+    rec.at = new Date().toISOString();
+    gtInsert('tip:' + JSON.stringify(rec), hero).then(function (row) {
+      gtState.tipBusy = false;
+      gtState.tipCustomOpen = false;
+      if (!row) { var s2 = $('gtTipStatus'); if (s2) s2.textContent = 'That tip could not be saved — check your connection and try again.'; return; }
+      gtLoad();
+    });
   }
   function gtClaim(via) {
     var m = gtState.model;
@@ -2770,7 +2867,10 @@ label();
     var st = $('gtStatus');
     if (st) st.textContent = 'Marking your tab…';
     var hero = (m.o.forName && m.o.forName !== 'the counter') ? m.o.forName : 'Guest';
-    gtInsert('payclaim:' + JSON.stringify({ v: 1, oid: m.oid, via: via, at: new Date().toISOString() }), hero).then(function (row) {
+    var claimRec = { v: 1, oid: m.oid, via: via };
+    if (m.guestTip && typeof m.guestTip.amt === 'number') claimRec.tip = round2(m.guestTip.amt);   /* POW-TIPASK: the guest's picked tip rides the claim */
+    claimRec.at = new Date().toISOString();
+    gtInsert('payclaim:' + JSON.stringify(claimRec), hero).then(function (row) {
       gtState.busy = false;
       if (!row) { var s2 = $('gtStatus'); if (s2) s2.textContent = 'That could not be marked — check your connection and try again.'; return; }
       gtLoad();
@@ -2788,7 +2888,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, giftState: gtGiftState, giftRecs: gtGiftRecs, giftFindWp: gtGiftFindWp, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, giftState: gtGiftState, giftRecs: gtGiftRecs, giftFindWp: gtGiftFindWp, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer, parseGuestTip: gtParseGuestTip, pickTip: gtPickTip, tipRowHtml: gtTipRowHtml };
 })();
 /* POW-GUESTTAB-END */
 </script>
