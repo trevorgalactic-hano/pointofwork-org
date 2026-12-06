@@ -152,6 +152,33 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   </div>
 
   <div id="gmMain" style="display:none">
+    <div class="card" id="gmAcctCard" style="padding:.65rem .95rem">
+      <div id="gmAcctOut">
+        <span>👤 <b>Have a customer account?</b></span>
+        <button class="btn small ghost" id="gmLoginOpen" type="button" style="margin-left:.5rem">Log in</button>
+        <span class="fineprint" style="margin-left:.5rem">Optional — ordering never needs it. Logged in, your receipt lands in your Wallet.</span>
+      </div>
+      <div id="gmAcctForm" style="display:none;margin-top:.6rem">
+        <div class="fld">
+          <label for="gmLiEmail"><b>Email</b> — your customer account</label>
+          <input type="text" id="gmLiEmail" maxlength="80" placeholder="you@example.com" autocomplete="username" inputmode="email">
+        </div>
+        <div class="fld">
+          <label for="gmLiPw"><b>Password</b></label>
+          <input type="password" id="gmLiPw" placeholder="Your password" autocomplete="current-password">
+        </div>
+        <button class="btn" id="gmLoginBtn" type="button">Log in</button>
+        <button class="btn small ghost" id="gmLoginCancel" type="button">Not now</button>
+        <div class="statusline" id="gmLoginStatus"></div>
+        <p class="fineprint" style="margin:.4rem 0 0">No account yet? <a href="/customer">Make one free at your customer dashboard</a> — free forever, never a card.</p>
+      </div>
+      <div id="gmAcctIn" style="display:none">
+        <span id="gmAcctWho">👤</span>
+        <span id="gmAcctEse" style="display:none;margin-left:.6rem">Your orders here earn ESE 🪙</span>
+        <button class="btn small ghost" id="gmLogoutBtn" type="button" style="margin-left:.6rem">Sign out</button>
+      </div>
+    </div>
+
     <div class="card">
       <h2 id="gmMenuHead">🍽️ The menu</h2>
       <p class="fineprint" id="gmForLine" style="margin-top:0"></p>
@@ -304,7 +331,28 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
    counter. The after-path tip lives in the panel's shown total only —
    the register writes a tip onto an order at creation (rec.tip) and
    no record shape adds one later, so no tip record is invented here
-   (see this build's report). ===== */
+   (see this build's report).
+
+   CUSTOMER LOG-IN ON THE MENU (POW-MENULOGIN, Dec 5, 2026, Trevor's
+   order): a guest who receives a menu built with Point of Work Systems
+   gets the OPTION to log in with their customer account — an option,
+   never a gate. Signed out, this page orders exactly as it always
+   has. The sign-in is the customer door's own (the same Supabase
+   project, sb.auth.signInWithPassword, email + password, inline —
+   the page never navigates away, so the order being built survives
+   the sign-in untouched). Supabase keeps the session on the device,
+   so a returning guest is recognized on the next open. Signed in,
+   the slim bar at the top shows 👤 <their name> and — only when this
+   business's settings: record carries ese:1 (pos.html's read of the
+   flag) — the line "Your orders here earn ESE 🪙"; a business that
+   doesn't mint never gets the promise. An order placed signed in
+   carries cust {email, name, phone} from the customer's own
+   customer: profile record in pow:customers: the account email
+   always, their saved name / phone winning over what was typed on
+   this form (the typed values ride only where the profile has
+   none). That cust is what lands the receipt in their Wallet / My
+   Receipts and lets the register's close credit their ESE. via
+   stays 'qr'; an mkt yes on the form stays the form's own. ===== */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -327,6 +375,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var sb = null;
   var menuItems = [], taxRate = 0, menuSeen = false;
   var guestPay = 'after', sqLink = '', sqApp = '', sqLoc = '';
+  var bizEse = 0;         /* POW-MENULOGIN: this business's settings: ese flag (pos.html's read — 1/true only) */
+  var acctUser = null, acctEmail = '', acctProfile = null;   /* POW-MENULOGIN: the signed-in customer + their customer: record */
   var pad = [];           /* [{name, price, qty}] */
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
   var tipCustom = null;   /* …or a custom dollar amount, when Custom $ is picked */
@@ -658,13 +708,14 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           sqLink = (typeof st.sqLink === 'string' && /^https?:\/\//i.test(st.sqLink)) ? st.sqLink : '';
           sqApp = (typeof st.sqApp === 'string') ? st.sqApp : '';
           sqLoc = (typeof st.sqLoc === 'string') ? st.sqLoc : '';
+          bizEse = (st.ese === 1 || st.ese === true) ? 1 : 0;
           break;
         }
       }
       todayOrders = 0;
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) todayOrders++; });
       menuSeen = true;
-      renderMenu(); renderPayLine(); renderTicket();
+      renderMenu(); renderPayLine(); renderTicket(); renderAcct();
       renderOrders(); refreshStatuses();
     });
   }
@@ -1002,10 +1053,92 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (rwState.name) mc.name = rwState.name;
       rec.cust = mc;
     }
+    if (acctUser && acctEmail) {
+      /* 👤 POW-MENULOGIN: a signed-in customer's order carries their
+         profile contact — the account email always (it is what lands
+         the receipt in their Wallet and lets the register's close
+         credit their ESE); their SAVED name / phone win over what was
+         typed on this form, and the typed values ride only where the
+         profile has none. An mkt yes on the form stays the form's own
+         — nothing added, nothing stripped — and via stays 'qr'. */
+      var lc = {};
+      if (rec.cust) { for (var lk in rec.cust) lc[lk] = rec.cust[lk]; }
+      lc.email = acctEmail;
+      var pnm = acctProfile ? trim(acctProfile.name) : '';
+      var pph = acctProfile ? trim(acctProfile.phone) : '';
+      if (pnm) lc.name = pnm;
+      else if (!lc.name) { var tnm = trim($('gmName').value); if (tnm) lc.name = tnm; }
+      if (pph && gmCustDigits(pph).length >= 7) lc.phone = pph;
+      else if (!lc.phone) { var tph = trim(($('gmPhone') || {}).value); if (tph && gmCustDigits(tph).length >= 7) lc.phone = tph; }
+      if (lc.email || lc.phone) rec.cust = lc;
+    }
     var tipAmt = padTip();
     if (tipAmt > 0) rec.tip = tipAmt;
     return rec;
   }
+
+  /* ---------- 👤 CUSTOMER LOG-IN (POW-MENULOGIN) ----------
+     The customer door's own sign-in, mirrored: same project, same
+     sb.auth.signInWithPassword, email + password, answered inline —
+     this page never navigates, so the pad being built is untouched
+     by signing in or out. The profile read is the customer door's
+     own too: the newest customer: record in pow:customers whose uid
+     is the signed-in user's id. */
+  function parseCustomerRec(body) {
+    if (String(body || '').indexOf('customer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return o; } catch (e) {}
+    return null;
+  }
+  function renderAcct() {
+    var out = $('gmAcctOut'), inn = $('gmAcctIn');
+    if (!out || !inn) return;
+    if (!acctUser) { out.style.display = 'block'; inn.style.display = 'none'; return; }
+    out.style.display = 'none';
+    $('gmAcctForm').style.display = 'none';
+    inn.style.display = 'block';
+    var nm = (acctProfile && trim(acctProfile.name)) ? trim(acctProfile.name) : acctEmail;
+    $('gmAcctWho').textContent = '👤 ' + nm;
+    $('gmAcctEse').style.display = bizEse ? 'inline' : 'none';
+  }
+  function fetchAcctProfile() {
+    if (!sb || !acctUser) return;
+    try {
+      sb.from('chat_messages').select('id,body,created_at').eq('room', 'pow:customers').order('created_at', { ascending: false }).limit(300)
+        .then(function (r) {
+          var rows = (r && !r.error && Array.isArray(r.data)) ? r.data : [];
+          var found = null;
+          for (var i = 0; i < rows.length; i++) { var c = parseCustomerRec(rows[i].body); if (c && c.uid === acctUser.id) { found = c; break; } }
+          acctProfile = found;
+          renderAcct();
+        }, function () {});
+    } catch (e) {}
+  }
+  function acctIn(user) {
+    acctUser = user; acctEmail = String(user.email || '').toLowerCase(); acctProfile = null;
+    renderAcct(); fetchAcctProfile();
+  }
+  function acctOut() { acctUser = null; acctEmail = ''; acctProfile = null; renderAcct(); }
+  function gmDoLogin() {
+    var st = $('gmLoginStatus');
+    var email = trim($('gmLiEmail').value).toLowerCase(), pw = $('gmLiPw').value;
+    if (!email || !pw) { st.textContent = 'Type your email and password.'; return; }
+    if (!sb) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    st.textContent = 'Signing you in…';
+    sb.auth.signInWithPassword({ email: email, password: pw }).then(function (res) {
+      if (res && res.error) { st.textContent = res.error.message || 'That email and password did not match — try once more.'; return; }
+      var user = res && res.data ? res.data.user : null;
+      if (user) { st.textContent = ''; acctIn(user); }
+      else st.textContent = 'That email and password did not match — try once more.';
+    }, function () { st.textContent = 'Sign-in did not go through — check your connection and try once more.'; });
+  }
+  $('gmLoginOpen').addEventListener('click', function () { $('gmAcctForm').style.display = 'block'; var e = $('gmLiEmail'); if (e) e.focus(); });
+  $('gmLoginCancel').addEventListener('click', function () { $('gmAcctForm').style.display = 'none'; $('gmLoginStatus').textContent = ''; });
+  $('gmLoginBtn').addEventListener('click', gmDoLogin);
+  $('gmLiPw').addEventListener('keydown', function (ev) { if (ev && (ev.key === 'Enter' || ev.keyCode === 13)) gmDoLogin(); });
+  $('gmLogoutBtn').addEventListener('click', function () {
+    if (sb && sb.auth && sb.auth.signOut) { try { sb.auth.signOut().then(function () { acctOut(); }, function () { acctOut(); }); } catch (e) { acctOut(); } }
+    else acctOut();
+  });
 
   $('gmPlace').addEventListener('click', function () {
     if (placing || placed || !pad.length) return;
@@ -1051,6 +1184,13 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     return;
   }
   sb = window.supabase.createClient(SB_URL, SB_KEY);
+  /* POW-MENULOGIN: if this device already carries the customer's own
+     Supabase session (the customer door keeps it the same way), they
+     are recognized on open — recognized, never required. */
+  try {
+    sb.auth.getSession().then(function (r) { var sess = r && r.data ? r.data.session : null; if (sess && sess.user) acctIn(sess.user); }, function () {});
+    if (sb.auth.onAuthStateChange) { try { sb.auth.onAuthStateChange(function (event) { if (event === 'SIGNED_OUT') acctOut(); }); } catch (e) {} }
+  } catch (e) {}
   loadRoom();
 })();
 </script>
