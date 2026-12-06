@@ -3049,7 +3049,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   var armed = false, player = null, playQueue = [], playing = null, recent = [], foldTimer = null;
   var missed = [];
   var pageCh = null, pagePoll = null, popQueue = [], currentPop = null, heldPages = [], heldState = null, heldAt = 0;
-  var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null;
+  var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null, pressActive = false, endPressRef = null;
 
   function loadStation() {
     try { var s = JSON.parse(localStorage.getItem(ST_KEY) || 'null'); if (s && s.room) return s; } catch (e) {}
@@ -3441,6 +3441,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       armAudio();
       if (holding || capCtx) return;
       holding = true;
+      pressActive = true;
       startCapture(bar);
     });
     /* THE RELEASE NET — Trevor's law (Dec 6, 2026): the moment the finger
@@ -3454,26 +3455,43 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
        stamped stale (capGen++), so when the stream finally lands it is
        closed on arrival and never records — before this net, that release
        was swallowed whole (stopCapture had nothing to stop yet) and the
-       late start recorded unattended, words and all, until the timer. */
+       late start recorded unattended, words and all, until the timer.
+       Dec 6, 11:35 CT — the net grew two more strands and a gate at the
+       microphone door. iOS cancels a touch with touchcancel when a system
+       surface (the microphone permission prompt) interrupts the press,
+       and some interruptions deliver no release event to the page at all;
+       the net now hears touchcancel on the bar and the window, plus
+       window pointercancel. And startCapture no longer trusts a press
+       the prompt may have eaten: at the moment the stream lands it asks
+       whether the press is still physically on the bar, and a press that
+       ended — or vanished — while the ask was out never records. */
     function endPress() {
       if (!holding) return;
       holding = false;
+      pressActive = false;
       capGen++;
       if (capCtx) stopCapture();
     }
+    endPressRef = endPress;
     function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); endPress(); }
     bar.addEventListener('pointerup', endEv);
     bar.addEventListener('pointercancel', endEv);
     bar.addEventListener('lostpointercapture', endPress);
     bar.addEventListener('pointerleave', endPress);
     bar.addEventListener('touchend', endEv);
+    bar.addEventListener('touchcancel', endEv);
     bar.addEventListener('mouseup', endEv);
     window.addEventListener('pointerup', endPress);
     window.addEventListener('mouseup', endPress);
     window.addEventListener('touchend', endPress);
+    window.addEventListener('touchcancel', endPress);
+    window.addEventListener('pointercancel', endPress);
     window.addEventListener('blur', endPress);
     window.addEventListener('pagehide', endPress);
     document.addEventListener('visibilitychange', function () { if (document.hidden) endPress(); });
+  }
+  function pressStillDown(bar) {
+    try { return !!(bar && bar.matches && bar.matches(':active')); } catch (e) { return true; }
   }
   function startCapture(bar) {
     if (!station || !station.on) { note('WT is off — turn it on to talk.'); return; }
@@ -3482,8 +3500,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var ac = sharedBench();
     if (!ac) { note('🎙️ This browser cannot record here — open the walkie-talkie page for the keyboard road.'); return; }
     if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+    var askT0 = Date.now();
     navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
-      if (gen !== capGen) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      var longAsk = Date.now() - askT0 > 400;
+      if (gen !== capGen || !pressActive || (longAsk && !pressStillDown(bar))) {
+        stream.getTracks().forEach(function (t) { t.stop(); });
+        if (longAsk && pressActive && gen === capGen) { note('🎙️ Microphone ready — hold the bar to talk.'); if (endPressRef) endPressRef(); }
+        return;
+      }
       ac = sharedBench();
       if (!ac) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
       var src, proc, gain;
@@ -3494,6 +3518,11 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); note('🎙️ Recording could not start on this device.'); return; }
       var ctx = { gen: gen, stream: stream, ac: ac, src: src, proc: proc, gain: gain, chunks: [], count: 0, rate: ac.sampleRate || 44100, done: false, timer: null };
       capCtx = ctx;
+      ctx.watch = setInterval(function () {
+        if (capCtx !== ctx) { clearInterval(ctx.watch); return; }
+        if (!pressActive || !pressStillDown(bar)) { ctx.lostTicks = (ctx.lostTicks || 0) + 1; if (ctx.lostTicks >= 2) stopCapture(); }
+        else ctx.lostTicks = 0;
+      }, 500);
       proc.onaudioprocess = function (ev) {
         if (ctx.done) return;
         var d = ev.inputBuffer.getChannelData(0);
@@ -3524,6 +3553,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var bar = $('powcTalk');
     if (bar) { bar.classList.remove('recording'); bar.textContent = 'HOLD TO TALK'; }
     if (ctx.timer) clearTimeout(ctx.timer);
+    if (ctx.watch) clearInterval(ctx.watch);
     try { if (ctx.proc) { ctx.proc.onaudioprocess = null; ctx.proc.disconnect(); } } catch (e) {}
     try { if (ctx.src) ctx.src.disconnect(); } catch (e) {}
     try { if (ctx.gain) ctx.gain.disconnect(); } catch (e) {}
