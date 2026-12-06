@@ -428,6 +428,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p class="fineprint" style="margin-top:0">The chosen day's closed tabs, grouped by the server whose tab each one was — read from the pay: records the register writes at close. Open tabs never appear here; a tab joins this report the moment it closes.</p>
       <div id="rcServers"><p class="empty">Reading the room…</p></div>
     </div>
+
+    <!-- POW-EOD: the end-of-day close — owner & managers only, JS-gated -->
+    <div class="card" id="rcEodCard" style="display:none">
+      <h2>🌙 End of day — <span id="rcEodDayLabel">today</span></h2>
+      <p class="fineprint" style="margin-top:0">The whole day for this workplace, composed live from its own records — the same math as the server report above: a tab counts when it closes, and an order counts complete only when its latest word is DONE. Closing the day stamps ONE snapshot into the room and queues this report for the owner — queued, never "sent": POW has no mail server.</p>
+      <div id="rcEodBody"><p class="empty">Reading the day…</p></div>
+      <div id="rcEodHistory"></div>
+    </div>
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, sales, and points, that's all.</div>
@@ -798,6 +806,7 @@ function fetchRoom(room, limit) {
     renderLedger(d);
     renderEmp(d);
     renderServers();   /* POW-SERVER-REPORT */
+    eodRender();       /* POW-EOD */
   }
   function renderMonitor(d) {
     $('rcDayLabel').textContent = dayLabel();
@@ -1040,6 +1049,350 @@ function fetchRoom(room, limit) {
   }
   window.__powServerReport = { build: srBuildReport, parsePay: srParsePay, effTotal: srEffTotal };
 /* POW-SERVER-REPORT-END */
+
+/* POW-EOD-START */
+  /* ---------- 🌙 END OF DAY (POW-EOD, Dec 5, 2026) ----------
+     Trevor's order: a mock shift proves the day, and every owner gets an
+     end-of-day report for their business, every day. This card composes
+     TODAY's report live from the workplace's own orders room, reusing
+     this desk's own math — never a second accounting:
+       · closed tabs, gross and tips come from srBuildReport (the server
+         report above): a tab counts the moment its pay: record stands;
+       · an order counts COMPLETE only when its latest status: is DONE
+         (the X-off rule); VOID is listed, never counted as a sale;
+       · discounts & fixes are valued by the settle-up math itself
+         (order.total − srEffTotal, split removals vs discounts);
+       · crew hours ride the time clock's own rule (the /dashboard
+         math): the latest clock: record per hero+shift, a completed
+         shift pays out − in, breaks ride inside the shift, and an open
+         shift is never invented into hours.
+     🌙 CLOSE THE DAY stamps ONE eod: snapshot {v:1, date, totals, by,
+     at} into the room and queues ONE notify: {kind:"eod", sent:0} for
+     the owner — queued, never "sent" (POW has no mail server). A second
+     close on the same date writes nothing: the standing snapshot is
+     the day. Owner + manager seats only, read the family's way — the
+     lead: seats of the crew rooms and this room, locked against the
+     viewer's own powlogin: account role (the /dashboard pattern).
+     Crew roles never see the card and can fire no write from it. */
+  function eodParseEod(body) {
+    if (String(body || '').indexOf('eod:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.date && o.totals) return o; } catch (e) {}
+    return null;
+  }
+  function eodParseGift(body) {
+    if (String(body || '').indexOf('gift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.code) return o; } catch (e) {}
+    return null;
+  }
+  function eodParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function eodParseLead(body, heroName) {
+    if (String(body || '').indexOf('lead:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(5));
+      if (o && (o.role === 'owner' || o.role === 'manager')) return { hero: o.hero || heroName || '', role: o.role, display: o.display || '', left: !!o.left, at: (typeof o.at === 'number') ? o.at : 0 };
+    } catch (e) {}
+    return null;
+  }
+  function eodParseLogin(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('powlogin:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role) };
+    } catch (e) {}
+    return null;
+  }
+  function eodFmtHrs(ms) {
+    if (ms < 0) ms = 0;
+    var mins = Math.round(ms / 60000), h = Math.floor(mins / 60), m = mins % 60;
+    return h > 0 ? (h + 'h ' + m + 'm') : (m + 'm');
+  }
+  /* the settle-up breakdown, exposing the parts srEffTotal folds —
+     the same formula, so eff === srEffTotal on any room (fixture-pinned) */
+  function eodAdjustMath(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = srParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    dsum = round2(dsum);
+    var eff = round2(post - dsum);
+    if (eff < 0) eff = 0;
+    return { removed: removed, discounts: dsum, eff: eff };
+  }
+
+  function eodBuild(rows, day) {
+    rows = rows || [];
+    var statusByOid = {}, ordersToday = [], payOids = {};
+    rows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var p = srParsePay(r.body);
+      if (p) payOids[String(p.oid)] = true;
+      var o = parseOrder(r.body);
+      if (o && rowDay(r.created_at) === day) ordersToday.push({ row: r, o: o });
+    });
+    /* closed tabs / gross / tips / per-server — the server report's own build */
+    var groups = srBuildReport(rows, day);
+    var gross = 0, tips = 0, closedTabs = 0;
+    groups.forEach(function (g) { gross = round2(gross + g.total); tips = round2(tips + (g.tips || 0)); closedTabs += g.tabs.length; });
+    var done = 0, voided = 0, openTabs = 0, openTotal = 0;
+    var todayOids = {};
+    ordersToday.forEach(function (e) {
+      todayOids[String(e.row.id)] = true;
+      var s = statusByOid[e.row.id], st = s ? s.st : 'NEW';
+      if (st === 'VOID') { voided++; return; }
+      if (st === 'DONE') done++;
+      if (!payOids[String(e.row.id)]) { openTabs++; openTotal = round2(openTotal + srEffTotal(e.o, e.row.id, rows)); }
+    });
+    /* discounts & fixes joined to today's orders, valued by the settle-up math */
+    var adjCount = 0, removedOff = 0, discountOff = 0;
+    rows.forEach(function (r) { var a = srParseAdjust(r.body); if (a && todayOids[String(a.oid)]) adjCount++; });
+    ordersToday.forEach(function (e) {
+      var m = eodAdjustMath(e.o, e.row.id, rows);
+      removedOff = round2(removedOff + m.removed);
+      discountOff = round2(discountOff + m.discounts);
+    });
+    /* gift cards minted today */
+    var giftCount = 0, giftTotal = 0;
+    rows.forEach(function (r) {
+      var g = eodParseGift(r.body);
+      if (g && rowDay(g.at || r.created_at) === day) { giftCount++; giftTotal = round2(giftTotal + (Number(g.amt) || 0)); }
+    });
+    /* crew hours — the time clock's own rule */
+    var latestClock = {};
+    rows.forEach(function (r) {
+      var c = eodParseClock(r.body);
+      if (c && c.day === day) { var k = c.hero + '|' + c.sid; if (!latestClock[k]) latestClock[k] = c; }
+    });
+    var crewMs = 0, crewMap = {};
+    Object.keys(latestClock).forEach(function (k) {
+      var c = latestClock[k];
+      if (c.out != null && c.out >= c.in) { var ms = c.out - c.in; crewMs += ms; crewMap[c.hero] = (crewMap[c.hero] || 0) + ms; }
+    });
+    var crew = Object.keys(crewMap).map(function (h) { return { hero: h, hours: round2(crewMap[h] / 3600000) }; });
+    crew.sort(function (a, b) { return b.hours - a.hours; });
+    /* snapshots standing in the room */
+    var snaps = [], snapByDate = {};
+    rows.forEach(function (r) { var s = eodParseEod(r.body); if (s && !snapByDate[s.date]) { snapByDate[s.date] = { rec: s, row: r }; snaps.push(snapByDate[s.date]); } });
+    return {
+      date: day,
+      ordersRung: ordersToday.length, ordersDone: done, ordersVoid: voided,
+      closedTabs: closedTabs, gross: gross, tips: tips,
+      servers: groups.map(function (g) { return { server: g.server, tabs: g.tabs.length, total: g.total, tips: g.tips || 0 }; }),
+      adjustCount: adjCount, adjustOff: round2(removedOff + discountOff), removedOff: removedOff, discountOff: discountOff,
+      giftCount: giftCount, giftTotal: giftTotal,
+      openTabs: openTabs, openTotal: openTotal,
+      crewHours: round2(crewMs / 3600000), crewMs: crewMs, crewCount: crew.length, crew: crew,
+      snapshot: snapByDate[day] ? snapByDate[day].rec : null,
+      history: snaps
+    };
+  }
+
+  /* ---------- the role gate: lead: seats, locked to my account role ---------- */
+  var eodRole = '', eodRoleKey = '', eodLeadRows = [], eodAcctRole = '', eodOwnerName = '', eodClosing = false, eodNote = '';
+  function eodCrewRooms(k) {
+    var rooms = ['crew:' + slug(k.channel || ''), 'crew:' + slug(k.est || '')];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function eodComputeRole() {
+    var leads = {};
+    eodLeadRows.concat(roomRows).forEach(function (r) {
+      var ld = eodParseLead(r.body, r.hero_name);
+      if (ld && ld.hero) { var lk = String(ld.hero).toLowerCase(); if (!leads[lk]) leads[lk] = ld; }
+    });
+    var mine = myName ? leads[String(myName).toLowerCase()] : null;
+    eodRole = (mine && !mine.left && mine.role === eodAcctRole) ? mine.role : '';
+    eodOwnerName = '';
+    Object.keys(leads).forEach(function (k) {
+      var s = leads[k];
+      if (s.role === 'owner' && !s.left && !eodOwnerName) eodOwnerName = s.display || s.hero || '';
+    });
+  }
+  function eodResolveRole() {
+    if (!cur || !me) { eodRole = ''; return; }
+    var key = ordersRoom(cur);
+    if (eodRoleKey === key) { eodComputeRole(); return; }
+    eodRoleKey = key; eodRole = ''; eodLeadRows = []; eodAcctRole = '';
+    var k = cur, all = [], seq = Promise.resolve();
+    eodCrewRooms(k).forEach(function (room) {
+      seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) { all = all.concat(rows || []); });
+    });
+    seq.then(function () { return fetchRoom('pow:logins', 800); }).then(function (lrows) {
+      (lrows || []).forEach(function (r) { var o = eodParseLogin(r.body); if (o && me && o.uid === String(me.id) && !eodAcctRole) eodAcctRole = o.role; });
+    }).then(function () {
+      if (!cur || ordersRoom(cur) !== key) return;
+      eodLeadRows = all;
+      eodComputeRole();
+      eodRender();
+    }, function () {});
+  }
+
+  /* ---------- render ---------- */
+  function eodRender() {
+    var card = $('rcEodCard');
+    if (!card) return;
+    eodResolveRole();
+    if (!cur || (eodRole !== 'owner' && eodRole !== 'manager')) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    var day = todayKey();
+    var lbl = $('rcEodDayLabel');
+    if (lbl) lbl.textContent = 'Today · ' + new Date().toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric', year: 'numeric' });
+    var t = eodBuild(roomRows, day);
+    var body = $('rcEodBody');
+    body.innerHTML = '';
+    var grid = document.createElement('div');
+    grid.className = 'statgrid';
+    grid.innerHTML =
+      '<div class="stat"><div class="sl">GROSS SALES — CLOSED TABS</div><div class="sv gold">' + money(t.gross) + '</div></div>' +
+      '<div class="stat"><div class="sl">💵 TIPS (UNTAXED)</div><div class="sv">' + money(t.tips) + '</div></div>' +
+      '<div class="stat"><div class="sl">ORDERS RUNG</div><div class="sv">' + t.ordersRung + '</div></div>' +
+      '<div class="stat"><div class="sl">COMPLETED (DONE)</div><div class="sv">' + t.ordersDone + '</div></div>' +
+      '<div class="stat"><div class="sl">TABS CLOSED</div><div class="sv">' + t.closedTabs + '</div></div>' +
+      '<div class="stat"><div class="sl">TABS STILL OPEN</div><div class="sv">' + t.openTabs + '</div></div>';
+    body.appendChild(grid);
+    if (t.servers.length) {
+      var sh = document.createElement('h3');
+      sh.textContent = '🧑‍🍳 By server';
+      body.appendChild(sh);
+      t.servers.forEach(function (g) {
+        var div = document.createElement('div');
+        div.className = 'ordrow';
+        div.innerHTML = '<div class="ohead"><span class="onum">' + esc(g.server || 'Server') + '</span>' +
+          '<span class="owhen">' + g.tabs + (g.tabs === 1 ? ' tab' : ' tabs') + ' · ' + money(g.total) + ' · 💵 Tips ' + money(g.tips) + ' (untaxed)</span></div>';
+        body.appendChild(div);
+      });
+    }
+    var lines = document.createElement('div');
+    lines.style.marginTop = '.7rem';
+    var L = [];
+    L.push('🏷️ <b>Discounts &amp; fixes:</b> ' + (t.adjustCount ? (t.adjustCount + (t.adjustCount === 1 ? ' adjustment' : ' adjustments') + ' · <b>' + money(t.adjustOff) + '</b> off (removals ' + money(t.removedOff) + ' · discounts ' + money(t.discountOff) + ')') : 'none today'));
+    L.push('🎁 <b>Gift cards sent:</b> ' + (t.giftCount ? (t.giftCount + ' · <b>' + money(t.giftTotal) + '</b>') : 'none today'));
+    L.push('🧾 <b>Tabs still open:</b> ' + t.openTabs + (t.openTabs ? ' · <b>' + money(t.openTotal) + '</b> standing' : ''));
+    L.push('🕐 <b>Crew hours today:</b> ' + (t.crewCount ? ('<b>' + esc(eodFmtHrs(t.crewMs)) + '</b> across ' + t.crewCount + (t.crewCount === 1 ? ' crew member' : ' crew members') + ' — completed shifts only; an open shift is never invented') : 'no completed shifts yet today'));
+    if (t.ordersVoid) L.push('🚫 <b>Voids:</b> ' + t.ordersVoid + ' — never counted as sales.');
+    lines.innerHTML = L.map(function (x) { return '<p class="fineprint" style="margin:.3rem 0">' + x + '</p>'; }).join('');
+    body.appendChild(lines);
+    var act = document.createElement('div');
+    act.style.marginTop = '.8rem';
+    if (t.snapshot) {
+      act.innerHTML = '<p class="shiftline">🌙 <b>Day already closed</b> — the snapshot for ' + esc(t.date) + ' was stamped ' + esc(fmtWhen(t.snapshot.at)) + ' by ' + esc(t.snapshot.by || '') + '. It stands in the room as the day\'s report; closing again changes nothing.</p>';
+    } else {
+      var btn = document.createElement('button');
+      btn.type = 'button'; btn.className = 'btn'; btn.id = 'rcEodCloseBtn';
+      btn.textContent = eodClosing ? '🌙 Closing…' : '🌙 CLOSE THE DAY';
+      btn.disabled = !!eodClosing;
+      btn.addEventListener('click', eodClose);
+      act.appendChild(btn);
+      var hint = document.createElement('p');
+      hint.className = 'fineprint';
+      hint.textContent = 'Stamps one snapshot of the figures above into the room and queues this report for the owner in the POW outbox (queued, not sent).';
+      act.appendChild(hint);
+    }
+    body.appendChild(act);
+    var note = document.createElement('p');
+    note.className = 'sentnote'; note.id = 'rcEodNote';
+    note.textContent = eodNote;
+    body.appendChild(note);
+    var hist = $('rcEodHistory');
+    hist.innerHTML = '';
+    var prior = t.history.filter(function (s) { return s.rec.date !== day; });
+    prior.sort(function (a, b) { return String(b.rec.date) < String(a.rec.date) ? -1 : 1; });
+    var hh = document.createElement('h3');
+    hh.textContent = '🌙 Earlier closes';
+    hist.appendChild(hh);
+    if (!prior.length) {
+      var pe = document.createElement('p');
+      pe.className = 'empty';
+      pe.textContent = 'No earlier closes on record yet — the first close stamps the first snapshot.';
+      hist.appendChild(pe);
+    }
+    prior.forEach(function (s) {
+      var tt = s.rec.totals || {};
+      var div = document.createElement('div');
+      div.className = 'ordrow';
+      div.innerHTML = '<div class="ohead"><span class="onum">🌙 ' + esc(s.rec.date) + '</span>' +
+        '<span class="owhen">closed ' + esc(fmtWhen(s.rec.at)) + ' · by ' + esc(s.rec.by || '') + '</span></div>' +
+        '<div class="oitems">' + money(tt.gross || 0) + ' gross · ' + (tt.ordersRung || 0) + ' orders rung · ' + (tt.closedTabs || 0) + ' tabs closed · 💵 tips ' + money(tt.tips || 0) + ' (untaxed)</div>';
+      hist.appendChild(div);
+    });
+  }
+
+  /* ---------- the close: one snapshot + one queued report, deduped by date ---------- */
+  function eodClose() {
+    if (eodClosing || !cur) return;
+    if (eodRole !== 'owner' && eodRole !== 'manager') return;
+    eodClosing = true;
+    eodNote = 'Closing the day…';
+    eodRender();
+    var room = ordersRoom(cur), day = todayKey(), k = cur;
+    fetchRoom(room, 800).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== room) { eodClosing = false; return; }
+      rows = rows || [];
+      for (var i = 0; i < rows.length; i++) {
+        var s = eodParseEod(rows[i].body);
+        if (s && s.date === day) {
+          eodClosing = false;
+          eodNote = '🌙 Day already closed — the standing snapshot is the day\'s report; nothing was written twice.';
+          roomRows = rows;
+          eodRender();
+          return;
+        }
+      }
+      var t = eodBuild(rows, day);
+      var snap = {
+        v: 1, date: day,
+        totals: {
+          ordersRung: t.ordersRung, ordersDone: t.ordersDone, ordersVoid: t.ordersVoid,
+          closedTabs: t.closedTabs, gross: t.gross, tips: t.tips, servers: t.servers,
+          adjustCount: t.adjustCount, adjustOff: t.adjustOff, removedOff: t.removedOff, discountOff: t.discountOff,
+          giftCount: t.giftCount, giftTotal: t.giftTotal,
+          openTabs: t.openTabs, openTotal: t.openTotal,
+          crewHours: t.crewHours, crewCount: t.crewCount, crew: t.crew
+        },
+        by: myName, at: new Date().toISOString()
+      };
+      insertMsg(room, 'eod:' + JSON.stringify(snap), function (row) {
+        if (!row) { eodClosing = false; eodNote = 'The close could not be stamped — check your connection and try again.'; eodRender(); return; }
+        var link = location.origin + '/receipts?wp=' + encodeURIComponent(k.est || '') + '&ch=' + encodeURIComponent(k.channel || '') + '&code=' + encodeURIComponent(k.code || '');
+        var out = {
+          v: 1, kind: 'eod', to: eodOwnerName || '', hero: eodOwnerName || '', entity: k.est || '', date: day,
+          msg: '🌙 End of day at ' + (k.est || 'your workplace') + ' — ' + day + ': ' + money(t.gross) + ' gross · ' + t.closedTabs + ' tabs closed · 💵 tips ' + money(t.tips) + ' (untaxed) · ' + t.ordersRung + ' orders rung. Full report: ' + link,
+          link: link, at: new Date().toISOString(), by: myName, sent: 0
+        };
+        insertMsg(room, 'notify:' + JSON.stringify(out), function (nrow) {
+          eodClosing = false;
+          eodNote = nrow
+            ? '🌙 Day closed — the snapshot stands in the room, and the report is queued for the owner in the POW outbox (queued, not sent — POW has no mail server).'
+            : '🌙 Day closed — the snapshot stands in the room. (The owner\'s queue note could not be written.)';
+          loadRoom();
+        });
+      });
+    }, function () { eodClosing = false; eodNote = 'The room could not be read — check your connection and try again.'; eodRender(); });
+  }
+  window.__powEod = { build: eodBuild, parseEod: eodParseEod, adjustMath: eodAdjustMath, close: eodClose, role: function () { return eodRole; } };
+/* POW-EOD-END */
 
   bootCore(function () { var pk = kitFromParams(); renderWorkplace(); if (pk) pick(pk.room); });
 })();
