@@ -236,6 +236,7 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .voidbox{margin-top:.5rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem}
 #sheetOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;overflow:auto;padding:1.2rem .6rem 2rem}
 #sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#sheetPaper canvas.pow-settle-qr{display:block;margin:.7rem auto .1rem;background:#fff;border-radius:6px;max-width:100%}
 #sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
 @media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:300px;margin:0 auto;border-radius:0}}
 @page{margin:8mm}
@@ -687,10 +688,107 @@ function fetchRoom(room, limit) {
     }
     if (o.note) L.push('Note: ' + o.note);
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
+    var stlLines = rcStlReceiptLines(o, e.row.id, srec);
+    for (var sli = 0; sli < stlLines.length; sli++) L.push(stlLines[sli]);
     L.push('--------------------------------');
     L.push('Thank you! 🇺🇸');
     return L.join('\n');
   }
+
+  /* ---------- 🧾 SETTLE YOUR TAB — THE RECEIPT CARRIES THE LINK (POW-SETTLELINK, Dec 5, 2026) ----------
+     The receipts desk's twin of the register's settle section (same
+     words, same math): the reprinted receipt — and the email / text
+     sends built from it in the send box below — carry the workplace's
+     TAB WINDOW link (/pay?wp=&ch=&code=&oid=, built by rcTabLink with
+     spTabLink's own formula), the exact amount due (the server
+     report's srEffTotal — adjustments folded) and, on the sheet, the
+     link's QR. A provider's own hosted link carries a FIXED amount, so
+     the tab window is the settlement link; the one provider whose link
+     takes the amount in the URL is PayPal.me, whose direct link rides
+     too, amount filled in. No payment system connected → no section,
+     never a dead link. A tab with a pay: record standing reads
+     ✓ SETTLED with the paid total instead of a pay link. Settings are
+     read from the room with the register's own parse rule
+     (rcParseSettingsRec — the postender rule, copied verbatim). */
+  var rcStlSettingsOverride = null;   /* fixture seam only — production reads the room */
+  function rcParseSettingsRec(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '' }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ return s; } } catch (e) {}
+    return null;
+  }
+  function rcStlSettings() {
+    if (rcStlSettingsOverride) return rcStlSettingsOverride;
+    for (var i = 0; i < roomRows.length; i++) { var s = rcParseSettingsRec(roomRows[i].body); if (s) return s; }
+    return null;
+  }
+  function rcTabLink(oid) {
+    var ch = (cur && (cur.channel || cur.name || cur.est)) || '';
+    return location.origin + '/pay?wp=' + encodeURIComponent((cur && (cur.est || cur.name || cur.channel)) || 'Workplace') + '&ch=' + encodeURIComponent(ch) +
+      '&code=' + encodeURIComponent(cur ? trim(cur.code) : '') + '&oid=' + encodeURIComponent(oid);
+  }
+  function rcStlPayFor(oid) {
+    for (var i = 0; i < roomRows.length; i++) { var p = srParsePay(roomRows[i].body); if (p && String(p.oid) === String(oid)) return p; }
+    return null;
+  }
+  function rcStlConnected(st) { return !!(st && (trim(st.sqLink) || (st.sqApp && st.sqLoc))); }
+  function rcStlPaypalLink(st, amount) {
+    var link = trim(st && st.sqLink);
+    if (!st || st.provider !== 'paypal' || !link) return '';
+    var m = link.match(/^https?:\/\/(www\.)?paypal\.me\/([^/?#]+)\/?$/i);
+    if (!m) return '';   /* not a bare paypal.me/<name> link (or an amount already rides it) — never glue */
+    return 'https://paypal.me/' + m[2] + '/' + (Math.round(Number(amount || 0) * 100) / 100).toFixed(2);
+  }
+  function rcStlInfo(o, oid) {
+    var pay = rcStlPayFor(oid);
+    if (pay) return { state: 'settled', total: (typeof pay.total === 'number' && isFinite(pay.total)) ? round2(pay.total) : srEffTotal(o, oid, roomRows) };
+    if (o && o.tender) return null;
+    var st = rcStlSettings();
+    if (!rcStlConnected(st)) return null;
+    var eff = srEffTotal(o, oid, roomRows);
+    return { state: 'due', total: eff, link: rcTabLink(oid), paypal: rcStlPaypalLink(st, eff), provider: st.provider || '' };
+  }
+  function rcStlReceiptLines(o, oid, srec) {
+    if (srec && srec.st === 'VOID') return [];
+    var inf = rcStlInfo(o, oid);
+    if (!inf) return [];
+    if (inf.state === 'settled') return ['--------------------------------', '✓ SETTLED — ' + money(inf.total) + ' paid'];
+    var L = ['--------------------------------', 'SETTLE YOUR TAB', 'Amount due: ' + money(inf.total), 'Pay here: ' + inf.link];
+    if (inf.paypal) L.push('PayPal — amount filled in: ' + inf.paypal);
+    else L.push('The link opens your tab — pay the amount shown there.');
+    return L;
+  }
+  /* the QR draw — POWMENU's drawQR, mirrored exactly as /pay mirrors it:
+     the vendored GALAQR renderer (carried into this page below, the same
+     block /pos and /pay carry), on-device; the payload also rides the
+     canvas (data-payload) and window.__powQrPayloads, as the family
+     keeps it, so the payload can be checked without reading pixels. */
+  function rcStlDrawQR(canvas, text) {
+    window.__powQrPayloads = window.__powQrPayloads || [];
+    window.__powQrPayloads.push(text);
+    canvas.setAttribute('data-payload', text);
+    try {
+      var qr = GALAQR.make(text), n = qr.size, quiet = 4, cells = n + quiet * 2, cell = 6, size = cell * cells;
+      canvas.width = size; canvas.height = size;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#000000';
+      for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (qr.modules[r][c]) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+      return true;
+    } catch (e) { return false; }
+  }
+  function showReceiptSheet(e, srec) {
+    showSheet(buildReceipt(e, srec));
+    if (srec && srec.st === 'VOID') return;
+    var inf = rcStlInfo(e.o, e.row.id);
+    if (!inf || inf.state !== 'due' || !inf.link) return;
+    var paper = $('sheetPaper'); if (!paper) return;
+    var cv = document.createElement('canvas');
+    cv.className = 'pow-settle-qr'; cv.setAttribute('aria-label', 'QR code for this tab\'s payment link');
+    paper.appendChild(cv);
+    try { if (!rcStlDrawQR(cv, inf.link)) cv.style.display = 'none'; } catch (err) { cv.style.display = 'none'; }
+  }
+  window.__powSettleLink = { info: rcStlInfo, lines: rcStlReceiptLines, paypalLink: rcStlPaypalLink, settings: rcStlSettings, tabLink: rcTabLink, receipt: buildReceipt, show: showReceiptSheet,
+    setFixtureState: function (s) { if (!s) return; if (s.rows) roomRows = s.rows; if (s.kit) cur = s.kit; rcStlSettingsOverride = s.settings || null; } };
   function buildDaySummary(st) {
     var L = [];
     L.push('🧾 YOUR DAY — ' + st.name);
@@ -858,7 +956,7 @@ function fetchRoom(room, limit) {
       var act = document.createElement('div'); act.className = 'oact';
       var viewBtn = document.createElement('button');
       viewBtn.type = 'button'; viewBtn.className = 'btn small ghost'; viewBtn.textContent = '🧾 View receipt';
-      viewBtn.addEventListener('click', function () { showSheet(buildReceipt(e, srec)); });
+      viewBtn.addEventListener('click', function () { showReceiptSheet(e, srec); });
       act.appendChild(viewBtn);
       var sendBtn = document.createElement('button');
       sendBtn.type = 'button'; sendBtn.className = 'btn small'; sendBtn.style.marginLeft = '.45rem';
@@ -1396,6 +1494,312 @@ function fetchRoom(room, limit) {
 
   bootCore(function () { var pk = kitFromParams(); renderWorkplace(); if (pk) pick(pk.room); });
 })();
+</script>
+
+<script>
+/* ===== POWQR · vendored QR renderer — GALAQR, the ID Printer's compact
+   QR generator (Kazuhiko Arase's qrcode-generator design, MIT), carried
+   on-device: no CDN, the code is drawn from the link text right here. ===== */
+if (typeof GALAQR === 'undefined') {
+//---------------------------------------------------------------------
+// QR Code generator for JavaScript — compact build for the GALA♾️ ID Printer.
+//
+// Based on the design of qrcode-generator by Kazuhiko Arase
+// URL: http://www.d-project.com/
+// Copyright (c) 2009 Kazuhiko Arase
+// Licensed under the MIT license:
+//   http://www.opensource.org/licenses/mit-license.php
+// The word 'QR Code' is a registered trademark of DENSO WAVE INCORPORATED
+//   http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+// Byte mode, error correction level M, versions 1-10 (auto-fit).
+// API: GALAQR.make(text) -> {version, size, modules: [[bool]]} (no quiet zone)
+//---------------------------------------------------------------------
+var GALAQR = (function () {
+  // [ecCodewordsPerBlock, [[blockCount, dataCodewordsPerBlock], ...]] — level M
+  var ECC = {
+    1: [10, [[1, 16]]], 2: [16, [[1, 28]]], 3: [26, [[1, 44]]],
+    4: [18, [[2, 32]]], 5: [24, [[2, 43]]], 6: [16, [[4, 27]]],
+    7: [18, [[4, 31]]], 8: [22, [[2, 38], [2, 39]]],
+    9: [22, [[3, 36], [2, 37]]], 10: [26, [[4, 43], [1, 44]]]
+  };
+  var ALIGN = {
+    1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
+    7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50]
+  };
+  var EXP = new Array(512), LOG = new Array(256);
+  (function () {
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      EXP[i] = x; LOG[x] = i;
+      x <<= 1; if (x & 0x100) x ^= 0x11d;
+    }
+    for (var j = 255; j < 512; j++) EXP[j] = EXP[j - 255];
+  })();
+  function gmul(a, b) { return (a && b) ? EXP[LOG[a] + LOG[b]] : 0; }
+
+  function utf8(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+        var cp = 0x10000 + ((c - 0xd800) << 10) + (str.charCodeAt(++i) - 0xdc00);
+        out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      } else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+    }
+    return out;
+  }
+
+  // generator polynomial coefficients, highest degree first, leading coeff 1
+  function genPoly(deg) {
+    var p = [1];
+    for (var i = 0; i < deg; i++) {
+      var q = new Array(p.length + 1);
+      for (var j = 0; j < q.length; j++) q[j] = 0;
+      for (var k = 0; k < p.length; k++) {
+        q[k] ^= p[k];
+        q[k + 1] ^= gmul(p[k], EXP[i]);
+      }
+      p = q;
+    }
+    return p; // length deg+1, p[0]=1 (x^deg), ..., p[deg]=constant
+  }
+  function rsRemainder(data, deg) {
+    var gen = genPoly(deg);
+    var res = new Array(deg);
+    for (var i = 0; i < deg; i++) res[i] = 0;
+    for (var d = 0; d < data.length; d++) {
+      var factor = data[d] ^ res.shift();
+      res.push(0);
+      for (var j = 0; j < deg; j++) res[j] ^= gmul(gen[j + 1], factor);
+    }
+    return res;
+  }
+
+  function totalDataCw(version) {
+    var groups = ECC[version][1], t = 0;
+    for (var i = 0; i < groups.length; i++) t += groups[i][0] * groups[i][1];
+    return t;
+  }
+  function dataCwFor(version, bytesLen) {
+    // mode(4) + length(8 for v<=9, 16 for v10) + data
+    var bits = 4 + (version <= 9 ? 8 : 16) + bytesLen * 8;
+    return Math.ceil(bits / 8);
+  }
+  function buildDataCodewords(bytes, version) {
+    var total = totalDataCw(version);
+    var bits = [];
+    function put(val, len) { for (var i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); }
+    put(0x4, 4); // byte mode = 0100
+    put(bytes.length, version <= 9 ? 8 : 16);
+    for (var i = 0; i < bytes.length; i++) put(bytes[i], 8);
+    var cap = total * 8;
+    var term = Math.min(4, cap - bits.length);
+    for (var t = 0; t < term; t++) bits.push(0);
+    while (bits.length % 8) bits.push(0);
+    var out = [];
+    for (var b = 0; b < bits.length; b += 8) {
+      var v = 0; for (var k = 0; k < 8; k++) v = (v << 1) | bits[b + k];
+      out.push(v);
+    }
+    var pads = [0xec, 0x11], pi = 0;
+    while (out.length < total) out.push(pads[pi++ % 2]);
+    return out;
+  }
+  function interleave(dataCw, version) {
+    var ecLen = ECC[version][0], groups = ECC[version][1];
+    var blocks = [], offset = 0;
+    for (var g = 0; g < groups.length; g++) {
+      for (var n = 0; n < groups[g][0]; n++) {
+        var dc = dataCw.slice(offset, offset + groups[g][1]);
+        offset += groups[g][1];
+        blocks.push({ data: dc, ec: rsRemainder(dc, ecLen) });
+      }
+    }
+    var out = [], i, b;
+    var maxD = Math.max.apply(null, blocks.map(function (x) { return x.data.length; }));
+    for (i = 0; i < maxD; i++) for (b = 0; b < blocks.length; b++) if (i < blocks[b].data.length) out.push(blocks[b].data[i]);
+    for (i = 0; i < ecLen; i++) for (b = 0; b < blocks.length; b++) out.push(blocks[b].ec[i]);
+    return out;
+  }
+
+  function bchDigit(d) { var n = 0; while (d) { n++; d >>>= 1; } return n; }
+  function bchTypeInfo(data) {
+    var d = data << 10, g = 0x537;
+    while (bchDigit(d) - bchDigit(g) >= 0) d ^= (g << (bchDigit(d) - bchDigit(g)));
+    return ((data << 10) | d) ^ 0x5412;
+  }
+  function bchTypeNumber(v) {
+    var d = v << 12, g = 0x1f25;
+    while (bchDigit(d) - bchDigit(g) >= 0) d ^= (g << (bchDigit(d) - bchDigit(g)));
+    return (v << 12) | d;
+  }
+
+  var MASKS = [
+    function (r, c) { return (r + c) % 2 === 0; },
+    function (r, c) { return r % 2 === 0; },
+    function (r, c) { return c % 3 === 0; },
+    function (r, c) { return (r + c) % 3 === 0; },
+    function (r, c) { return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; },
+    function (r, c) { return ((r * c) % 2) + ((r * c) % 3) === 0; },
+    function (r, c) { return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0; },
+    function (r, c) { return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0; }
+  ];
+
+  function buildMatrix(version, codewords, mask) {
+    var size = version * 4 + 17;
+    var mod = [], res = [];
+    var r, c, i, j;
+    for (r = 0; r < size; r++) { mod.push(new Array(size).fill(null)); res.push(new Array(size).fill(false)); }
+    function set(rw, cl, val, isRes) { mod[rw][cl] = val; if (isRes) res[rw][cl] = true; }
+    function finder(r0, c0) {
+      for (var dr = -1; dr <= 7; dr++) for (var dc = -1; dc <= 7; dc++) {
+        var rr = r0 + dr, cc = c0 + dc;
+        if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+        var dark = (0 <= dr && dr <= 6 && (dc === 0 || dc === 6)) ||
+                   (0 <= dc && dc <= 6 && (dr === 0 || dr === 6)) ||
+                   (2 <= dr && dr <= 4 && 2 <= dc && dc <= 4);
+        set(rr, cc, dark, true);
+      }
+    }
+    finder(0, 0); finder(size - 7, 0); finder(0, size - 7);
+    var pos = ALIGN[version];
+    for (i = 0; i < pos.length; i++) for (j = 0; j < pos.length; j++) {
+      var cr = pos[i], cc2 = pos[j];
+      if (mod[cr][cc2] !== null) continue;
+      for (var dr2 = -2; dr2 <= 2; dr2++) for (var dc2 = -2; dc2 <= 2; dc2++) {
+        set(cr + dr2, cc2 + dc2, dr2 === -2 || dr2 === 2 || dc2 === -2 || dc2 === 2 || (dr2 === 0 && dc2 === 0), true);
+      }
+    }
+    for (i = 8; i < size - 8; i++) {
+      if (mod[i][6] === null) set(i, 6, i % 2 === 0, true);
+      if (mod[6][i] === null) set(6, i, i % 2 === 0, true);
+    }
+    // reserve format info cells
+    for (i = 0; i <= 8; i++) {
+      if (i !== 6) { if (mod[i][8] === null) set(i, 8, false, true); if (mod[8][i] === null) set(8, i, false, true); }
+    }
+    for (i = 0; i < 8; i++) {
+      if (mod[8][size - 1 - i] === null) set(8, size - 1 - i, false, true);
+      if (mod[size - 1 - i][8] === null) set(size - 1 - i, 8, false, true);
+    }
+    set(size - 8, 8, true, true); // dark module
+    if (version >= 7) {
+      var bits = bchTypeNumber(version);
+      for (i = 0; i < 18; i++) {
+        var vbit = ((bits >>> i) & 1) === 1;
+        set(Math.floor(i / 3), (i % 3) + size - 8 - 3, vbit, true);
+        set((i % 3) + size - 8 - 3, Math.floor(i / 3), vbit, true);
+      }
+    }
+    // data placement
+    var bitIdx = 0, totalBits = codewords.length * 8;
+    function nextBit() {
+      if (bitIdx >= totalBits) return 0;
+      var b = (codewords[Math.floor(bitIdx / 8)] >>> (7 - (bitIdx % 8))) & 1;
+      bitIdx++; return b;
+    }
+    var dir = -1, row = size - 1;
+    for (var col = size - 1; col > 0; col -= 2) {
+      if (col === 6) col -= 1;
+      while (true) {
+        for (var cc3 = 0; cc3 < 2; cc3++) {
+          var cx = col - cc3;
+          if (mod[row][cx] === null) {
+            var dark = nextBit() === 1;
+            if (mask >= 0 && MASKS[mask](row, cx)) dark = !dark;
+            mod[row][cx] = dark;
+          }
+        }
+        row += dir;
+        if (row < 0 || row >= size) { row -= dir; dir = -dir; break; }
+      }
+    }
+    if (mask >= 0) {
+      var finfo = bchTypeInfo((0 << 3) | mask); // EC level M = 0
+      for (i = 0; i < 15; i++) {
+        var mb = ((finfo >>> i) & 1) === 1;
+        if (i < 6) mod[i][8] = mb;
+        else if (i < 8) mod[i + 1][8] = mb;
+        else mod[size - 15 + i][8] = mb;
+        if (i < 8) mod[8][size - i - 1] = mb;
+        else if (i < 9) mod[8][15 - i - 1 + 1] = mb;
+        else mod[8][15 - i - 1] = mb;
+      }
+      mod[size - 8][8] = true;
+    }
+    return mod;
+  }
+
+  function lostPoint(mod) {
+    var size = mod.length, lost = 0, r, c, i;
+    // level 1: runs >= 5
+    function runs(line) {
+      var pts = 0, run = 1;
+      for (var k = 1; k <= line.length; k++) {
+        if (k < line.length && line[k] === line[k - 1]) run++;
+        else { if (run >= 5) pts += 3 + (run - 5); run = 1; }
+      }
+      return pts;
+    }
+    for (r = 0; r < size; r++) {
+      lost += runs(mod[r]);
+      var colArr = []; for (c = 0; c < size; c++) colArr.push(mod[c][r]);
+      lost += runs(colArr);
+    }
+    // level 2: 2x2 blocks
+    for (r = 0; r < size - 1; r++) for (c = 0; c < size - 1; c++) {
+      if (mod[r][c] === mod[r + 1][c] && mod[r][c] === mod[r][c + 1] && mod[r][c] === mod[r + 1][c + 1]) lost += 3;
+    }
+    // level 3: finder-like patterns
+    function hasPattern(line) {
+      var pts = 0;
+      for (var k = 0; k + 7 <= line.length; k++) {
+        if (line[k] && !line[k + 1] && line[k + 2] && line[k + 3] && line[k + 4] && !line[k + 5] && line[k + 6]) {
+          var before = k >= 4 && !line[k - 1] && !line[k - 2] && !line[k - 3] && !line[k - 4];
+          var after = k + 11 <= line.length && !line[k + 7] && !line[k + 8] && !line[k + 9] && !line[k + 10];
+          if (before || after) pts += 40;
+        }
+      }
+      return pts;
+    }
+    for (r = 0; r < size; r++) {
+      lost += hasPattern(mod[r]);
+      var colArr2 = []; for (c = 0; c < size; c++) colArr2.push(mod[c][r]);
+      lost += hasPattern(colArr2);
+    }
+    // level 4: dark ratio
+    var dark = 0;
+    for (r = 0; r < size; r++) for (c = 0; c < size; c++) if (mod[r][c]) dark++;
+    var k4 = Math.floor(Math.abs(100 * dark / (size * size) - 50) / 5);
+    lost += k4 * 10;
+    return lost;
+  }
+
+  function make(text) {
+    var bytes = utf8(text);
+    var version = 0;
+    for (var v = 1; v <= 10; v++) {
+      if (dataCwFor(v, bytes.length) <= totalDataCw(v)) { version = v; break; }
+    }
+    if (!version) throw new Error("GALAQR: text too long");
+    var dataCw = buildDataCodewords(bytes, version);
+    var all = interleave(dataCw, version);
+    var best = null, bestLost = Infinity, bestMask = 0;
+    for (var m = 0; m < 8; m++) {
+      var mat = buildMatrix(version, all, m);
+      var lp = lostPoint(mat);
+      if (lp < bestLost) { bestLost = lp; best = mat; bestMask = m; }
+    }
+    return { version: version, size: version * 4 + 17, mask: bestMask, modules: best };
+  }
+  return { make: make };
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
+
+}
 </script>
 
 <script>
