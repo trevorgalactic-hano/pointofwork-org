@@ -2129,5 +2129,929 @@ document.body.appendChild(btn);
 label();
 })();
 </script>
+<!-- POW-COMMSLAYER-START · POW COMMS LAYER 1.0 · Dec 6, 2026 — Trevor's design (voice, Dec 6, 09:44–09:46 CT):
+     the walkie-talkie CARRIES with the signed-in crew member through the whole site on their station —
+     a small round speech button rides every staff page and the Power OS; a burst on THEIR channel plays
+     wherever they are and the button opens into a speech bubble (who, the words, hold-to-talk, the WT
+     on/off switch); pages POP on whatever page they are on with a RECEIVED button. The wire, the rooms,
+     the kit and the clock gate are the family's own, mirrored from /walkietalkie, /pager and /dashboard —
+     nothing invented. Black and white, minimal, per POW law. -->
+<style id="powcStyle">
+#powcBtn{position:fixed;right:14px;bottom:14px;z-index:2147483000;width:58px;height:58px;border-radius:50%;background:#000;color:#fff;border:2px solid #fff;box-shadow:0 2px 14px rgba(0,0,0,.5);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-family:inherit;padding:0}
+#powcBtn svg{width:22px;height:22px;flex:none}
+#powcBtn .powcTag{font-size:9px;font-weight:700;letter-spacing:.06em;max-width:48px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:1}
+#powcBtn .powcDot{position:absolute;top:1px;right:1px;width:11px;height:11px;border-radius:50%;background:#fff;border:2px solid #000;display:none}
+#powcBtn.waiting .powcDot{display:block}
+#powcBtn.off{opacity:.55;border-style:dashed}
+#powcBtn.playing{box-shadow:0 0 0 4px rgba(255,255,255,.35),0 2px 14px rgba(0,0,0,.5)}
+html.light #powcBtn{background:#fff;color:#000;border-color:#000}
+html.light #powcBtn .powcDot{background:#000;border-color:#fff}
+html.light #powcBtn.playing{box-shadow:0 0 0 4px rgba(0,0,0,.25),0 2px 14px rgba(0,0,0,.3)}
+.powcCard{position:fixed;right:14px;bottom:84px;z-index:2147483001;width:324px;max-width:calc(100vw - 28px);background:#000;color:#fff;border:1px solid #fff;border-radius:14px;box-shadow:0 4px 22px rgba(0,0,0,.55);padding:12px 12px 11px;font-family:inherit;font-size:14px;line-height:1.35}
+html.light .powcCard{background:#fff;color:#000;border-color:#000}
+.powcCard .powcHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px}
+.powcCard .powcChan{font-weight:900;letter-spacing:.04em;font-size:13px}
+.powcCard .powcWho{font-weight:700}
+.powcCard .powcWhen{opacity:.65;font-size:12px;margin-left:6px}
+.powcCard .powcTxt{margin:4px 0 2px;word-wrap:break-word}
+.powcCard .powcRecent{margin-top:8px;border-top:1px solid rgba(127,127,127,.5);padding-top:6px;font-size:12.5px;opacity:.85}
+.powcCard .powcRecent div{margin:2px 0;word-wrap:break-word}
+.powcCard .powcMissed{margin-top:8px;border-top:1px solid rgba(127,127,127,.5);padding-top:6px;font-size:12.5px}
+.powcCard .powcMissed div{margin:2px 0;word-wrap:break-word}
+.powcCard .powcNote{font-size:12px;opacity:.75;margin-top:7px;min-height:14px}
+.powcCard select.powcSel{width:100%;margin-top:8px;background:#000;color:#fff;border:1px solid #fff;border-radius:8px;padding:7px 8px;font-family:inherit;font-size:13px}
+html.light .powcCard select.powcSel{background:#fff;color:#000;border-color:#000}
+#powcTalk{margin-top:9px;background:#fff;color:#000;border:1px solid #fff;border-radius:10px;text-align:center;padding:12px 8px;font-weight:900;letter-spacing:.12em;font-size:13px;cursor:pointer;user-select:none;-webkit-user-select:none;touch-action:none}
+html.light #powcTalk{background:#000;color:#fff;border-color:#000}
+#powcTalk.recording{background:#000;color:#fff}
+html.light #powcTalk.recording{background:#fff;color:#000}
+.powcSwitch{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:4px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+#powcReplay{display:none;margin-top:8px;width:100%;background:none;border:1px solid currentColor;color:inherit;border-radius:8px;padding:8px;font-family:inherit;font-size:13px;font-weight:700;cursor:pointer}
+#powcPop{z-index:2147483002}
+#powcPop .powcRecv{margin-top:10px;width:100%;background:#fff;color:#000;border:1px solid #fff;border-radius:10px;padding:12px 8px;font-weight:900;letter-spacing:.12em;font-size:13px;cursor:pointer;font-family:inherit}
+html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
+#powcPop img.powcImg{max-width:100%;border-radius:8px;margin-top:6px}
+#powcPop audio{width:100%;margin-top:6px}
+#powcPop .powcMore{font-size:12px;opacity:.75;margin-top:6px}
+</style>
+<script id="powcScript">
+/* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
+   the page it stands on is read from the address: /walkietalkie keeps its native radio (this
+   layer only mirrors its station into the carried record), /pager keeps its native inbox (no
+   page pop-ups there — the walkie-talkie half still rides), everywhere else the full layer runs. */
+(function () {
+  'use strict';
+  if (window.powComms) return;
+  window.powComms = { v: 1, refresh: function () { try { pruneExpiredPages(); evaluateHeld(true); pollRoom(); } catch (e) {} } };
+
+  var SB_URL = 'https://wzdgggmtloawomuddnfg.supabase.co';
+  var SB_KEY = 'sb_publishable_Jo-3Mt0uumDqPFeAnWWL5Q_Lq2Z1Jy0';
+  var ST_KEY = 'powWtStationV1';        /* the carried station: {room,label,tag,on,offSince,at} */
+  var POP_KEY = 'powCommsPoppedV1';     /* srv ids of pages already popped or baselined */
+  var PAGER_KEY = 'galaPagerV1';        /* the pager's own inbox — the layer writes it in the pager's own shape */
+  var WP_KEY = 'galaWorkplacesV1';
+  var SES_KEY = 'powSessionV1';
+  var WT_RATE = 16000, WT_RATE_LOW = 8000, WT_MAX_BODY = 1500000, WT_PEAK_MIN = 0.004;
+
+  var path = location.pathname.replace(/\/+$/, '');
+  var IS_WT = (path === '/walkietalkie');
+  var IS_PAGER = (path === '/pager');
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function trimS(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+
+  /* ----- the memo wire, mirrored from /walkietalkie: 'audio:' + WAV dataURL + '#txt:' ----- */
+  function memoParts(body) {
+    var s = String(body || '');
+    var i = s.indexOf('#txt:');
+    if (i < 0) return { audio: s, text: '' };
+    var t = '';
+    try { t = decodeURIComponent(s.slice(i + 5)); } catch (e) { t = ''; }
+    return { audio: s.slice(0, i), text: t };
+  }
+  function isPlumbing(body) {
+    var b = String(body || '');
+    return b.indexOf('wtchan:') === 0 || b.indexOf('wtchan-del:') === 0 || b.indexOf('ord-del:') === 0 || b.indexOf('sys:') === 0;
+  }
+
+  /* ----- the workplace kit, resolved the family's own way (dashboard / TXTALERTS) ----- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trimS(k.code || ''); }
+  function wpMainRoom(k) { return k.room || ('wt:u:' + slug(kitChannel(k)) + ':' + trimS(k.code)); }
+  function myKits() {
+    var kits = loadKits(), want = '';
+    try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    if (!want) return kits;
+    return kits.filter(function (k) { return slug(kitEst(k)) === want || slug(kitChannel(k)) === want; });
+  }
+
+  /* ----- the clock gate, mirrored from POW CLOCKGATE (pager/dashboard) -----
+     Delivery timing follows the RECIPIENT's own clock: today's clock:
+     records in the workplace's orders room, latest word per hero|sid,
+     a shift whose latest word has out == null is OPEN. A clock state we
+     cannot read is a state we do not buzz. */
+  function cgPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function cgDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + cgPad2(d.getMonth() + 1) + '-' + cgPad2(d.getDate()); }
+  function cgParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function cgOnClock(rows, hero) {
+    var today = cgDayStr(Date.now());
+    var latest = {};
+    rows.forEach(function (r) {
+      var c = cgParseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c;
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+
+  /* ----- the pager's own inbox (galaPagerV1), in the pager's own shapes ----- */
+  function loadInbox() { try { var r = JSON.parse(localStorage.getItem(PAGER_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function saveInbox(box) { try { localStorage.setItem(PAGER_KEY, JSON.stringify(box)); } catch (e) {} }
+  /* ----- pages expire after 24 hours (Trevor, Dec 6, 2026) -----
+     A page lives for 24 hours from when it was sent — the row's
+     created_at, which is exactly the ts a merged inbox entry carries.
+     Past 24 hours it is gone from everywhere a page shows on this layer:
+     it never merges, never pops, and a copy that merged while young
+     drops out of the inbox on the next poll/merge cycle. The server
+     row is never deleted — this is display expiry only. */
+  var PAGE_TTL_MS = 24 * 60 * 60 * 1000;
+  function pageTsExpired(ts) { return typeof ts === 'number' && isFinite(ts) && (Date.now() - ts > PAGE_TTL_MS); }
+  function pageRowExpired(r) { var ts = Date.parse(r && r.created_at); return isFinite(ts) && (Date.now() - ts > PAGE_TTL_MS); }
+  /* merge one network page row exactly as /pager's mergeRows does; markRead
+     stands it read — the only "received" the pager machinery has.
+     An expired row merges nothing and returns null; a standing copy of it
+     that aged out since it merged leaves the inbox here too. */
+  function mergePageRow(r, markRead) {
+    var box = loadInbox(), id = 'srv' + r.id, found = null;
+    for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) { found = box[i]; break; } }
+    if (pageRowExpired(r)) {
+      if (found) { box.splice(box.indexOf(found), 1); saveInbox(box); }
+      return null;
+    }
+    if (!found) {
+      found = { id: id, from: r.hero_name || 'A Super', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
+      box.push(found);
+    }
+    if (markRead && !found.read) found.read = true;
+    box.sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+    saveInbox(box);
+    return found;
+  }
+  function inboxEntry(id) {
+    var box = loadInbox();
+    for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) return box[i]; }
+    return null;
+  }
+  function loadPopped() {
+    var raw = null;
+    try { raw = localStorage.getItem(POP_KEY); } catch (e) {}
+    if (raw == null) return { first: true, map: {} };
+    try { var m = JSON.parse(raw || '{}'); return { first: false, map: (m && typeof m === 'object') ? m : {} }; } catch (e) { return { first: false, map: {} }; }
+  }
+  function savePopped(map) { try { localStorage.setItem(POP_KEY, JSON.stringify(map)); } catch (e) {} }
+  /* image pages, parsed the pager's own way */
+  function parseImagePage(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), src = null, cap = [], i, ln, payload;
+    for (i = 0; i < lines.length; i++) {
+      ln = lines[i].replace(/^\s+|\s+$/g, '');
+      payload = null;
+      if (ln.indexOf('img:') === 0) payload = ln.slice(4);
+      else if (ln.indexOf('data:image/') === 0) payload = ln;
+      if (payload && payload.indexOf('data:image/') === 0 && !/\s/.test(payload)) src = payload;
+      else if (ln) cap.push(ln);
+    }
+    if (!src) return null;
+    return { src: src, caption: cap.join('\n') };
+  }
+
+  /* ================= state ================= */
+  var sb = null, me = null, myName = '';
+  var channels = [], station = null;
+  var seenIds = {}, wtCh = null, wtPoll = null, lastTs = '';
+  var armed = false, player = null, playQueue = [], playing = null, recent = [], foldTimer = null;
+  var missed = [];
+  var pageCh = null, pagePoll = null, popQueue = [], currentPop = null, heldPages = [], heldState = null, heldAt = 0;
+  var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null;
+
+  function loadStation() {
+    try { var s = JSON.parse(localStorage.getItem(ST_KEY) || 'null'); if (s && s.room) return s; } catch (e) {}
+    return null;
+  }
+  function saveStation() {
+    if (!station) return;
+    station.at = Date.now();
+    try { localStorage.setItem(ST_KEY, JSON.stringify(station)); } catch (e) {}
+  }
+
+  /* ================= channels, resolved the walkie-talkie's own way ================= */
+  var HOUSE = [
+    { room: 'wt:home', label: 'Home', tag: 'CH 1', house: true },
+    { room: 'wt:work', label: 'Work', tag: 'CH 2', house: true },
+    { room: 'wt:crew', label: 'Crew', tag: 'CH 3', house: true }
+  ];
+  function resolveChannels(done) {
+    channels = HOUSE.slice();
+    var kits = myKits();
+    sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'wt_channels').then(function (r) {
+      var created = [], joined = [];
+      if (r && r.data && r.data[0] && r.data[0].state_value) {
+        try { var v = JSON.parse(r.data[0].state_value); if (v) { created = v.created || []; joined = v.joined || []; } } catch (e) {}
+      }
+      created.forEach(function (c) { channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
+      joined.forEach(function (c) { if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1) }); });
+      if (!kits.length) { done(); return; }
+      var pending = kits.length;
+      kits.forEach(function (k) {
+        var main = wpMainRoom(k);
+        channels.push({ room: main, label: kitChannel(k), tag: '🏠', wp: kitEst(k), main: true });
+        sb.from('chat_messages').select('id,hero_name,body,created_at').eq('room', main).order('created_at', { ascending: true }).limit(200).then(function (rr) {
+          var regs = {};
+          ((rr && rr.data) || []).slice().sort(function (a, b) {
+            var d = String(a.created_at || '').localeCompare(String(b.created_at || ''));
+            return d !== 0 ? d : (a.id - b.id);
+          }).forEach(function (m) {
+            var b = String(m.body || '');
+            if (b.indexOf('wtchan:') === 0) {
+              var parts = b.slice(7).split(':');
+              var ds = parts[0]; if (!ds || parts.length < 3) return;
+              var nm = parts[1]; try { nm = decodeURIComponent(nm); } catch (e) {}
+              regs[ds] = { name: nm, room: parts.slice(2).join(':') };
+            } else if (b.indexOf('wtchan-del:') === 0) {
+              var gone = trimS(b.slice(11)); if (gone) delete regs[gone];
+            }
+          });
+          Object.keys(regs).sort().forEach(function (ds) { channels.push({ room: regs[ds].room, label: regs[ds].name, tag: '📻', wp: kitEst(k) }); });
+          if (--pending === 0) done();
+        }, function () { if (--pending === 0) done(); });
+      });
+    }, function () { done(); });
+  }
+  function chanByRoom(room) {
+    for (var i = 0; i < channels.length; i++) { if (channels[i].room === room) return channels[i]; }
+    return null;
+  }
+
+  /* ================= the button + bubble ================= */
+  var MIC = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/></svg>';
+  function chanCaption(c) { return c ? (c.tag || c.label || '') : ''; }
+  function buildUI() {
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'powcBtn';
+    btn.setAttribute('aria-label', 'Walkie-talkie — your carried station');
+    btn.innerHTML = MIC + '<span class="powcTag"></span><span class="powcDot"></span>';
+    btn.addEventListener('click', function () { armAudio(); toggleBubble(); });
+    document.body.appendChild(btn);
+
+    var bub = document.createElement('div');
+    bub.className = 'powcCard'; bub.id = 'powcBubble'; bub.style.display = 'none';
+    bub.innerHTML =
+      '<div class="powcHead"><span class="powcChan" id="powcChanName"></span>' +
+      '<button type="button" class="powcSwitch" id="powcSwitch"></button></div>' +
+      '<div id="powcNow"><span class="powcWho" id="powcWho">Quiet on this channel.</span><span class="powcWhen" id="powcWhen"></span>' +
+      '<div class="powcTxt" id="powcTxt">Your station rides with you — bursts on your channel play here, on any page.</div></div>' +
+      '<button type="button" id="powcReplay">▶ Play that burst again</button>' +
+      '<div class="powcMissed" id="powcMissed" style="display:none"></div>' +
+      '<div class="powcRecent" id="powcRecent" style="display:none"></div>' +
+      '<div id="powcTalk">HOLD TO TALK</div>' +
+      '<select class="powcSel" id="powcChanSel" aria-label="Your station"></select>' +
+      '<div class="powcNote" id="powcNote"></div>';
+    document.body.appendChild(bub);
+    $('powcSwitch').addEventListener('click', function () { setOn(!station.on); });
+    $('powcReplay').addEventListener('click', function () { armAudio(); if (playing && playing.audioSrc) playSrc(playing.audioSrc); });
+    $('powcChanSel').addEventListener('change', function () { switchStation(this.value); });
+    wireTalk($('powcTalk'));
+    paintStation();
+  }
+  function paintStation() {
+    var btn = $('powcBtn'); if (!btn || !station) return;
+    var c = chanByRoom(station.room);
+    btn.querySelector('.powcTag').textContent = station.on ? chanCaption(c || station) : 'OFF';
+    btn.classList.toggle('off', !station.on);
+    var cn = $('powcChanName');
+    if (cn) cn.textContent = (station.tag || (c && c.tag) || '') + (station.label ? ' · ' + station.label : '') + (c && c.wp ? ' · ' + c.wp : '');
+    var sw = $('powcSwitch');
+    if (sw) sw.textContent = station.on ? '🎙️ WT: ON' : '🎙️ WT: OFF';
+    var sel = $('powcChanSel');
+    if (sel) {
+      sel.innerHTML = '';
+      channels.forEach(function (ch) {
+        var o = document.createElement('option');
+        o.value = ch.room;
+        o.textContent = (ch.tag ? ch.tag + ' · ' : '') + ch.label + (ch.wp ? ' · ' + ch.wp : '');
+        if (ch.room === station.room) o.selected = true;
+        sel.appendChild(o);
+      });
+    }
+  }
+  function bubbleOpen() { var b = $('powcBubble'); return !!(b && b.style.display !== 'none'); }
+  function openBubble() {
+    var b = $('powcBubble'); if (!b) return;
+    b.style.display = '';
+    paintStation(); renderMissed(); renderRecent();
+    scheduleFold();
+  }
+  function closeBubble() { var b = $('powcBubble'); if (b) b.style.display = 'none'; if (foldTimer) { clearTimeout(foldTimer); foldTimer = null; } }
+  function toggleBubble() { if (bubbleOpen()) closeBubble(); else openBubble(); }
+  function scheduleFold() {
+    if (foldTimer) clearTimeout(foldTimer);
+    foldTimer = setTimeout(function () {
+      if (playing || playQueue.length || capCtx || currentPop) { scheduleFold(); return; }
+      closeBubble();
+    }, 7000);
+  }
+  function note(t) { var n = $('powcNote'); if (n) n.textContent = t || ''; }
+  function setWaiting(on) { var b = $('powcBtn'); if (b) b.classList.toggle('waiting', !!on); }
+
+  /* ================= audio: arm on the member's own tap, then bursts play ================= */
+  function armAudio() {
+    if (armed) return;
+    armed = true;
+    try {
+      if (!player) player = new Audio();
+      player.muted = true;
+      var p = player.play();
+      if (p && p.catch) p.catch(function () {});
+      player.pause(); player.muted = false;
+    } catch (e) {}
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('pointerdown', armAudio, true);
+    document.addEventListener('click', armAudio, true);
+  }
+  function playSrc(src) {
+    try {
+      if (!player) player = new Audio();
+      player.src = src;
+      var p = player.play();
+      if (p && p.catch) p.catch(function () { showReplay(); });
+    } catch (e) { showReplay(); }
+  }
+  function showReplay() { var r = $('powcReplay'); if (r && playing && playing.audioSrc) r.style.display = 'block'; }
+  function hideReplay() { var r = $('powcReplay'); if (r) r.style.display = 'none'; }
+
+  /* ================= receiving bursts ================= */
+  function insertMsg(room, body, after) {
+    if (!sb || !me) { if (after) after(null); return; }
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  }
+  function fetchRoom(room, limit, asc) {
+    return sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: !!asc }).limit(limit || 60)
+      .then(function (r) { return (r && r.data) || []; }, function () { return []; });
+  }
+  function joinRoom() {
+    leaveRoom();
+    if (!station || !station.on) return;
+    seenIds = {}; lastTs = '';
+    fetchRoom(station.room, 80, false).then(function (rows) {
+      rows.forEach(function (m) { seenIds[m.id] = true; if (String(m.created_at || '') > lastTs) lastTs = String(m.created_at || ''); });
+      try {
+        wtCh = sb.channel('powc-live-' + station.room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + station.room }, function (p) { if (p && p.new) onBurst(p.new); }).subscribe();
+      } catch (e) {}
+      wtPoll = setInterval(pollRoom, 15000);
+    });
+  }
+  function leaveRoom() {
+    if (wtPoll) { clearInterval(wtPoll); wtPoll = null; }
+    if (wtCh && sb) { try { sb.removeChannel(wtCh); } catch (e) {} wtCh = null; }
+    stopPlayback();
+  }
+  function pollRoom() {
+    if (!station || !station.on) return;
+    fetchRoom(station.room, 30, false).then(function (rows) {
+      rows.slice().reverse().forEach(function (m) { if (!seenIds[m.id]) onBurst(m); });
+    });
+  }
+  function onBurst(m) {
+    if (!m || seenIds[m.id]) return;
+    seenIds[m.id] = true;
+    if (String(m.created_at || '') > lastTs) lastTs = String(m.created_at || '');
+    var body = String(m.body || '');
+    if (isPlumbing(body)) return;
+    if (m.hero_name === myName) return; /* my own bursts never echo back to me */
+    var entry;
+    if (body.indexOf('audio:') === 0) {
+      var mp = memoParts(body);
+      entry = { who: m.hero_name || 'Crew', text: mp.text, audioSrc: mp.audio.slice(6), at: m.created_at, mine: false };
+    } else {
+      entry = { who: m.hero_name || 'Crew', text: body, audioSrc: null, at: m.created_at, mine: false };
+    }
+    playQueue.push(entry);
+    setWaiting(true);
+    pump();
+  }
+  function pump() {
+    if (playing) { scheduleFold(); return; }
+    var entry = playQueue.shift();
+    if (!entry) { setWaiting(false); return; }
+    playing = entry;
+    openBubble();
+    $('powcWho').textContent = entry.who;
+    $('powcWhen').textContent = fmtTime(entry.at);
+    $('powcTxt').textContent = entry.text ? entry.text : '🎙️ Voice burst — no words were caught with it.';
+    hideReplay();
+    recent.unshift(entry); if (recent.length > 3) recent.pop();
+    renderRecent();
+    var btn = $('powcBtn'); if (btn) btn.classList.add('playing');
+    if (entry.audioSrc) {
+      if (armed) playSrc(entry.audioSrc); else showReplay();
+      var guard = setTimeout(function () { finishPlay(); }, 45000);
+      var done = function () { clearTimeout(guard); finishPlay(); };
+      if (player) {
+        player.onended = done;
+        player.onerror = function () { clearTimeout(guard); finishPlay(); };
+        if (!armed) { clearTimeout(guard); guard = setTimeout(function () { finishPlay(); }, 30000); /* unarmed: the words stand; the sound waits for their tap (▶ above) */ }
+      }
+    } else {
+      setTimeout(function () { finishPlay(); }, 4200);
+    }
+    scheduleFold();
+  }
+  function finishPlay() {
+    if (player) { player.onended = null; player.onerror = null; }
+    var btn = $('powcBtn'); if (btn) btn.classList.remove('playing');
+    playing = null;
+    if (playQueue.length) pump(); else { setWaiting(false); scheduleFold(); }
+  }
+  function stopPlayback() {
+    playQueue = [];
+    if (player) { try { player.pause(); } catch (e) {} player.onended = null; player.onerror = null; }
+    playing = null;
+    var btn = $('powcBtn'); if (btn) btn.classList.remove('playing');
+    setWaiting(false);
+  }
+  function renderRecent() {
+    var box = $('powcRecent'); if (!box) return;
+    if (!recent.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = '';
+    box.innerHTML = recent.map(function (e) {
+      return '<div><b>' + esc(e.who) + ':</b> ' + esc(e.text ? e.text : '🎙️ voice burst') + '</div>';
+    }).join('');
+  }
+  function renderMissed() {
+    var box = $('powcMissed'); if (!box) return;
+    if (!missed.length) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = '';
+    box.innerHTML = '<div><b>While WT was off:</b></div>' + missed.map(function (e) {
+      return '<div><b>' + esc(e.who) + ':</b> ' + esc(e.text ? e.text : '🎙️ voice burst (words only show here — the sound stays in the room)') + '</div>';
+    }).join('');
+  }
+
+  /* ================= the WT on/off switch ================= */
+  function setOn(on) {
+    if (!station) return;
+    if (on === !!station.on) { paintStation(); return; }
+    station.on = on ? 1 : 0;
+    if (!on) {
+      station.offSince = Date.now();
+      saveStation();
+      leaveRoom();
+      paintStation();
+      note('Walkie-talkie is off — quiet. Bursts wait in the room; pages still pop.');
+      return;
+    }
+    var since = station.offSince;
+    station.offSince = null;
+    saveStation();
+    paintStation();
+    joinRoom();
+    if (since) {
+      var iso = new Date(since).toISOString();
+      fetchRoom(station.room, 80, false).then(function (rows) {
+        missed = [];
+        rows.slice().reverse().forEach(function (m) {
+          if (String(m.created_at || '') <= iso) return;
+          if (m.hero_name === myName) return;
+          var body = String(m.body || '');
+          if (isPlumbing(body)) return;
+          if (body.indexOf('audio:') === 0) { var mp = memoParts(body); missed.push({ who: m.hero_name || 'Crew', text: mp.text }); }
+          else missed.push({ who: m.hero_name || 'Crew', text: body });
+        });
+        if (missed.length > 12) missed = missed.slice(missed.length - 12);
+        renderMissed();
+        if (missed.length) { openBubble(); note(missed.length + (missed.length === 1 ? ' burst' : ' bursts') + ' landed while WT was off — the words are above.'); }
+      });
+    }
+  }
+  function switchStation(room) {
+    var c = chanByRoom(room);
+    if (!c || !station || room === station.room) return;
+    station.room = c.room; station.label = c.label; station.tag = c.tag || '';
+    saveStation();
+    stopPlayback();
+    paintStation();
+    if (station.on) joinRoom();
+    note('You are on ' + (c.tag ? c.tag + ' · ' : '') + c.label + '.');
+  }
+
+  /* ================= hold to talk — the walkie-talkie's own WAV bench, mirrored ================= */
+  function wtDownsample(samples, srcRate, dstRate) {
+    if (dstRate >= srcRate) return samples;
+    var ratio = srcRate / dstRate;
+    var outLen = Math.floor(samples.length / ratio);
+    var out = new Float32Array(outLen);
+    for (var i = 0; i < outLen; i++) {
+      var start = Math.floor(i * ratio);
+      var end = Math.floor((i + 1) * ratio);
+      if (end <= start) end = start + 1;
+      var sum = 0, n = 0;
+      for (var j = start; j < end && j < samples.length; j++) { sum += samples[j]; n++; }
+      out[i] = n ? sum / n : 0;
+    }
+    return out;
+  }
+  function wtWavBytes(samples, rate) {
+    var n = samples.length, dataSize = n * 2;
+    var buf = new ArrayBuffer(44 + dataSize);
+    var v = new DataView(buf);
+    function ws(off, s) { for (var i = 0; i < s.length; i++) v.setUint8(off + i, s.charCodeAt(i)); }
+    ws(0, 'RIFF'); v.setUint32(4, 36 + dataSize, true); ws(8, 'WAVE');
+    ws(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+    ws(36, 'data'); v.setUint32(40, dataSize, true);
+    for (var i = 0; i < n; i++) {
+      var s = Math.max(-1, Math.min(1, samples[i]));
+      v.setInt16(44 + i * 2, s < 0 ? s * 0x8000 : s * 0x7FFF, true);
+    }
+    return new Uint8Array(buf);
+  }
+  function wtBytesToB64(bytes) {
+    var bin = '', CH = 32768;
+    for (var i = 0; i < bytes.length; i += CH) bin += String.fromCharCode.apply(null, bytes.subarray(i, i + CH));
+    return btoa(bin);
+  }
+  function wtWavDataUrl(samples, srcRate, dstRate) {
+    var ds = wtDownsample(samples, srcRate, dstRate);
+    return 'data:audio/wav;base64,' + wtBytesToB64(wtWavBytes(ds, dstRate));
+  }
+  function sharedBench() {
+    if (sharedAC && sharedAC.state !== 'closed') return sharedAC;
+    var AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) { sharedAC = null; return null; }
+    try { sharedAC = new AC(); } catch (e) { sharedAC = null; return null; }
+    return sharedAC;
+  }
+  function srStart() {
+    srWords = '';
+    var SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SR) return;
+    var session = ++srSession;
+    try {
+      var sr = new SR();
+      srObj = sr;
+      sr.lang = 'en-US'; sr.interimResults = true; sr.continuous = true;
+      sr.onresult = function (ev) {
+        if (session !== srSession || srObj !== sr) return;
+        var words = '';
+        for (var i = 0; i < ev.results.length; i++) words += ev.results[i][0].transcript;
+        srWords = words.replace(/^\s+|\s+$/g, '');
+        var t = $('powcTxt'); if (t && capCtx) t.textContent = srWords ? '🎙️ ' + srWords : '🎙️ Listening…';
+      };
+      sr.onerror = function () { if (session === srSession) srStop(); };
+      sr.onend = function () { if (session === srSession && srObj === sr) srObj = null; };
+      sr.start();
+    } catch (e) {}
+  }
+  function srStop() {
+    srSession++;
+    var sr = srObj; srObj = null;
+    if (sr) { try { sr.onend = null; sr.onresult = null; sr.onerror = null; } catch (e) {} try { sr.stop(); } catch (e) {} }
+  }
+  function wireTalk(bar) {
+    var holding = false;
+    bar.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault();
+      armAudio();
+      if (holding || capCtx) return;
+      holding = true;
+      startCapture(bar);
+    });
+    /* THE RELEASE NET — Trevor's law (Dec 6, 2026): the moment the finger
+       comes off the bar, the burst sends. A release is honored on EVERY
+       path, never just a tidy pointerup on the bar itself: pointer capture
+       lost or cancelled, a touchend where pointer events never fired, a
+       mouseup anywhere in the window after a slide-off, the window losing
+       focus, the page hiding mid-press. Every path funnels into endPress(),
+       which runs once per press. It also closes the start race: if the
+       finger lifts while the microphone ask is still out, the ask is
+       stamped stale (capGen++), so when the stream finally lands it is
+       closed on arrival and never records — before this net, that release
+       was swallowed whole (stopCapture had nothing to stop yet) and the
+       late start recorded unattended, words and all, until the timer. */
+    function endPress() {
+      if (!holding) return;
+      holding = false;
+      capGen++;
+      if (capCtx) stopCapture();
+    }
+    function endEv(ev) { if (ev && ev.cancelable) ev.preventDefault(); endPress(); }
+    bar.addEventListener('pointerup', endEv);
+    bar.addEventListener('pointercancel', endEv);
+    bar.addEventListener('lostpointercapture', endPress);
+    bar.addEventListener('pointerleave', endPress);
+    bar.addEventListener('touchend', endEv);
+    bar.addEventListener('mouseup', endEv);
+    window.addEventListener('pointerup', endPress);
+    window.addEventListener('mouseup', endPress);
+    window.addEventListener('touchend', endPress);
+    window.addEventListener('blur', endPress);
+    window.addEventListener('pagehide', endPress);
+    document.addEventListener('visibilitychange', function () { if (document.hidden) endPress(); });
+  }
+  function startCapture(bar) {
+    if (!station || !station.on) { note('WT is off — turn it on to talk.'); return; }
+    if (!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia)) { note('🎙️ This browser cannot record here — open the walkie-talkie page for the keyboard road.'); return; }
+    var gen = ++capGen;
+    var ac = sharedBench();
+    if (!ac) { note('🎙️ This browser cannot record here — open the walkie-talkie page for the keyboard road.'); return; }
+    if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
+      if (gen !== capGen) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      ac = sharedBench();
+      if (!ac) { stream.getTracks().forEach(function (t) { t.stop(); }); return; }
+      var src, proc, gain;
+      try {
+        src = ac.createMediaStreamSource(stream);
+        proc = ac.createScriptProcessor(4096, 1, 1);
+        gain = ac.createGain(); gain.gain.value = 0;
+      } catch (e) { stream.getTracks().forEach(function (t) { t.stop(); }); note('🎙️ Recording could not start on this device.'); return; }
+      var ctx = { gen: gen, stream: stream, ac: ac, src: src, proc: proc, gain: gain, chunks: [], count: 0, rate: ac.sampleRate || 44100, done: false, timer: null };
+      capCtx = ctx;
+      proc.onaudioprocess = function (ev) {
+        if (ctx.done) return;
+        var d = ev.inputBuffer.getChannelData(0);
+        var copy = new Float32Array(d.length);
+        copy.set(d);
+        ctx.chunks.push(copy);
+        ctx.count += d.length;
+      };
+      try { src.connect(proc); proc.connect(gain); gain.connect(ac.destination); } catch (e) {}
+      if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+      bar.classList.add('recording');
+      bar.textContent = '🔴 TALKING… RELEASE TO SEND';
+      $('powcWho').textContent = 'You';
+      $('powcWhen').textContent = '';
+      $('powcTxt').textContent = '🎙️ Listening…';
+      srStart();
+      ctx.timer = setTimeout(function () { if (capCtx === ctx) stopCapture(); }, 60000);
+    }, function () {
+      if (gen !== capGen) return;
+      note('🎙️ Your browser did not allow the microphone — the walkie-talkie page has a keyboard road.');
+    });
+  }
+  function stopCapture() {
+    var ctx = capCtx; if (!ctx || ctx.done) return;
+    ctx.done = true;
+    capCtx = null;
+    srStop();
+    var bar = $('powcTalk');
+    if (bar) { bar.classList.remove('recording'); bar.textContent = 'HOLD TO TALK'; }
+    if (ctx.timer) clearTimeout(ctx.timer);
+    try { if (ctx.proc) { ctx.proc.onaudioprocess = null; ctx.proc.disconnect(); } } catch (e) {}
+    try { if (ctx.src) ctx.src.disconnect(); } catch (e) {}
+    try { if (ctx.gain) ctx.gain.disconnect(); } catch (e) {}
+    try { ctx.stream.getTracks().forEach(function (t) { t.stop(); }); } catch (e) {}
+    var samples = new Float32Array(ctx.count), off = 0;
+    for (var i = 0; i < ctx.chunks.length; i++) { samples.set(ctx.chunks[i], off); off += ctx.chunks[i].length; }
+    deliverMemo(samples, ctx.rate);
+  }
+  function deliverMemo(samples, srcRate) {
+    var peak = 0;
+    for (var i = 0; i < samples.length; i++) { var a = Math.abs(samples[i]); if (a > peak) peak = a; }
+    if (!samples.length || peak === 0 || peak <= WT_PEAK_MIN) { note('I didn\'t hear anything — hold the bar, talk, then release.'); return; }
+    if (samples.length / srcRate < 0.4) { note('Too quick — hold a little longer, talk, then release.'); return; }
+    var audio = null;
+    try {
+      audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE);
+      if (audio.length > WT_MAX_BODY) audio = 'audio:' + wtWavDataUrl(samples, srcRate, WT_RATE_LOW);
+    } catch (e) { note('That burst couldn\'t be saved — try again.'); return; }
+    if (audio.length > WT_MAX_BODY) { note('That burst ran too long to send — keep it under 60 seconds.'); return; }
+    var body = audio;
+    var words = trimS(srWords);
+    if (words) body += '#txt:' + encodeURIComponent(words.slice(0, 1000));
+    insertMsg(station.room, body, function (row) {
+      if (row) {
+        seenIds[row.id] = true;
+        recent.unshift({ who: 'You', text: words, audioSrc: null, at: row.created_at, mine: true });
+        if (recent.length > 3) recent.pop();
+        renderRecent();
+        note('Sent on ' + (station.tag ? station.tag + ' · ' : '') + station.label + '.');
+      } else {
+        note('The burst could not be sent — check your connection and try again.');
+      }
+    });
+  }
+
+  /* ================= pages: the pop-up ================= */
+  function myPagerRoom() { return 'pager:' + encodeURIComponent(myName); }
+  function heldCheck() {
+    var kits = myKits();
+    if (!kits.length) return Promise.resolve(false); /* no workplace kit → no gate can hold (the sender side cannot queue one either) */
+    var checks = kits.map(function (k) {
+      return fetchRoom(ordersRoom(k), 400, false).then(function (rows) { return cgOnClock(rows, myName); }, function () { return false; });
+    });
+    return Promise.all(checks).then(function (states) {
+      for (var i = 0; i < states.length; i++) { if (states[i]) return false; }
+      return true;
+    }, function () { return true; });
+  }
+  function evaluateHeld(force) {
+    var now = Date.now();
+    if (!force && heldState !== null && now - heldAt < 20000) return Promise.resolve(heldState);
+    return heldCheck().then(function (h) {
+      var was = heldState;
+      heldState = h; heldAt = Date.now();
+      if (was === true && h === false && heldPages.length) {
+        var waiting = heldPages.slice();
+        heldPages = [];
+        waiting.sort(function (a, b) { return (a.ts || 0) - (b.ts || 0); });
+        waiting.forEach(function (e) { queuePop(e); });
+      }
+      return h;
+    });
+  }
+  /* sweep every place this layer holds a page — the merged inbox, the pop
+     queue, the clock-gate waiting list, and a pop standing on screen —
+     and drop whatever has crossed 24 hours. Runs on the pager poll and on
+     powComms.refresh(), so a page that ages out while the site stands
+     open disappears on the next cycle, same as a fresh read. */
+  function pruneExpiredPages() {
+    var box = loadInbox(), kept = [], changed = false;
+    box.forEach(function (e) { if (e && pageTsExpired(e.ts)) changed = true; else kept.push(e); });
+    if (changed) saveInbox(kept);
+    popQueue = popQueue.filter(function (e) { return !(e && pageTsExpired(e.ts)); });
+    heldPages = heldPages.filter(function (e) { return !(e && pageTsExpired(e.ts)); });
+    if (currentPop && pageTsExpired(currentPop.ts)) {
+      currentPop = null;
+      var pop = $('powcPop'); if (pop) pop.style.display = 'none';
+      var next = popQueue.shift();
+      if (next) showPop(next);
+    }
+    paintPopMore();
+  }
+  function onPageRow(r) {
+    var entry = mergePageRow(r, false);
+    if (!entry) return; /* past 24 hours — it never pops */
+    var popped = loadPopped();
+    if (popped.map['srv' + r.id]) return;
+    if (entry.read) { popped.map['srv' + r.id] = 1; savePopped(popped.map); return; }
+    evaluateHeld(false).then(function (held) {
+      if (held) {
+        if (!heldPages.some(function (e) { return e.id === entry.id; })) heldPages.push(entry);
+        return;
+      }
+      queuePop(entry);
+    });
+  }
+  function queuePop(entry) {
+    if (!entry || pageTsExpired(entry.ts)) return; /* a page past 24 hours never pops */
+    if (currentPop && currentPop.id === entry.id) return;
+    if (popQueue.some(function (e) { return e.id === entry.id; })) return;
+    if (currentPop) { popQueue.push(entry); paintPopMore(); return; }
+    showPop(entry);
+  }
+  function buildPop() {
+    var pop = document.createElement('div');
+    pop.className = 'powcCard'; pop.id = 'powcPop'; pop.style.display = 'none';
+    pop.innerHTML =
+      '<div class="powcHead"><span class="powcChan">📟 PAGE</span><span class="powcWhen" id="powcPopWhen"></span></div>' +
+      '<div><span class="powcWho" id="powcPopFrom"></span></div>' +
+      '<div class="powcTxt" id="powcPopBody"></div>' +
+      '<div id="powcPopMedia"></div>' +
+      '<button type="button" class="powcRecv" id="powcPopRecv">✓ RECEIVED</button>' +
+      '<div class="powcMore" id="powcPopMore"></div>';
+    document.body.appendChild(pop);
+    $('powcPopRecv').addEventListener('click', ackPop);
+  }
+  function showPop(entry) {
+    currentPop = entry;
+    closeBubble();
+    var pop = $('powcPop'); if (!pop) return;
+    $('powcPopFrom').textContent = 'from ' + entry.from;
+    $('powcPopWhen').textContent = fmtTime(new Date(entry.ts).toISOString());
+    var bodyEl = $('powcPopBody'), media = $('powcPopMedia');
+    bodyEl.textContent = ''; media.innerHTML = '';
+    var body = String(entry.body || '');
+    var ip = parseImagePage(body);
+    if (ip) {
+      bodyEl.textContent = ip.caption || '📷 Image page';
+      var img = document.createElement('img');
+      img.className = 'powcImg'; img.src = ip.src; img.alt = ip.caption || 'Image page';
+      media.appendChild(img);
+    } else if (body.indexOf('audio:') === 0) {
+      var mp = memoParts(body);
+      bodyEl.textContent = mp.text ? mp.text : '🎙️ Voice page';
+      var au = document.createElement('audio');
+      au.controls = true; au.preload = 'metadata'; au.src = mp.audio.slice(6);
+      media.appendChild(au);
+    } else {
+      bodyEl.textContent = body;
+    }
+    pop.style.display = '';
+    paintPopMore();
+  }
+  function paintPopMore() {
+    var m = $('powcPopMore'); if (!m) return;
+    m.textContent = popQueue.length ? ('+ ' + popQueue.length + ' more ' + (popQueue.length === 1 ? 'page' : 'pages') + ' waiting') : '';
+  }
+  function ackPop() {
+    if (!currentPop) return;
+    var id = currentPop.id;
+    var box = loadInbox();
+    for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) { box[i].read = true; break; } }
+    saveInbox(box);
+    var popped = loadPopped();
+    popped.map[id] = 1;
+    savePopped(popped.map);
+    currentPop = null;
+    var pop = $('powcPop'); if (pop) pop.style.display = 'none';
+    var next = popQueue.shift();
+    if (next) showPop(next);
+  }
+  function pagerBoot() {
+    var popped = loadPopped();
+    fetchRoom(myPagerRoom(), 60, false).then(function (rows) {
+      rows.forEach(function (r) { mergePageRow(r, false); });
+      pruneExpiredPages();
+      if (popped.first) {
+        var box = loadInbox();
+        box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
+        savePopped(popped.map);
+      }
+      try {
+        pageCh = sb.channel('powc-pager-' + myPagerRoom()).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + myPagerRoom() }, function (p) { if (p && p.new) onPageRow(p.new); }).subscribe();
+      } catch (e) {}
+      pagePoll = setInterval(function () {
+        pruneExpiredPages();
+        fetchRoom(myPagerRoom(), 30, false).then(function (rows2) {
+          var box2 = loadInbox(), have = {};
+          box2.forEach(function (e) { if (e) have[e.id] = true; });
+          rows2.slice().reverse().forEach(function (r) { if (!have['srv' + r.id]) onPageRow(r); });
+        });
+        evaluateHeld(true);
+      }, 20000);
+    });
+  }
+
+  /* ================= /walkietalkie: sync-only — mirror its station, never double up ================= */
+  function wtSyncBoot() {
+    function syncFromDom() {
+      var nameEl = $('wtChName'), dispEl = $('wtChDisp');
+      if (!nameEl || !dispEl) return;
+      var label = trimS(nameEl.textContent).replace(/\s*·\s*your channel$/, '').replace(/\s*·\s*guest channel$/, '');
+      var tag = trimS(dispEl.textContent);
+      for (var i = 0; i < channels.length; i++) {
+        if (channels[i].tag === tag && channels[i].label === label) {
+          if (!station || station.room !== channels[i].room) {
+            station = station || { on: 1, offSince: null };
+            station.room = channels[i].room; station.label = channels[i].label; station.tag = channels[i].tag || '';
+            saveStation();
+          }
+          return;
+        }
+      }
+    }
+    setTimeout(syncFromDom, 1500);
+    setInterval(syncFromDom, 3000);
+    try {
+      var mo = new MutationObserver(function () { syncFromDom(); });
+      document.addEventListener('DOMContentLoaded', function () {
+        var n = $('wtChName'), d = $('wtChDisp');
+        if (n) mo.observe(n, { childList: true, characterData: true, subtree: true });
+        if (d) mo.observe(d, { childList: true, characterData: true, subtree: true });
+      });
+    } catch (e) {}
+  }
+
+  /* ================= boot — the messengers' gate, mirrored from bootCore ================= */
+  function boot() {
+    if (!window.supabase || !window.supabase.createClient) return;
+    sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* not signed in → the layer stays dark */
+      me = sess.user;
+      sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+        resolveChannels(function () {
+          var saved = loadStation();
+          station = saved || { room: 'wt:home', label: 'Home', tag: 'CH 1', on: 1, offSince: null };
+          var c = chanByRoom(station.room);
+          if (!c) { c = channels[0]; station.room = c.room; }
+          station.label = c.label; station.tag = c.tag || '';
+          if (station.on == null) station.on = 1;
+          saveStation();
+          if (IS_WT) { wtSyncBoot(); return; }
+          buildUI();
+          if (station.on) joinRoom();
+          else paintStation();
+          if (!IS_PAGER) { buildPop(); pagerBoot(); }
+        });
+      });
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
+<!-- POW-COMMSLAYER-END -->
 </body>
 </html>
