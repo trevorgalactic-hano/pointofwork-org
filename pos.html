@@ -1661,11 +1661,58 @@ function fetchRoom(room, limit) {
           var taker = o.by || e.row.hero_name || '';
           if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + o.n + ' is DONE — thank you!', function () {});
           powPageServerOnDone(rm, oid, o.n);
+          spQueueThanks(e);
         }
         loadRoom();
       });
     });
   }
+  /* ---------- 🍽️ THANK YOU FOR DINING WITH US (Dec 5, 2026) ----------
+     Trevor's order: "send a thank you for dining with us after I close
+     out and pay the receipt." When the server-verified close
+     (spCloseTicket, above) lands — the family's pay: write + the
+     closing status: DONE — the order queues exactly ONE
+     notify: {kind:'thanks'} in the workplace orders room, addressed
+     to the guest contact riding the order (order.cust), when one
+     stands. No contact → nothing queues, no error (the receipt
+     itself carries the house thank-you line). Exactly-once per
+     order: a standing thanks record for the oid suppresses any
+     second, across reloads and devices, and a session latch covers
+     the same-tap race. Queued, never "sent" — the workplace's
+     messaging service sends when one is connected.
+     POW-THANKS-START */
+  var spThanksLatched = {};
+  function spParseThanks(body) {
+    if (String(body || '').indexOf('notify:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.kind === 'thanks' && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function spThanksMenuLink() {
+    var est = (cur && (cur.est || cur.name || cur.channel)) || 'Workplace';
+    var ch = (cur && (cur.channel || cur.name || cur.est)) || '';
+    return location.origin + '/menu?wp=' + encodeURIComponent(est) + '&ch=' + encodeURIComponent(ch) + '&code=' + encodeURIComponent(trim(cur && cur.code));
+  }
+  function spQueueThanks(e) {
+    var o = e.o, oid = e.row.id;
+    if (!cur || spThanksLatched[oid]) return;
+    var cust = spCustFromOrder(o);
+    if (!cust) return;
+    spThanksLatched[oid] = 1;
+    var rm = ordersRoom(cur);
+    fetchRoom(rm, 800).then(function (rows) {
+      var thanked = false;
+      (rows || []).forEach(function (r) { var t = spParseThanks(r.body); if (t && t.oid === oid) thanked = true; });
+      if (thanked) return;
+      var via = cust.email ? 'email' : 'text';
+      var name = trim(o.forName || (o.cust && o.cust.name) || '') || 'Guest';
+      var rec = { v: 1, kind: 'thanks', to: name, email: cust.email || '', phone: cust.phone || '', via: via,
+        body: '🍽️ Thank you for dining with us at ' + spEst() + '! Your order #' + o.n + ' is paid and closed. Come back soon.',
+        link: spThanksMenuLink(), at: new Date().toISOString(), by: 'POW', sent: 0, oid: oid };
+      insertMsg(rm, 'notify:' + JSON.stringify(rec), function () {});
+    }, function () {});
+  }
+  /* POW-THANKS-END */
+
   function spZoneFor(e, payMap, claimMap, sentMap) {
     var o = e.o, oid = e.row.id;
     if (payMap[oid]) return null;                        /* already paid — the board stands as it was */

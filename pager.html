@@ -214,6 +214,8 @@ audio{max-width:100%;height:36px}
 .sendgrid{display:flex;flex-wrap:wrap;gap:.5rem}
 .sendgrid input[name=to]{flex:1 1 180px}
 .sendgrid input[name=text]{flex:2 1 260px}
+.sendgrid select{flex:1 1 190px;min-width:0}
+.sendgrid #pgTo{flex:1 1 180px}
 .lawline{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);font-size:.95rem}
 </style>
 <style>
@@ -405,7 +407,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="card">
       <h2>📤 Send a page</h2>
       <div class="sendgrid">
-        <input type="text" id="pgTo" list="pgFriends" maxlength="40" placeholder="Hero name to page…" autocomplete="off">
+        <select id="pgToPick" aria-label="Who to page"><option value="">Reading your workplace…</option></select>
+        <input type="text" id="pgTo" list="pgFriends" maxlength="40" placeholder="Hero name to page…" autocomplete="off" style="display:none">
         <datalist id="pgFriends"></datalist>
         <input type="text" id="pgText" maxlength="160" placeholder="Your page — short, like a real pager (160 max)">
         <button class="btn" id="pgSend" type="button">Send Page 📟</button>
@@ -719,15 +722,15 @@ function insertMsg(room, body, after) {
   onPresenceChanged = function () { renderOnline(); };
 
   function sendPage() {
-    var to = $('pgTo').value.replace(/^\s+|\s+$/g, '');
+    var to = (window.powPageTarget ? window.powPageTarget() : $('pgTo').value).replace(/^\s+|\s+$/g, '');
     var text = $('pgText').value.replace(/^\s+|\s+$/g, '');
     var st = $('pgStatus');
-    if (!to) { st.textContent = 'Who are you paging? Type a hero name.'; return; }
+    if (!to) { st.textContent = 'Who are you paging? Pick a name from the menu — or choose Someone else… and type it.'; return; }
     if (to.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick a friend.'; return; }
     if (!text) { st.textContent = 'Write a short page first.'; return; }
     st.textContent = 'Sending…';
     insertMsg('pager:' + encodeURIComponent(to), text, function (row) {
-      if (row) { st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen.'; $('pgText').value = ''; $('pgCount').textContent = '0 / 160'; if (!isFriend(to)) addFriend(to); }
+      if (row) { st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen.'; $('pgText').value = ''; $('pgCount').textContent = '0 / 160'; if (!isFriend(to)) addFriend(to); if (window.powQueueAlert) window.powQueueAlert(to, 'page', text, location.origin + '/dashboard?page=' + row.id); }
       else st.textContent = 'The page could not be sent — check your connection and try again.';
     });
   }
@@ -1403,7 +1406,7 @@ function insertMsg(room, body, after) {
     var pending = list.length, ok = 0;
     list.forEach(function (name) {
       insertMsg('pager:' + encodeURIComponent(name), body, function (row) {
-        if (row) ok++;
+        if (row) { ok++; if (window.powQueueAlert) window.powQueueAlert(name, 'page', body, location.origin + '/dashboard?page=' + row.id); }
         if (--pending === 0) {
           st.textContent = ok ? okMsg(ok) : 'It could not be sent — check your connection and try again.';
           if (ok && clearEl) clearEl.value = '';
@@ -1424,6 +1427,7 @@ function insertMsg(room, body, after) {
       pageAll(managers.slice(), body, st, function (ok) { return '↩️ Reply sent to your managers (' + ok + ') — it lands on their pagers.'; }, $('pgReplyText'));
     } else if (target) {
       insertMsg('pager:' + encodeURIComponent(target), body, function (row) {
+        if (row && window.powQueueAlert) window.powQueueAlert(target, 'page', body, location.origin + '/dashboard?page=' + row.id);
         st.textContent = row ? '↩️ Reply sent to ' + target + ' — it lands on their pager.' : 'The reply could not be sent — check your connection and try again.';
         if (row) $('pgReplyText').value = '';
       });
@@ -1474,6 +1478,455 @@ function insertMsg(room, body, after) {
     else if (tries > 60) clearInterval(iv);
   }, 500);
 })();
+</script>
+<script>
+/* POW-PAGERDROP-BEGIN */
+/* ===== 📇 SEND A PAGE — THE DROP MENU (Dec 5, 2026)
+   Trevor's order: "Send a page should have a drop menu of the people the
+   person can send pages to — ability to page managers not owners for
+   employees."
+   The free-text field becomes a menu of the signed-in member's own
+   workplace crew, read the family's way:
+     · MY workplaces + MY role at each: my powlogin: records in
+       pow:logins, matched by my account uid or email (rows newest
+       first — my latest record per workplace stands).
+     · THE CREW: the roster of record in crew:<entitySlug> — roster
+       lines in /manager's own tolerant parse (JSON, crew:hero:display:
+       workplace, or plain), latest entry per hero wins, a left:1 line
+       retires the person; lead: seats in the same room name the owner
+       and managers; powlogin: records scoped to the workplace supply
+       the account roles (the role lock's own source) and any member
+       who has no roster line yet.
+     · THE RULE (Trevor's words): an EMPLOYEE's menu holds managers
+       and fellow employees — owners never appear on it. IT rides the
+       employee rule. A MANAGER's menu holds employees, managers, and
+       owners; an OWNER's menu holds everyone. Several workplaces →
+       the menu groups by workplace (optgroup, business name).
+     · THE ADDRESS: picking a person pages pager:<hero> — the exact
+       room key every POW desk uses for that crew member (the roster
+       hero IS the key; /manager's Page Crew sends to the same room).
+     · THE FALLBACK: the last option, "Someone else…", reveals the old
+       free-text field, so paging a friend by name works exactly as
+       before; the friends & supers online list and the Reply menu are
+       untouched (a friend-list Page tap fills that field, and this
+       menu steps aside to Someone else… so the tap still lands).
+   Honest empty states: no workplace record → the menu says "No
+   workplace crew found — use Someone else…" and the fallback opens;
+   a failed read says so the same way. Nothing is faked. */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|^\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  var LOGINS_ROOM = 'pow:logins', SOMEONE = '__someone_else';
+  var ROLE_RANK = { owner: 0, manager: 1, employee: 2, it: 3 };
+  function roleTitle(r) { return r === 'owner' ? 'Owner' : r === 'manager' ? 'Manager' : r === 'it' ? 'IT' : 'Employee'; }
+  function normRole(r) { r = String(r || '').toLowerCase(); return (r === 'owner' || r === 'manager' || r === 'it') ? r : 'employee'; }
+
+  /* ----- parsers: the family's own record shapes ----- */
+  function parseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.hero) return { uid: String(o.uid || ''), email: String(o.email || ''), hero: String(o.hero), role: normRole(o.role), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function parseLead(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('lead:') !== 0) return null;
+    try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return { display: String(j.display), role: j.role, left: !!j.left }; } catch (e) {}
+    return null;
+  }
+  /* /manager's roster parse, copied: JSON, crew:hero:display:workplace,
+     or plain text; lead:/photo: records are not roster lines */
+  function parseRoster(body, heroName) {
+    var b = String(body || '');
+    if (b.indexOf('lead:') === 0 || b.indexOf('photo:') === 0) return null;
+    var hero = heroName || '', display = '', wp = '', left = false;
+    if (b.charAt(0) === '{') {
+      try {
+        var j = JSON.parse(b);
+        if (j) {
+          hero = j.hero || j.hero_name || j.name || hero;
+          display = j.display || j.display_name || '';
+          wp = j.workplace || j.est || j.workplace_name || '';
+          left = !!j.left;
+          if (!display && j.name && j.name !== hero) display = j.name;
+        }
+      } catch (e) {}
+    } else if (b.indexOf('crew:') === 0) {
+      var p = b.split(':');
+      if (p[1]) { try { hero = decodeURIComponent(p[1]); } catch (e) { hero = p[1]; } }
+      if (p[2]) { try { display = decodeURIComponent(p[2]); } catch (e) { display = p[2]; } }
+      if (p.length > 3) { var w = p.slice(3).join(':'); try { wp = decodeURIComponent(w); } catch (e) { wp = w; } }
+    } else if (b) { display = b; }
+    if (!hero) return null;
+    return { hero: String(hero), display: String(display || ''), workplace: String(wp || ''), left: left };
+  }
+
+  /* Trevor's rule: an employee (or IT) pages managers and fellow crew —
+     owners never appear on their menu. Managers and owners see everyone. */
+  function canSee(myRole, theirRole) {
+    if (myRole === 'manager' || myRole === 'owner') return true;
+    return theirRole !== 'owner';
+  }
+
+  /* buildGroups — rows arrive NEWEST FIRST everywhere; the first
+     sighting of a person is their latest word (the tombstone law).
+     myRecs: my powlogin records · allRecs: every powlogin record ·
+     crewBySlug: { slug: [rows] } · self: { heroes:[lower…], email, name } */
+  function buildGroups(myRecs, allRecs, crewBySlug, self) {
+    var selfHeroes = {};
+    (self.heroes || []).forEach(function (h) { if (h) selfHeroes[String(h).toLowerCase()] = true; });
+    if (self.name) selfHeroes[String(self.name).toLowerCase()] = true;
+    if (self.email) selfHeroes[String(self.email).toLowerCase()] = true;
+    var groups = [], seenWp = {};
+    myRecs.forEach(function (mine) {
+      var eslug = mine.entitySlug || slug(mine.entity);
+      if (!eslug || seenWp[eslug]) return;
+      seenWp[eslug] = true;
+      /* account roles at this workplace — first sighting per hero wins */
+      var acct = {};
+      allRecs.forEach(function (r) {
+        if ((r.entitySlug || slug(r.entity)) !== eslug) return;
+        var k = r.hero.toLowerCase();
+        if (!acct[k]) acct[k] = r;
+      });
+      var people = {}, order = [];
+      function addPerson(hero, display) {
+        var k = String(hero).toLowerCase();
+        if (!people[k]) { people[k] = { hero: String(hero), name: display || String(hero), role: null, left: false }; order.push(k); }
+        else if (display && people[k].name === people[k].hero) people[k].name = display;
+        return people[k];
+      }
+      var rows = crewBySlug[eslug] || [];
+      var rosterSeen = {}, seatSeen = {}, seats = {};
+      rows.forEach(function (row) {
+        var L = parseLead(row.body);
+        if (L) {
+          var lk = L.display.toLowerCase();
+          if (!seatSeen[lk]) { seatSeen[lk] = true; if (!L.left) seats[lk] = L.role; }
+          return;
+        }
+        var e = parseRoster(row.body, row.hero_name);
+        if (!e) return;
+        var k = e.hero.toLowerCase();
+        if (rosterSeen[k]) return;
+        rosterSeen[k] = true;
+        if (e.workplace) {
+          var w = e.workplace.toLowerCase();
+          if (w !== String(mine.entity || '').toLowerCase() && slug(e.workplace) !== eslug) return;
+        }
+        addPerson(e.hero, e.display).left = !!e.left;
+      });
+      Object.keys(acct).forEach(function (k) { addPerson(acct[k].hero, '').role = acct[k].role; });
+      var list = [];
+      order.forEach(function (k) {
+        var p = people[k];
+        if (p.left) return;
+        if (!p.role) p.role = seats[k] || 'employee';
+        if (selfHeroes[k]) return;
+        if (!canSee(mine.role, p.role)) return;
+        list.push(p);
+      });
+      list.sort(function (a, b) {
+        var d = (ROLE_RANK[a.role] || 2) - (ROLE_RANK[b.role] || 2);
+        return d !== 0 ? d : (a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1);
+      });
+      groups.push({ slug: eslug, name: mine.entity || eslug, myRole: mine.role, people: list });
+    });
+    return groups;
+  }
+
+  /* ----- the menu itself ----- */
+  var groups = null;
+  function personOption(p) {
+    var o = document.createElement('option');
+    o.value = p.hero;
+    o.textContent = p.name + ' — ' + roleTitle(p.role);
+    return o;
+  }
+  function syncFree() {
+    var sel = $('pgToPick'), free = $('pgTo');
+    if (!sel || !free) return;
+    free.style.display = (sel.value === SOMEONE) ? '' : 'none';
+  }
+  function fillSelect(build) {
+    var sel = $('pgToPick'); if (!sel) return;
+    var keep = sel.value;
+    sel.innerHTML = '';
+    build(sel);
+    var so = document.createElement('option'); so.value = SOMEONE; so.textContent = 'Someone else…'; sel.appendChild(so);
+    if (keep) { for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === keep) { sel.value = keep; break; } }
+    syncFree();
+  }
+  function renderGroups(gs) {
+    groups = gs;
+    fillSelect(function (sel) {
+      var total = 0; gs.forEach(function (g) { total += g.people.length; });
+      var ph = document.createElement('option'); ph.value = '';
+      ph.textContent = total ? 'Pick who to page…' : 'No one at your workplace to page yet';
+      sel.appendChild(ph);
+      if (gs.length > 1) gs.forEach(function (g) {
+        if (!g.people.length) return;
+        var og = document.createElement('optgroup'); og.label = g.name;
+        g.people.forEach(function (p) { og.appendChild(personOption(p)); });
+        sel.appendChild(og);
+      });
+      else if (gs.length === 1) gs[0].people.forEach(function (p) { sel.appendChild(personOption(p)); });
+    });
+  }
+  function renderNone(msg) {
+    groups = [];
+    fillSelect(function (sel) {
+      var o = document.createElement('option'); o.value = ''; o.textContent = msg; sel.appendChild(o);
+    });
+    var sel = $('pgToPick');
+    if (sel) { sel.value = SOMEONE; syncFree(); }
+  }
+
+  /* a room read with an honest ok flag — a failed read must never
+     look like an empty room */
+  function readRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!window.sb || !window.me) { res({ ok: false, rows: [] }); return; }
+      window.sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res({ ok: true, rows: r.data }); else res({ ok: false, rows: [] }); },
+              function () { res({ ok: false, rows: [] }); });
+    });
+  }
+  function load() {
+    if (!window.sb || !window.me) return;
+    readRoom(LOGINS_ROOM, 800).then(function (r) {
+      if (!r.ok) { renderNone('Your workplace could not be read — use Someone else…'); return; }
+      var recs = [];
+      r.rows.forEach(function (row) { var rec = parseLogin(row.body); if (rec) recs.push(rec); });
+      var myEmail = String(window.me.email || '').toLowerCase(), myUid = String(window.me.id || '');
+      var mine = recs.filter(function (rec) { return (myUid && rec.uid === myUid) || (myEmail && rec.email.toLowerCase() === myEmail); });
+      if (!mine.length) { renderNone('No workplace crew found — use Someone else…'); return; }
+      var seenWp = {}, myRecs = [];
+      mine.forEach(function (rec) { var s = rec.entitySlug || slug(rec.entity); if (s && !seenWp[s]) { seenWp[s] = true; myRecs.push(rec); } });
+      var jobs = myRecs.map(function (m) {
+        var s = m.entitySlug || slug(m.entity);
+        return readRoom('crew:' + s, 300).then(function (cr) { return { slug: s, rows: cr.ok ? cr.rows : [] }; });
+      });
+      Promise.all(jobs).then(function (per) {
+        var bySlug = {};
+        per.forEach(function (x) { bySlug[x.slug] = x.rows; });
+        var heroes = myRecs.map(function (m) { return m.hero.toLowerCase(); });
+        renderGroups(buildGroups(myRecs, recs, bySlug, { heroes: heroes, email: window.me.email || '', name: window.myName || '' }));
+      });
+    });
+  }
+
+  /* who Send Page sends to: the menu's pick, or the free-text field
+     when Someone else… stands (or the menu never woke) */
+  window.powPageTarget = function () {
+    var sel = $('pgToPick'), free = $('pgTo');
+    if (sel && sel.value && sel.value !== SOMEONE) return sel.value;
+    return free ? trim(free.value) : '';
+  };
+
+  function wire() {
+    var sel = $('pgToPick'); if (!sel) return;
+    sel.addEventListener('change', function () { syncFree(); if (sel.value === SOMEONE) { var f = $('pgTo'); if (f) f.focus(); } });
+    /* the friends list's Page buttons fill the free-text field (their
+       own code, untouched) — when one is tapped, this menu steps aside
+       to Someone else… so the friend they picked is who gets paged */
+    document.addEventListener('click', function (ev) {
+      var box = $('pgOnline'), t = ev.target;
+      if (!box || !t || t.nodeType !== 1 || !box.contains(t)) return;
+      setTimeout(function () {
+        var f = $('pgTo'), s = $('pgToPick');
+        if (f && s && trim(f.value) && s.value !== SOMEONE) { s.value = SOMEONE; syncFree(); }
+      }, 0);
+    }, true);
+    document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
+  }
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.sb && window.me && window.myName) { clearInterval(iv); wire(); load(); }
+    else if (tries > 60) clearInterval(iv);
+  }, 500);
+  window.__powPagerDrop = { buildGroups: buildGroups, parseLogin: parseLogin, parseRoster: parseRoster, parseLead: parseLead, canSee: canSee, load: load, SOMEONE: SOMEONE };
+})();
+/* POW-PAGERDROP-END */
+</script>
+<script>
+/* POW-TXTALERTS-BEGIN */
+/* ===== 📲 PAGE + RADIO ALERTS TO EMAIL/TEXT — POW TXTALERTS 1.0 (Dec 5, 2026)
+   Trevor's order: "If they're on an iPhone, have it send them a text message
+   or an email for their pages or walkie talkie updates." iPhones give web
+   pages no vibration, so a page or a radio burst ALSO queues a copy for
+   email/text — through the member's own 🔔 NOTIFY ME switches (the notify
+   {byEmail, byText} + phone on their powlogin: record in pow:logins, the
+   dashboard's one preference). This block is the trigger wiring only:
+     window.powQueueAlert(hero, kind, body, link)
+       — resolve the member's record in this workplace's entity scope;
+         neither channel on (or no record, or no workplace on this
+         device) → write nothing; otherwise write exactly ONE notify:
+         outbox record {v:1, kind, to, email, phone, via, body, link,
+         at, by:"POW", sent:0} into the workplace's orders room.
+     window.powQueueWtAlerts(job {room, body, link, members})
+       — the radio fan-out: ONE wt-alert per OTHER member of the
+         channel, at most one per member per channel per 10 minutes.
+         The guard reads the outbox's own recent records first; a
+         failed read writes NOTHING rather than flood.
+   Delivery honesty, printed wherever POW queues: the record waits in
+   the outbox (sent:0) — the actual email/text goes out when the
+   business's messaging service is connected. POW queues; it never
+   claims "sent". Parsers and the via rule are the dashboard's own
+   (the shift-reminder module's), copied verbatim so every screen
+   reads a member's preference the same way. */
+(function () {
+  'use strict';
+  var DB_ROOM = 'pow:logins', WP_KEY = 'galaWorkplacesV1';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { return JSON.parse(String(body).slice(prefix.length)); } catch (e) { return null; }
+  }
+  function parseNotify(o) {
+    if (!o || typeof o !== 'object') return null;
+    return { byEmail: o.byEmail !== false, byText: o.byText === true };
+  }
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''), notify: parseNotify(o.notify), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function viaFor(n, phone, email) {
+    var textOK = !!(n && n.byText) && !!trim(phone);
+    var emailOK = !!(n && n.byEmail) && !!trim(email);
+    if (textOK && emailOK) return 'both';
+    if (textOK) return 'text';
+    if (emailOK) return 'email';
+    return '';
+  }
+  /* ---------- the workplace kit, resolved the family's own way ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || ''; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''); }
+  function pickKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (q) {
+      var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
+      if (wp || ch || code) {
+        for (var i = 0; i < kits.length; i++) {
+          var k = kits[i];
+          if (ch && slug(kitChannel(k)) !== slug(ch)) continue;
+          if (code && trim(k.code) !== code) continue;
+          if (!ch && !code && wp && slug(kitEst(k)) !== slug(wp)) continue;
+          return k;
+        }
+      }
+    }
+    var want = '';
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    if (want) { for (var j = 0; j < kits.length; j++) { if (slug(kitEst(kits[j])) === want || slug(kitChannel(kits[j])) === want) return kits[j]; } }
+    return kits[0];
+  }
+  /* a room read with an honest ok flag — supabase-js resolves {data, error};
+     a failed read must never look like an empty room */
+  function readRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!window.sb || !window.me) { res({ ok: false, rows: [] }); return; }
+      window.sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+        .then(function (r) { if (r && !r.error && Array.isArray(r.data)) res({ ok: true, rows: r.data }); else res({ ok: false, rows: [] }); },
+              function () { res({ ok: false, rows: [] }); });
+    });
+  }
+  function readLogins() {
+    return readRoom(DB_ROOM, 800).then(function (r) {
+      if (!r.ok) return null;
+      var out = [];
+      r.rows.forEach(function (row) { var rec = parsePowLogin(row.body); if (rec && rec.hero) out.push(rec); });
+      return out;
+    });
+  }
+  /* rows arrive newest first: the first in-scope hit is the member's
+     standing record; the first hit of any scope is the fallback */
+  function pickRec(recs, hero, kit) {
+    if (!recs) return null;
+    var want = kit ? slug(kitEst(kit)) : '', any = null;
+    for (var i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      if (rec.hero.toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (!any) any = rec;
+      if (want && rec.entitySlug === want) return rec;
+    }
+    return any;
+  }
+  function writeAlert(kit, rec, kind, body, link, extra) {
+    var n = rec.notify ? rec.notify : { byEmail: true, byText: false }; /* no notify field → email ON, text OFF — the family's semantics */
+    var via = viaFor(n, rec.phone, rec.email);
+    if (!via) return;
+    var out = { v: 1, kind: kind, to: rec.hero, email: rec.email || '', phone: rec.phone || '', via: via, body: body, link: link, at: Date.now(), by: 'POW', sent: 0 };
+    if (extra) Object.keys(extra).forEach(function (k) { out[k] = extra[k]; });
+    insertMsg(ordersRoom(kit), 'notify:' + JSON.stringify(out), function () {});
+  }
+  function isSelf(hero) { return !!(window.myName && String(hero).toLowerCase() === String(window.myName).toLowerCase()); }
+
+  /* one alert for one member — the pager trigger calls this */
+  window.powQueueAlert = function (hero, kind, body, link) {
+    try {
+      if (!hero || !window.sb || !window.me || isSelf(hero)) return;
+      var kit = pickKit();
+      if (!kit) return; /* no workplace on this device → no outbox to queue in */
+      readLogins().then(function (recs) {
+        var rec = pickRec(recs, hero, kit);
+        if (rec) writeAlert(kit, rec, kind, body, link, null);
+      });
+    } catch (e) {}
+  };
+
+  /* the radio fan-out — one alert per other member of the channel,
+     at most one per member per channel per 10 minutes */
+  var wtLatch = {}; /* room|heroLower -> ms — this device's fast latch over the outbox scan */
+  window.powQueueWtAlerts = function (job) {
+    try {
+      if (!job || !job.room || !job.members || !job.members.length || !window.sb || !window.me) return;
+      var kit = pickKit();
+      if (!kit) return;
+      var now = Date.now(), WIN = 600000;
+      Promise.all([readLogins(), readRoom(ordersRoom(kit), 300)]).then(function (a) {
+        var recs = a[0], scan = a[1];
+        if (!recs || !scan.ok) return; /* a failed read writes nothing — never flood */
+        var recent = {};
+        scan.rows.forEach(function (row) {
+          var o = jparse(row.body, 'notify:');
+          if (o && o.kind === 'wt-alert' && o.chan === job.room && Number(o.at) > now - WIN) recent[String(o.to || '').toLowerCase()] = true;
+        });
+        var seen = {};
+        job.members.forEach(function (name) {
+          var hero = trim(name);
+          if (!hero) return;
+          var key = hero.toLowerCase();
+          if (seen[key]) return;
+          seen[key] = true;
+          if (isSelf(hero) || recent[key]) return;
+          var lk = job.room + '|' + key;
+          if (wtLatch[lk] && now - wtLatch[lk] < WIN) return;
+          var rec = pickRec(recs, hero, kit);
+          if (!rec) return;
+          wtLatch[lk] = now;
+          writeAlert(kit, rec, 'wt-alert', job.body, job.link, { chan: job.room });
+        });
+      });
+    } catch (e) {}
+  };
+})();
+/* POW-TXTALERTS-END */
 </script>
 <script>
 /* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
