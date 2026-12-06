@@ -184,6 +184,13 @@ html.light.pow-fs body{background:#ffffff}
       <div class="balancelab">🪙 ESE BALANCE</div>
       <div id="eseBalance" style="font-size:2rem;font-weight:800;color:var(--ink);line-height:1.15">… ESE</div>
       <p class="fineprint" id="eseBalanceSub" style="margin:.15rem 0 0">Minted by PointOfWork.org</p>
+      <div class="balancelab" style="margin-top:1.1rem">💳 PAYMENT LINKS</div>
+      <p class="fineprint" style="margin:.1rem 0 .4rem">When the crew sends you a payment link for an open tab, it goes where you ask. Your choice rides your account — it wins over a pick you made on any single order.</p>
+      <div style="display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn small" id="ppEmailBtn" type="button">📧 Email me</button>
+        <button class="btn small ghost" id="ppTextBtn" type="button">💬 Text me</button>
+      </div>
+      <div class="statusline" id="ppStatus"></div>
       <div class="balancelab" style="margin-top:1.1rem">🎁 GIFT CARDS</div>
       <div class="fld" style="margin-top:.4rem"><label for="eseBizSel"><b>Turn ESE into a gift card</b> — pick the business</label><select id="eseBizSel"></select></div>
       <p class="fineprint" id="eseBizNote" style="margin:.1rem 0 0"></p>
@@ -759,6 +766,7 @@ html.light.pow-fs body{background:#ffffff}
       if (anyO) { var h2 = document.createElement('div'); h2.className = 'bizhead'; h2.textContent = '🎟️ OFFERS PRICED IN ESE'; of.insertBefore(h2, of.firstChild); }
     }
     eseCostPreview();
+    renderPayPref();   /* POW-PAYSENDPREF: the payment-link preference renders with the wallet */
   }
   function eseRefresh(after) {
     fetchRoom(CUSTOMERS_ROOM, 500).then(function (rows) { eseRows = rows || []; renderEse(null); if (after) after(); });
@@ -820,6 +828,52 @@ html.light.pow-fs body{background:#ffffff}
     });
   }
   window.__powEse = { balance: eseBalance, buyGift: eseBuyGift, redeemOffer: eseRedeemOffer, render: renderEse, refresh: eseRefresh, bizList: eseBizList, profile: eseProfile, fmt: eseFmt, USD_VALUE: ESE_USD_VALUE, setRows: function (r) { eseRows = r || []; }, getRows: function () { return eseRows; } };
+
+  /* ---------- 💳 PAYMENT LINK PREFERENCE (POW-PAYSENDPREF, Dec 6, 2026) ----------
+     Trevor's order: when staff send a guest a payment link, it goes
+     to the guest's email or phone BY THE GUEST'S PREFERENCE. The top
+     of that preference ladder lives here: payPref ('email'|'text')
+     on the customer's own customer: record in pow:customers. The
+     save is the family's additive write — the standing record cloned
+     whole, payPref set, every other field preserved, a new record
+     inserted (the newest stands). Unset reads as Email — the
+     register's fallback starts there too. This door has no phone
+     editor (the phone rides in at sign-up), so a Text choice with no
+     phone on file saves the choice AND says plainly that links will
+     go to the email until a phone is on the profile. */
+  var ppSaving = false;
+  function ppSetStatus(msg) { var el = $('ppStatus'); if (el) el.textContent = msg || ''; }
+  function ppCurrent() { var p = eseProfile(eseRows); return (p && p.payPref === 'text') ? 'text' : 'email'; }
+  function renderPayPref() {
+    var eb = $('ppEmailBtn'), tb = $('ppTextBtn');
+    if (!eb || !tb) return;
+    var curPref = ppCurrent();
+    eb.className = 'btn small' + (curPref === 'email' ? '' : ' ghost');
+    tb.className = 'btn small' + (curPref === 'text' ? '' : ' ghost');
+    eb.textContent = (curPref === 'email' ? '✓ ' : '') + '📧 Email me';
+    tb.textContent = (curPref === 'text' ? '✓ ' : '') + '💬 Text me';
+  }
+  function ppSave(pref) {
+    if (ppSaving) return;
+    var p = eseProfile(eseRows);
+    if (!p) { ppSetStatus('Your profile is still loading — give it a second and tap again.'); return; }
+    if (p.payPref === pref) { renderPayPref(); ppSetStatus(pref === 'text' ? 'Payment links already come to your phone by text.' : 'Payment links already come to your email.'); return; }
+    ppSaving = true;
+    var upd = {}; for (var k in p) upd[k] = p[k];
+    upd.payPref = pref; upd.at = new Date().toISOString();
+    insertMsg(CUSTOMERS_ROOM, 'customer:' + JSON.stringify(upd), function (row) {
+      ppSaving = false;
+      if (!row) { ppSetStatus('That did not save — check your connection and tap again.'); return; }
+      eseRows.unshift({ id: row.id, body: 'customer:' + JSON.stringify(upd) });
+      renderPayPref();
+      if (pref === 'text' && !trim(p.phone || '')) ppSetStatus('Saved — payment links will text you. One thing: no phone is on your profile yet, so until one is, your links will go to your email instead.');
+      else ppSetStatus(pref === 'text' ? 'Saved — payment links will go to your phone by text.' : 'Saved — payment links will go to your email.');
+    });
+  }
+  var ppEB = $('ppEmailBtn'), ppTB = $('ppTextBtn');
+  if (ppEB) ppEB.addEventListener('click', function () { ppSave('email'); });
+  if (ppTB) ppTB.addEventListener('click', function () { ppSave('text'); });
+  window.__powPayPref = { current: ppCurrent, render: renderPayPref, save: ppSave };
   /* POW-ESECOIN-END */
 
   /* ---------- the profile record — written once, on first sign-in ---------- */
