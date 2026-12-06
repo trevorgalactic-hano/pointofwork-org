@@ -350,6 +350,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
       <div class="card">
         <h2>✅ MY TASKS</h2>
+        <div id="ticketBody"></div>
         <div id="taskBody"><p class="empty">Reading your list…</p></div>
       </div>
 
@@ -863,6 +864,7 @@ function bootDashboard(ready) {
       renderIdentity();
       renderClock();
       renderTasks();
+      loadTickets();
       renderScreen();
       renderMine();
       renderDoors();
@@ -1185,6 +1187,91 @@ function bootDashboard(ready) {
         });
       });
     }
+  }
+
+  /* ---------- 🎫 OPEN TICKETS — a ticket is a task until it closes ----------
+     Trevor's order (Dec 5, 2026): "Have open tickets go into task until
+     closed." These rows are DERIVED at render from the workplace rooms'
+     own order: / status: / pay: / transfer: records — no task record is
+     ever written for a ticket, so a ticket-task can never be orphaned
+     and never checked off by hand: it leaves the list on the next load
+     the moment the order's latest status: reads DONE (the X-off rule:
+     finished means DONE — paying is the tab flow's concern, so a
+     DONE-but-unpaid order is closed here), its status: reads VOID, or
+     a pay: close lands for it. The holder line follows the transfer
+     records (Trevor, Dec 5, 2026: "Keep tabs/tickets with employee who
+     opens them, with an option to transfer"): the latest transfer: for
+     the order names who holds it now; before any transfer, the opener
+     (the order's by) holds it. Display only — transfers happen at the
+     register. Scope: every workplace this device knows is mine
+     (plsKits — the same rooms the clock and the 📬 release read); each
+     row deep-links to that room's register (/pos). */
+  function parsePayClose(body) {
+    if (String(body || '').indexOf('pay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function parseTransfer(body) {
+    if (String(body || '').indexOf('transfer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
+    return null;
+  }
+  function openTicketsIn(rows) {
+    var statusByOid = {}, paidOid = {}, holderByOid = {};
+    rows.forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s; /* rows arrive newest-first: first seen is the latest word */
+      var p = parsePayClose(r.body);
+      if (p) paidOid[p.oid] = true;
+      var t = parseTransfer(r.body);
+      if (t && !holderByOid[t.oid]) holderByOid[t.oid] = String(t.to); /* the latest transfer names the holder */
+    });
+    var out = [];
+    rows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o) return;
+      var st = statusByOid[r.id];
+      if (st && (st.st === 'DONE' || st.st === 'VOID')) return;
+      if (paidOid[r.id]) return;
+      var placed = 0;
+      try { placed = new Date(r.created_at).getTime() || 0; } catch (e) {}
+      if (!placed && o.at) { try { placed = new Date(o.at).getTime() || 0; } catch (e2) {} }
+      out.push({ o: o, placed: placed, holder: holderByOid[r.id] || o.by || r.hero_name || '' });
+    });
+    out.sort(function (a, b) { return a.placed - b.placed; }); /* oldest first, like the board */
+    return out;
+  }
+  var ticketSeq = 0;
+  function loadTickets() {
+    var box = $('ticketBody');
+    if (!box || !me) return;
+    var pool = plsKits();
+    if (!pool.length) { box.innerHTML = ''; return; }
+    var seq = ++ticketSeq;
+    Promise.all(pool.map(function (k) {
+      return fetchRoom(ordersRoom(k), 400).then(function (rows) { return { kit: k, list: openTicketsIn(rows) }; });
+    })).then(function (parts) {
+      if (seq !== ticketSeq) return; /* a newer load already owns the list */
+      renderTickets(parts);
+    });
+  }
+  function renderTickets(parts) {
+    var box = $('ticketBody');
+    if (!box) return;
+    var total = 0;
+    parts.forEach(function (p) { total += p.list.length; });
+    if (!total) { box.innerHTML = ''; return; }
+    var html = '<p class="stkcount">🎫 OPEN TICKETS — ' + total + (total === 1 ? ' ticket' : ' tickets') + ' open. A ticket stays here until its order is DONE — tap one to open it at the register.</p>';
+    parts.forEach(function (p) {
+      p.list.forEach(function (t) {
+        html += '<a class="stkrow" style="text-decoration:none" href="/pos' + prefill(p.kit) + '">' +
+          '<span class="stktext">🎫 Order #' + esc(t.o.n) + ' — ' + esc(itemSummary(t.o)) + (t.o.forName ? ' — ' + esc(t.o.forName) : '') + '</span>' +
+          (t.holder ? '<span class="stkstation">Held by ' + esc(t.holder) + '</span>' : '') +
+          '<span class="scwait" data-wait="' + t.placed + '">⏱ ' + esc(fmtWait(Date.now() - t.placed)) + '</span>' +
+          '</a>';
+      });
+    });
+    box.innerHTML = html;
   }
 
   /* ---------- 📺 POW SCREEN + 🧾 MY ORDERS — the /screen read, mirrored ---------- */
