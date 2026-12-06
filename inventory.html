@@ -91,6 +91,7 @@ textarea{resize:vertical}
 .gtable .gsug{font-size:1.3rem;font-weight:800;color:#fff;white-space:nowrap}
 .gtable .gsub{color:var(--dim);font-size:.86rem}
 #invPrintArea{display:none}
+#invReqPrintArea{display:none}
 #invOrderOut{white-space:pre-wrap;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:.8rem .95rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9rem;line-height:1.6;margin-top:.7rem}
 .walkbook{font-size:1.9rem;font-weight:800;color:#fff;line-height:1.2}
 .tkkind{display:flex;flex-wrap:wrap;gap:.5rem}
@@ -100,9 +101,20 @@ textarea{resize:vertical}
 .rqfill{display:flex;align-items:center;gap:.5rem;margin-top:.4rem}
 .rqfill .rqfname{flex:1}
 .rqfill input{max-width:110px}
+.rqfill .rqunit{color:var(--dim);font-size:.85rem;white-space:nowrap}
 @media print{
   body>*{display:none !important}
   #invPrintArea{display:block !important;color:#000;background:#fff;font-family:ui-monospace,Menlo,Consolas,monospace;white-space:pre-wrap;font-size:14px;line-height:1.6;padding:1rem}
+  #invReqPrintArea{display:block !important;color:#000;background:#fff;font-family:Arial,Helvetica,sans-serif;padding:1rem}
+  #invReqPrintArea:empty{display:none !important}
+  #invReqPrintArea h1{font-size:20px;letter-spacing:.12em;margin:0 0 .2rem}
+  #invReqPrintArea h2{font-size:15px;margin:0 0 .8rem;font-weight:600}
+  #invReqPrintArea .rqmeta{font-size:13px;line-height:1.7;margin-bottom:1rem}
+  #invReqPrintArea table{width:100%;border-collapse:collapse;font-size:13px}
+  #invReqPrintArea th,#invReqPrintArea td{border:1.5px solid #000;padding:.45rem .5rem;text-align:left;vertical-align:top}
+  #invReqPrintArea th{font-size:11px;letter-spacing:.08em}
+  #invReqPrintArea td.wbox{height:2.6rem;width:22%}
+  #invReqPrintArea .rqsign{margin-top:2.2rem;font-size:13px;line-height:2.6}
 }
 </style>
 
@@ -279,9 +291,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div id="invRqList"></div>
         <div class="statusline" id="invRqSummary"></div>
         <div class="fld">
-          <label for="invRqName"><b>Item</b> — the shelf offers its names; anything else can be asked for too</label>
+          <label for="invRqName"><b>Item</b> — choose from the warehouse list or type; its warehouse stock shows as you go, and anything else can be asked for too</label>
           <input type="text" id="invRqName" list="invTkNames" maxlength="60" placeholder="e.g. Coca Cola" autocomplete="off">
         </div>
+        <div class="statusline" id="invRqStock"></div>
         <div class="fld">
           <label><b>Pallet, case, or single item</b> — ask by the pallet, by the case, or as single items</label>
           <div class="tkkind" role="radiogroup" aria-label="Pallet, case, or single item">
@@ -385,17 +398,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
 
     <div class="card">
-      <h2>📦 The shelf</h2>
-      <p class="invsum" id="invSummary">Reading the shelf…</p>
+      <h2>📦 The warehouse</h2>
+      <p class="invsum" id="invSummary">Reading the warehouse…</p>
       <div class="fld">
         <label for="invSearch"><b>Find an item</b></label>
-        <input type="text" id="invSearch" maxlength="60" placeholder="Search the shelf…" autocomplete="off">
+        <input type="text" id="invSearch" maxlength="60" placeholder="Search the warehouse…" autocomplete="off">
       </div>
       <div class="btnrow" style="margin-top:.2rem">
         <a class="btn small" id="invScanDoor" href="/scan?mode=inventory">📷 Scan packages</a>
       </div>
-      <p class="fineprint">Receiving or pulling stock? Scan each package on the Scanner and the shelf count stays true — restock, grab, and count, right at the package.</p>
-      <div id="invShelf"><p class="empty">Reading the shelf…</p></div>
+      <p class="fineprint">Receiving or pulling stock? Scan each package on the Scanner and the warehouse count stays true — restock, grab, and count, right at the package.</p>
+      <div id="invShelf"><p class="empty">Reading the warehouse…</p></div>
     </div>
 
     <div class="card" id="invLeadCard" style="display:none">
@@ -480,6 +493,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
 <div id="invPrintArea"></div>
+<div id="invReqPrintArea"></div>
 
 <script>
 (function () {
@@ -951,6 +965,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (item.lowAt != null) upd.lowAt = item.lowAt;
     if (item.menuName) upd.menuName = item.menuName;
     if (item.code != null && String(item.code) !== '') upd.code = String(item.code);
+    if (item.perCase != null) upd.perCase = item.perCase;
+    if (item.casesPerPallet != null) upd.casesPerPallet = item.casesPerPallet;
     writeRec('inv-move:', mv, function () {});
     writeRec('inv:', upd, function () {});
     applyMove(mv);
@@ -1078,13 +1094,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderShelf() {
     var box = $('invShelf'), sum = $('invSummary');
     if (!cur) {
-      sum.textContent = 'Pick a workplace and its shelf stands here.';
-      box.innerHTML = '<p class="empty">Pick a workplace and its shelf stands here.</p>';
+      sum.textContent = 'Pick a workplace and its warehouse stands here.';
+      box.innerHTML = '<p class="empty">Pick a workplace and its warehouse stands here.</p>';
       return;
     }
     if (!loaded) {
-      sum.textContent = 'Reading the shelf…';
-      box.innerHTML = '<p class="empty">Reading the shelf…</p>';
+      sum.textContent = 'Reading the warehouse…';
+      box.innerHTML = '<p class="empty">Reading the warehouse…</p>';
       return;
     }
     var items = itemList();
@@ -1096,7 +1112,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (st === 'low') lowN++;
       if (st === 'out') outN++;
     });
-    var sh = '<b>' + items.length + (items.length === 1 ? ' item' : ' items') + '</b> on the shelf · <b>' + esc(fmtQty(totalUnits)) + ' units</b> in all';
+    var sh = '<b>' + items.length + (items.length === 1 ? ' item' : ' items') + '</b> in the warehouse · <b>' + esc(fmtQty(totalUnits)) + ' units</b> in all';
     if (anyCost) sh += '<br>Stock on hand is worth <b>' + esc(money(value)) + '</b> at cost, from your numbers.';
     if (lowN) sh += '<br><b>' + lowN + (lowN === 1 ? ' item is' : ' items are') + ' ⚠ LOW</b>';
     if (outN) sh += '<br><b>' + outN + (outN === 1 ? ' item is' : ' items are') + ' OUT</b>';
@@ -1104,13 +1120,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     sum.innerHTML = sh;
 
     var shown = items.filter(function (it) { return !searchText || String(it.name).toLowerCase().indexOf(searchText) >= 0 || (it.code && String(it.code).toLowerCase().indexOf(searchText) >= 0); });
-    if (!items.length) { box.innerHTML = '<p class="empty">The shelf is empty — owners and managers stock it from Shelf setup below.</p>'; return; }
-    if (!shown.length) { box.innerHTML = '<p class="empty">Nothing on the shelf matches that search.</p>'; return; }
+    if (!items.length) { box.innerHTML = '<p class="empty">The warehouse is empty — owners and managers stock it from Shelf setup below.</p>'; return; }
+    if (!shown.length) { box.innerHTML = '<p class="empty">Nothing in the warehouse matches that search.</p>'; return; }
     var h = '<div class="invgrid">';
     shown.forEach(function (it) {
       var st = itemState(it);
       var chip = st === 'out' ? '<span class="chip out">OUT</span>' : (st === 'low' ? '<span class="chip low">⚠ LOW</span>' : '');
       var meta = '';
+      meta += (st === 'out' ? '<b>OUT OF STOCK</b> in the warehouse' : '<b>IN STOCK</b> in the warehouse') + ' · ';
       if (it.lowAt != null && it.lowAt !== '') meta += 'Low line: <b>' + esc(fmtQty(it.lowAt)) + '</b> · ';
       meta += 'This week: <b>' + esc(fmtQty(weekUsage(it.id))) + ' out</b>';
       if (myLeadRole && it.cost != null && it.cost !== '') meta += ' · <b>' + esc(money(it.cost)) + '</b> each';
@@ -1389,6 +1406,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     out.style.display = '';
     out.textContent = txt;
     $('invPrintArea').textContent = txt;
+    var ra = $('invReqPrintArea'); if (ra) ra.innerHTML = '';
     $('invCopyBtn').style.display = '';
     $('invPrintBtn').style.display = '';
   });
@@ -1555,7 +1573,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      the pallet math stands beside picked/want, exactly like
      cases. Pallet-sized numbers read with their thousands commas
      (fmtBig, pallet lines only — case, single and older lines
-     keep the plain fmtQty they always had). */
+     keep the plain fmtQty they always had).
+
+     UNIT PICKS + THE WAREHOUSE (Dec 6, 2026 — Trevor's builds): a
+     pick is counted in the line's OWN unit — cases for a case line,
+     pallets for a pallet line, items for a single — and the fill
+     converts to total units for the drop record, so qty/picked/want
+     keep their total-units truth for every reader while the drop
+     line also carries the unit count (pickedCases / pickedPallets)
+     and reads it back in plain words ("picked 2 of 3 cases (20 of
+     30 total)"). The shelf stands on this page as THE WAREHOUSE:
+     the filed stock list, the request form's stock word, and the
+     pick screen's availability all read the same inv: store in
+     warehouse words — in stock · N in the warehouse / out of stock
+     in the warehouse / not in the warehouse stock. The shelf: flag
+     keeps its total-units truth; only its words changed. writeMove
+     now also carries an item's perCase / casesPerPallet forward,
+     so a filed case structure survives its stock moves. */
 
   var TK_KINDS = { bow: '🌅 Beginning of Week', eow: '🌇 End of Week', monthly: '🗓️ Monthly' };
   function parseInvReq(body) { var o = jparse(body, 'invreq:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
@@ -1817,6 +1851,33 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      or pallet math when the ask rode in cases or pallets. A drop
      written before picked numbers rode the lines reads its ask
      back off the request. */
+  /* a pick is counted in the line's own unit: cases for a case line,
+     pallets for a pallet line, items for a single. per = total units
+     in one pick unit; want = pick units asked. A case or pallet line
+     missing its structure falls back to plain items. */
+  function pickUnitOf(ln) {
+    if (ln && ln.mode === 'case') {
+      var pc = num(ln.perCase), cs = num(ln.cases);
+      if (pc > 0 && cs > 0) return { unit: 'case', per: pc, want: cs };
+    }
+    if (ln && ln.mode === 'pallet') {
+      var cp = num(ln.casesPerPallet), pp = num(ln.perCase), pl = num(ln.pallets);
+      if (cp > 0 && pp > 0 && pl > 0) return { unit: 'pallet', per: cp * pp, want: pl };
+    }
+    return { unit: 'single', per: 1, want: num(ln ? ln.qty : 0) };
+  }
+  function pickUnitLabel(ln) {
+    var u = pickUnitOf(ln).unit;
+    return u === 'case' ? 'cases picked' : (u === 'pallet' ? 'pallets picked' : 'items picked');
+  }
+  function pickDefault(ln) { return String(pickUnitOf(ln).want); }
+  /* the warehouse word for one line's stock: the same inv: store the
+     warehouse card files, in the words the request form and the pick
+     screen both speak. */
+  function whLine(it) {
+    if (!it) return 'not in the warehouse stock';
+    return num(it.qty) > 0 ? 'in stock · ' + fmtQty(it.qty) + ' in the warehouse' : 'out of stock in the warehouse';
+  }
   function dropLineText(ln, q) {
     var name = String(ln.name || '');
     var picked = ln.picked != null ? num(ln.picked) : num(ln.qty);
@@ -1827,10 +1888,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     }
     var F = (src.mode === 'pallet') ? fmtBig : fmtQty;
     if (want == null) return name + ' ×' + F(picked);
+    /* a fill counted in the line's own unit reads in that unit first:
+       "picked 2 of 3 cases (20 of 30 total)" */
+    var upk = ln.pickedPallets != null ? { n: num(ln.pickedPallets), w: num(src.pallets), word: palletWord(num(src.pallets)) }
+      : (ln.pickedCases != null ? { n: num(ln.pickedCases), w: num(src.cases), word: caseWord(num(src.cases)) } : null);
+    if (upk && upk.w > 0) {
+      var tu = name + ' — picked ' + F(upk.n) + ' of ' + F(upk.w) + ' ' + upk.word + ' (' + (picked === want ? F(want) + ' total' : F(picked) + ' of ' + F(want) + ' total') + ')';
+      if (picked < want) tu += ' · short ' + F(want - picked) + ' (out of stock)';
+      else if (picked > want) tu += ' · ' + F(picked - want) + ' over';
+      if (ln.shelf != null && picked > num(ln.shelf)) tu += num(ln.shelf) === 0 ? ' · not in the warehouse stock' : ' · only ' + F(num(ln.shelf)) + ' in the warehouse';
+      return tu;
+    }
     var t = name + ' — picked ' + F(picked) + ' of ' + F(want);
     if (picked < want) t += ' · short ' + F(want - picked) + ' (out of stock)';
     else if (picked > want) t += ' · ' + F(picked - want) + ' over';
-    if (ln.shelf != null && picked > num(ln.shelf)) t += num(ln.shelf) === 0 ? ' · not on the shelf' : ' · only ' + F(num(ln.shelf)) + ' on the shelf';
+    if (ln.shelf != null && picked > num(ln.shelf)) t += num(ln.shelf) === 0 ? ' · not in the warehouse stock' : ' · only ' + F(num(ln.shelf)) + ' in the warehouse';
     if (src.mode === 'case' || src.mode === 'pallet') { var ex = reqExplain(src); if (ex) t += ' · ' + ex; }
     return t;
   }
@@ -1900,6 +1972,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var board = $('invReqBoard');
     if (!board) return;
     $('invRqPanel').style.display = reqOpen ? '' : 'none';
+    rqStockShow();
     renderReqCompose();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
     var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(reqVisible);
@@ -1923,19 +1996,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       } else {
         h += '<div class="mvmeta">🟠 <b>Open</b> — waiting for a lead to assign it.</div>';
       }
+      h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqprint="' + esc(q.id) + '">🖨️ Print request form</button></div>';
       if (myLeadRole && stt.key !== 'done') {
         if (assignOpenId === q.id) h += assignPanelHTML(q);
         else h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqopen="' + esc(q.id) + '">' + (stt.key === 'assigned' ? '🗂️ Assign again…' : '🗂️ Assign…') + '</button></div>';
       }
       if (stt.key === 'assigned' && (stt.rec.to || []).some(function (hn) { return sameName(hn, myName); })) {
-        h += '<div class="invform"><div class="fld"><label><b>Picked</b> — how many you actually pick off the shelf and load for the drop-off (the request stands beside each line)</label>';
+        h += '<div class="invform"><div class="fld"><label><b>Picked</b> — how many you actually pick off the shelf and load for the drop-off, counted the way each line asks — cases, pallets, or single items (the request stands beside each line)</label>';
         (q.items || []).forEach(function (ln, i) {
           var it = shelfItemByName(ln.name);
-          var fv = fillState[q.id] && fillState[q.id][i] != null ? fillState[q.id][i] : String(ln.qty);
+          var fv = fillState[q.id] && fillState[q.id][i] != null ? fillState[q.id][i] : pickDefault(ln);
           var ex = reqExplain(ln);
           var ask = ((ln.mode === 'case' || ln.mode === 'pallet') && ex) ? ex : ('×' + fmtQty(ln.qty) + (ex ? ' (' + ex + ')' : ''));
-          h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ' + esc(ask) + ' asked · ' + (it ? esc(fmtQty(it.qty)) + ' on hand' : 'not on the shelf') + '</span>' +
-            '<input type="number" min="0" step="1" inputmode="numeric" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Picked quantity for ' + esc(ln.name) + '"></div>';
+          h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ' + esc(ask) + ' asked · ' + esc(whLine(it)) + '</span>' +
+            '<input type="number" min="0" step="1" inputmode="numeric" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Picked quantity for ' + esc(ln.name) + '"><span class="rqunit">' + esc(pickUnitLabel(ln)) + '</span></div>';
         });
         h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">FINISH</button></div>' +
           '<div class="statusline" data-rqfillmsg="' + esc(q.id) + '"></div></div>';
@@ -1950,6 +2024,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     renderReqs();
     if (reqOpen) { var n = $('invRqName'); if (n) n.focus(); }
   });
+  /* the warehouse word while an item is chosen or typed on the
+     request form: the filed stock answers in the same words the
+     pick screen uses. */
+  function rqStockShow() {
+    var el = $('invRqStock');
+    if (!el) return;
+    var name = trim($('invRqName').value);
+    if (!name) { el.textContent = ''; return; }
+    var it = shelfItemByName(name);
+    el.textContent = !it ? '\u201c' + name + '\u201d is not in the warehouse stock \u2014 you can still ask for it.'
+      : (num(it.qty) > 0 ? 'In stock \u00b7 ' + fmtQty(it.qty) + ' in the warehouse.' : 'Out of stock in the warehouse.');
+  }
+  $('invRqName').addEventListener('input', rqStockShow);
+  $('invRqName').addEventListener('change', rqStockShow);
   function rqMode() { var p = $('invRqModePallet'); if (p && p.checked) return 'pallet'; var c = $('invRqModeCase'); return (c && c.checked) ? 'case' : 'single'; }
   function rqCaseTotal() {
     var el = $('invRqCaseTotal');
@@ -2127,13 +2215,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var bad = '';
     (q.items || []).forEach(function (ln, i) {
       var inp = document.querySelector('[data-fq="' + id + '"][data-idx="' + i + '"]');
-      var raw = inp ? trim(inp.value) : (fillState[id] && fillState[id][i] != null ? fillState[id][i] : String(ln.qty));
+      var raw = inp ? trim(inp.value) : (fillState[id] && fillState[id][i] != null ? fillState[id][i] : pickDefault(ln));
       var v = Number(raw);
       if (raw === '' || isNaN(v) || v < 0) { if (!bad) bad = 'Every line needs its picked number — zero or more. (' + ln.name + ')'; lines.push(null); return; }
       if (Math.floor(v) !== v) { if (!bad) bad = 'Picked counts are whole numbers — no fractions. (' + ln.name + ')'; lines.push(null); return; }
       var it = shelfItemByName(ln.name);
       var onHand = it ? num(it.qty) : 0;
-      lines.push({ ln: ln, item: it, onHand: onHand, filled: v });
+      /* the entered count is in the line's own unit — cases, pallets,
+         or items; the drop and the stock move speak total units */
+      lines.push({ ln: ln, item: it, onHand: onHand, filled: v * pickUnitOf(ln).per, upicked: v });
     });
     if (bad) { say(bad); return; }
     if (!lines.some(function (l) { return l && l.filled > 0; })) { say('Nothing to drop off — every picked number is zero. Nothing was written.'); return; }
@@ -2143,8 +2233,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (!l || !l.filled) return;
       if (l.filled < num(l.ln.qty)) shortLines.push({ name: l.ln.name, filled: l.filled, want: num(l.ln.qty) });
       var dl = { name: l.ln.name, qty: l.filled, picked: l.filled, want: num(l.ln.qty) };
-      if (l.ln.mode === 'case') { dl.mode = 'case'; dl.cases = num(l.ln.cases); dl.perCase = num(l.ln.perCase); }
-      else if (l.ln.mode === 'pallet') { dl.mode = 'pallet'; dl.pallets = num(l.ln.pallets); dl.casesPerPallet = num(l.ln.casesPerPallet); dl.perCase = num(l.ln.perCase); }
+      if (l.ln.mode === 'case') { dl.mode = 'case'; dl.cases = num(l.ln.cases); dl.perCase = num(l.ln.perCase); dl.pickedCases = l.upicked; }
+      else if (l.ln.mode === 'pallet') { dl.mode = 'pallet'; dl.pallets = num(l.ln.pallets); dl.casesPerPallet = num(l.ln.casesPerPallet); dl.perCase = num(l.ln.perCase); dl.pickedPallets = l.upicked; }
       else if (l.ln.mode) dl.mode = l.ln.mode;
       if (l.filled > l.onHand) dl.shelf = l.onHand;
       dropLines.push(dl);
@@ -2184,6 +2274,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (as) { doAssign(as.getAttribute('data-rqassign')); return; }
     var fl = closest('data-rqfill');
     if (fl) { doFill(fl.getAttribute('data-rqfill')); return; }
+    var pr = closest('data-rqprint');
+    if (pr) { printReqForm(pr.getAttribute('data-rqprint')); return; }
   });
   $('invReqBoard').addEventListener('change', function (ev) {
     var t = ev.target;
@@ -2210,6 +2302,43 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!fillState[id]) fillState[id] = {};
     fillState[id][t.getAttribute('data-idx')] = t.value;
   });
+
+  /* ---------- the paper request form: print / Save as PDF ----------
+     The browser's print dialog is the PDF maker, the fleet's own
+     pattern: the form renders into #invReqPrintArea, which print
+     CSS shows alone — black on white, no app furniture, one request
+     per form. The asked amount reads in the line's own unit, and
+     each row carries two empty write-in boxes: PICKED and
+     RECEIVED, over a Received-by signature line. */
+  function reqAskedText(ln) {
+    var ex = reqExplain(ln);
+    if (ex) return ex;
+    return fmtQty(ln.qty) + ' total';
+  }
+  function printReqForm(id) {
+    var q = reqsById[id];
+    if (!q) return;
+    var area = $('invReqPrintArea');
+    if (!area) return;
+    var h = '<h1>INVENTORY REQUEST</h1>' +
+      '<h2>' + esc(cur ? kitEst(cur) : '') + '</h2>' +
+      '<div class="rqmeta">' +
+      'Deliver to: <b>' + esc(q.where || '') + '</b><br>' +
+      'Asked by: <b>' + esc(q.by || '') + '</b> · ' + esc(fmtWhen(q.at)) +
+      (q.needBy ? '<br>Needed by: <b>' + esc(fmtDayKey(q.needBy)) + '</b>' : '') +
+      (q.note ? '<br>Note: ' + esc(q.note) : '') +
+      '</div>' +
+      '<table><tr><th>ITEM</th><th>ASKED</th><th>PICKED</th><th>RECEIVED</th></tr>';
+    (q.items || []).forEach(function (ln) {
+      h += '<tr><td>' + esc(ln.name) + '</td><td>' + esc(reqAskedText(ln)) + '</td><td class="wbox"></td><td class="wbox"></td></tr>';
+    });
+    h += '</table>' +
+      '<div class="rqsign">Received by: ________________________________________<br>' +
+      'Date: ____________________</div>';
+    area.innerHTML = h;
+    var pa = $('invPrintArea'); if (pa) pa.textContent = '';
+    try { window.print(); } catch (e) {}
+  }
 
   /* ---------- the drops sheet: every drop, awaiting or confirmed ---------- */
   function renderDrops() {
