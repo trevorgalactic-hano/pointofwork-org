@@ -346,9 +346,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
               none); an order counts as a sale ONLY when its LATEST
               status: is DONE — the X-off rule; VOID never counts; NEW /
               MAKING / no status = open right now
-     tasks    task: / task-del: / task-done: in the orders room — the
-              newest word per id decides if a task stands; the latest
-              task-done: decides checked-off, and names who checked it
+     tasks    task: / task-del: / task-done: / task-sign: in the
+              orders room — the newest word per id decides if a task
+              stands; the latest task-done: decides checked-off, and
+              names who checked it; a standing task-sign: is the
+              completed state (work-report logging, Dec 6, 2026) —
+              checked off without one reads as awaiting sign-off
      points   points:<slug>:<code> — pts:<hero>:<delta>:<reason>, summed
    HONEST MATH LAW: every figure is computed from the organization's own
    records and shown as-is. We track work, never people. */
@@ -528,6 +531,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
   function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
   function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
+  function parseTaskSign(body) { var o = jparse(body, 'task-sign:'); return (o && o.id) ? o : null; }
   /* pts:<hero>:<delta>:<reason> — as /control sums it. */
   function parsePts(body) {
     body = String(body || '');
@@ -698,8 +702,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       orders.push({ n: o.n, total: Number(o.total) || 0, tip: Number(o.tip) || 0, taker: taker, day: day, at: (typeof o.at === 'number' ? o.at : Date.parse(r.created_at || '') || 0), st: st });
     });
     /* tasks: the newest word per id decides standing; latest done wins */
-    var taskSeen = {}, taskById = {}, doneById = {};
+    var taskSeen = {}, taskById = {}, doneById = {}, signById = {};
     ordRows.forEach(function (r) {
+      var sg = parseTaskSign(r.body);
+      if (sg && !signById[sg.id]) signById[sg.id] = sg;
       var d = parseTaskDone(r.body);
       if (d && !doneById[d.id]) doneById[d.id] = d;
       var del = parseTaskDel(r.body);
@@ -710,7 +716,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var tasks = [];
     Object.keys(taskById).forEach(function (id) {
       var t = taskById[id], d = doneById[id];
-      tasks.push({ id: id, hero: t.hero, text: t.text, day: t.day, station: t.station || '', by: t.by || '', done: !!(d && (d.done === 1 || d.done === true || d.done === '1')), doneBy: d ? (d.by || '') : '' });
+      tasks.push({ id: id, hero: t.hero, text: t.text, day: t.day, station: t.station || '', by: t.by || '', done: !!(d && (d.done === 1 || d.done === true || d.done === '1')), doneBy: d ? (d.by || '') : '', signed: !!signById[id], signBy: signById[id] ? (signById[id].by || '') : '' });
     });
     /* points balances */
     var ptsByKey = {};
@@ -754,9 +760,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function openOrders(p) { return p.orders.filter(function (o) { return o.st === '' || o.st === 'NEW' || o.st === 'MAKING'; }).length; }
   function tasksInScope(p) {
-    var g = 0, d = 0;
-    p.tasks.forEach(function (t) { if (inScope(t.day)) { g++; if (t.done) d++; } });
-    return { given: g, done: d };
+    var g = 0, d = 0, s = 0, a = 0;
+    p.tasks.forEach(function (t) { if (inScope(t.day)) { g++; if (t.done) d++; if (t.signed) s++; if (t.done && !t.signed) a++; } });
+    return { given: g, done: d, signed: s, awaiting: a };
   }
   function shiftsInScope(p) {
     var days = {}, hrsMs = 0;
@@ -849,7 +855,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       btn.setAttribute('data-hero', p.key);
       btn.innerHTML = avatarHtml(p, 'pavatar') +
         '<span class="pmain"><span class="pname">' + esc(p.display || p.hero) + '</span> ' + roleBadge(p) + '<br>' +
-        '<span class="pmeta">' + esc([numbersLine(p), stateLine(p), 'Sales ' + money(s.tot) + ' (' + s.n + ')', 'Tasks ' + t.done + '/' + t.given + ' ✓', 'Points ' + p.points].filter(function (x) { return x; }).join(' · ')) + '</span></span>' +
+        '<span class="pmeta">' + esc([numbersLine(p), stateLine(p), 'Sales ' + money(s.tot) + ' (' + s.n + ')', 'Tasks ' + t.signed + '/' + t.given + ' ✔', 'Points ' + p.points].filter(function (x) { return x; }).join(' · ')) + '</span></span>' +
         '<span aria-hidden="true">›</span>';
       btn.addEventListener('click', function () { openSheet(p.key); });
       box.appendChild(btn);
@@ -893,13 +899,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     } else h += '<p class="empty">No finished orders in this scope. An order counts when its latest word is DONE — the X-off rule.</p>';
     /* tasks */
     h += '<h3>✅ Tasks — ' + scopeName + '</h3>';
-    h += '<div class="kv"><div>Given: <b>' + t.given + '</b></div><div>Checked off: <b>' + t.done + '</b></div><div>Still open: <b>' + (t.given - t.done) + '</b></div></div>';
+    h += '<div class="kv"><div>Given: <b>' + t.given + '</b></div><div>Completed — signed off: <b>' + t.signed + '</b></div><div>Checked off, awaiting sign-off: <b>' + t.awaiting + '</b></div><div>Still open: <b>' + (t.given - t.done) + '</b></div></div>';
     var list = p.tasks.filter(function (x) { return inScope(x.day); }).sort(function (a, b) { return (a.day < b.day ? 1 : a.day > b.day ? -1 : 0); });
     if (list.length) {
       h += '<table class="dbtab"><tr><th>Task</th><th>Day</th><th>State</th></tr>';
       list.forEach(function (x) {
         h += '<tr><td class="' + (x.done ? 'tdone' : 'topen') + '">' + esc(x.text) + (x.station ? ' <span class="mono">· ' + esc(x.station) + '</span>' : '') + '</td><td>' + esc(fmtDay(x.day)) + '</td><td>' +
-          (x.done ? '✓ Done' + (x.doneBy ? ' — checked off by ' + esc(x.doneBy) : '') : '○ Open') + '</td></tr>';
+          (x.signed ? '✔ Signed off' + (x.signBy ? ' by ' + esc(x.signBy) : '') : (x.done ? '✓ Done' + (x.doneBy ? ' — checked off by ' + esc(x.doneBy) : '') + ' · awaiting sign-off' : '○ Open')) + '</td></tr>';
       });
       h += '</table>';
     } else h += '<p class="empty">No tasks in this scope.</p>';
