@@ -240,6 +240,10 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 #sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
 #sheetPaper canvas.pow-settle-qr{display:block;margin:.7rem auto .1rem;background:#fff;border-radius:6px;max-width:100%}
 #sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
+/* POW-ZREPORT-SEND: the Z-report send/save row — black buttons, white text, both themes */
+#zActions{max-width:400px;margin:.5rem auto 0;display:none;flex-wrap:wrap;gap:.5rem;justify-content:center}
+#zActions .zbtn{background:#000000;color:#ffffff;border:1px solid #ffffff;border-radius:999px;padding:.32rem .75rem;font:inherit;font-size:.86rem;font-weight:700;cursor:pointer}
+@media print{#zActions{display:none!important}}
 /* ===== 🪄 POW MAGIC at the register ===== */
 .mgwords{font-size:1rem;color:var(--ink);line-height:1.6}
 .mgflag{padding:.45rem 0;border-bottom:1px solid var(--line);font-size:.97rem}
@@ -520,6 +524,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div id="sheetActions">
     <button class="btn small" id="sheetPrint" type="button">🖨️ Print</button>
     <button class="btn small ghost" id="sheetClose" type="button" style="color:#fff">✕ Close</button>
+  </div>
+  <div id="zActions">
+    <button class="zbtn" id="zEmail" type="button">📧 Email report</button>
+    <button class="zbtn" id="zText" type="button">💬 Text report</button>
+    <button class="zbtn" id="zPhoto" type="button">📷 Save photo</button>
+    <button class="zbtn" id="zFile" type="button">⬇ Save file</button>
   </div>
 </div>
 
@@ -2785,7 +2795,7 @@ function fetchRoom(room, limit) {
   }
 
   /* ---------- receipts + the sheet ---------- */
-  function showSheet(text) { $('sheetPaper').textContent = text; $('sheetOverlay').style.display = 'block'; }
+  function showSheet(text) { $('sheetPaper').textContent = text; $('sheetOverlay').style.display = 'block'; if (typeof zSheetSync === 'function') zSheetSync(); }
   $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; });
   $('sheetPrint').addEventListener('click', function () { window.print(); });
   $('sheetOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
@@ -3021,6 +3031,120 @@ function fetchRoom(room, limit) {
     L.push('We track work, never people. 🇺🇸');
     return L.join('\n');
   }
+
+  /* POW-ZREPORT-SEND-START */
+  /* ---------- 📤 Z-REPORT — SEND & SAVE (POW-ZREPORT-SEND, Dec 6, 2026) ----------
+     Trevor, from his photo of the Z-report overlay after closing the
+     12:04 AM shift: "make a way to save to files of photos of end of
+     shift print out" + "Email or text or print". Beside 🖨️ Print, a
+     Z-report standing on the sheet gains four doors: 📧 Email report,
+     💬 Text report, 📷 Save photo, ⬇ Save file. Both Z appearances —
+     the close-out sheet and the 🧾 Last Z-report re-open — call the one
+     renderer (showSheet), so this one row serves both.
+     THE SINGLE SOURCE: every door rides the text standing on the sheet
+     paper itself (sheetPaper.textContent — buildZ's lines plus the
+     Magic shift-in-words paragraph the sheet gains, exactly what Print
+     prints). Nothing is recomputed, no second copy of the numbers is
+     forked, and NOTHING is written anywhere — no Supabase writes at all.
+     Email and text open the crew member's OWN Mail / Messages app
+     composed with the report; POW never claims it sent anything. The
+     photo is the paper printout rendered on-device (canvas, monospace,
+     white paper, black ink) and handed to the share sheet when the
+     device can share files, else downloaded; the file is the same text
+     as a plain .txt download. The row shows only while a Z-REPORT
+     stands on the sheet — receipts keep Print/Close exactly as they
+     were. */
+  function zSheetText() { var p = $('sheetPaper'); return p ? String(p.textContent || '') : ''; }
+  function zSheetSync() {
+    var row = $('zActions');
+    if (!row) return;
+    row.style.display = zSheetText().indexOf('Z-REPORT') === 0 ? 'flex' : 'none';
+  }
+  function zMeta() {
+    var lines = zSheetText().split('\n');
+    var biz = String(lines[1] || '').replace(/^\s+|\s+$/g, '');
+    if (!biz) biz = (cur && cur.est) ? cur.est : 'POW';
+    var closed = '';
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].indexOf('Shift closed ') === 0) { closed = lines[i].slice('Shift closed '.length).replace(/ by .*$/, '').replace(/^\s+|\s+$/g, ''); break; }
+    }
+    var d = closed ? new Date(closed) : new Date();
+    if (isNaN(d.getTime())) d = new Date();
+    var iso = d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+    return { biz: biz, when: closed || d.toLocaleString(), iso: iso };
+  }
+  function zSlug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '') || 'pow'; }
+  function zFileBase() { var m = zMeta(); return 'z-report-' + zSlug(m.biz) + '-' + m.iso; }
+  function zSubject() { var m = zMeta(); return 'Z-Report — ' + m.biz + ' — ' + m.when; }
+  function zOpen(href) {
+    var a = document.createElement('a');
+    a.href = href;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); } catch (e) {} }, 400);
+  }
+  function zDownload(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); } catch (e) {} try { URL.revokeObjectURL(url); } catch (e) {} }, 400);
+  }
+  $('zEmail').addEventListener('click', function () {
+    zOpen('mailto:?subject=' + encodeURIComponent(zSubject()) + '&body=' + encodeURIComponent(zSheetText()));
+  });
+  $('zText').addEventListener('click', function () {
+    zOpen('sms:?&body=' + encodeURIComponent(zSheetText()));
+  });
+  $('zFile').addEventListener('click', function () {
+    zDownload(new Blob([zSheetText()], { type: 'text/plain' }), zFileBase() + '.txt');
+  });
+  function zRenderPng(text, done) {
+    var lines = String(text).split('\n');
+    var FS = 15, LH = 23, PAD = 28, SCALE = 2;
+    var FONT = FS + 'px ui-monospace, Menlo, Consolas, monospace';
+    var cv = document.createElement('canvas');
+    var ctx = cv.getContext('2d');
+    if (!ctx) { done(null); return; }
+    ctx.font = FONT;
+    var w = 0;
+    lines.forEach(function (ln) { var lw = ctx.measureText(ln).width; if (lw > w) w = lw; });
+    cv.width = Math.max(1, Math.ceil((w + PAD * 2) * SCALE));
+    cv.height = Math.max(1, Math.ceil((lines.length * LH + PAD * 2) * SCALE));
+    ctx.scale(SCALE, SCALE);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, cv.width / SCALE, cv.height / SCALE);
+    ctx.font = FONT;
+    ctx.fillStyle = '#000000';
+    ctx.textBaseline = 'top';
+    lines.forEach(function (ln, i) { ctx.fillText(ln, PAD, PAD + i * LH); });
+    if (cv.toBlob) { cv.toBlob(function (b) { done(b); }, 'image/png'); return; }
+    try {
+      var bin = atob(String(cv.toDataURL('image/png')).split(',')[1] || '');
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      done(new Blob([arr], { type: 'image/png' }));
+    } catch (e) { done(null); }
+  }
+  $('zPhoto').addEventListener('click', function () {
+    var text = zSheetText();
+    if (!text) return;
+    zRenderPng(text, function (blob) {
+      if (!blob) return;
+      var name = zFileBase() + '.png';
+      var file = null;
+      try { file = new File([blob], name, { type: 'image/png' }); } catch (e) { file = null; }
+      if (file && typeof navigator !== 'undefined' && navigator.share && navigator.canShare) {
+        var can = false;
+        try { can = !!navigator.canShare({ files: [file] }); } catch (e) { can = false; }
+        if (can) { var p = navigator.share({ files: [file] }); if (p && p.catch) p.catch(function () {}); return; }
+      }
+      zDownload(blob, name);
+    });
+  });
+  /* POW-ZREPORT-SEND-END */
 
   /* ---------- 🪄 POW MAGIC AT THE REGISTER ----------
      Magic reads the same records this register reads — orders, statuses, the
