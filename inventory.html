@@ -310,6 +310,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="invReqBoard"></div>
     </div>
 
+    <div class="card" id="invDropCard">
+      <h2>📥 Drops</h2>
+      <p class="fineprint">Every filled request lands here as a drop. A drop is not finished until a lead checks it and confirms the inventory was dropped correctly — dropped <i>and</i> confirmed closes it, the same two-word rule as tasks (done + signed).</p>
+      <div class="btnrow">
+        <button class="btn" id="invDropOpen" type="button">📥 DROPS</button>
+      </div>
+      <div id="invDropPanel" style="display:none">
+        <div class="statusline" id="invDropFlash"></div>
+        <div id="invDropBoard"></div>
+      </div>
+    </div>
+
     <div class="card" id="invStoryCard">
       <h2>🔢 The weekly check</h2>
       <p class="invsum" id="invStoryText">Reading the checks…</p>
@@ -601,6 +613,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var reqsById = {};          /* id -> invreq record */
   var reqAssignById = {};     /* req id -> the standing invreq-assign record */
   var reqDoneById = {};       /* req id -> the invreq-done record */
+  var reqConfirmById = {};    /* req id -> the invdrop-confirm record */
+  var dropOpen = false;       /* the 📥 drops sheet stands open */
   var reqRoster = [];         /* [{name, role}] — the /tasks roster read, for assigning */
   var onClockHeroes = {};     /* lowercase hero -> 1 (an open shift today) — the page-alert clock gate's read */
   var assignOpenId = '';      /* the request whose assign panel stands open */
@@ -713,7 +727,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
        empno heroes); the clock read is /pager's clock-gate read (today's
        shifts, latest word per hero|sid, an open shift is on the clock),
        kept only to time the drop-off alert — work, never people. */
-    var rq = {}, rqa = {}, rqd = {}, empHeroes = {}, clockLatest = {};
+    var rq = {}, rqa = {}, rqd = {}, rqc = {}, empHeroes = {}, clockLatest = {};
     ordersRows.forEach(function (r) {
       var q = parseInvReq(r.body);
       if (q) { if (!rq[q.id]) rq[q.id] = q; return; }
@@ -721,6 +735,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (qa) { if (!rqa[qa.req]) rqa[qa.req] = qa; return; }
       var qd = parseInvReqDone(r.body);
       if (qd) { if (!rqd[qd.req]) rqd[qd.req] = qd; return; }
+      var qc = parseInvDropConfirm(r.body);
+      if (qc) { if (!rqc[qc.req]) rqc[qc.req] = qc; return; }
       var en = parseEmpnoR(r.body);
       if (en) { empHeroes[String(en.hero)] = 1; return; }
       var ckr = parseClockR(r.body);
@@ -736,8 +752,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (o.rec) rq[id] = o.rec;
       if (o.assign) rqa[id] = o.assign;
       if (o.done) rqd[id] = o.done;
+      if (o.confirm) rqc[id] = o.confirm;
     });
-    reqsById = rq; reqAssignById = rqa; reqDoneById = rqd;
+    reqsById = rq; reqAssignById = rqa; reqDoneById = rqd; reqConfirmById = rqc;
     onClockHeroes = {};
     var todayK = dayKey(new Date());
     Object.keys(clockLatest).forEach(function (k) {
@@ -1194,6 +1211,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     renderWalk();
     renderTaker();
     renderReqs();
+    renderDrops();
   }
 
   /* ---------- shelf actions ---------- */
@@ -1451,12 +1469,27 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      shows the word went out. A self-fill pages no one (the self rule).
      The latest invreq-* word per request is its status: open ·
      assigned · done. Leads and the requester see every request;
-     employees see their own filings and the ones assigned to them. */
+     employees see their own filings and the ones assigned to them.
+
+     THE DROPS (Dec 6, 2026 — Trevor's drops build): the fill IS a
+     drop. The fill tap is the 📥 MARK DROPPED button: the same
+     distribute writes, and the invreq-done: now carries dropped:true
+     plus lines:[{name, qty}] — what was actually dropped — and the
+     requester's page reads as a drop notice (the items and
+     quantities, who dropped them, and the deliver-to). Every drop
+     stands on the 📥 Drops sheet (its own card, opened by the DROPS
+     button, visible to all crew who can see the request) as
+     🟠 AWAITING CONFIRMATION until a lead confirms it:
+     invdrop-confirm: {v:1, req, by, at}. Dropped AND confirmed
+     closes a drop — the tasks law's two words (task-done +
+     task-sign) in inventory's shape. Nothing auto-confirms, and a
+     self-fill still pages no one and still needs its confirmation. */
 
   var TK_KINDS = { bow: '🌅 Beginning of Week', eow: '🌇 End of Week', monthly: '🗓️ Monthly' };
   function parseInvReq(body) { var o = jparse(body, 'invreq:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
   function parseInvReqAssign(body) { var o = jparse(body, 'invreq-assign:'); return (o && o.req && Array.isArray(o.to)) ? o : null; }
   function parseInvReqDone(body) { var o = jparse(body, 'invreq-done:'); return (o && o.req) ? o : null; }
+  function parseInvDropConfirm(body) { var o = jparse(body, 'invdrop-confirm:'); return (o && o.req) ? o : null; }
   function parseEmpnoR(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
   function parseClockR(body) {
     var o = jparse(body, 'clock:');
@@ -1729,8 +1762,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(reqItemsText(q)) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
         '<div class="mvmeta">asked by <b>' + esc(q.by || '—') + '</b> · ' + esc(fmtWhen(q.at)) + (q.note ? ' · “' + esc(q.note) + '”' : '') + (q.needBy ? ' · ⏰ Needed by <b>' + esc(fmtDayKey(q.needBy)) + '</b>' : '') + '</div>';
       if (stt.key === 'done') {
-        h += '<div class="mvmeta">✅ <b>Done</b> — filled &amp; dropped off by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
-          (stt.rec.notified ? ' · 📬 ' + esc(q.by || 'the requester') + ' notified' : '') + '</div>';
+        var cf = reqConfirmById[q.id];
+        h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
+          (stt.rec.notified ? ' · 📬 ' + esc(q.by || 'the requester') + ' notified' : '') +
+          (cf ? ' · ✅ <b>Drop confirmed</b> by ' + esc(cf.by || '—') : ' · 🟠 drop awaiting confirmation') + '</div>';
       } else if (stt.key === 'assigned') {
         h += '<div class="mvmeta">📦 <b>Assigned</b> to <b>' + esc((stt.rec.to || []).join(', ')) + '</b> · by ' + esc(stt.rec.by || '—') + ', ' + esc(fmtWhen(stt.rec.at)) + '</div>';
       } else {
@@ -1748,7 +1783,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> ×' + esc(fmtQty(ln.qty)) + ' asked · ' + (it ? esc(fmtQty(it.qty)) + ' on hand' : 'not on the shelf') + '</span>' +
             '<input type="number" min="0" step="any" inputmode="decimal" data-fq="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Filled quantity for ' + esc(ln.name) + '"></div>';
         });
-        h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">✅ FILLED &amp; DROPPED OFF</button></div>' +
+        h += '</div><div class="btnrow"><button class="btn small" type="button" data-rqfill="' + esc(q.id) + '">📥 MARK DROPPED</button></div>' +
           '<div class="statusline" data-rqfillmsg="' + esc(q.id) + '"></div></div>';
       }
       h += '</div>';
@@ -1855,9 +1890,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (phone) return { channel: 'text', to: phone, fallback: 1 };
     return null;
   }
-  function notifyDropOff(q, shortLines) {
-    var body = '📦 Your inventory request was dropped off at ' + q.where + ' — filled by ' + myName + '.';
+  function notifyDropOff(q, shortLines, dropLines) {
+    var body = '📥 Drop — your inventory request was dropped at ' + q.where + ' by ' + myName + ': ' +
+      ((dropLines && dropLines.length) ? dropLines.map(function (s) { return s.name + ' ×' + fmtQty(s.qty); }).join(', ') : reqItemsText(q)) + '.';
     if (shortLines.length) body += ' Short: ' + shortLines.map(function (s) { return s.name + ' ×' + fmtQty(s.filled) + ' of ' + fmtQty(s.want); }).join(', ') + '.';
+    body += ' A lead still has to confirm the drop.';
     insertMsg('pager:' + encodeURIComponent(q.by), body, function () {});
     fetchRoom('pow:logins', 400).then(function (rows) {
       var rec = null;
@@ -1897,19 +1934,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (bad) { say(bad); return; }
     if (!lines.some(function (l) { return l && l.filled > 0; })) { say('Nothing to drop off — every filled number is zero. Nothing was written.'); return; }
     var shortLines = [];
+    var dropLines = [];
     lines.forEach(function (l) {
       if (!l || !l.filled) return;
       if (l.filled < num(l.ln.qty)) shortLines.push({ name: l.ln.name, filled: l.filled, want: num(l.ln.qty) });
+      dropLines.push({ name: l.ln.name, qty: l.filled });
       writeMove(l.item, 'distribute', -l.filled, q.where, round3(l.onHand - l.filled));
     });
-    var done = { v: 1, req: id, by: myName, at: new Date().toISOString() };
+    var done = { v: 1, req: id, by: myName, at: new Date().toISOString(), dropped: true, lines: dropLines };
     if (!sameName(q.by, myName)) done.notified = 1;
     writeRec('invreq-done:', done, function () {});
     reqDoneById[id] = done;
     overlayReq(id, { done: done });
     delete fillState[id];
-    if (!sameName(q.by, myName)) notifyDropOff(q, shortLines);
-    reqFlash('✅ Filled & dropped off at ' + q.where + (sameName(q.by, myName) ? '.' : ' — ' + q.by + ' has the word.'));
+    if (!sameName(q.by, myName)) notifyDropOff(q, shortLines, dropLines);
+    reqFlash('✅ Marked dropped at ' + q.where + (sameName(q.by, myName) ? '.' : ' — ' + q.by + ' has the word.') + ' A lead confirms it on the 📥 Drops sheet.');
     render();
   }
   $('invReqBoard').addEventListener('click', function (ev) {
@@ -1961,6 +2000,55 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!id) return;
     if (!fillState[id]) fillState[id] = {};
     fillState[id][t.getAttribute('data-idx')] = t.value;
+  });
+
+  /* ---------- the drops sheet: every drop, awaiting or confirmed ---------- */
+  function renderDrops() {
+    var board = $('invDropBoard');
+    if (!board) return;
+    $('invDropPanel').style.display = dropOpen ? '' : 'none';
+    if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the drops…</p>'; return; }
+    var drops = Object.keys(reqDoneById).map(function (id) { return { q: reqsById[id], d: reqDoneById[id], c: reqConfirmById[id] || null }; })
+      .filter(function (x) { return x.q && reqVisible(x.q); });
+    drops.sort(function (a, b) { return String(b.d.at || '') < String(a.d.at || '') ? -1 : (String(b.d.at || '') > String(a.d.at || '') ? 1 : 0); });
+    if (!drops.length) { board.innerHTML = '<p class="empty">No drops yet — a filled request lands here the moment it is marked dropped.</p>'; return; }
+    var h = '';
+    drops.forEach(function (x) {
+      var q = x.q, d = x.d, c = x.c;
+      var lines = (Array.isArray(d.lines) && d.lines.length) ? d.lines : (q.items || []);
+      var lt = lines.map(function (ln) { return ln.name + ' ×' + fmtQty(ln.qty); }).join(', ');
+      h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(lt) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
+        '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(d.by || '—') + '</b>, ' + esc(fmtWhen(d.at)) + ' · asked by <b>' + esc(q.by || '—') + '</b></div>';
+      if (c) {
+        h += '<div class="mvmeta">✅ <b>Confirmed</b> — dropped correctly, checked by <b>' + esc(c.by || '—') + '</b>, ' + esc(fmtWhen(c.at)) + '</div>';
+      } else {
+        h += '<div class="mvmeta">🟠 <b>Awaiting confirmation</b> — a lead still has to check this drop.</div>';
+        if (myLeadRole) h += '<div class="btnrow"><button class="btn small" type="button" data-rqconfirm="' + esc(q.id) + '">✅ CONFIRM DROP</button></div>';
+      }
+      h += '</div>';
+    });
+    board.innerHTML = h;
+  }
+  function dropFlash(txt) { var f = $('invDropFlash'); if (f) f.textContent = txt; }
+  function doConfirmDrop(id) {
+    if (!myLeadRole || reqConfirmById[id]) return;
+    var crec = { v: 1, req: id, by: myName, at: new Date().toISOString() };
+    writeRec('invdrop-confirm:', crec, function () {});
+    reqConfirmById[id] = crec;
+    overlayReq(id, { confirm: crec });
+    dropFlash('✅ Drop confirmed — the inventory was dropped correctly.');
+    render();
+  }
+  $('invDropOpen').addEventListener('click', function () {
+    dropOpen = !dropOpen;
+    renderDrops();
+  });
+  $('invDropBoard').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== ev.currentTarget) {
+      if (t.getAttribute && t.getAttribute('data-rqconfirm')) { doConfirmDrop(t.getAttribute('data-rqconfirm')); return; }
+      t = t.parentNode;
+    }
   });
 
   /* ---------- scan a code into a code box (the /scan pattern, in miniature):
