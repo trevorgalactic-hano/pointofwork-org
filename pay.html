@@ -20,6 +20,14 @@ powApplyTheme();
 document.addEventListener('DOMContentLoaded',powApplyTheme);
 })();
 </script>
+<script id="pow-guest-init">
+/* POW-GUESTTAB: a guest tab link (?code=…) is the guest's receipt window,
+   not the staff payment screen. Flag guest mode on <html> BEFORE first
+   paint, so the staff furniture never even flashes: the guest CSS in
+   this head hides every staff surface and only the tab stands. Staff
+   links carry no code and never get the flag — untouched. */
+(function(){try{var q=new URLSearchParams(location.search);if(q.get('code'))document.documentElement.classList.add('pow-guest');}catch(e){}})();
+</script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>💳 Card Payment · POW</title>
@@ -132,11 +140,25 @@ html.light .bigdue{color:#000000}
 html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
+</style>
+<!-- POW-GUESTTAB: the close tag above is the tabfix repair — the theme-light
+     block was never closed, which swallowed the guest style block into its
+     raw text and poisoned the staff-hiding rule's selector with the literal
+     "<style>" text. The guest block below is now its own sheet. -->
 <style>
-/* POW-GUESTTAB — the guest tab window: staff surfaces hide, the tab stands */
-body.pow-guest #payApp,body.pow-guest #payGate{display:none!important}
+/* POW-GUESTTAB — the guest tab window: in guest mode ONLY the tab
+   stands. The flag lands on <html> before first paint (pow-guest-init)
+   and is mirrored onto <body> by the guest script; either one gates.
+   Gated: the staff hero/explainer + door row (header.top), the sign-in
+   gate, the whole staff app (workplace picker, bill list, Deep door,
+   take-payment / signature / receipt cards), the footer, and the
+   floating theme button. Kept: the slim POW top bar (header.bar). */
+html.pow-guest header.top,html.pow-guest footer.foot,html.pow-guest #payApp,html.pow-guest #payGate,html.pow-guest #powThemeBtn,
+body.pow-guest header.top,body.pow-guest footer.foot,body.pow-guest #payApp,body.pow-guest #payGate,body.pow-guest #powThemeBtn{display:none!important}
 #powGuestTab{display:none}
-body.pow-guest #powGuestTab{display:block}
+html.pow-guest #powGuestTab,body.pow-guest #powGuestTab{display:block}
+.gt-other{margin-top:1rem;border-top:1px solid var(--line);padding-top:.55rem}
+.gt-other .fineprint{text-align:center;margin:.1rem 0 .45rem}
 .gt-total{font-size:1.9rem;font-weight:800;color:var(--ink);text-align:center;margin:.4rem 0}
 .gt-paid{display:inline-block;border:2px solid var(--ink);border-radius:8px;padding:.15rem .6rem;font-weight:800;letter-spacing:.14em;transform:rotate(-4deg)}
 .gt-line{display:flex;justify-content:space-between;gap:1rem;padding:.18rem 0;border-bottom:1px dashed var(--line)}
@@ -2090,11 +2112,16 @@ label();
    the tab close: the guest opens the link the register sent (or the
    QR on the card), sees their whole bill under "🧾 YOUR TAB", and
    closes out their way:
-     💳 Use card on phone — the business's own payment link (the
-        room's settings sqLink) when one is connected; then ✅ I PAID
+     💳 PAY WITH PHONE — the one big primary button: the business's
+        own payment link (the room's settings sqLink) opens the
+        processor's application for final payment; then ✅ I PAID
         marks the claim.
-     🙋 Pay with server — a claim; the server takes it at the table.
-     🏪 Pay at counter — a claim; the guest settles at the counter.
+     🙋 Pay with server / 🏪 Pay at counter — claims, kept quiet in
+        one small row under "Other ways to pay": the server takes it
+        at the table, or the guest settles at the counter.
+     Guest mode shows ONLY the tab: the pow-guest-init script flags
+     <html> before first paint and the guest CSS hides every staff
+     surface (hero, picker, bill list, footer) — see the style block.
    A claim is the guest's word, never a payment: the register reads
    payclaim: and the server verifies before the ticket closes. When
    the pay: record lands, this window turns into the paid receipt.
@@ -2124,6 +2151,7 @@ label();
   var gtEst = gtWp || gtCh || 'Your workplace';
 
   document.body.classList.add('pow-guest');
+  document.documentElement.classList.add('pow-guest');
   var box = $('powGuestTab');
 
   /* ---------- the guest's own anonymous client ---------- */
@@ -2288,13 +2316,14 @@ label();
     } else {
       h += '<div id="gtOptions">';
       if (m.settings.sqLink) {
-        h += '<div class="btnrow"><button class="btn big" id="gtCardBtn" type="button">💳 Use card on phone</button></div>';
+        h += '<div class="btnrow"><button class="btn big" id="gtCardBtn" type="button">💳 PAY WITH PHONE</button></div>';
         h += '<div id="gtPaidWrap" style="display:' + (gtState.cardOpened ? 'block' : 'none') + '"><p class="fineprint">When you\'ve finished in the checkout, mark it here — your server confirms every payment before the tab closes.</p><div class="btnrow"><button class="btn" id="gtPaidBtn" type="button">✅ I PAID — tap after paying</button></div></div>';
       } else {
-        h += '<p class="fineprint">This business hasn\'t connected card payment yet — you can pay with your server.</p>';
+        h += '<p class="fineprint">This business hasn\'t connected card payment yet — you can pay with your server or at the counter.</p>';
       }
-      h += '<div class="btnrow"><button class="btn" id="gtServerBtn" type="button">🙋 Pay with server</button></div>';
-      h += '<div class="btnrow"><button class="btn" id="gtCounterBtn" type="button">🏪 Pay at counter</button></div>';
+      h += '<div class="gt-other"><p class="fineprint">Other ways to pay</p>';
+      h += '<div class="btnrow"><button class="btn ghost small" id="gtServerBtn" type="button">🙋 Pay with server</button><button class="btn ghost small" id="gtCounterBtn" type="button">🏪 Pay at counter</button></div>';
+      h += '</div>';
       h += '<div class="statusline" id="gtStatus"></div>';
       h += '</div>';
     }
