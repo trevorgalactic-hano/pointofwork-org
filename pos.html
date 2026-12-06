@@ -516,7 +516,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The GALA standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
   <p class="fineprint" style="margin-top:1.1rem">Privacy: workplace kits and the menu cache live in your browser only. Nothing about you is collected, tracked, or shared. Ever. Hero names only · Be kind.</p>
-  <div class="foot">POW POS 🧾 · Point of Sale for the Point of Work · POW by Totally New Technologies</div>
+  <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
 
 <div id="sheetOverlay">
@@ -1994,6 +1994,20 @@ function fetchRoom(room, limit) {
     try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid) return o; } catch (e) {}
     return null;
   }
+  /* POW-TIPASK: the guest's own tip pick from their tab — tip: {v:1, oid,
+     amt, pct?, by, at}, written on /pay when the guest answers the
+     💚 Add a tip? ask. Rows stand newest-first, so the first one seen
+     for the tab is the pick that stands (the claim read). */
+  function spParseGuestTip(body) {
+    if (String(body || '').indexOf('tip:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid && typeof o.amt === 'number' && isFinite(o.amt)) return o; } catch (e) {}
+    return null;
+  }
+  function spGuestTipFor(oid, rows) {
+    var rs = rows || roomRows;
+    for (var i = 0; i < rs.length; i++) { var t = spParseGuestTip(rs[i].body); if (t && String(t.oid) === String(oid)) return t; }
+    return null;
+  }
   function spParseSentLink(body) {
     if (String(body || '').indexOf('notify:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.kind === 'pay-link' && (o.oid || (o.oids && o.oids.length))) return o; } catch (e) {}
@@ -2048,6 +2062,7 @@ function fetchRoom(room, limit) {
      sees the receipt and the payment options inside the window. */
   function spLinkBody(o, link, oid) {
     var total = (oid != null) ? spEffTotal(o, oid, roomRows) : round2(Number(o.total) || 0);
+    if (oid != null) { var gtB = spGuestTipFor(oid); if (gtB) total = round2(total + gtB.amt); }   /* POW-TIPASK: the guest's picked tip rides the stated total */
     return '💳 ' + spEst() + ' — your bill of ' + money(total) + ' for Order #' + o.n + '. Your tab window: ' + link +
       ' — it shows your receipt and your payment options: card on your phone, or pay with your server. The total to pay is ' + money(total) + '. Thank you!';
   }
@@ -2132,6 +2147,8 @@ function fetchRoom(room, limit) {
     var st = stlSettings();
     if (!st || !trim(st.sqLink)) return null;   /* no provider link on file — nothing honest to send */
     var eff = spEffTotal(o, oid, roomRows);
+    var gtS = spGuestTipFor(oid);
+    if (gtS) eff = round2(eff + gtS.amt);   /* POW-TIPASK: the settle amount is the full amount — tab + the guest's picked tip; the PayPal.me append below fills in the same figure */
     var pp = stlPaypalLink(st, eff);
     if (pp) return { link: pp, total: eff, name: 'PayPal' };
     if (String(st.provider || '').toLowerCase() === 'paypal') return null;   /* the guard: an amount already rides that link — it never goes out as a settle link */
@@ -2196,7 +2213,7 @@ function fetchRoom(room, limit) {
     spClosing[oid] = true;
     if (btn) { btn.disabled = true; btn.textContent = 'Closing…'; }
     var rm = ordersRoom(cur), t = spRouteTender();
-    var rec = { v: 1, oid: oid, confirm: 'server-verified', tender: t.tender, by: myName, server: (o.by || e.row.hero_name || myName), total: spEffTotal(o, oid, roomRows), tip: ((typeof o.tip === 'number' && isFinite(o.tip)) ? round2(o.tip) : 0), at: new Date().toISOString() }; /* POW-TIPS (Amendment 5): the tip rides the close — the closed tab IS the server's tip record */   /* POW-SETTLEFIX: total is the settle-up total · Amendment 2: server: is the tab's own server — the server report's attribution */
+    var rec = { v: 1, oid: oid, confirm: 'server-verified', tender: t.tender, by: myName, server: (o.by || e.row.hero_name || myName), total: spEffTotal(o, oid, roomRows), tip: (function () { var gtP = spGuestTipFor(oid); return gtP ? round2(gtP.amt) : ((typeof o.tip === 'number' && isFinite(o.tip)) ? round2(o.tip) : 0); })(), at: new Date().toISOString() }; /* POW-TIPS (Amendment 5): the tip rides the close · POW-TIPASK: the guest's standing pick pre-fills it — their latest word, ahead of the order's own tip; no pick → the order's tip, exactly as before — the closed tab IS the server's tip record */   /* POW-SETTLEFIX: total is the settle-up total · Amendment 2: server: is the tab's own server — the server report's attribution */
     if (t.sq) rec.sq = t.sq;
     insertMsg(rm, 'pay:' + JSON.stringify(rec), function (row) {
       if (!row) { spClosing[oid] = false; loadRoom(); return; }
@@ -3014,6 +3031,8 @@ function fetchRoom(room, limit) {
     var st = stlSettings();
     if (!stlConnected(st)) return null;
     var eff = spEffTotal(o, oid, roomRows);
+    var gtI = spGuestTipFor(oid);
+    if (gtI) eff = round2(eff + gtI.amt);   /* POW-TIPASK: the amount due is tab + the guest's picked tip, and the PayPal.me fill-in matches it */
     return { state: 'due', total: eff, link: spTabLink(oid), paypal: stlPaypalLink(st, eff), provider: st.provider || '' };
   }
   function stlReceiptLines(o, oid, srec) {
@@ -3778,6 +3797,7 @@ function fetchRoom(room, limit) {
   }
   function tmCloseReqBody(o, link, oid) {
     var total = spEffTotal(o, oid, roomRows);
+    var gtC = spGuestTipFor(oid); if (gtC) total = round2(total + gtC.amt);   /* POW-TIPASK: the guest's picked tip rides the stated total */
     return '💳 ' + spEst() + ' — your tab is ready — tap to pay: ' + link +
       ' — the tab window shows your receipt and your payment options: card on your phone, pay with your server, or pay at the counter. The total to pay is ' + money(total) + '. Thank you!';
   }
@@ -3810,7 +3830,7 @@ function fetchRoom(room, limit) {
       spRememberCustomer(rm, cust, o.forName || '', oid, !!(o.cust && o.cust.mkt === 1));
     });
   }
-  window.__powCloseTicket = { parse: tmParseCloseReq, request: tmRequestClose, body: tmCloseReqBody };
+  window.__powCloseTicket = { parse: tmParseCloseReq, request: tmRequestClose, body: tmCloseReqBody, settle: psSettle, sendBody: psSendBody, guestTip: spGuestTipFor, parseGuestTip: spParseGuestTip };
 /* POW-CLOSETICKET-END */
 
 /* POW-TABLIMIT-START */
@@ -4046,7 +4066,7 @@ function fetchRoom(room, limit) {
       return !m.payByOid[e.row.id] && !(s && s.st === 'VOID');
     }).map(function (e) {
       var s = m.statusByOid[e.row.id];
-      return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, closereq: m.closeReqByOid[e.row.id] || null, total: spEffTotal(e.o, e.row.id, rows) };
+      return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, closereq: m.closeReqByOid[e.row.id] || null, guestTip: spGuestTipFor(e.row.id, rows), total: spEffTotal(e.o, e.row.id, rows) };
     });
   }
   function tmClosedTabs(rows) {
@@ -4130,7 +4150,8 @@ function fetchRoom(room, limit) {
       div.innerHTML = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' +
         '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
-        (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '');
+        (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '') +
+        (t.guestTip ? '<div class="onote">💚 Guest tip picked: ' + money(t.guestTip.amt) + '</div>' : '');
       /* 🧾 POW-TABLIMIT: this customer's tab at the whole business */
       var tlInfo = tlFor(o);
       if (tlInfo) {
@@ -4234,7 +4255,7 @@ function fetchRoom(room, limit) {
   var tmOB = $('tmViewOpenBtn'), tmCB = $('tmViewClosedBtn');
   if (tmOB) tmOB.addEventListener('click', function () { tmView = 'open'; tmRender(); });
   if (tmCB) tmCB.addEventListener('click', function () { tmView = 'closed'; tmRender(); });
-  window.__powTabManager = { openTabs: tmOpenTabs, closedTabs: tmClosedTabs, render: tmRender, age: tmAge, setView: function (v) { tmView = v; }, getView: function () { return tmView; } };
+  window.__powTabManager = { openTabs: tmOpenTabs, closedTabs: tmClosedTabs, render: tmRender, age: tmAge, setView: function (v) { tmView = v; }, getView: function () { return tmView; }, guestTip: spGuestTipFor, closeTicket: spCloseTicket };
 /* POW-TABMANAGER-END */
 
   bootCore(function () { renderWorkplace(); sqHandleCallback(); });
