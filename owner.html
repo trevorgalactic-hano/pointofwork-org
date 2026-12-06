@@ -430,6 +430,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <button class="btn" id="owBizAppCopy" type="button">📋 Copy the link</button>
           <a class="btn ghost" id="owBizAppOpen" href="/app" target="_blank" rel="noopener">📲 Open your app page →</a>
         </div>
+        <label for="owBizAppMgrLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Manager invite link — whoever signs up through it joins as a manager</label>
+        <input type="text" id="owBizAppMgrLink" readonly style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem">
+        <div class="btnrow">
+          <button class="btn" id="owBizAppMgrCopy" type="button">📋 Copy the manager invite link</button>
+        </div>
+        <label for="owBizAppEmpLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Employee invite link — whoever signs up through it joins as an employee</label>
+        <input type="text" id="owBizAppEmpLink" readonly style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem">
+        <div class="btnrow">
+          <button class="btn" id="owBizAppEmpCopy" type="button">📋 Copy the employee invite link</button>
+        </div>
         <div class="powqr-card" style="margin-top:.9rem">
           <div class="pq-biz" id="owBizAppQrBiz"></div>
           <canvas id="owBizAppQr" aria-label="QR code for your business app page"></canvas>
@@ -3507,6 +3517,15 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function appLink(k) {
     return location.origin + '/app?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code));
   }
+  /* Role-bound invite links (Dec 6, 2026) — Trevor's order: the LINK
+     decides the seat. The manager link signs its person up as a
+     manager of THIS business and the employee link as an employee,
+     with the organization preset from the link; /login presets and
+     locks both. Only manager and employee links are ever made here —
+     an invite link never mints an owner or an IT seat. */
+  function signUpLink(k, role) {
+    return location.origin + '/login?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code)) + '&role=' + role;
+  }
   /* The register's own QR draw (pos POWMENU), the payload hook guarded. */
   function drawQR(canvas, text) {
     if (!canvas || typeof GALAQR === 'undefined') return false;
@@ -3573,6 +3592,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var link = appLink(curKit);
     var linkEl = $('owBizAppLink'); if (linkEl) linkEl.value = link;
     var openEl = $('owBizAppOpen'); if (openEl) openEl.setAttribute('href', link);
+    var mgrEl = $('owBizAppMgrLink'); if (mgrEl) mgrEl.value = signUpLink(curKit, 'manager');
+    var empEl = $('owBizAppEmpLink'); if (empEl) empEl.value = signUpLink(curKit, 'employee');
     var qb = $('owBizAppQrBiz'); if (qb) qb.textContent = kitEst(curKit);
     var ql = $('owBizAppQrLink'); if (ql) ql.textContent = link;
     var prev = $('owBizAppPrev'); if (prev) prev.src = curIcon || '/icons/icon-512.png';
@@ -3627,6 +3648,17 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { try { linkEl.select(); document.execCommand('copy'); } catch (e) {} done(); });
       else { try { linkEl.select(); document.execCommand('copy'); } catch (e) {} done(); }
     });
+    [['owBizAppMgrCopy', 'owBizAppMgrLink', 'Manager', 'manager'], ['owBizAppEmpCopy', 'owBizAppEmpLink', 'Employee', 'employee']].forEach(function (cfg) {
+      var b = $(cfg[0]);
+      if (!b) return;
+      b.addEventListener('click', function () {
+        var el = $(cfg[1]), link = el ? el.value : '';
+        if (!link) return;
+        function done() { setStatus('✓ ' + cfg[2] + ' invite link copied — send it to your new ' + cfg[3] + '; they sign up already seated at ' + kitEst(curKit) + '.'); }
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { try { el.select(); document.execCommand('copy'); } catch (e) {} done(); });
+        else { try { el.select(); document.execCommand('copy'); } catch (e) {} done(); }
+      });
+    });
     var sel = $('owSelect');
     if (sel) sel.addEventListener('change', function () { setStatus(''); refresh(); });
     var waited = 0;
@@ -3636,7 +3668,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       else if (waited >= 20000) clearInterval(iv);
     }, 400);
   }
-  window.__powBizAppOwner = { parseBizIcon: parseBizIcon, pickSettingsRaw: pickSettingsRaw, buildNextSettings: buildNextSettings, appLink: appLink, downscaleBizIcon: downscaleBizIcon, ordersRoom: ordersRoom };
+  window.__powBizAppOwner = { parseBizIcon: parseBizIcon, pickSettingsRaw: pickSettingsRaw, buildNextSettings: buildNextSettings, appLink: appLink, signUpLink: signUpLink, downscaleBizIcon: downscaleBizIcon, ordersRoom: ordersRoom };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
 })();
