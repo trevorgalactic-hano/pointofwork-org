@@ -714,6 +714,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 .powcTkMeta{font-size:12px;opacity:.8;margin-top:1px}
 .powcTkBtn{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:3px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap;margin-top:3px}
 .powcTkEmpty{font-size:12.5px;opacity:.8;margin:4px 0 2px}
+.powcTkText{cursor:pointer}
+#powcTkWin{z-index:2147483003}
+.powcTkWinLine{margin:3px 0;font-size:13px}
+.powcTkWinNotes{margin-top:8px;border:1px solid rgba(127,127,127,.5);border-radius:8px;padding:7px 8px}
+.powcTkWinLab{font-weight:900;font-size:12px;letter-spacing:.03em;margin-bottom:2px}
+.powcTkWinTxt{white-space:pre-wrap;word-wrap:break-word;font-size:13px}
+.powcTkWinActs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
+.powcTkWinActs .powcTkBtn{margin-top:0}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -957,6 +965,13 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       '<div class="powcNote" id="powcNote"></div>' +
       '<div class="powcTasks" id="powcTasks"><div class="powcTasksHead"><span>✅ MY TASKS — TODAY</span><span class="powcTkCount" id="powcTkCount"></span></div><div id="powcTkList"><div class="powcTkEmpty">Reading your tasks…</div></div><div class="powcNote" id="powcTkNote"></div></div>';
     document.body.appendChild(bub);
+    var tkwin = document.createElement('div');
+    tkwin.className = 'powcCard'; tkwin.id = 'powcTkWin'; tkwin.style.display = 'none';
+    tkwin.innerHTML = '<div class="powcHead"><span class="powcChan">✅ TASK</span><button type="button" class="powcSwitch" id="powcTkWinClose">✕ Close</button></div><div id="powcTkWinBody"></div>';
+    document.body.appendChild(tkwin);
+    $('powcTkWinClose').addEventListener('click', tkWinClose);
+    tkwin.addEventListener('click', tkWinOnAct);
+    $('powcTkList').addEventListener('click', tkWinOnClick);
     $('powcSwitch').addEventListener('click', function () { setOn(!station.on); });
     $('powcReplay').addEventListener('click', function () { armAudio(); if (playing && playing.audioSrc) playSrc(playing.audioSrc); });
     $('powcChanSel').addEventListener('change', function () { switchStation(this.value); });
@@ -1732,13 +1747,14 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     var tm = tkTiming(t, list);
     var h = '<div class="powcTkRow">' +
       '<input type="checkbox" data-tk="' + esc(t.id) + '"' + (st.k !== 'open' ? ' checked' : '') + (st.k === 'signed' ? ' disabled' : '') + ' aria-label="Done: ' + esc(t.text) + '">' +
-      '<div class="powcTkMain"><div class="powcTkText' + (st.k !== 'open' ? ' done' : '') + '">' + esc(t.text) + '</div>' +
+      '<div class="powcTkMain" data-tkopen="' + esc(t.id) + '"><div class="powcTkText' + (st.k !== 'open' ? ' done' : '') + '">' + esc(t.text) + '</div>' +
       '<div class="powcTkMeta">';
     if (st.k === 'signed') h += '✔ SIGNED OFF by ' + esc(st.by);
     else if (st.k === 'done') h += '✓ DONE — AWAITING SIGN-OFF';
     else h += '⏳ OPEN';
     if (t.station) h += ' · ' + esc(t.station);
     if (t.by) h += ' · from ' + esc(t.by);
+    if (t.instructions) h += ' · 📝';
     if (st.k === 'done' && tm.total > 0) h += ' · ⏱ took ' + tkFmtDur(tm.total);
     if (st.k === 'open' && tm.running) h += ' · ⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + tkFmtTick(tm.total + (Date.now() - tm.since)) + '</span>';
     else if (st.k === 'open' && tm.total > 0) h += ' · ⏱ ' + tkFmtDur(tm.total) + ' banked';
@@ -1749,6 +1765,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     return h;
   }
   function tkRender() {
+    tkWinSync();
     var list = $('powcTkList'), count = $('powcTkCount');
     if (!list) return;
     if (!tkKit) { if (count) count.textContent = ''; list.innerHTML = '<div class="powcTkEmpty">No workplace on this device yet — your tasks land here once your workplace is set up.</div>'; return; }
@@ -1811,12 +1828,92 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   }
   setInterval(function () {
     var box = $('powcTkList'); if (!box) return;
-    var els = box.querySelectorAll('[data-tk-live]');
+    var els = [].slice.call(box.querySelectorAll('[data-tk-live]'));
+    var wEl = $('powcTkWin');
+    if (wEl) els = els.concat([].slice.call(wEl.querySelectorAll('[data-tk-live]')));
     for (var i = 0; i < els.length; i++) {
       var banked = Number(els[i].getAttribute('data-banked') || 0), since = Number(els[i].getAttribute('data-since') || 0);
       if (since) els[i].textContent = tkFmtTick(banked + (Date.now() - since));
     }
   }, 1000);
+
+  /* ----- the task window (Dec 6, 2026): click a task, the window opens.
+     The task's full truth, full size: who it is for, who set it, the day,
+     the station, the instructions in full, the state, the clock's whole
+     story — and the acts ride the same writers the list uses (tkToggle /
+     tkStart, the same records). Sign-off is NOT an act here: this list
+     only ever holds the member's own tasks, and nobody signs off their
+     own task — the window shows the sign-off state, and the signing
+     itself lives where a lead reads other people's lists (the OS desk
+     and /tasks). The window re-renders with the list (tkRender calls
+     tkWinSync), so a tap inside it lands on the row outside it too,
+     with no reload. ----- */
+  var tkWinId = '';
+  function tkWinRender() {
+    var body = $('powcTkWinBody'); if (!body) return;
+    var t = tkTasks[tkWinId]; if (!t) { tkWinClose(); return; }
+    var st = tkState(t);
+    var list = tkListFor(tkHero, tkEmail, t.day);
+    var tm = tkTiming(t, list);
+    var h = '<div class="powcTxt" style="font-weight:700;font-size:15px">' + esc(t.text) + '</div>';
+    if (t.instructions) h += '<div class="powcTkWinNotes"><div class="powcTkWinLab">📝 Instructions</div><div class="powcTkWinTxt">' + esc(t.instructions) + '</div></div>';
+    h += '<div class="powcTkWinLine">👤 For <b>' + esc(t.hero) + '</b></div>';
+    if (t.by) h += '<div class="powcTkWinLine">🖊 Set by ' + esc(t.by) + '</div>';
+    h += '<div class="powcTkWinLine">📅 ' + esc(t.day) + (t.day === tkToday() ? ' · TODAY' : '') + '</div>';
+    if (t.station) h += '<div class="powcTkWinLine">📍 ' + esc(t.station) + '</div>';
+    if (st.k === 'signed') h += '<div class="powcTkWinLine">✔ SIGNED OFF by ' + esc(st.by) + '</div>';
+    else if (st.k === 'done') h += '<div class="powcTkWinLine">✓ DONE — AWAITING SIGN-OFF</div>';
+    else h += '<div class="powcTkWinLine">⏳ OPEN</div>';
+    var runs = (tkStarts[t.id] || []).length;
+    if (!runs) h += '<div class="powcTkWinLine">⏱ The clock has not run on this one yet.</div>';
+    else if (tm.running) {
+      h += '<div class="powcTkWinLine">⏱ On the clock — running since ' + fmtTime(new Date(tm.since).toISOString()) + '</div>';
+      h += '<div class="powcTkWinLine">⏱ <span data-tk-live="' + esc(t.id) + '" data-banked="' + tm.total + '" data-since="' + tm.since + '">' + tkFmtTick(tm.total + (Date.now() - tm.since)) + '</span>' + (tm.total > 0 ? ' — ' + tkFmtDur(tm.total) + ' banked before this run' : '') + '</div>';
+    } else if (st.k === 'open') {
+      h += '<div class="powcTkWinLine">⏱ ' + tkFmtDur(tm.total) + ' banked over ' + runs + (runs === 1 ? ' run' : ' runs') + '</div>';
+    } else {
+      h += '<div class="powcTkWinLine">⏱ Took ' + tkFmtDur(tm.total) + (runs > 1 ? ' over ' + runs + ' runs' : '') + '</div>';
+    }
+    h += '<div class="powcTkWinActs">';
+    if (st.k === 'open' && !tm.running) h += '<button type="button" class="powcTkBtn" data-wstart="' + esc(t.id) + '">▶ ' + (tm.total > 0 ? 'Resume' : 'Start') + '</button>';
+    if (st.k === 'open' && tm.running) h += '<span class="powcTkMeta">⏱ clock running</span>';
+    if (st.k === 'open') h += '<button type="button" class="powcTkBtn" data-wtoggle="1">✓ Check off</button>';
+    if (st.k === 'done') h += '<button type="button" class="powcTkBtn" data-wtoggle="0">↩️ Reopen</button>';
+    h += '</div>';
+    if (st.k === 'signed') h += '<div class="powcTkWinLine">✔ Signed off — this one is locked.</div>';
+    body.innerHTML = h;
+  }
+  function tkWinOpen(id) {
+    var w = $('powcTkWin'); if (!w || !tkTasks[id]) return;
+    tkWinId = id; w.style.display = ''; tkWinRender();
+  }
+  function tkWinClose() { var w = $('powcTkWin'); if (w) w.style.display = 'none'; tkWinId = ''; }
+  function tkWinSync() {
+    var w = $('powcTkWin'); if (!w || w.style.display === 'none' || !tkWinId) return;
+    if (!tkTasks[tkWinId]) { tkWinClose(); return; }
+    tkWinRender();
+  }
+  function tkWinOnClick(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.closest) return;
+    if (el.closest('button') || el.closest('input')) return;
+    var open = el.closest('[data-tkopen]');
+    if (open) tkWinOpen(open.getAttribute('data-tkopen'));
+  }
+  function tkWinOnAct(ev) {
+    var el = ev && ev.target;
+    if (!el || !el.getAttribute) return;
+    var sid = el.getAttribute('data-wstart');
+    if (sid) {
+      tkStart(sid, false).then(function (row) {
+        if (row) { tkNote('⏱ Clock started.'); tkLoad(true); }
+        else tkNote('It could not be written — check your connection and try again.');
+      });
+      return;
+    }
+    var tg = el.getAttribute('data-wtoggle');
+    if (tg) tkToggle(tkWinId, tg === '1');
+  }
 
   /* ================= /walkietalkie: sync-only — mirror its station, never double up ================= */
   function wtSyncBoot() {
