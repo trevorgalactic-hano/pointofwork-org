@@ -115,12 +115,40 @@ table.dbtab tr:last-child td{border-bottom:none}
 .datepick .fld{flex:0 1 220px;margin:.2rem 0}
 .icnum{width:7.2em;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.45rem .6rem;font:inherit}
 .icnum:disabled{opacity:.4}
+/* The printed sheet's head and foot — screen-hidden; the print
+   rules below show them only on a print-one sheet. */
+#rpPrintHead{display:none;border-bottom:2px solid #000;padding-bottom:.5rem;margin-bottom:1rem;color:#000}
+#rpPrintHead .rpsh-biz{font-size:1.3rem;font-weight:800}
+#rpPrintHead .rpsh-name{font-size:1.08rem;font-weight:700;margin-top:.15rem}
+#rpPrintHead .rpsh-meta{font-size:.92rem;margin-top:.15rem}
+#rpPrintFoot{display:none;border-top:1px solid #000;margin-top:1.2rem;padding-top:.4rem;font-size:.92rem;color:#000}
+/* The filed report's printed sheet — screen-hidden; the print
+   rules show it alone when a filed report is printed. */
+#rpFiledPrint{display:none}
+#rpFiledPrint h1{font-size:20px;margin:0 0 .2rem}
+#rpFiledPrint h2{font-size:15px;margin:0 0 .6rem;font-weight:600}
+#rpFiledPrint h3{font-size:13px;margin:1rem 0 .35rem}
+#rpFiledPrint .fpmeta{font-size:12.5px;line-height:1.65;margin-bottom:.6rem}
+#rpFiledPrint table{width:100%;border-collapse:collapse;font-size:12.5px;margin:.2rem 0 .4rem}
+#rpFiledPrint th,#rpFiledPrint td{border:1px solid #000;padding:.32rem .45rem;text-align:left;vertical-align:top}
+#rpFiledPrint .fpsignoff{margin-top:1.1rem;font-size:13px}
+#rpFiledPrint .fpsign{margin-top:2rem;font-size:13px}
+#rpFiledPrint .fpfoot{border-top:1px solid #000;margin-top:1.4rem;padding-top:.4rem;font-size:12.5px}
 @media print{
   header.bar,.tabbar,.noprint{display:none!important}
   body{background:#fff;color:#000}
   .card{break-inside:avoid;border-color:#999}
   body.print-one .rcard{display:none!important}
   body.print-one .rcard.print-target{display:block!important}
+  body.print-one .card{display:none!important}
+  body.print-one .print-target .card,body.print-one .card.print-target{display:block!important}
+  body.print-one header.top,body.print-one .houserule,body.print-one .foot,body.print-one .wrap>p.fineprint{display:none!important}
+  body.print-one .scopebar,body.print-one .datepick,body.print-one #iTake{display:none!important}
+  body.print-one #powcBtn,body.print-one .powcCard,body.print-one .pow-theme-btn{display:none!important}
+  body.print-one #rpPrintHead,body.print-one #rpPrintFoot{display:block!important}
+  body.print-filed .wrap{display:none!important}
+  body.print-filed #powcBtn,body.print-filed .powcCard,body.print-filed .pow-theme-btn{display:none!important}
+  body.print-filed #rpFiledPrint{display:block!important;color:#000;background:#fff}
 }
 </style>
 <style id="pow-theme-light">
@@ -196,6 +224,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div id="rpApp" style="display:none">
+    <div id="rpPrintHead" aria-hidden="true"><div class="rpsh-biz" id="rpPrintBiz"></div><div class="rpsh-name" id="rpPrintName"></div><div class="rpsh-meta" id="rpPrintMeta"></div></div>
     <div class="card">
       <h2>🏢 Your workplace</h2>
       <div id="rpNoKit" style="display:none">
@@ -217,6 +246,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>📅 End of Week — the close-out</h2>
       <p style="color:var(--dim);max-width:560px">The week's whole story in one report — sales by day, tips, voids, and everyone's time clock with gross pay — ready to print for the folder, email to the owner, or send to the accountant as their packet (time clock + sales). It lives on the Accountant desk, where the books are kept.</p>
       <div class="btnrow"><a class="btn small" href="/accountant">🧮 Open the End of Week close-out</a></div>
+    </div>
+
+    <div class="card">
+      <h2>🗄️ End of Day — filed reports</h2>
+      <p style="color:var(--dim);max-width:560px">When the day is done, a lead files it: today's sales, crew report figures, and the shelf are snapshotted into a filed report that stands as written — later numbers never rewrite a filed day. A filed report prints any time, and a lead signs it off once they have confirmed it is correct.</p>
+      <div id="rpFileRow"></div>
+      <div class="statusline" id="rpFileMsg"></div>
+      <div id="rpFiledList" style="margin-top:.6rem"></div>
     </div>
 
     <div class="tabbar noprint" role="tablist" aria-label="Report tabs">
@@ -242,6 +279,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <div class="stat"><div class="sv" id="sTips">—</div><div class="sl">TIPS</div></div>
         </div>
         <p class="fineprint" style="margin:.7rem 0 0">Sales count finished orders only — an order counts when its latest word is DONE, the POW X-off rule. VOID orders never count. Tips ride the order record when a guest or the register added one; an order with no tip on it counts as $0.</p>
+        <div id="rpPrintSalesRow"></div>
       </div>
       <div class="card">
         <h3>🗓️ Sales by day</h3>
@@ -269,6 +307,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           </div>
         </div>
         <p class="fineprint" id="eRange" style="margin:.4rem 0 0"></p>
+        <div id="rpPrintEmpRow"></div>
       </div>
       <div class="card">
         <h3>📏 How the grade is figured — the rubric, in the open</h3>
@@ -292,6 +331,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <div class="stat"><div class="sv" id="iLow">—</div><div class="sl">LOW STOCK</div></div>
           <div class="stat"><div class="sv" id="iCheck">—</div><div class="sl">THIS WEEK'S CHECK</div></div>
         </div>
+        <div id="rpPrintInvRow"></div>
         <div id="iCheckLine" style="margin-top:.6rem"></div>
         <h3>🧮 Take inventory</h3>
         <div id="iCounts"></div>
@@ -302,12 +342,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div id="iMoves"><p class="empty">Reading the ledger…</p></div>
       </div>
     </div>
+    <div id="rpPrintFoot" aria-hidden="true">Point of Work by Totally New Technologies</div>
   </div>
 
   <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — tasks, orders, and points, that's all.</div>
   <p class="fineprint" style="margin-top:1.1rem">Privacy: Reports ride POW's own network. Workplace kits live in your browser only; every figure is joined live from your workplace's own records — roster, clock, orders, tasks, points, and the shelf. Nothing is copied out. The one thing this page ever writes is an inventory count an owner or manager takes on the Inventory tab — written to the workplace's own records, nowhere else. The AI summary is composed on this page, from the card's own numbers — no record leaves the workplace to write it. Nothing about you is collected, tracked, or shared. Ever.</p>
   <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
+<div id="rpFiledPrint"></div>
 
 <script>
 /* ===== 📊 REPORTS — sales, report cards, and stock (Dec 5, 2026) =====
@@ -591,6 +633,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var allTasks = [];             /* every standing task with its done state */
   var ptsEvents = [];            /* {key, delta, day} — a point's day is its row's day */
   var invItems = [], invMoves = [], invChecks = {};
+  var filedReports = [], filedSigns = {};   /* filed: days + filed-sign: by fid (earliest stands) */
   var invCounts = [];
   var loaded = false;
 
@@ -748,6 +791,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (ck) { if (!checks[ck.week]) checks[ck.week] = ck; }
       var cn = parseInvCount(r.body);
       if (cn) counts.push(cn);
+    });
+    /* the filed days: newest word stands; the earliest sign-off per
+       filed report is the one that stands */
+    filedReports = [];
+    var signByFid = {};
+    ordRows.forEach(function (r) {
+      var fr = jparse(r.body, 'filed:');
+      if (fr && fr.id && fr.day) { filedReports.push(fr); return; }
+      var sg = jparse(r.body, 'filed-sign:');
+      if (sg && sg.fid) { (signByFid[sg.fid] = signByFid[sg.fid] || []).push(sg); }
+    });
+    filedReports.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+    filedSigns = {};
+    Object.keys(signByFid).forEach(function (fid) {
+      var list = signByFid[fid].slice().sort(function (a, b) { return String(a.at || '') < String(b.at || '') ? -1 : 1; });
+      if (list.length) filedSigns[fid] = list[0];
     });
     invItems = [];
     Object.keys(decided).forEach(function (id) { if (decided[id]) invItems.push(decided[id]); });
@@ -1314,6 +1373,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       card.innerHTML = h;
       var pb = card.querySelector('[data-print-card]');
       if (pb) pb.addEventListener('click', function () {
+        fillPrintHead('👥 Employee report card — ' + (p.display || p.hero), ($('eRange') || {}).textContent || '');
         document.body.classList.add('print-one');
         var all = document.querySelectorAll('.rcard');
         for (var i = 0; i < all.length; i++) all[i].classList.remove('print-target');
@@ -1323,6 +1383,296 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       });
       box.appendChild(card);
     });
+  }
+
+  /* ---------- 🖨️ PRINT A REPORT — Trevor's order, Dec 6, 2026: "Make
+     pdf to print of different reports that owner or manager can print
+     the different reports." Every report on this page gains a Print
+     button that prints THAT report alone as a clean sheet through the
+     browser's print dialog — the dialog is the PDF maker ("Save as
+     PDF"), the fleet's own pattern. The mechanism is this page's own
+     print-one, extended: the chosen report stands as .print-target,
+     every other card hides, the app furniture hides, and the sheet
+     carries the business name, the report's name, the period it
+     covers, a Printed-by line, and the one-line POW footer.
+     Lead seats only: the buttons render under canCount() — the same
+     owner/manager standing this page's gate and counting doors use —
+     so a crew seat never sees a print button. */
+  function fillPrintHead(name, period) {
+    var biz = $('rpPrintBiz'), nm = $('rpPrintName'), mt = $('rpPrintMeta');
+    if (biz) biz.textContent = cur ? kitEst(cur) : '';
+    if (nm) nm.textContent = name || '';
+    if (mt) mt.textContent = (period ? period + ' · ' : '') + 'Printed by ' + countBy() + ' · ' + fmtDay(todayStr()) + ', ' + fmtClock(Date.now());
+  }
+  function printSheet(target, name, period) {
+    if (!target) return;
+    fillPrintHead(name, period);
+    document.body.classList.add('print-one');
+    var all = document.querySelectorAll('.print-target');
+    for (var i = 0; i < all.length; i++) all[i].classList.remove('print-target');
+    target.classList.add('print-target');
+    window.print();
+    setTimeout(function () {
+      document.body.classList.remove('print-one');
+      target.classList.remove('print-target');
+    }, 400);
+  }
+  function salesPeriod() {
+    var r = rangeFor(salesScope);
+    if (salesScope === 'today') return 'Today — ' + fmtDay(r.from);
+    if (salesScope === 'all') return 'All time';
+    return 'This week — ' + fmtDay(r.from) + ' → ' + fmtDay(r.to);
+  }
+  function rpPrintBtn(label, fn) {
+    var b = document.createElement('button');
+    b.className = 'btn small ghost';
+    b.type = 'button';
+    b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function renderPrintButtons() {
+    if (!canCount()) return;
+    var sRow = $('rpPrintSalesRow');
+    if (sRow && !sRow.firstChild) {
+      var sw = document.createElement('div');
+      sw.className = 'btnrow noprint';
+      sw.appendChild(rpPrintBtn('🖨️ Print sales report', function () { printSheet($('tabSales'), '📈 Sales report', salesPeriod()); }));
+      sRow.appendChild(sw);
+    }
+    var eRow = $('rpPrintEmpRow');
+    if (eRow && !eRow.firstChild) {
+      var ew = document.createElement('div');
+      ew.className = 'btnrow noprint';
+      ew.appendChild(rpPrintBtn('🖨️ Print report cards', function () { printSheet($('tabEmp'), '👥 Employee report cards', ($('eRange') || {}).textContent || ''); }));
+      eRow.appendChild(ew);
+    }
+    var iRow = $('rpPrintInvRow');
+    if (iRow && !iRow.firstChild) {
+      var iw = document.createElement('div');
+      iw.className = 'btnrow noprint';
+      iw.appendChild(rpPrintBtn('🖨️ Print inventory report', function () { printSheet($('tabInv'), '📦 Inventory report', 'The shelf as it stands — ' + fmtDay(todayStr())); }));
+      iRow.appendChild(iw);
+    }
+  }
+
+  /* ---------- 🗄️ END OF DAY — file the day, print it, sign it off.
+     Trevor's order, Dec 6, 2026: "Make a way so it files the reports
+     in PDFs for a way for the owner to print or manager to print and
+     they do their end of day and to sign off when they've confirmed
+     that it's correct."
+     Filing writes ONE filed: record per day into the workplace's
+     orders room — a sibling of the nightly job's eod: records, whose
+     shape is untouched — holding the day's figures exactly as this
+     page's reports compute them (sales today, today's crew figures
+     and grades, the shelf as it stands, today's counts). A filed day
+     is immutable: printing a filed report renders the snapshot, never
+     the live numbers. Sign-off writes one filed-sign: record; the
+     first sign-off stands and is never overwritten. Both doors are
+     lead-only under canCount(), the page's own owner/manager
+     standing, and both writes ride writeRow/ensureWriter like the
+     inventory counts above. */
+  var fileBusy = false, signBusy = false;
+  function leadRole() {
+    if (sessionRole) return sessionRole;
+    if (myHero) { var ld = leadByKey[myHero.toLowerCase()]; if (ld && !ld.left) return ld.role; }
+    return '';
+  }
+  function daySnapshot() {
+    var today = todayStr();
+    var r = { from: today, to: today };
+    var done = doneInRange(r);
+    var rev = 0, tips = 0;
+    done.forEach(function (o) { rev += o.total; tips += o.tip; });
+    rev = round2(rev); tips = round2(tips);
+    /* top items + sales by person — renderSales' own math, on today */
+    var itemQty = {};
+    done.forEach(function (o) {
+      (o.items || []).forEach(function (it) {
+        var nm = String((it && it.name) || '');
+        if (!nm) return;
+        var q = Number(it.qty);
+        if (!q || isNaN(q) || q < 0) q = 1;
+        itemQty[nm] = (itemQty[nm] || 0) + q;
+      });
+    });
+    var items = Object.keys(itemQty).map(function (nm) { return { name: nm, qty: itemQty[nm] }; }).sort(function (a, b) { return b.qty - a.qty || (a.name < b.name ? -1 : 1); }).slice(0, 10);
+    var byPerson = {};
+    done.forEach(function (o) {
+      var k = o.takerKey || '(unknown)';
+      if (!byPerson[k]) byPerson[k] = { name: o.taker, n: 0, tot: 0, tips: 0 };
+      byPerson[k].n++; byPerson[k].tot += o.total; byPerson[k].tips += o.tip;
+    });
+    var folks = Object.keys(byPerson).map(function (k) { var v = byPerson[k]; return { name: nameOf(k, v.name), n: v.n, tot: round2(v.tot), tips: round2(v.tips) }; }).sort(function (a, b) { return b.tot - a.tot; });
+    /* today's crew figures + grades — renderEmp's own math, on today */
+    var figs = {}, actUnits = [];
+    people.forEach(function (p) { var f = empFigures(p, r); figs[p.key] = f; if (f.active) actUnits.push(f.units); });
+    var crewAvg = actUnits.length ? (actUnits.reduce(function (a, b) { return a + b; }, 0) / actUnits.length) : 0;
+    var crew = people.map(function (p) {
+      var f = figs[p.key];
+      var g = f.active ? gradeFor(f, crewAvg) : null;
+      return { name: p.display || p.hero, role: p.role, grade: g ? g.letter : '', score: g ? Math.round(g.score) : null,
+        hrs: fmtHrs(f.hrsMs), closed: f.closed, eligible: f.eligible, tasksDone: f.tasksDone, given: f.given,
+        ordN: f.ordN, sales: round2(f.sales), tips: round2(f.tips), points: f.points };
+    });
+    /* the shelf as it stands + the counts filed today */
+    var mon = mondayStr();
+    var chk = invChecks[mon];
+    var countsToday = [];
+    invCounts.forEach(function (c) {
+      if (!c.at || dayStr(Date.parse(c.at)) !== today) return;
+      var t = countTotals(c);
+      countsToday.push({ kind: c.kind, phase: c.phase || '', period: c.period, by: c.by || '', counted: t.counted, skipped: t.skipped, variance: t.variance });
+    });
+    return {
+      sales: { revenue: rev, orders: done.length, avg: done.length ? round2(rev / done.length) : 0, tips: tips, items: items, people: folks },
+      crew: crew,
+      inv: {
+        items: invItems.length, low: invItems.filter(isLow).length,
+        weekCheck: chk ? { week: mon, done: chk.done == null ? 0 : chk.done, by: chk.by || '' } : null,
+        countsToday: countsToday,
+        onHand: invItems.map(function (it) { return { name: it.name, qty: it.qty, unit: it.unit || '', lowAt: (it.lowAt == null || it.lowAt === '') ? null : it.lowAt, low: isLow(it) }; })
+      }
+    };
+  }
+  function fileEndOfDay() {
+    if (fileBusy || !cur || !canCount()) return;
+    var today = todayStr();
+    var msg = $('rpFileMsg');
+    if (filedReports.some(function (f) { return f.day === today; })) {
+      if (msg) msg.textContent = 'Today is already filed — a filed day stands as filed and is never rewritten.';
+      return;
+    }
+    fileBusy = true;
+    if (msg) msg.textContent = 'Filing End of Day for ' + fmtDay(today) + '…';
+    ensureWriter().then(function (w) {
+      var by = (w && w.hero) || countBy();
+      var snap = daySnapshot();
+      var rec = { v: 1, id: icNewId('filed'), day: today, biz: kitEst(cur), by: by, role: leadRole(), at: new Date().toISOString(), sales: snap.sales, crew: snap.crew, inv: snap.inv };
+      writeRow(ordersRoom(cur), 'filed:' + JSON.stringify(rec)).then(function (okW) {
+        fileBusy = false;
+        var m = $('rpFileMsg');
+        if (!okW) { if (m) m.textContent = 'The filing could not be written — check the connection, then file again.'; return; }
+        filedReports.unshift(rec);
+        renderFiled();
+        if (m) m.textContent = '✓ End of Day filed for ' + fmtDay(today) + ' — the day now stands in the filed reports below.';
+      });
+    });
+  }
+  function signFiled(fid) {
+    if (signBusy || !cur || !canCount()) return;
+    if (filedSigns[fid]) return;   /* one sign-off stands — never overwritten */
+    signBusy = true;
+    ensureWriter().then(function (w) {
+      var by = (w && w.hero) || countBy();
+      var rec = { v: 1, id: icNewId('fsign'), fid: fid, by: by, role: leadRole(), at: new Date().toISOString() };
+      writeRow(ordersRoom(cur), 'filed-sign:' + JSON.stringify(rec)).then(function (okW) {
+        signBusy = false;
+        var m = $('rpFileMsg');
+        if (!okW) { if (m) m.textContent = 'The sign-off could not be written — check the connection, then sign again.'; return; }
+        filedSigns[fid] = rec;
+        renderFiled();
+        if (m) m.textContent = '✅ Signed off — ' + by + ' confirmed the filed day is correct.';
+      });
+    });
+  }
+  function printFiled(fid) {
+    var f = null;
+    filedReports.forEach(function (x) { if (x.id === fid) f = x; });
+    var area = $('rpFiledPrint');
+    if (!f || !area) return;
+    var sg = filedSigns[f.id];
+    var s = f.sales || {}, inv = f.inv || {};
+    var h = '<h1>' + esc(f.biz || (cur ? kitEst(cur) : '')) + '</h1>' +
+      '<h2>🗄️ End of Day — Filed Report</h2>' +
+      '<div class="fpmeta">' + esc(fmtDay(f.day)) + ' · Filed by <b>' + esc(f.by || '') + '</b> · ' + esc(fmtWhen(f.at)) + '<br>' +
+      'Printed by ' + esc(countBy()) + ' · ' + esc(fmtDay(todayStr())) + ', ' + esc(fmtClock(Date.now())) + '</div>';
+    h += '<h3>📈 Sales</h3><table><tr><th>Revenue — finished orders</th><th>Finished orders</th><th>Average ticket</th><th>Tips</th></tr>' +
+      '<tr><td>' + esc(money(s.revenue)) + '</td><td>' + esc(String(s.orders == null ? 0 : s.orders)) + '</td><td>' + esc(money(s.avg)) + '</td><td>' + esc(money(s.tips)) + '</td></tr></table>';
+    if (s.items && s.items.length) {
+      h += '<h3>🏆 Top items</h3><table><tr><th>Item</th><th>Sold</th></tr>';
+      s.items.forEach(function (it) { h += '<tr><td>' + esc(it.name) + '</td><td>× ' + esc(fmtQty(it.qty)) + '</td></tr>'; });
+      h += '</table>';
+    }
+    if (s.people && s.people.length) {
+      h += '<h3>🧑‍🍳 Sales by person</h3><table><tr><th>Person</th><th>Orders</th><th>Sales</th><th>Tips</th></tr>';
+      s.people.forEach(function (v) { h += '<tr><td>' + esc(v.name) + '</td><td>' + v.n + '</td><td>' + esc(money(v.tot)) + '</td><td>' + esc(money(v.tips)) + '</td></tr>'; });
+      h += '</table>';
+    }
+    h += '<h3>👥 Crew</h3>';
+    if (f.crew && f.crew.length) {
+      h += '<table><tr><th>Person</th><th>Grade</th><th>Hours</th><th>Tasks</th><th>Orders</th><th>Sales</th><th>Tips</th></tr>';
+      f.crew.forEach(function (c) {
+        h += '<tr><td>' + esc(c.name) + '</td><td>' + (c.grade ? esc(c.grade) + ' · ' + c.score : '—') + '</td><td>' + esc(c.hrs) + '</td><td>' +
+          c.tasksDone + ' of ' + c.given + '</td><td>' + c.ordN + '</td><td>' + esc(money(c.sales)) + '</td><td>' + esc(money(c.tips)) + '</td></tr>';
+      });
+      h += '</table>';
+    } else h += '<p>No crew on the roster.</p>';
+    h += '<h3>📦 Inventory</h3><table><tr><th>Items on the shelf</th><th>Low stock</th><th>This week\'s check</th></tr>' +
+      '<tr><td>' + esc(String(inv.items == null ? 0 : inv.items)) + '</td><td>' + esc(String(inv.low == null ? 0 : inv.low)) + '</td><td>' +
+      (inv.weekCheck ? '✓ Done — week of ' + esc(fmtDay(inv.weekCheck.week)) + ', ' + esc(String(inv.weekCheck.done)) + ' counted' : 'Not yet') + '</td></tr></table>';
+    if (inv.countsToday && inv.countsToday.length) {
+      h += '<h3>🧮 Counts filed this day</h3><table><tr><th>Count</th><th>Period</th><th>By</th><th>Counted</th><th>Skipped</th><th>Variance</th></tr>';
+      inv.countsToday.forEach(function (c) {
+        h += '<tr><td>' + (c.phase === 'bow' ? '🌅 Beginning of Week' : c.phase === 'eow' ? '🌇 End of Week' : (c.kind === 'weekly' ? '📅 Weekly' : '🗓️ End of month')) + '</td><td>' + esc(c.period) + '</td><td>' + esc(c.by || '—') + '</td><td>' +
+          c.counted + '</td><td>' + c.skipped + '</td><td>' + (c.variance > 0 ? '+' : '') + esc(fmtQty(c.variance)) + '</td></tr>';
+      });
+      h += '</table>';
+    }
+    if (inv.onHand && inv.onHand.length) {
+      h += '<h3>🗄️ On hand</h3><table><tr><th>Item</th><th>On hand</th><th>Low line</th><th>State</th></tr>';
+      inv.onHand.forEach(function (it) {
+        h += '<tr><td>' + esc(it.name) + '</td><td>' + esc(fmtQty(it.qty)) + (it.unit ? ' ' + esc(it.unit) : '') + '</td><td>' +
+          (it.lowAt == null ? '—' : esc(fmtQty(it.lowAt))) + '</td><td>' + (it.low ? '⚠ LOW' : 'On hand') + '</td></tr>';
+      });
+      h += '</table>';
+    }
+    if (sg) h += '<div class="fpsignoff">✅ Signed off by <b>' + esc(sg.by || '') + '</b> · ' + esc(fmtWhen(sg.at)) + '</div>';
+    h += '<div class="fpsign">Signed: ______________________________&nbsp;&nbsp;&nbsp;Date: ____________________</div>';
+    h += '<div class="fpfoot">Point of Work by Totally New Technologies</div>';
+    area.innerHTML = h;
+    document.body.classList.add('print-filed');
+    window.print();
+    setTimeout(function () {
+      document.body.classList.remove('print-filed');
+      area.innerHTML = '';
+    }, 400);
+  }
+  function renderFiled() {
+    var row = $('rpFileRow'), list = $('rpFiledList');
+    if (!row || !list) return;
+    var today = todayStr();
+    var filedToday = null;
+    filedReports.forEach(function (f) { if (f.day === today && !filedToday) filedToday = f; });
+    if (canCount()) {
+      if (filedToday) {
+        row.innerHTML = '<p class="fineprint" style="margin:0">✓ <b>End of Day is filed for today</b> — ' + esc(fmtDay(today)) + ', filed by <b>' + esc(filedToday.by || '') + '</b>. A filed day stands as filed; it is never rewritten.</p>';
+      } else {
+        row.innerHTML = '<div class="btnrow noprint"><button class="btn small" id="rpFileBtn" type="button">🌙 File End of Day — ' + esc(fmtDay(today)) + '</button></div>';
+        var fb = $('rpFileBtn');
+        if (fb) fb.addEventListener('click', fileEndOfDay);
+      }
+    } else row.innerHTML = '';
+    if (!filedReports.length) {
+      list.innerHTML = '<p class="empty">No days filed yet. When a lead files End of Day, the day stands here — printable and signable any time.</p>';
+      return;
+    }
+    var h = '<table class="dbtab"><tr><th>Day</th><th>Filed by</th><th>When</th><th>Sign-off</th><th></th></tr>';
+    filedReports.forEach(function (f) {
+      var sg = filedSigns[f.id];
+      h += '<tr><td><b>' + esc(fmtDay(f.day)) + '</b></td><td>' + esc(f.by || '—') + '</td><td>' + esc(fmtWhen(f.at)) + '</td><td>' +
+        (sg ? '✅ Signed off by <b>' + esc(sg.by || '') + '</b> · ' + esc(fmtWhen(sg.at)) : 'Awaiting sign-off') + '</td>' +
+        '<td><span class="btnrow noprint">' +
+        '<button class="btn small ghost" type="button" data-filed-print="' + esc(f.id) + '">🖨️ Print</button>' +
+        (!sg && canCount() ? ' <button class="btn small ghost" type="button" data-filed-sign="' + esc(f.id) + '">✍️ Sign off — I confirm this is correct</button>' : '') +
+        '</span></td></tr>';
+    });
+    h += '</table>';
+    list.innerHTML = h;
+    var pbs = list.querySelectorAll('[data-filed-print]');
+    for (var i = 0; i < pbs.length; i++) (function (b) { b.addEventListener('click', function () { printFiled(b.getAttribute('data-filed-print')); }); })(pbs[i]);
+    var sbs = list.querySelectorAll('[data-filed-sign]');
+    for (var j = 0; j < sbs.length; j++) (function (b) { b.addEventListener('click', function () { signFiled(b.getAttribute('data-filed-sign')); }); })(sbs[j]);
   }
 
   /* ---------- rendering & chrome ---------- */
@@ -1353,7 +1703,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('tabEmp').style.display = tab === 'emp' ? 'block' : 'none';
     $('tabInv').style.display = tab === 'inv' ? 'block' : 'none';
   }
-  function renderAll() { renderKit(); renderTabs(); renderSales(); renderEmp(); renderInv(); }
+  function renderAll() { renderKit(); renderTabs(); renderSales(); renderEmp(); renderInv(); renderPrintButtons(); renderFiled(); }
 
   /* ---------- the seat gate ---------- */
   function gateIn() { $('rpGate').style.display = 'none'; $('rpApp').style.display = 'block'; renderAll(); }
