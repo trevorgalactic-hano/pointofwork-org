@@ -752,7 +752,7 @@ function fetchRoom(room, limit) {
   }
   function parseSettingsRec(body) {
     if (String(body || '').indexOf('settings:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '', ese: 0 }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ s.ese = (o.ese === 1 || o.ese === true) ? 1 : 0; /* POW-ESECOIN: the owner's ESE flag, default off */ return s; } } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') { var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '', ese: 0, taxState: null, taxFed: null }; if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider; else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square'; /* a record from the Square-only era — the owner desk's parse rule */ s.ese = (o.ese === 1 || o.ese === true) ? 1 : 0; /* POW-ESECOIN: the owner's ESE flag, default off */ s.taxState = (typeof o.taxState === 'number' && isFinite(o.taxState) && o.taxState >= 0) ? round2(o.taxState) : null; /* 🧾 POW-TAXLINES */ s.taxFed = (typeof o.taxFed === 'number' && isFinite(o.taxFed) && o.taxFed >= 0) ? round2(o.taxFed) : null; /* 🧾 POW-TAXLINES */ return s; } } catch (e) {}
     return null;
   }
   function latestShift(rows) {
@@ -776,13 +776,24 @@ function fetchRoom(room, limit) {
   var voidForOid = null;
   var ordCh = null;
   var sending = false;
-  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0 };  /* the owner's settings: record — its payment section (POWLINK: + provider) */
+  var wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0, taxState: null, taxFed: null };  /* the owner's settings: record — its payment section (POWLINK: + provider) */
   var SQ_PENDING_KEY = 'powPosSquareV1';                  /* a Square handoff in flight — this device only */
   var sqCallbackDone = false;
 
   function padQty(name) { for (var i = 0; i < pad.length; i++) if (pad[i].name === name) return pad[i].qty; return 0; }
   function padSubtotal() { var t = 0; pad.forEach(function (l) { t += l.price * l.qty; }); return round2(t); }
-  function padTax() { return round2(padSubtotal() * taxRate / 100); }
+  /* 🧾 POW-TAXLINES: the owner's split on settings: (taxState /
+     taxFed) replaces the menu's single tax for register orders too —
+     the guest menu's rule, mirrored: each part figured on the
+     subtotal (tips are figured on the subtotal and never taxed),
+     the order's tax their sum, its taxRate the combined rate. */
+  function taxSplitOn() { return wpSettings.taxState != null || wpSettings.taxFed != null; }
+  function taxStateRate() { return wpSettings.taxState == null ? 0 : wpSettings.taxState; }
+  function taxFedRate() { return wpSettings.taxFed == null ? 0 : wpSettings.taxFed; }
+  function effTaxRate() { return taxSplitOn() ? round2(taxStateRate() + taxFedRate()) : taxRate; }
+  function padTaxStateAmt() { return round2(padSubtotal() * taxStateRate() / 100); }
+  function padTaxFedAmt() { return round2(padSubtotal() * taxFedRate() / 100); }
+  function padTax() { return taxSplitOn() ? round2(padTaxStateAmt() + padTaxFedAmt()) : round2(padSubtotal() * taxRate / 100); }
   function padTip() {
     if (tipCustom != null) return round2(Math.max(0, tipCustom));
     return round2(padSubtotal() * tipPct / 100);
@@ -928,7 +939,7 @@ function fetchRoom(room, limit) {
     $('posSelect').value = cur.room;
     $('posKitMeta').innerHTML = '🏢 <b>' + esc(cur.est) + '</b> · 📻 Channel: <b>' + esc(cur.channel) + '</b> · Join code: <b>' + esc(cur.code) + '</b><br>' +
       'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(cur.room) + '</span>';
-    wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0 };
+    wpSettings = { sqApp: '', sqLoc: '', sqLink: '', provider: '', ese: 0, taxState: null, taxFed: null };
     pad = [];
     menuDirty = false;
     taxDirty = false;
@@ -1159,7 +1170,7 @@ function fetchRoom(room, limit) {
       box.appendChild(row);
     });
     $('posPadSub').textContent = money(padSubtotal());
-    $('posPadTaxRate').textContent = taxRate ? '(' + String(round2(taxRate)) + '%)' : '';
+    $('posPadTaxRate').textContent = effTaxRate() ? '(' + String(round2(effTaxRate())) + '%)' : '';
     $('posPadTax').textContent = money(padTax());
     var tipNow = padTip();
     $('posPadTipRow').style.display = tipNow > 0 ? 'flex' : 'none';
@@ -1199,8 +1210,9 @@ function fetchRoom(room, limit) {
       var subtotal = padSubtotal(), taxAmt = padTax(), tipAmt = padTip(), total = padTotal(), count = padCount();
       var forName = trim($('posFor').value) || 'the counter';
       var note = trim($('posNote').value);
-      var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: taxRate, tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
+      var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: effTaxRate(), tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
       if (tipAmt > 0) rec.tip = tipAmt;
+      if (taxSplitOn()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
         var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + forName;
@@ -1281,7 +1293,9 @@ function fetchRoom(room, limit) {
   }
   function sqCallbackUrl() { return window.location.origin + '/pos'; }
   function sqSnapshot() {
-    return { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: taxRate, tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
+    var snap = { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: effTaxRate(), tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
+    if (taxSplitOn()) { snap.taxStateAmt = padTaxStateAmt(); snap.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
+    return snap;
   }
   function renderSquare() {
     var box = $('posSquareBox'), body = $('posSquareBody');
@@ -1376,6 +1390,7 @@ function fetchRoom(room, limit) {
     var tName = tenderName || 'SQUARE';   /* POWLINK: a link provider's close carries its own tender; Square's calls pass nothing */
     var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: tName, tendered: null, change: null, sq: sqVal };
     if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
+    if (typeof f.taxStateAmt === 'number' && typeof f.taxFedAmt === 'number') { rec.taxStateAmt = f.taxStateAmt; rec.taxFedAmt = f.taxFedAmt; }   /* 🧾 POW-TAXLINES */
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
@@ -1404,7 +1419,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Handing this sale to Square…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, tipPct: tipPct, tipCustom: tipCustom, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
+      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, tipPct: tipPct, tipCustom: tipCustom, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
       sqSavePending(pend);
       window.__powSqUrl = plat === 'android' ? sqAndroidUrl(pend) : sqIosUrl(pend);
       window.location.href = window.__powSqUrl;
@@ -1418,7 +1433,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Recording the Square payment…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
       sqWriteOrder(f, 'link', function (ok) {
         if (btn) btn.disabled = false;
         if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
@@ -1458,7 +1473,7 @@ function fetchRoom(room, limit) {
     st.textContent = payProvider() === 'other' ? 'Recording the payment…' : 'Recording the ' + provName() + ' payment…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
       sqWriteOrder(f, 'link', function (ok) {
         if (btn) btn.disabled = false;
         if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
@@ -2811,7 +2826,11 @@ function fetchRoom(room, limit) {
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
-    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {   /* 🧾 POW-TAXLINES: the split stands on the receipt — a line shows when its part is owed (both stand at $0.00 when the split itself is zero) */
+      if (o.taxStateAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('State tax: ' + money(o.taxStateAmt));
+      if (o.taxFedAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('Federal tax: ' + money(o.taxFedAmt));
+    }
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
     if (typeof o.tip === 'number' && o.tip > 0) L.push('Tip: ' + money(o.tip));
     L.push('TOTAL: ' + money(o.total));
