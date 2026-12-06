@@ -237,6 +237,13 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           <input type="text" id="gmPhone" maxlength="24" placeholder="(555) 555-5555" autocomplete="off" inputmode="tel">
         </div>
       </div>
+      <div class="fld" id="gmPrefFld" style="display:none">
+        <label><b>Send my payment link by:</b></label>
+        <div style="display:flex;gap:1.2rem;margin-top:.3rem">
+          <label style="display:flex;gap:.4rem;align-items:center;cursor:pointer;color:var(--ink)"><input type="radio" name="gmPref" value="email" checked style="width:1.15rem;height:1.15rem;flex:0 0 auto"> Email</label>
+          <label style="display:flex;gap:.4rem;align-items:center;cursor:pointer;color:var(--ink)"><input type="radio" name="gmPref" value="text" style="width:1.15rem;height:1.15rem;flex:0 0 auto"> Text</label>
+        </div>
+      </div>
       <div class="houserule" id="gmPayLine">Pay at the counter or with your server — this page sends your order to the kitchen.</div>
       <button class="btn big" id="gmPlace" type="button" disabled>📋 PLACE ORDER</button>
       <div class="statusline" id="gmPlaceStatus"></div>
@@ -464,6 +471,45 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var box = $('gmMkt');
     return menuCust(($('gmEmail') || {}).value, ($('gmPhone') || {}).value, ($('gmName') || {}).value, !!(box && box.checked), new Date().toISOString());
   }
+
+  /* ---------- 💳 PAYMENT LINK PREFERENCE (POW-PAYSENDPREF, Dec 6, 2026) ----------
+     Trevor's order: when staff send a guest a payment link, it goes
+     to the guest's email or phone BY THE GUEST'S PREFERENCE. When
+     the guest provides BOTH an email and a phone — typed into the
+     contact fields above, or carried by their signed-in customer
+     profile — a small choice stands on the ticket: "Send my payment
+     link by: (•) Email ( ) Text", Email the default. The pick rides
+     the order as cust.pref, written at the one cust assembly point
+     (buildRecord), so the form path, the Rewards-member path and
+     the signed-in merge are all covered the same way. Only one
+     contact, or none: no choice stands and no pref is written — the
+     register's fallback (email when one rides the order, else text)
+     covers it, and those orders stay byte-for-byte what they were. */
+  var gmPrefShown = false;
+  function gmPrefUsable(emailRaw, phoneRaw) {
+    var email = trim(emailRaw || '').toLowerCase(), phone = trim(phoneRaw || '');
+    return !!((email && email.indexOf('@') > 0) && phone && gmCustDigits(phone).length >= 7);
+  }
+  function gmPrefSync() {
+    var fld = $('gmPrefFld'); if (!fld) return;
+    var typed = !!($('gmMkt') && $('gmMkt').checked) && gmPrefUsable(($('gmEmail') || {}).value, ($('gmPhone') || {}).value);
+    var acct = !!(acctUser && acctProfile && gmPrefUsable(acctProfile.email || acctEmail, acctProfile.phone));
+    gmPrefShown = typed || acct;
+    fld.style.display = gmPrefShown ? 'block' : 'none';
+  }
+  function gmPrefPick() {
+    if (!gmPrefShown) return null;
+    var sel = document.querySelector('input[name="gmPref"]:checked');
+    return (sel && sel.value === 'text') ? 'text' : 'email';
+  }
+  function gmPrefFor(cust, pick) {
+    if (!cust || !cust.email || !cust.phone) return null;
+    return (pick === 'email' || pick === 'text') ? pick : null;
+  }
+  var gmPEl = $('gmEmail'), gmPPl = $('gmPhone'), gmPMl = $('gmMkt');
+  if (gmPEl) gmPEl.addEventListener('input', gmPrefSync);
+  if (gmPPl) gmPPl.addEventListener('input', gmPrefSync);
+  if (gmPMl) gmPMl.addEventListener('change', gmPrefSync);
   function parseCustRec(body) {
     if (String(body || '').indexOf('cust:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(5)); if (o && (o.email || o.phone)) return o; } catch (e) {}
@@ -1105,6 +1151,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       else if (!lc.phone) { var tph = trim(($('gmPhone') || {}).value); if (tph && gmCustDigits(tph).length >= 7) lc.phone = tph; }
       if (lc.email || lc.phone) rec.cust = lc;
     }
+    var gpf = gmPrefFor(rec.cust, gmPrefPick());   /* POW-PAYSENDPREF: the guest's link-channel pick — only when both contacts ride the order */
+    if (gpf) rec.cust.pref = gpf;
     var tipAmt = padTip();
     if (tipAmt > 0) rec.tip = tipAmt;
     if (taxSplitStands()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES: tax above is their sum; taxRate the combined rate */
@@ -1133,6 +1181,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var nm = (acctProfile && trim(acctProfile.name)) ? trim(acctProfile.name) : acctEmail;
     $('gmAcctWho').textContent = '👤 ' + nm;
     $('gmAcctEse').style.display = bizEse ? 'inline' : 'none';
+    gmPrefSync();   /* POW-PAYSENDPREF: a signed-in profile carrying both contacts stands the link-choice too */
   }
   function fetchAcctProfile() {
     if (!sb || !acctUser) return;
