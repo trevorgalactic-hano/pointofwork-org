@@ -256,6 +256,13 @@ html.light .clockstate{color:#000000}
 html.light .sysmenu a:hover,html.light .sysmenu a:focus{background:rgba(0,0,0,.12);color:#000000}
 html.light .dbrow .nm{color:#000000}
 html.light .powstrip a.here{background:rgba(0,0,0,.12)}
+/* Trevor's law (Dec 6, 2026): in light mode black buttons need white
+   text. The light palette sets --gold to #000, so .btn's standing
+   color:#000 sat black-on-black and its label vanished (the LOG IN
+   tab pill and the big LOG IN button). Filled .btn takes white text
+   in light mode; .ghost/.blue keep their transparent fill + ink text.
+   Dark mode is untouched — this rule only exists under html.light. */
+html.light .btn:not(.ghost):not(.blue){color:#ffffff}
 html.light header.bar{background:#ffffff}
 html.light.pow-fs body{background:#ffffff}
 .pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
@@ -338,6 +345,13 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
         <div class="fld"><label for="powLiPw"><b>Password</b></label><input type="password" id="powLiPw" autocomplete="current-password" maxlength="200"></div>
         <button class="btn" id="powLoginBtn" type="button" style="width:100%">LOG IN</button>
         <p style="text-align:center;margin:.6rem 0 0"><button class="linkbtn" id="powForgot" type="button">Forgot your password?</button></p>
+        <p style="text-align:center;margin:.35rem 0 0"><button class="linkbtn" id="powOtpLink" type="button">📧 Email me a sign-in code instead</button></p>
+        <div id="powOtpPane" style="display:none;border:1px solid var(--line2);border-radius:12px;padding:.8rem .95rem;background:var(--panel2);margin-top:.7rem">
+          <div class="fld" style="margin-top:0"><label for="powOtpCode"><b>Your 6-digit sign-in code</b> — from the email</label><input type="text" id="powOtpCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="e.g. 123456"></div>
+          <button class="btn" id="powOtpBtn" type="button" style="width:100%">SIGN IN WITH CODE</button>
+          <p style="text-align:center;margin:.55rem 0 0"><button class="linkbtn" id="powOtpResend" type="button">Resend the code</button></p>
+          <div class="statusline" id="powOtpStatus"></div>
+        </div>
         <div class="statusline" id="powLoginStatus"></div>
       </div>
       <div id="powSignupPane" style="display:none">
@@ -367,9 +381,11 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       </div>
       <div id="powRecoveryPane" style="display:none">
         <h3 style="margin:.2rem 0 .4rem">Set a new password</h3>
+        <p id="powRecoveryNote" style="display:none;color:var(--dim);font-size:.92rem;margin:.1rem 0 .55rem"></p>
         <div class="fld"><label for="powRecPw"><b>New password</b></label><input type="password" id="powRecPw" autocomplete="new-password" maxlength="200"></div>
         <div class="fld"><label for="powRecPw2"><b>New password again</b></label><input type="password" id="powRecPw2" autocomplete="new-password" maxlength="200"></div>
         <button class="btn" id="powRecoveryBtn" type="button" style="width:100%">SET NEW PASSWORD</button>
+        <button class="btn ghost" id="powRecoverySkip" type="button" style="display:none;width:100%;margin-top:.55rem">SKIP FOR NOW — I'M SIGNED IN</button>
         <div class="statusline" id="powRecoveryStatus"></div>
       </div>
     </div>
@@ -1324,11 +1340,92 @@ function fetchRoom(room, limit) {
       btn.disabled = false;
       if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'The new password did not save.'); return; }
       recoveryMode = false;
-      enterApp(st, '✅ New password set — signing you in…');
+      enterApp(st, '✅ Password set — you\'re signed in — opening your workplace…');
     }, function () { btn.disabled = false; st.textContent = '⚠️ The new password did not save — check your connection and try again.'; });
   }
   $('powRecoveryBtn').addEventListener('click', powRecovery);
   $('powRecPw2').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') powRecovery(); });
+
+  /* ---------- Recovery links that arrive dead, and the code way in ----------
+     Dec 6, 2026 (Trevor: "Forgot password isn't working — build another
+     patch to recover account if email doesn't work"). A reset link that
+     was already used, or killed by a newer reset request, lands back
+     here with the failure written in the URL hash — until now nothing
+     read it, so the page just showed the plain form and the link
+     looked broken. Now the failure is said out loud, and there is a
+     second way in that needs no link at all: a 6-digit email code. */
+  (function recoveryHash() {
+    var h = '';
+    try { h = location.hash ? location.hash.slice(1) : ''; } catch (e) {}
+    if (!h) return;
+    var q = null;
+    try { q = new URLSearchParams(h); } catch (e) {}
+    if (!q) return;
+    var err = q.get('error_description') || q.get('error') || '';
+    var code = q.get('error_code') || '';
+    if (err || code) {
+      var st = $('powLoginStatus');
+      if (st) st.textContent = '⚠️ That password-reset link has expired or was already used — a link dies the moment a newer reset is requested. Tap Forgot your password for a fresh one, or use the sign-in code below — it needs no link.';
+      try { history.replaceState(null, '', location.pathname + location.search); } catch (e) {}
+      return;
+    }
+    if (q.get('type') === 'recovery') { showRecovery(); }
+  })();
+
+  /* ---------- Sign in with an email code (no password, no link) ---------- */
+  var otpEmail = '';
+  function otpSend() {
+    var st = $('powOtpStatus');
+    var email = trim(val('powLiEmail'));
+    if (!email) { $('powLoginStatus').textContent = 'Type your email above first, then tap the code link.'; return; }
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    otpEmail = email;
+    var btn = $('powOtpBtn'); btn.disabled = true;
+    st.textContent = 'Sending your sign-in code…';
+    sb.auth.signInWithOtp({ email: email, options: { shouldCreateUser: false } }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) {
+        var m = res.error.message || '';
+        if (/rate|too many/i.test(m)) { st.textContent = '⚠️ Too many emails just now — wait a few minutes, then tap Resend the code.'; return; }
+        st.textContent = '⚠️ ' + (m || 'The code email did not go out.') + ' Check the address above and try again.';
+        return;
+      }
+      st.textContent = '📧 If that email has a POW account, a 6-digit sign-in code is on its way. Type it above — codes expire, so use the newest email.';
+    }, function () { btn.disabled = false; st.textContent = '⚠️ The code email did not go out — check your connection and try again.'; });
+  }
+  function otpVerify() {
+    var st = $('powOtpStatus');
+    var token = trim(val('powOtpCode')).replace(/\s+/g, '');
+    if (!otpEmail) { st.textContent = 'Tap Resend the code first so a fresh code is on its way to your email.'; return; }
+    if (!/^\d{6}$/.test(token)) { st.textContent = 'The code is 6 digits — check the newest email and type all six.'; return; }
+    if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
+    var btn = $('powOtpBtn'); btn.disabled = true;
+    st.textContent = 'Checking your code…';
+    sb.auth.verifyOtp({ email: otpEmail, token: token, type: 'email' }).then(function (res) {
+      btn.disabled = false;
+      if (res && res.error) { st.textContent = '⚠️ That code did not work — it may be wrong or expired. Check the newest email, or tap Resend the code for a fresh one.'; return; }
+      /* Signed in on the code alone. Offer the new password right here so
+         the normal way in works next time; skipping is honest too. */
+      var note = $('powRecoveryNote');
+      if (note) { note.style.display = 'block'; note.textContent = '✅ You\'re signed in with your code. Set a new password now so you can log in the normal way — or skip and set it later.'; }
+      var skip = $('powRecoverySkip');
+      if (skip) skip.style.display = 'block';
+      showRecovery();
+    }, function () { btn.disabled = false; st.textContent = '⚠️ The code could not be checked — check your connection and try again.'; });
+  }
+  $('powOtpLink').addEventListener('click', function () {
+    var pane = $('powOtpPane');
+    if (pane.style.display === 'none') { pane.style.display = 'block'; otpSend(); }
+    else { pane.style.display = 'none'; }
+  });
+  $('powOtpResend').addEventListener('click', otpSend);
+  $('powOtpBtn').addEventListener('click', otpVerify);
+  $('powOtpCode').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') otpVerify(); });
+  $('powRecoverySkip').addEventListener('click', function () {
+    recoveryMode = false;
+    $('powRecoveryPane').style.display = 'none';
+    enterApp($('powRecoveryStatus'), '✅ You are in — opening your workplace…');
+  });
 
   /* ---------- SIGN UP ---------- */
   function powSignup() {
