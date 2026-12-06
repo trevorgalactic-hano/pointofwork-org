@@ -204,6 +204,14 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .padline .pn{flex:1}
 .padline .pn .pp{color:var(--dim);font-size:.82rem}
 .padline .pt{min-width:4.2rem;text-align:right;color:var(--gold);font-weight:700}
+.padline{flex-wrap:wrap}
+.padline .pmods{flex-basis:100%;color:var(--gold);font-weight:700;font-size:.88rem}
+.mgrow .ingsum{flex-basis:100%;color:var(--dim);font-size:.85rem}
+.ingedit{flex-basis:100%;border-top:1px dashed var(--line);padding:.5rem 0 .2rem}
+.ingedit label{display:block;font-size:.85rem;color:var(--ink);margin-top:.35rem}
+.ingedit input{width:100%;margin-top:.2rem}
+.modpanel-list label{display:flex;align-items:center;gap:.6rem;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:1rem;cursor:pointer}
+.modpanel-list input{width:1.3rem;height:1.3rem;flex:0 0 auto}
 .padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
 .padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
 .ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
@@ -418,6 +426,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div class="f-price"><input type="number" id="posItemPrice" min="0" step="0.01" placeholder="Price $" inputmode="decimal"></div>
         <button class="btn small ghost" id="posItemAdd" type="button">➕ Add item</button>
       </div>
+      <div class="addrow" style="margin-top:.45rem">
+        <div class="f-name"><input type="text" id="posItemIng" maxlength="600" placeholder="🧂 Toppings / ingredients — comma list, e.g. Lettuce, Tomato, Onion, Bacon" autocomplete="off"></div>
+        <div class="f-name"><input type="text" id="posItemOn" maxlength="600" placeholder="On it standard — comma list (blank = all of them)" autocomplete="off"></div>
+      </div>
+      <p class="fineprint" style="margin:.3rem 0 0">🧂 Ingredients are optional. Add them and the register — and your guests on their own phones — can take toppings off or add them when ordering. They never change the price. For an item already on the menu, set its list from its 🧂 Ingredients button in the list above.</p>
       <div class="quickrow" id="posQuick">
         <button type="button" data-q="Coffee">Coffee</button>
         <button type="button" data-q="Soda">Soda</button>
@@ -456,6 +469,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div style="margin-top:.7rem">
         <button class="btn small" id="posMenuSave" type="button">💾 Save the menu for the crew</button>
         <span class="statusline" id="posMenuStatus"></span>
+      </div>
+    </div>
+
+    <div class="card" id="posModCard" style="display:none">
+      <h2 id="posModTitle">🧂 Build it</h2>
+      <p class="fineprint" style="margin-top:0">Ticked = on the plate. Untick to take it off, tick to add it — the kitchen sees NO / ADD on the ticket. The price never changes.</p>
+      <div class="modpanel-list" id="posModList"></div>
+      <div style="margin-top:.7rem;display:flex;gap:.5rem;flex-wrap:wrap">
+        <button class="btn" id="posModOk" type="button">✓ Add to the order</button>
+        <button class="btn ghost" id="posModCancel" type="button">Cancel</button>
       </div>
     </div>
 
@@ -717,6 +740,12 @@ function fetchRoom(room, limit) {
    Everything rides the workplace's orders room, orders:<slug>:<code> (the kit's
    channel slug + code — the same tail as points:<slug>:<code> and crew:<slug>:<code>):
      menu:   {v, items:[{name, price}], tax, by, at}  — latest wins; the tax rate rides it
+             an item may also carry ing:[…] + on:[…] (POW-MODS, Dec 6, 2026):
+             every topping/ingredient that can be on the item, and the
+             subset that comes on it standard. Tapping such an item opens
+             the build panel; the diffs ride the order line as
+             mods {removed:[names], added:[{name}]} — build instructions
+             only, never a price.
      order:  {v, n, items, subtotal, taxRate, tax, total, forName, note, by, at,
               tender, tendered, change, tip?}         — tender is a RECORD of the sale;
               tip rides only when > 0 (dollars, figured on the subtotal before
@@ -848,10 +877,52 @@ function fetchRoom(room, limit) {
     try { var c = JSON.parse(localStorage.getItem(MENU_CACHE_KEY) || '{}'); var e = c[room]; return e && Array.isArray(e.items) ? { items: e.items, tax: (typeof e.tax === 'number' && e.tax >= 0) ? e.tax : 0 } : null; } catch (e) { return null; }
   }
 
+  /* ---------- 🧂 POW-MODS helpers (Dec 6, 2026 — Trevor's order: every
+     item/plate carries its toppings/ingredients, easy to take off or add).
+     ing = everything that CAN be on the item; on = the standard build.
+     A list with no standard build named reads as all-standard. The diffs
+     a person picks ride the order line as mods {removed:[names],
+     added:[{name}]} — the exact shape the kitchen wall, the screens and
+     the receipts already read — with NO price on them, ever: mods are
+     build instructions only. Items without ing behave as they always have. */
+  function cleanIngList(v) {
+    if (!Array.isArray(v)) return null;
+    var out = [], seen = {};
+    v.forEach(function (x) {
+      var t = trim(String(x == null ? '' : x)).slice(0, 40), k = t.toLowerCase();
+      if (t && !seen[k]) { seen[k] = 1; out.push(t); }
+    });
+    return out.length ? out.slice(0, 24) : null;
+  }
+  function itemIng(it) { return it ? cleanIngList(it.ing) : null; }
+  function itemOn(it, ing) {
+    if (!ing) return [];
+    var named = cleanIngList(it && it.on);
+    if (!named) return ing.slice();
+    var low = {}, out = [];
+    ing.forEach(function (g) { low[g.toLowerCase()] = g; });
+    named.forEach(function (g) { var c = low[g.toLowerCase()]; if (c && out.indexOf(c) < 0) out.push(c); });
+    return out;
+  }
+  function modsOf(line) { return (line && line.mods && ((line.mods.removed || []).length || (line.mods.added || []).length)) ? line.mods : null; }
+  function modsSig(m) { return m ? ('R:' + (m.removed || []).join('|') + ' A:' + (m.added || []).map(function (a) { return a.name; }).join('|')) : ''; }
+  function modsText(m) {
+    if (!m) return '';
+    var p = [];
+    (m.removed || []).forEach(function (n) { p.push('NO ' + n); });
+    (m.added || []).forEach(function (a) { p.push('ADD ' + a.name); });
+    return p.join(' · ');
+  }
+  function orderModsHtml(o) {
+    var h = '';
+    (o.items || []).forEach(function (i) { var t = modsText(i.mods); if (t) h += '<div class="onote">🧂 ' + esc(i.name) + ' — ' + esc(t) + '</div>'; });
+    return h;
+  }
+
   /* ---------- record parsing ---------- */
   function parseMenuRec(body) {
     if (String(body || '').indexOf('menu:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; var ing = cleanIngList(i.ing); if (ing) { it.ing = ing; it.on = itemOn(i, ing); } return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
     return null;
   }
   function parseOrder(body) {
@@ -1170,7 +1241,7 @@ function fetchRoom(room, limit) {
       b.type = 'button'; b.className = 'mitem';
       var q = padQty(it.name);
       b.innerHTML = itemImgHtml(it) + '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q ? '✓ ' + q + ' on the pad' : '') + '</span>';
-      b.addEventListener('click', function () { addToPad(it.name, it.price); });
+      b.addEventListener('click', function () { tapItem(it); });
       grid.appendChild(b);
       var row = document.createElement('div'); row.className = 'mgrow';
       row.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span>';
@@ -1190,6 +1261,18 @@ function fetchRoom(room, limit) {
         rim.addEventListener('click', function () { removeItemImage(idx); });
         row.appendChild(rim);
       }
+      var ingNow = itemIng(it);
+      if (ingNow) {
+        var onNow = itemOn(it, ingNow);
+        var addsNow = ingNow.filter(function (g) { return onNow.indexOf(g) < 0; });
+        var isum = document.createElement('div'); isum.className = 'ingsum';
+        isum.textContent = '🧂 On it: ' + onNow.join(', ') + (addsNow.length ? ' · Can add: ' + addsNow.join(', ') : '');
+        row.appendChild(isum);
+      }
+      var ingBtn = document.createElement('button');
+      ingBtn.type = 'button'; ingBtn.className = 'delbtn'; ingBtn.textContent = '🧂 Ingredients';
+      ingBtn.addEventListener('click', function () { toggleIngEditor(idx, row); });
+      row.appendChild(ingBtn);
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'delbtn'; del.textContent = '✕ Remove';
       del.addEventListener('click', function () {
@@ -1204,6 +1287,37 @@ function fetchRoom(room, limit) {
     if (!menuItems.length) mg.innerHTML = '<p class="empty">Nothing on the menu yet.</p>';
     var ti = $('posTaxRate');
     if (!taxDirty && document.activeElement !== ti) ti.value = String(taxRate);
+  }
+  function toggleIngEditor(idx, row) {
+    var old = row.querySelector('.ingedit');
+    if (old) { old.parentNode.removeChild(old); return; }
+    var it = menuItems[idx]; if (!it) return;
+    var ing = itemIng(it) || [], on = itemOn(it, ing);
+    var ed = document.createElement('div'); ed.className = 'ingedit';
+    ed.innerHTML = '<label>Everything that can be on it — comma list<input type="text" class="ingAll" maxlength="600" placeholder="e.g. Lettuce, Tomato, Onion, Bacon, Cheese" autocomplete="off"></label>' +
+      '<label>Comes on it standard — comma list (blank = all of them)<input type="text" class="ingOn" maxlength="600" placeholder="e.g. Lettuce, Tomato, Cheese" autocomplete="off"></label>' +
+      '<div style="margin-top:.45rem"><button type="button" class="btn small ingDone">✓ Set ingredients</button> <button type="button" class="btn small ghost ingClear">Clear the list</button></div>' +
+      '<p class="fineprint" style="margin:.35rem 0 0">When someone orders this item, the standard ones stand ticked — untick takes one off, ticking an extra adds it. The kitchen sees NO / ADD on the ticket. Ingredients never change the price.</p>';
+    ed.querySelector('.ingAll').value = ing.join(', ');
+    ed.querySelector('.ingOn').value = ing.length ? on.join(', ') : '';
+    ed.querySelector('.ingDone').addEventListener('click', function () {
+      var list = cleanIngList(ed.querySelector('.ingAll').value.split(','));
+      if (!list) { $('posMenuStatus').textContent = 'Type the ingredient list first — or use Clear the list to take it off this item.'; return; }
+      var onRaw = trim(ed.querySelector('.ingOn').value);
+      menuItems[idx].ing = list;
+      menuItems[idx].on = onRaw ? itemOn({ on: cleanIngList(onRaw.split(',')) }, list) : list.slice();
+      menuDirty = true;
+      $('posMenuStatus').textContent = '🧂 Ingredients set for "' + menuItems[idx].name + '" on this phone — press Save the menu so the whole crew gets it.';
+      renderMenu();
+    });
+    ed.querySelector('.ingClear').addEventListener('click', function () {
+      delete menuItems[idx].ing; delete menuItems[idx].on;
+      menuDirty = true;
+      $('posMenuStatus').textContent = '🧂 Ingredient list cleared for "' + menuItems[idx].name + '" — press Save the menu so the whole crew gets it.';
+      renderMenu();
+    });
+    row.appendChild(ed);
+    var f = ed.querySelector('.ingAll'); if (f) f.focus();
   }
   $('posTaxRate').addEventListener('input', function () {
     var v = parseFloat(this.value);
@@ -1223,6 +1337,19 @@ function fetchRoom(room, limit) {
     menuItems.forEach(function (it, i) { if (it.name.toLowerCase() === name.toLowerCase()) found = i; });
     if (found >= 0) { menuItems[found].price = price; st.textContent = '"' + name + '" is already on the menu — its price is now ' + money(price) + ' here. Save to share it.'; }
     else { menuItems.push({ name: name, price: price }); st.textContent = '"' + name + '" added on this phone — press Save the menu so the whole crew gets it.'; }
+    var ingRaw = trim($('posItemIng').value);
+    if (ingRaw) {
+      var ingList = cleanIngList(ingRaw.split(','));
+      if (ingList) {
+        var ingTgt = found >= 0 ? menuItems[found] : menuItems[menuItems.length - 1];
+        if (ingTgt) {
+          var onRaw2 = trim($('posItemOn').value);
+          ingTgt.ing = ingList;
+          ingTgt.on = onRaw2 ? itemOn({ on: cleanIngList(onRaw2.split(',')) }, ingList) : ingList.slice();
+        }
+      }
+    }
+    $('posItemIng').value = ''; $('posItemOn').value = '';
     menuDirty = true;
     $('posItemName').value = ''; $('posItemPrice').value = '';
     renderMenu();
@@ -1523,10 +1650,50 @@ function fetchRoom(room, limit) {
 
   /* ---------- the register pad ---------- */
   function addToPad(name, price) {
-    for (var i = 0; i < pad.length; i++) if (pad[i].name === name) { pad[i].qty++; renderPad(); renderMenu(); return; }
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === name && !modsOf(pad[i])) { pad[i].qty++; renderPad(); renderMenu(); return; }
     pad.push({ name: name, price: price, qty: 1 });
     renderPad(); renderMenu();
   }
+  /* ---------- 🧂 the build panel (POW-MODS): tapping an item that carries
+     an ingredient list opens this first. The standard build stands ticked;
+     untick = REMOVE, tick an off one = ADD. No diffs → the plain line,
+     exactly as before. The panel never touches the price. ---------- */
+  var modItem = null;
+  function tapItem(it) { if (it && itemIng(it)) openModPanel(it); else if (it) addToPad(it.name, it.price); }
+  function openModPanel(it) {
+    modItem = it;
+    var ing = itemIng(it), on = itemOn(it, ing);
+    $('posModTitle').textContent = '🧂 Build the ' + it.name;
+    var box = $('posModList'); box.innerHTML = '';
+    ing.forEach(function (g) {
+      var lab = document.createElement('label');
+      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = g; cb.checked = on.indexOf(g) >= 0;
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(g + (on.indexOf(g) >= 0 ? '' : ' — not on it standard')));
+      box.appendChild(lab);
+    });
+    $('posModCard').style.display = 'block';
+    try { $('posModCard').scrollIntoView({ block: 'nearest' }); } catch (e) {}
+  }
+  function closeModPanel() { modItem = null; $('posModCard').style.display = 'none'; $('posModList').innerHTML = ''; }
+  $('posModCancel').addEventListener('click', closeModPanel);
+  $('posModOk').addEventListener('click', function () {
+    if (!modItem) { closeModPanel(); return; }
+    var it = modItem, ing = itemIng(it), on = itemOn(it, ing);
+    var removed = [], added = [];
+    var cbs = $('posModList').querySelectorAll('input[type=checkbox]');
+    for (var ci = 0; ci < cbs.length; ci++) {
+      var wasOn = on.indexOf(cbs[ci].value) >= 0;
+      if (wasOn && !cbs[ci].checked) removed.push(cbs[ci].value);
+      if (!wasOn && cbs[ci].checked) added.push({ name: cbs[ci].value });
+    }
+    closeModPanel();
+    if (!removed.length && !added.length) { addToPad(it.name, it.price); return; }
+    var mods = { removed: removed, added: added }, sig = modsSig(mods);
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name && modsSig(pad[i].mods) === sig) { pad[i].qty++; renderPad(); renderMenu(); return; }
+    pad.push({ name: it.name, price: it.price, qty: 1, mods: mods });
+    renderPad(); renderMenu();
+  });
   function renderPad() {
     var box = $('posPadLines');
     box.innerHTML = '';
@@ -1546,6 +1713,8 @@ function fetchRoom(room, limit) {
       rem.addEventListener('click', function () { pad.splice(idx, 1); renderPad(); renderMenu(); });
       var tot = document.createElement('span'); tot.className = 'pt'; tot.textContent = money(l.price * l.qty);
       row.appendChild(minus); row.appendChild(q); row.appendChild(plus); row.appendChild(rem); row.appendChild(tot);
+      var mtxt = modsText(l.mods);
+      if (mtxt) { var md = document.createElement('div'); md.className = 'pmods'; md.textContent = '🧂 ' + mtxt; row.appendChild(md); }
       box.appendChild(row);
     });
     $('posPadSub').textContent = money(padSubtotal());
@@ -1585,7 +1754,7 @@ function fetchRoom(room, limit) {
       }
       var n = 1;
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) n++; });
-      var items = pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; });
+      var items = pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; return o; });
       var subtotal = padSubtotal(), taxAmt = padTax(), tipAmt = padTip(), total = padTotal(), count = padCount();
       var forName = trim($('posFor').value) || 'the counter';
       var note = trim($('posNote').value);
@@ -1673,7 +1842,7 @@ function fetchRoom(room, limit) {
   }
   function sqCallbackUrl() { return window.location.origin + '/pos'; }
   function sqSnapshot() {
-    var snap = { items: pad.map(function (l) { return { name: l.name, price: l.price, qty: l.qty }; }), subtotal: padSubtotal(), taxRate: effTaxRate(), tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
+    var snap = { items: pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; return o; }), subtotal: padSubtotal(), taxRate: effTaxRate(), tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
     if (taxSplitOn()) { snap.taxStateAmt = padTaxStateAmt(); snap.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
     return snap;
   }
@@ -1913,7 +2082,7 @@ function fetchRoom(room, limit) {
     } else {
       /* not paid: the pad comes back exactly as it left, so the cashier can
          retry Square or take another tender — the order is NOT marked paid */
-      pad = pend.items.map(function (i) { return { name: i.name, price: i.price, qty: i.qty }; });
+      pad = pend.items.map(function (i) { var o = { name: i.name, price: i.price, qty: i.qty }; if (modsOf(i)) o.mods = i.mods; return o; });
       if (typeof pend.taxRate === 'number' && pend.taxRate >= 0) taxRate = pend.taxRate;
       tipPct = (typeof pend.tipPct === 'number') ? pend.tipPct : 0;
       tipCustom = (typeof pend.tipCustom === 'number') ? pend.tipCustom : null;
@@ -1959,7 +2128,7 @@ function fetchRoom(room, limit) {
         (o.table ? '<span class="chip tblchip">🍽️ ' + esc(String(o.table)) + '</span>' : '') +
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
       var html = '<div class="ohead">' + head + '</div>' +
-        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' +
+        '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' + orderModsHtml(o) +
         (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
         '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
@@ -3188,7 +3357,7 @@ function fetchRoom(room, limit) {
       row.style.marginTop = '.4rem'; row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.alignItems = 'center';
       var leftQty = it.qty - spRemovedQty(oid, it.name, it.price, roomRows);
       var lab = document.createElement('span'); lab.className = 'onote';
-      lab.textContent = it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty)) + (leftQty < it.qty ? ' (' + leftQty + ' left on the ticket)' : '');
+      lab.textContent = it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty)) + (modsText(it.mods) ? ' (' + modsText(it.mods) + ')' : '') + (leftQty < it.qty ? ' (' + leftQty + ' left on the ticket)' : '');
       row.appendChild(lab);
       var rb = document.createElement('button');
       rb.type = 'button'; rb.className = 'btn small ghost'; rb.textContent = '➖ Remove 1';
@@ -3342,7 +3511,7 @@ function fetchRoom(room, limit) {
     L.push('Taken by ' + (o.by || e.row.hero_name || ''));
     if (o.forName) L.push('For: ' + o.forName);
     L.push('--------------------------------');
-    o.items.forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty)); });
+    o.items.forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty)); if (i.mods) { (i.mods.removed || []).forEach(function (m) { L.push('   NO ' + m); }); (i.mods.added || []).forEach(function (m) { L.push('   ADD ' + m.name); }); } });
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
@@ -3792,7 +3961,7 @@ function fetchRoom(room, limit) {
       b.type = 'button'; b.className = 'mitem';
       var q = padQty(nm);
       b.innerHTML = itemImgHtml(topItem) + '<span class="mn">⭐ ' + esc(nm) + '</span><span class="mp">' + money(price) + '</span><span class="mq">' + counts[nm] + ' sold today' + (q ? ' · ✓ ' + q + ' on the pad' : '') + '</span>';
-      b.addEventListener('click', function () { addToPad(nm, price); renderMagicTop(); renderMagicFind(); });
+      b.addEventListener('click', function () { (topItem ? tapItem(topItem) : addToPad(nm, price)); renderMagicTop(); renderMagicFind(); });
       grid.appendChild(b);
     });
   }
@@ -3817,7 +3986,7 @@ function fetchRoom(room, limit) {
       b.type = 'button'; b.className = 'mitem';
       var q2 = padQty(it.name);
       b.innerHTML = itemImgHtml(it) + '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q2 ? '✓ ' + q2 + ' on the pad' : '') + '</span>';
-      b.addEventListener('click', function () { addToPad(it.name, it.price); renderMagicFind(); renderMagicTop(); });
+      b.addEventListener('click', function () { tapItem(it); renderMagicFind(); renderMagicTop(); });
       grid.appendChild(b);
     });
   }
@@ -4530,7 +4699,7 @@ function fetchRoom(room, limit) {
         '<span class="owhen">' + esc(tmAge(e.row.created_at)) + '</span>';
       var holder = ttHolder(e, roomRows);
       div.innerHTML = '<div class="ohead">' + head + '</div>' +
-        '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' +
+        '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' + orderModsHtml(o) +
         '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
         (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '') +
         (t.guestTip ? '<div class="onote">💚 Guest tip picked: ' + money(t.guestTip.amt) + '</div>' : '');
@@ -6161,6 +6330,36 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     } catch (e) {}
   }
 
+  /* ----- crew gate (Dec 6, 2026 — Trevor's rule): THE RADIO IS CREW-ONLY.
+     A customer account never wakes this layer — no strip, no bubble, on any
+     page, in any state. Crew means a powlogin: seat on record in pow:logins
+     (owner, manager or employee) for THIS account; customer accounts hold a
+     customer: record in pow:customers and no powlogin seat. The seat read
+     runs before any channel, button or pop-up work; no seat — or a failed
+     read — and the layer stays dark, so a customer can never see the radio
+     because a lookup hiccuped. ----- */
+  function crewGate(next) {
+    var uid = (me && me.id) ? String(me.id) : '';
+    var email = (me && me.email) ? String(me.email).toLowerCase() : '';
+    function seatOnRecord(rows) {
+      if (!rows) return false;
+      for (var i = 0; i < rows.length; i++) {
+        var b = String((rows[i] && rows[i].body) || '');
+        if (b.indexOf('powlogin:') !== 0) continue;
+        var o = null; try { o = JSON.parse(b.slice(9)); } catch (e) { o = null; }
+        if (!o) continue;
+        var role = String(o.role || '').toLowerCase();
+        if (role !== 'owner' && role !== 'manager' && role !== 'employee') continue;
+        if ((uid && String(o.uid || '') === uid) || (email && String(o.email || '').toLowerCase() === email)) return true;
+      }
+      return false;
+    }
+    try {
+      sb.from('chat_messages').select('body').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(400)
+        .then(function (r) { if (seatOnRecord(r && r.data)) next(); }, function () { /* read failed → stay dark */ });
+    } catch (e) { /* no client → stay dark */ }
+  }
+
   /* ================= boot — the messengers' gate, mirrored from bootCore ================= */
   function boot() {
     if (!window.supabase || !window.supabase.createClient) return;
@@ -6171,7 +6370,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
       me = sess.user;
       sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
         myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
-        resolveChannels(function () {
+        crewGate(function () { resolveChannels(function () {
           var saved = loadStation();
           station = saved || { room: 'wt:home', label: 'Home', tag: 'CH 1', on: 1, offSince: null };
           var c = chanByRoom(station.room);
@@ -6184,7 +6383,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
           if (station.on) joinRoom();
           else paintStation();
           if (!IS_PAGER) { buildPop(); pagerBoot(); }
-        });
+        }); });
       });
     });
   }
