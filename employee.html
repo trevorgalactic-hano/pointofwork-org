@@ -386,7 +386,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <h3>⏱ The work clock</h3>
         <div id="empClockBody"><p class="empty">Reading the clock…</p></div>
         <div class="statusline" id="empClockStatus"></div>
-        <p class="fineprint">Joining the crew clocks you in — logging in for work starts your shift clock for the day. <b style="color:var(--ink)">Closing this page clocks you out.</b> If a close ever misses, the Clock Out button is the sure punch — and your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
+        <p class="fineprint">Joining the crew clocks you in — logging in for work starts your shift clock for the day. <b style="color:var(--ink)">You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</b> Your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
       </div>
       <!-- POWCLK-END -->
       <div class="deskdoors">
@@ -1215,7 +1215,7 @@ boot();
     if (clkOpen) {
       html = '<div class="powclk-state">⏱ ON THE CLOCK — since ' + esc(fmtClock(clkOpen.in)) + '</div>' +
         '<div class="powclk-elapsed" id="empClockElapsed">' + esc(fmtElapsed(Date.now() - clkOpen.in)) + '</div>' +
-        '<p class="fineprint" style="margin:.3rem 0 0">Your shift clock is running at <b style="color:var(--ink)">' + esc(clkEst) + '</b>. Closing this page clocks you out.</p>' +
+        '<p class="fineprint" style="margin:.3rem 0 0">Your shift clock is running at <b style="color:var(--ink)">' + esc(clkEst) + '</b>. You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</p>' +
         '<button class="btn powclk-btn" id="empClockOutBtn" type="button"' + (clkBusy ? ' disabled' : '') + '>🔴 CLOCK OUT — end the shift</button>';
     } else if (clkShifts.length) {
       var total = 0;
@@ -1270,34 +1270,10 @@ boot();
     syncToReg();
     loadClock(function () { if (!clkOpen) clockInNow(); });
   };
-  /* ---------- close = clock out: the best-effort unload punch ----------
-     The /login build's proven path: a keepalive fetch straight to the REST
-     endpoint the comms core uses — the one write a browser will still
-     deliver while the page is going away. If fetch itself is unavailable,
-     the client's own insert is raced as the fallback. Best-effort by
-     nature: the desk says so, out loud. */
-  function beaconClockOut(rec) {
-    var payload = JSON.stringify({ user_id: me.id, hero_name: myName, body: clockBody(rec), room: clkRoom });
-    try {
-      if (window.fetch) {
-        fetch(SB_URL + '/rest/v1/chat_messages', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'apikey': SB_KEY, 'Authorization': 'Bearer ' + (accessToken || SB_KEY), 'Prefer': 'return=minimal' },
-          body: payload,
-          keepalive: true
-        }).then(function () {}, function () {});
-        return true;
-      }
-    } catch (e) {}
-    try { insertMsg(clkRoom, clockBody(rec), null); return true; } catch (e) {}
-    return false;
-  }
-  window.addEventListener('pagehide', function () {
-    if (!clkRoom || !clkOpen || clkOutSent || !me) return;
-    clkOutSent = true;
-    var open = clkOpen;
-    beaconClockOut({ v: 1, hero: open.hero, day: open.day, in: open.in, out: Date.now(), auto: true, sid: open.sid });
-  });
+  /* ---------- the clock law (Trevor, Dec 5, 2026) ----------
+     A shift closes ONLY on the CLOCK OUT tap. There is no page-close
+     punch: closing this page or the browser leaves the shift standing,
+     and the clock card says so, out loud. */
   /* ---------- follow the desk: discovery, registration, crew switches ---------- */
   function syncToReg() {
     var reg = (typeof myReg !== 'undefined') ? myReg : null;
