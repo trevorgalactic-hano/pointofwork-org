@@ -342,6 +342,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <p class="fineprint" id="fsNote" style="display:none;margin-top:.5rem"></p>
       </div>
 
+      <div class="card" id="wyouCard" style="display:none">
+        <h2>📬 WHILE YOU WERE OUT</h2>
+        <div id="wyouBody"></div>
+        <p style="margin-top:.5rem"><button class="btn ghost small" id="wyouDismiss" type="button">✕ GOT IT</button></p>
+      </div>
+
       <div class="card">
         <h2>✅ MY TASKS</h2>
         <div id="taskBody"><p class="empty">Reading your list…</p></div>
@@ -998,6 +1004,7 @@ function bootDashboard(ready) {
       if (!row) { $('clockStatus').textContent = 'The clock could not punch in — check your connection and try again.'; renderClock(); return; }
       $('clockStatus').textContent = '⏱ You are on the clock at ' + kitEst(cur) + ' — since ' + fmtClock(now) + '. Have a great shift!';
       loadRoom();
+      releaseHeldAlerts(); /* ⏰ POW CLOCKGATE: this clock-in releases what waited */
     });
   }
   function clockOut() {
@@ -1036,6 +1043,94 @@ function bootDashboard(ready) {
       loadRoom();
     });
   }
+
+  /* ---------- 📬 WHILE YOU WERE OUT — POW CLOCKGATE 1.0 (Dec 5, 2026) ----------
+     Trevor's rule: "When on clock send them email; if not on clock
+     save it till the next time they clock in — for messages and
+     memos." The pager and the walkie-talkie stamp held:1 on a
+     notify: outbox record whose recipient is off the clock. The
+     clock-in tap above is the release: it scans MY workplaces'
+     orders rooms for standing held page / wt-alert records
+     addressed to ME, appends the superseding copy of each
+     (held:0 + releasedAt — this room's records are append-only and
+     the latest word stands, grouped by kind|hero|at, the same
+     identity the room's other records resolve by; the original at
+     is kept, so the radio latch and every other reader see one
+     record, now sendable — POW still queues, it never claims
+     "sent"), and shows what waited in the 📬 WHILE YOU WERE OUT
+     card — once, for this clock-in, dismissible.
+     A record is addressed to me when its hero is my name (the
+     page shape and the resolved radio shape), or its email is my
+     account email (the legacy radio shape), or — carrying neither
+     — its "to" is my name (the oldest radio shape). Hero names
+     are this system's own addresses: pager rooms are pager:<hero>,
+     and every reader in the family matches members by name. */
+  /* POW-CLOCKGATE-BEGIN */
+  function cgParseNotify(body) {
+    if (String(body || '').indexOf('notify:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function cgForMe(o) {
+    if (!o) return false;
+    if (o.hero) return String(o.hero).toLowerCase() === String(myName).toLowerCase();
+    if (o.email && me && me.email) return String(o.email).toLowerCase() === String(me.email).toLowerCase();
+    return String(o.to || '') === String(myName);
+  }
+  function cgKey(o) { return String(o.kind || '') + '|' + String(o.hero || o.to || '') + '|' + Number(o.at || 0); }
+  var cgReleased = [];
+  var cgBusy = false;
+  function releaseHeldAlerts() {
+    if (cgBusy || !me || !myName) return;
+    cgBusy = true;
+    var found = [];
+    var seq = Promise.resolve();
+    plsKits().forEach(function (k) {
+      seq = seq.then(function () {
+        return fetchRoom(ordersRoom(k), 400).then(function (rows) {
+          var standing = {};
+          rows.forEach(function (r) {
+            var o = cgParseNotify(r.body);
+            if (!o || (o.kind !== 'page' && o.kind !== 'wt-alert')) return;
+            var key = cgKey(o);
+            if (!(key in standing)) standing[key] = o; /* newest first: the first seen stands */
+          });
+          Object.keys(standing).forEach(function (key) {
+            var o = standing[key];
+            if (o.held && cgForMe(o)) found.push({ kit: k, room: ordersRoom(k), rec: o });
+          });
+        });
+      });
+    });
+    seq.then(function () {
+      if (!found.length) { cgBusy = false; return; }
+      var pending = found.length;
+      found.forEach(function (f) {
+        var out = {};
+        Object.keys(f.rec).forEach(function (k2) { out[k2] = f.rec[k2]; });
+        out.held = 0;
+        out.releasedAt = Date.now();
+        insertMsg(f.room, 'notify:' + JSON.stringify(out), function (row) {
+          if (row) cgReleased.push({ kind: f.rec.kind, body: f.rec.body || '', link: f.rec.link || '', at: Number(f.rec.at) || 0, est: kitEst(f.kit) });
+          if (--pending === 0) { cgBusy = false; renderWyou(); }
+        });
+      });
+    });
+  }
+  function renderWyou() {
+    var card = $('wyouCard'), box = $('wyouBody');
+    if (!card || !box || !cgReleased.length) return;
+    var items = cgReleased.slice().sort(function (a, b) { return a.at - b.at; });
+    var html = '<p class="shiftline">' + items.length + (items.length === 1 ? ' alert' : ' alerts') + ' waited for you while you were off the clock — released now, on their way to you.</p>';
+    items.forEach(function (it) {
+      html += '<div class="msgrow"><span class="who">' + (it.kind === 'wt-alert' ? '📻 Radio' : '📟 Page') + ' · ' + esc(it.est) + '</span><span class="when">' + esc(fmtWhen(it.at)) + '</span><div class="what">' + esc(it.body) + (it.link ? ' <a href="' + esc(it.link) + '">Open</a>' : '') + '</div></div>';
+    });
+    box.innerHTML = html;
+    card.style.display = '';
+    var dis = $('wyouDismiss');
+    if (dis && !dis.__cgBound) { dis.__cgBound = true; dis.addEventListener('click', function () { var c = $('wyouCard'); if (c) c.style.display = 'none'; }); }
+  }
+  /* POW-CLOCKGATE-END */
 
   /* ---------- ✅ MY TASKS — today's list for me, as /login renders it ---------- */
   function myShiftTasks() {
