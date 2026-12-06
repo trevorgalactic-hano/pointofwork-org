@@ -298,7 +298,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="invReqCard">
       <h2>📥 Inventory requests</h2>
-      <p class="fineprint">Need stock somewhere? File a request: a lead assigns it, the assigned crew member fills it from the shelf and drops it off where you asked, and the word comes back to you when it lands.</p>
+      <p class="fineprint">Need stock somewhere? Anyone on the crew can file a request: a manager assigns it to an employee, the pick stands on the Request page — they fill it from the shelf and drop it off where you asked, and the word comes back to you when it lands.</p>
       <div class="btnrow">
         <button class="btn" id="invRqOpen" type="button">📥 REQUEST</button>
       </div>
@@ -800,7 +800,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function writeRec(prefix, rec, after) { insertMsg(ordersRoom(cur), prefix + JSON.stringify(rec), after); }
 
-  function collect(ordersRows, crewRows) {
+  function collect(ordersRows, crewRows, loginRows) {
     var decided = {}, mv = [], checks = {}, set = null;
     var ordsTmp = {}, ordRecvTmp = {}, countsTmp = {};
     var statusByOid = {}, orderRows = [];
@@ -957,8 +957,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     });
     reqRoster = rlist;
 
-    /* leadership: the lead: seats in the crew room */
+    /* leadership — TWO sources, either one grants the seat
+       (the gate fix, Trevor, Dec 6, 2026: "No longer able to make
+       inventory request"): (1) the lead: seats in the crew room, as
+       before; (2) the member's OWN powlogin record for THIS
+       workplace — the signed-in account itself is the standing
+       proof of the seat, so a real owner or manager is never
+       locked out of their own tools by a missing lead: row.
+       Owner outranks manager when both sources speak; an employee
+       in both sources is not a lead. This one resolution feeds
+       every myLeadRole consumer on the page, unchanged. */
     myLeadRole = '';
+    var leadRank = { manager: 1, owner: 2 };
     var leadSeen = {};
     crewRows.forEach(function (r) {
       var ld = parseLead(r.body);
@@ -966,8 +976,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var k = String(ld.display).toLowerCase();
       if (leadSeen[k]) return;
       leadSeen[k] = 1;
-      if (sameName(ld.display, myName)) myLeadRole = ld.role;
+      if (sameName(ld.display, myName) && (leadRank[ld.role] || 0) > (leadRank[myLeadRole] || 0)) myLeadRole = ld.role;
     });
+    if (me) {
+      var myLogin = null;
+      (loginRows || []).forEach(function (r) {
+        if (myLogin) return;
+        var o = parsePowLoginR(r.body);
+        if (o && String(o.uid) === String(me.id) && loginEntityOk(o)) myLogin = o;
+      });
+      if (myLogin && (leadRank[myLogin.role] || 0) > (leadRank[myLeadRole] || 0)) myLeadRole = myLogin.role;
+    }
   }
 
   function loadAll() {
@@ -976,11 +995,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var rooms = crewRooms(cur);
     var jobs = [fetchRoom(room, 1000)];
     rooms.forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    jobs.push(fetchRoom('pow:logins', 800));
     Promise.all(jobs).then(function (res) {
       if (!cur || ordersRoom(cur) !== room) return;
       var crewRows = [];
-      for (var i = 1; i < res.length; i++) crewRows = crewRows.concat(res[i]);
-      collect(res[0], crewRows);
+      for (var i = 1; i < res.length - 1; i++) crewRows = crewRows.concat(res[i]);
+      collect(res[0], crewRows, res[res.length - 1]);
       loaded = true;
       render();
     });
@@ -1744,6 +1764,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return (o && o.hero && typeof o.in === 'number' && o.day) ? o : null;
   }
   function parsePowLoginR(body) { var o = jparse(body, 'powlogin:'); return (o && o.uid && o.hero) ? o : null; }
+  /* the gate fix's workplace match for a powlogin record — the
+     family's own way (the Role Lock read on the Employees desk):
+     the record's entitySlug, or its entity slugged, against THIS
+     kit's est/channel; a record from before entities (neither
+     field) is the member's own and stands. */
+  function loginEntityOk(o) {
+    if (!cur) return false;
+    if (!o.entity && !o.entitySlug) return true;
+    var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+    if (s && (s === slug(kitEst(cur)) || s === slug(kitChannel(cur)))) return true;
+    var en = String(o.entity || '').toLowerCase();
+    return !!en && (en === String(kitEst(cur)).toLowerCase() || en === String(kitChannel(cur)).toLowerCase());
+  }
   /* the crew-join read, /tasks' parseCrew with the family's third shape
      (a 'crew:' prefix riding a JSON body) read as the same record */
   function parseCrewR(body, heroName) {
@@ -2166,16 +2199,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderReqs() {
     var board = $('invReqBoard');
     if (!board) return;
-    /* THE SPLIT (Trevor, Dec 6, 2026): this card is the LEADS' half of
-       the request workflow — file a request, assign it, print its
-       form, and confirm its drop on the Drops sheet below. The
-       assignee's pick form does NOT stand here anymore: picking lives
+    /* THE SPLIT (Trevor, Dec 6, 2026): this card is the filing +
+       leading half of the request workflow — ANY signed-in crew
+       member files a request here (filing stands open to the whole
+       crew; the gate fix, Dec 6, 2026); a lead assigns it, prints
+       its form, and confirms its drop on the Drops sheet below.
+       The assignee's pick form does NOT stand here: picking lives
        on the employee's own 📥 Request page (/requests), and a crew
-       member with picks waiting sees the door to it below. A non-lead
-       still reads the requests THEY filed standing here. */
+       member with picks waiting sees the door to it below. A
+       non-lead still reads the requests THEY filed standing here. */
     var openBtn = $('invRqOpen');
-    if (openBtn) openBtn.style.display = myLeadRole ? '' : 'none';
-    $('invRqPanel').style.display = (reqOpen && myLeadRole) ? '' : 'none';
+    if (openBtn) openBtn.style.display = me ? '' : 'none';
+    $('invRqPanel').style.display = (reqOpen && me) ? '' : 'none';
     rqStockShow();
     renderReqCompose();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
