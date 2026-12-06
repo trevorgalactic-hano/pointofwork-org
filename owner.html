@@ -1432,7 +1432,7 @@ function insertMsg(room, body, after) {
   function stgProviderName(v) { return v === 'square' ? 'Square' : v === 'stripe' ? 'Stripe' : v === 'paypal' ? 'PayPal' : 'provider'; }
   function stgShortLink(u) { var t = String(u || '').replace(/^https?:\/\//i, ''); return t.length > 36 ? t.slice(0, 36) + '…' : t; }
   var stgPayPick = null;   /* the Payments card's unsaved provider pick — follows the saved record when null */
-  var stg = null;          /* { settings, mySeat, reqs } */
+  var stg = null;          /* { settings, raw, mySeat, reqs } */
   var stgPick = { theme: null, radio: null };
   var stgOpenFlag = false;
 
@@ -1463,6 +1463,21 @@ function insertMsg(room, body, after) {
       break; /* rows arrive newest-first: the first settings: record is the truth */
     }
     return s;
+  }
+  /* The freshest settings record RAW — parsed whole, no field list.
+     stgWriteSettings clones this, so fields other desks wrote (the
+     Deep board's IT osName/doors, ese, anything additive) ride
+     forward untouched — the same clone-whole discipline as the
+     Business App card's pickSettingsRaw below. First settings:
+     record is the truth, exactly as stgParseSettings rules it. */
+  function stgParseRawSettings(rows) {
+    for (var i = 0; i < rows.length; i++) {
+      var b = String(rows[i].body || '');
+      if (b.indexOf('settings:') !== 0) continue;
+      try { var j = JSON.parse(b.slice(9)); if (j && typeof j === 'object') return j; } catch (e) {}
+      break; /* rows arrive newest-first: the first settings: record is the truth */
+    }
+    return null;
   }
   function stgParseReqs(rows) {
     var done = {};
@@ -1513,7 +1528,7 @@ function insertMsg(room, body, after) {
     return (seat && acctRole && seat === acctRole) ? seat : null; /* 🔒 Role lock */
   }
   function stgLoad(after) {
-    if (!cur || !me) { stg = { settings: stgDefaults(), mySeat: null, reqs: [] }; if (after) after(); return; }
+    if (!cur || !me) { stg = { settings: stgDefaults(), raw: null, mySeat: null, reqs: [] }; if (after) after(); return; }
     var rooms = crewRooms(cur);
     var jobs = rooms.map(function (r) { return fetchRoom(r, 200); });
     jobs.push(fetchRoom(stgOrdersRoom(), 300));
@@ -1524,7 +1539,7 @@ function insertMsg(room, body, after) {
       var acctRole = '';
       per[per.length - 1].forEach(function (r) { var o = stgRlParseLogin(r.body); if (o && me && o.uid === String(me.id) && !acctRole) acctRole = o.role; });
       var settings = stgParseSettings(orows);
-      stg = { settings: settings, mySeat: stgParseSeat(crows, acctRole), reqs: stgParseReqs(orows) };
+      stg = { settings: settings, raw: stgParseRawSettings(orows), mySeat: stgParseSeat(crows, acctRole), reqs: stgParseReqs(orows) };
       window.__powThemeDefault = settings.themeDefault;
       window.__powRadioDefault = settings.radioStyle;
       window.__powMarketDefault = settings.market || '';
@@ -1533,7 +1548,27 @@ function insertMsg(room, body, after) {
   }
   function stgWriteSettings(patch, after) {
     var s = stg ? stg.settings : stgDefaults();
-    var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', provider: s.provider || '', guestPay: s.guestPay === 'first' ? 'first' : 'after', market: s.market || '', by: myName, at: Date.now() };
+    /* Clone-whole (the bizIcon writer's discipline): start from the
+       freshest standing record's full JSON, so fields this desk does
+       not edit — osName/doors from the Deep board's IT panel, ese,
+       anything additive — ride forward untouched. Only the fields
+       this desk edits are applied below, from s/patch exactly as
+       before, and by/at restamp. */
+    var next = {};
+    var raw = stg ? stg.raw : null;
+    if (raw && typeof raw === 'object') Object.keys(raw).forEach(function (k) { next[k] = raw[k]; });
+    next.v = 1;
+    next.themeDefault = s.themeDefault;
+    next.radioStyle = s.radioStyle;
+    next.managerMay = { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio };
+    next.sqApp = s.sqApp || '';
+    next.sqLoc = s.sqLoc || '';
+    next.sqLink = s.sqLink || '';
+    next.provider = s.provider || '';
+    next.guestPay = s.guestPay === 'first' ? 'first' : 'after';
+    next.market = s.market || '';
+    next.by = myName;
+    next.at = Date.now();
     if (patch.themeDefault) next.themeDefault = patch.themeDefault;
     if (patch.radioStyle) next.radioStyle = patch.radioStyle;
     if (patch.market != null && stgMarketOk(patch.market)) next.market = patch.market;
@@ -1543,11 +1578,13 @@ function insertMsg(room, body, after) {
     if (patch.sqLink != null) next.sqLink = String(patch.sqLink).replace(/^\s+|\s+$/g, '');
     if (patch.provider != null && (patch.provider === '' || stgProviderOk(patch.provider))) next.provider = patch.provider;
     if (patch.guestPay === 'first' || patch.guestPay === 'after') next.guestPay = patch.guestPay;
+    if (!s.bizIcon) delete next.bizIcon; /* the parse guard's word stands: an image it rejected never rides the clone */
     if (s.bizIcon) next.bizIcon = s.bizIcon;
     if (patch.bizIcon != null) { if (patch.bizIcon) next.bizIcon = patch.bizIcon; else delete next.bizIcon; }
     insertMsg(stgOrdersRoom(), 'settings:' + JSON.stringify(next), function (row) {
       if (row) {
         if (stg) stg.settings = { themeDefault: next.themeDefault, radioStyle: next.radioStyle, managerMay: next.managerMay, sqApp: next.sqApp, sqLoc: next.sqLoc, sqLink: next.sqLink, provider: next.provider, guestPay: next.guestPay, market: next.market, bizIcon: next.bizIcon || '', by: next.by, at: next.at };
+        if (stg) stg.raw = next; /* the record just written is the freshest standing record */
         window.__powThemeDefault = next.themeDefault;
         window.__powRadioDefault = next.radioStyle;
         window.__powMarketDefault = next.market || '';
