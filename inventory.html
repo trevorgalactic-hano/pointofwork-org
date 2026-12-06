@@ -241,7 +241,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="invTakerCard">
       <h2>🧮 Take inventory</h2>
-      <p class="fineprint">Any crew member can take a count — manager, employee, owner alike. Walk the shelf, add each item with its <b>exact</b> counted number (whole numbers only), including anything that isn't on the shelf yet — it joins the shelf as you file — then file the count. The filed count is this workplace's exact quantity sheet; owners and managers read it in the reports.</p>
+      <p class="fineprint">Any crew member can take a count — manager, employee, owner alike. Walk the shelf, add each item with its <b>exact</b> counted number (whole numbers only) — case items count by the <b>case</b>, pallet items by the <b>pallet</b>, everything else by the item, and the form shows which as you name the item — including anything that isn't on the shelf yet — it joins the shelf as you file — then file the count. The filed count is this workplace's exact quantity sheet; owners and managers read it in the reports.</p>
       <div class="btnrow">
         <button class="btn" id="invTkOpen" type="button">🧮 TAKE INVENTORY</button>
       </div>
@@ -260,9 +260,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <label for="invTkName"><b>Item</b> — start typing; the shelf offers its names, and anything else counts too</label>
           <input type="text" id="invTkName" list="invTkNames" maxlength="60" placeholder="e.g. Coca Cola" autocomplete="off">
           <datalist id="invTkNames"></datalist>
+          <div class="statusline" id="invTkStruct"></div>
         </div>
         <div class="fld">
-          <label for="invTkQty"><b>Counted</b> — the exact number on the shelf, whole numbers only</label>
+          <label for="invTkQty" id="invTkQtyLabel"><b>Counted</b> — the exact number on the shelf, whole numbers only</label>
           <div style="display:flex;gap:.5rem;align-items:center">
             <button class="stepbtn" id="invTkMinus" type="button" aria-label="One less">−</button>
             <input type="number" id="invTkQty" min="0" step="1" inputmode="numeric" placeholder="0" style="flex:1">
@@ -435,6 +436,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <input type="number" id="invNewLow" min="0" step="any" inputmode="decimal" placeholder="12">
       </div>
       <div class="fld">
+        <label for="invNewPerCase">Amount per case — optional (how many are in a case; blank = the item is singles)</label>
+        <input type="number" id="invNewPerCase" min="1" step="1" inputmode="numeric" placeholder="24">
+      </div>
+      <div class="fld">
+        <label for="invNewCasesPerPallet">Cases per pallet — optional (blank = no pallet structure)</label>
+        <input type="number" id="invNewCasesPerPallet" min="1" step="1" inputmode="numeric" placeholder="20">
+      </div>
+      <div class="fld">
+        <label for="invNewFrom">Ordered from — optional (the supplier this item is ordered from, so reorders group by supplier)</label>
+        <input type="text" id="invNewFrom" list="invFromNames" maxlength="60" placeholder="e.g. Restaurant Depot" autocomplete="off">
+        <datalist id="invFromNames"></datalist>
+      </div>
+      <div class="fld">
         <label for="invNewMenu">Feeds this menu item — optional (its name on the menu, for the Order Guide's sales pace)</label>
         <input type="text" id="invNewMenu" maxlength="60" placeholder="e.g. Space Cadet Pizza" autocomplete="off">
       </div>
@@ -466,6 +480,53 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="invOrderOut" style="display:none"></div>
       <p class="fineprint">A guide from your own numbers — you place the order. Nothing is ordered by POW.</p>
+    </div>
+
+    <div class="card" id="invOrdCard" style="display:none">
+      <h2>🛒 Order stock — order more in</h2>
+      <p class="fineprint">The other direction from a request: this is the business ordering stock IN. The shelves say what needs ordering — at or under its low line, or out — grouped by who it is ordered from, with a suggested amount standing on each line. File it supplier by supplier; when a shipment lands, mark its order received and the stock walks onto the shelf through the ledger.</p>
+      <div class="btnrow">
+        <button class="btn" id="invOrdOpen" type="button">🛒 ORDER STOCK</button>
+      </div>
+      <div id="invOrdPanel" style="display:none">
+        <h3>Needs ordering</h3>
+        <div id="invOrdNeeds"></div>
+        <h3>Build the order</h3>
+        <div id="invOrdList"></div>
+        <div class="statusline" id="invOrdSummary"></div>
+        <div class="fld">
+          <label for="invOrdItem"><b>Item</b> — any stock on the shelves</label>
+          <select id="invOrdItem"></select>
+        </div>
+        <div class="statusline" id="invOrdStruct"></div>
+        <div class="fld">
+          <label for="invOrdQty" id="invOrdQtyLabel"><b>Quantity</b></label>
+          <input type="number" id="invOrdQty" min="0" step="1" inputmode="numeric" placeholder="0">
+        </div>
+        <div class="btnrow">
+          <button class="btn small" id="invOrdAdd" type="button">➕ ADD TO THE ORDER</button>
+        </div>
+        <div class="fld">
+          <label for="invOrdNote">Note — optional (rides every order filed from this form)</label>
+          <input type="text" id="invOrdNote" maxlength="140" placeholder="Anything the supplier run should know" autocomplete="off">
+        </div>
+        <div class="btnrow">
+          <button class="btn" id="invOrdFile" type="button">🛒 FILE THE ORDERS</button>
+        </div>
+        <div class="statusline" id="invOrdStatus"></div>
+      </div>
+      <div class="statusline" id="invOrdFlash"></div>
+      <h3>Orders needed</h3>
+      <div id="invOrdBoard"></div>
+    </div>
+
+    <div class="card" id="invDbCard" style="display:none">
+      <h2>🗄️ Inventory database</h2>
+      <p class="fineprint">The manager's window into the records: every item on the shelf with its structure, its low line, and when it was last counted — and every count ever filed, newest first. Read-only: counts are filed from 🧮 Take inventory, and stock moves through the shelf — this page of the book just reads true.</p>
+      <h3>The shelf database</h3>
+      <div id="invDbShelf"></div>
+      <h3>Count history</h3>
+      <div id="invDbCounts"></div>
     </div>
 
     <div class="card">
@@ -524,7 +585,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
    walk) additions of the same night.
 
    Records live in the workplace's ORDERS room (no new rooms):
-     inv:       {v:1, id, name, unit, qty, cost?, lowAt?, menuName?, by, at}
+     inv:       {v:1, id, name, unit, qty, cost?, lowAt?, menuName?,
+                 perCase?, casesPerPallet?, from?, by, at}
                 — the item's standing state; latest per id wins.
      inv-del:   {v:1, id, by, at} — retires an item; the newest word among
                 inv:/inv-del: for an id decides if it stands. Its moves
@@ -537,6 +599,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
                 one setting for the business. Latest wins.
      inv-check: {v:1, week:"YYYY-MM-DD"(Monday), done:<n>, skipped:[ids],
                  by, at} — one closed weekly check; latest per week wins.
+     inv-count: {v:1, id, kind, phase?, period, lines:[{itemId, name,
+                 unit, onHand, counted, countedCases?, countedPallets?,
+                 skipped}], by, at} — one filed count (the taker);
+                 counted always speaks total units, and the unit count
+                 rides additively — counted the way the item comes.
+     invorder:  {v:1, id, supplier, items:[the invreq item shape],
+                 note, by, at, status:"placed"} — ONE stock order (the
+                 business ordering stock IN), one per supplier.
+     invorder-recv: {v:1, id, ord, by, at} — the shipment landed; the
+                 restock moves walk it onto the shelf and this sibling
+                 closes the order (the placed record is never rewritten).
+     invdrop-sign: {v:1, id:<req id>, req, lines:[{name, received,
+                 receivedCases?, receivedPallets?}], by, at} — the
+                 receiver's signature at the drop: amounts received in
+                 total units, the unit counts riding along.
    Any signed-in crew member can move stock (that is the work); the shelf
    setup (add / edit / retire, costs) and the Order Guide are lead seats
    (owner/manager via the lead: records in the crew room).
@@ -677,6 +754,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var overlayMoves = {};       /* room -> [inv-move records] */
   var overlayChecks = {};      /* room -> {week: inv-check record} */
   var overlaySet = {};         /* room -> inv-set record */
+  var ordsById = {};           /* id -> invorder record (stock orders in) */
+  var ordRecvById = {};        /* order id -> the invorder-recv record */
+  var overlayOrds = {};        /* room -> {orderId: {rec?, recv?}} */
+  var countsList = [];         /* every inv-count record, newest first */
+  var overlayCounts = {};      /* room -> {countKey: inv-count record} */
+  var dropSignById = {};       /* req id -> the invdrop-sign record */
+  var ordOpen = false;         /* the 🛒 order-stock panel stands open */
+  var ordDraft = [];           /* the stock order being composed: [{itemId, name, from, uqty}] */
+  var dbOpenCount = '';        /* the count sheet standing open in the database */
+  var signOpenId = '';         /* the drop whose sign form stands open */
+  var signState = {};          /* req id -> {lineIdx: 'received as typed'} */
 
   function roomKey() { return cur ? ordersRoom(cur) : ''; }
   function overlayItem(room, rec) {
@@ -709,6 +797,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   function collect(ordersRows, crewRows) {
     var decided = {}, mv = [], checks = {}, set = null;
+    var ordsTmp = {}, ordRecvTmp = {}, countsTmp = {};
     var statusByOid = {}, orderRows = [];
     ordersRows.forEach(function (r) {
       var d = parseInvDel(r.body);
@@ -720,6 +809,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var ck = parseCheck(r.body);
       if (ck) { if (!checks[ck.week]) checks[ck.week] = ck; return; }
       if (!set) { var st = parseSet(r.body); if (st) set = st; }
+      var io = parseInvOrder(r.body);
+      if (io) { if (!ordsTmp[io.id]) ordsTmp[io.id] = io; return; }
+      var ior = parseInvOrderRecv(r.body);
+      if (ior) { if (!ordRecvTmp[ior.ord]) ordRecvTmp[ior.ord] = ior; return; }
+      var ic = parseInvCount(r.body);
+      if (ic) { var ick = countKeyOf(ic); if (!countsTmp[ick]) countsTmp[ick] = ic; return; }
       var so = parseStatus(r.body);
       if (so) { if (!statusByOid[so.oid]) statusByOid[so.oid] = so; return; }
       var o = parseOrder(r.body);
@@ -745,6 +840,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     });
     var os = overlaySet[room];
     if (os && (!set || String(os.at || '') >= String(set.at || ''))) set = os;
+    var oo = overlayOrds[room] || {};
+    Object.keys(oo).forEach(function (id) {
+      var o = oo[id];
+      if (o.rec) ordsTmp[id] = o.rec;
+      if (o.recv) ordRecvTmp[o.recv.ord] = o.recv;
+    });
+    var ocn = overlayCounts[room] || {};
+    Object.keys(ocn).forEach(function (k) { if (!countsTmp[k]) countsTmp[k] = ocn[k]; });
+    ordsById = ordsTmp; ordRecvById = ordRecvTmp;
+    countsList = Object.keys(countsTmp).map(function (k) { return countsTmp[k]; });
+    countsList.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
 
     itemsById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) itemsById[id] = decided[id]; });
@@ -776,7 +882,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
        empno heroes); the clock read is /pager's clock-gate read (today's
        shifts, latest word per hero|sid, an open shift is on the clock),
        kept only to time the drop-off alert — work, never people. */
-    var rq = {}, rqa = {}, rqd = {}, rqc = {}, empHeroes = {}, clockLatest = {};
+    var rq = {}, rqa = {}, rqd = {}, rqc = {}, rqs = {}, empHeroes = {}, clockLatest = {};
     ordersRows.forEach(function (r) {
       var q = parseInvReq(r.body);
       if (q) { if (!rq[q.id]) rq[q.id] = q; return; }
@@ -786,6 +892,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (qd) { if (!rqd[qd.req]) rqd[qd.req] = qd; return; }
       var qc = parseInvDropConfirm(r.body);
       if (qc) { if (!rqc[qc.req]) rqc[qc.req] = qc; return; }
+      var qs = parseInvDropSign(r.body);
+      if (qs) { var qsk = qs.req || qs.id; if (!rqs[qsk]) rqs[qsk] = qs; return; }
       var en = parseEmpnoR(r.body);
       if (en) { empHeroes[String(en.hero)] = 1; return; }
       var ckr = parseClockR(r.body);
@@ -802,8 +910,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (o.assign) rqa[id] = o.assign;
       if (o.done) rqd[id] = o.done;
       if (o.confirm) rqc[id] = o.confirm;
+      if (o.sign) rqs[id] = o.sign;
     });
-    reqsById = rq; reqAssignById = rqa; reqDoneById = rqd; reqConfirmById = rqc;
+    reqsById = rq; reqAssignById = rqa; reqDoneById = rqd; reqConfirmById = rqc; dropSignById = rqs;
     onClockHeroes = {};
     var todayK = dayKey(new Date());
     Object.keys(clockLatest).forEach(function (k) {
@@ -967,6 +1076,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (item.code != null && String(item.code) !== '') upd.code = String(item.code);
     if (item.perCase != null) upd.perCase = item.perCase;
     if (item.casesPerPallet != null) upd.casesPerPallet = item.casesPerPallet;
+    if (item.from) upd.from = item.from;
     writeRec('inv-move:', mv, function () {});
     writeRec('inv:', upd, function () {});
     applyMove(mv);
@@ -1082,6 +1192,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       '<div class="fld"><label for="invEdUnit"><b>Unit</b></label><input type="text" id="invEdUnit" maxlength="20" value="' + esc(it.unit || '') + '"></div>' +
       '<div class="fld"><label for="invEdCost">Cost per unit ($) — blank takes the cost off</label><input type="number" id="invEdCost" min="0" step="any" inputmode="decimal" value="' + (it.cost != null ? esc(it.cost) : '') + '"></div>' +
       '<div class="fld"><label for="invEdLow">Low-stock line — blank takes the line off</label><input type="number" id="invEdLow" min="0" step="any" inputmode="decimal" value="' + (it.lowAt != null ? esc(it.lowAt) : '') + '"></div>' +
+      '<div class="fld"><label for="invEdPerCase">Amount per case — blank takes the case structure off</label><input type="number" id="invEdPerCase" min="1" step="1" inputmode="numeric" value="' + (it.perCase != null ? esc(it.perCase) : '') + '"></div>' +
+      '<div class="fld"><label for="invEdCasesPerPallet">Cases per pallet — blank takes the pallet structure off</label><input type="number" id="invEdCasesPerPallet" min="1" step="1" inputmode="numeric" value="' + (it.casesPerPallet != null ? esc(it.casesPerPallet) : '') + '"></div>' +
+      '<div class="fld"><label for="invEdFrom">Ordered from — the supplier this item is ordered from</label><input type="text" id="invEdFrom" list="invFromNames" maxlength="60" value="' + esc(it.from || '') + '"></div>' +
       '<div class="fld"><label for="invEdMenu">Feeds this menu item — optional</label><input type="text" id="invEdMenu" maxlength="60" value="' + esc(it.menuName || '') + '"></div>' +
       '<div class="fld"><label for="invEdCode">🏷️ Package code — the barcode / SKU on the package, so the scanner knows this item</label>' +
       '<div style="display:flex;gap:.5rem"><input type="text" id="invEdCode" maxlength="80" value="' + esc(it.code || '') + '" autocomplete="off" style="flex:1"><button class="btn small ghost" type="button" data-scanfor="invEdCode">📷 Scan</button></div></div>' +
@@ -1129,6 +1242,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var meta = '';
       meta += (st === 'out' ? '<b>OUT OF STOCK</b> in the warehouse' : '<b>IN STOCK</b> in the warehouse') + ' · ';
       if (it.lowAt != null && it.lowAt !== '') meta += 'Low line: <b>' + esc(fmtQty(it.lowAt)) + '</b> · ';
+      if (num(it.perCase) > 0) meta += esc(fmtQty(it.perCase)) + ' per case · ';
+      if (num(it.casesPerPallet) > 0) meta += esc(fmtQty(it.casesPerPallet)) + ' cases per pallet · ';
+      if (it.from) meta += 'Ordered from <b>' + esc(it.from) + '</b> · ';
       meta += 'This week: <b>' + esc(fmtQty(weekUsage(it.id))) + ' out</b>';
       if (myLeadRole && it.cost != null && it.cost !== '') meta += ' · <b>' + esc(money(it.cost)) + '</b> each';
       if (it.menuName) meta += ' · feeds <b>' + esc(it.menuName) + '</b>';
@@ -1256,6 +1372,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (door) door.href = cur ? ('/scan?mode=inventory&wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code)) : '/scan?mode=inventory';
     if (cur) $('invPurpose').textContent = '📦 INVENTORY — the stock room of ' + kitEst(cur) + '.';
     $('invLeadCard').style.display = myLeadRole ? '' : 'none';
+    $('invOrdCard').style.display = myLeadRole ? '' : 'none';
+    $('invDbCard').style.display = myLeadRole ? '' : 'none';
     renderStory();
     renderShelf();
     renderGuide();
@@ -1264,6 +1382,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     renderTaker();
     renderReqs();
     renderDrops();
+    renderOrders();
+    renderDb();
   }
 
   /* ---------- shelf actions ---------- */
@@ -1345,6 +1465,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (mn) rec.menuName = mn;
     var cd = trim($('invEdCode') ? $('invEdCode').value : '');
     if (cd) rec.code = cd;
+    var pcv = trim($('invEdPerCase') ? $('invEdPerCase').value : ''), pcn = Number(pcv);
+    if (pcv !== '' && !isNaN(pcn) && pcn >= 1 && Math.floor(pcn) === pcn) rec.perCase = pcn;
+    var cpv = trim($('invEdCasesPerPallet') ? $('invEdCasesPerPallet').value : ''), cpn = Number(cpv);
+    if (cpv !== '' && !isNaN(cpn) && cpn >= 1 && Math.floor(cpn) === cpn) rec.casesPerPallet = cpn;
+    var frm = trim($('invEdFrom') ? $('invEdFrom').value : '');
+    if (frm) rec.from = frm;
     writeRec('inv:', rec, function () {});
     applyItem(rec);
     editingId = null;
@@ -1378,13 +1504,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (mn) rec.menuName = mn;
     var cd = trim($('invNewCode').value);
     if (cd) rec.code = cd;
+    var npc = trim($('invNewPerCase').value), npn = Number(npc);
+    if (npc !== '' && !isNaN(npn) && npn >= 1 && Math.floor(npn) === npn) rec.perCase = npn;
+    var ncp = trim($('invNewCasesPerPallet').value), ncpn = Number(ncp);
+    if (ncp !== '' && !isNaN(ncpn) && ncpn >= 1 && Math.floor(ncpn) === ncpn) rec.casesPerPallet = ncpn;
+    var nfr = trim($('invNewFrom').value);
+    if (nfr) rec.from = nfr;
     writeRec('inv:', rec, function () {});
     applyItem(rec);
     /* the opening count stands in the ledger from day one */
     var mv = { v: 1, id: newId('mv'), itemId: rec.id, kind: 'count', delta: round3(qty), to: 'Opening count', qtyAfter: round3(qty), by: myName, at: now };
     writeRec('inv-move:', mv, function () {});
     applyMove(mv);
-    $('invNewName').value = ''; $('invNewUnit').value = ''; $('invNewQty').value = ''; $('invNewCost').value = ''; $('invNewLow').value = ''; $('invNewMenu').value = ''; $('invNewCode').value = '';
+    $('invNewName').value = ''; $('invNewUnit').value = ''; $('invNewQty').value = ''; $('invNewCost').value = ''; $('invNewLow').value = ''; $('invNewMenu').value = ''; $('invNewCode').value = ''; $('invNewPerCase').value = ''; $('invNewCasesPerPallet').value = ''; $('invNewFrom').value = '';
     $('invAddStatus').textContent = '✓ ' + name + ' is on the shelf with ' + fmtQty(qty) + ' ' + rec.unit + '.';
     render();
   });
@@ -1592,6 +1724,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      so a filed case structure survives its stock moves. */
 
   var TK_KINDS = { bow: '🌅 Beginning of Week', eow: '🌇 End of Week', monthly: '🗓️ Monthly' };
+  function parseInvOrder(body) { var o = jparse(body, 'invorder:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
+  function parseInvOrderRecv(body) { var o = jparse(body, 'invorder-recv:'); return (o && o.ord) ? o : null; }
+  function parseInvCount(body) { var o = jparse(body, 'inv-count:'); return (o && Array.isArray(o.lines)) ? o : null; }
+  function parseInvDropSign(body) { var o = jparse(body, 'invdrop-sign:'); return (o && (o.id || o.req) && Array.isArray(o.lines)) ? o : null; }
+  function countKeyOf(o) { return o.id || ('legacy:' + String(o.at || '') + ':' + String(o.by || '')); }
   function parseInvReq(body) { var o = jparse(body, 'invreq:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
   function parseInvReqAssign(body) { var o = jparse(body, 'invreq-assign:'); return (o && o.req && Array.isArray(o.to)) ? o : null; }
   function parseInvReqDone(body) { var o = jparse(body, 'invreq-done:'); return (o && o.req) ? o : null; }
@@ -1649,6 +1786,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     Object.keys(patch).forEach(function (k) { overlayReqs[rk][id][k] = patch[k]; });
   }
 
+  /* a shelf item's count unit: pallets when it carries a pallet
+     structure, cases when it carries a case structure, else items */
+  function countUnitOf(it) {
+    if (it && num(it.casesPerPallet) > 0 && num(it.perCase) > 0) return { unit: 'pallet', per: num(it.casesPerPallet) * num(it.perCase) };
+    if (it && num(it.perCase) > 0) return { unit: 'case', per: num(it.perCase) };
+    return { unit: 'single', per: 1 };
+  }
+  /* a filed count line's quantity in plain words: "4 cases (96
+     total)" when the count rode in cases or pallets, else the plain
+     counted number every older count has always shown */
+  function countQtyText(ln) {
+    if (ln && ln.countedPallets != null) return fmtBig(ln.countedPallets) + ' ' + palletWord(ln.countedPallets) + ' (' + fmtBig(ln.counted) + ' total)';
+    if (ln && ln.countedCases != null) return fmtQty(ln.countedCases) + ' ' + caseWord(ln.countedCases) + ' (' + fmtQty(ln.counted) + ' total)';
+    return fmtQty(ln ? ln.counted : 0) + (ln && ln.unit ? ' ' + ln.unit : '');
+  }
+  function countLineText(ln) { return String((ln && ln.name) || '') + ' — counted ' + countQtyText(ln); }
+
   /* ---------- the taker: draft, panel, filing ---------- */
   function takerKey() { return 'powInvTakerV1:' + roomKey(); }
   function takerLoad() {
@@ -1661,7 +1815,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (raw) {
         var o = JSON.parse(raw);
         if (o && TK_KINDS[o.kind] && Array.isArray(o.entries)) {
-          takerDraft = { kind: o.kind, entries: o.entries.filter(function (e) { return e && e.name != null && isFinite(Number(e.qty)); }).map(function (e) { return { name: String(e.name), qty: Math.max(0, Math.floor(Number(e.qty))) }; }) };
+          takerDraft = { kind: o.kind, entries: o.entries.filter(function (e) { return e && e.name != null && isFinite(Number(e.qty)); }).map(function (e) { var en = { name: String(e.name), qty: Math.max(0, Math.floor(Number(e.qty))) }; if ((e.umode === 'case' || e.umode === 'pallet') && isFinite(Number(e.uqty))) { en.uqty = Math.max(0, Math.floor(Number(e.uqty))); en.umode = e.umode; } return en; }) };
         }
       }
     } catch (e) {}
@@ -1694,13 +1848,34 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var h = '';
     draft.entries.forEach(function (e, i) {
       var it = shelfItemByName(e.name);
+      var cu = (e.umode === 'case') ? { countedCases: e.uqty, counted: e.qty, unit: it ? it.unit : '' } : (e.umode === 'pallet') ? { countedPallets: e.uqty, counted: e.qty, unit: it ? it.unit : '' } : null;
       h += '<div class="moverow"><div class="mvtop"><span><b>' + esc(e.name) + '</b></span>' +
-        '<span class="mvdelta">' + esc(fmtQty(e.qty)) + (it ? ' ' + esc(it.unit || 'units') : ' each') + '</span></div>' +
-        '<div class="mvmeta">' + (it ? 'Book says <b>' + esc(fmtQty(it.qty)) + '</b>' : 'New to the shelf — it joins as you file') + '</div>' +
+        '<span class="mvdelta">' + (cu ? esc(countQtyText(cu)) : (esc(fmtQty(e.qty)) + (it ? ' ' + esc(it.unit || 'units') : ' each'))) + '</span></div>' +
+        '<div class="mvmeta">' + (it ? 'Book says <b>' + esc(fmtQty(it.qty)) + '</b>' + (cu ? ' — the count rides in ' + (e.umode === 'case' ? 'cases' : 'pallets') + ', the book in total units' : '') : 'New to the shelf — it joins as you file') + '</div>' +
         '<div class="btnrow"><button class="btn small ghost" type="button" data-tkrm="' + i + '">✕ Remove</button></div></div>';
     });
     list.innerHTML = h;
   }
+  /* the count form speaks the item's unit: name a case item and the
+     counted box counts cases; a pallet item, pallets; anything else,
+     items — the same unit doctrine as picks and orders */
+  function tkStructShow() {
+    var lab = $('invTkQtyLabel'), st = $('invTkStruct');
+    var it = shelfItemByName(trim($('invTkName').value));
+    var u = countUnitOf(it);
+    if (lab) {
+      if (it && u.unit === 'case') lab.innerHTML = '<b>Counted</b> — how many cases, whole numbers only (' + esc(fmtQty(it.perCase)) + ' in a case)';
+      else if (it && u.unit === 'pallet') lab.innerHTML = '<b>Counted</b> — how many pallets, whole numbers only (' + esc(fmtQty(it.casesPerPallet)) + ' cases in a pallet, ' + esc(fmtQty(it.perCase)) + ' in a case)';
+      else lab.innerHTML = '<b>Counted</b> — the exact number on the shelf, whole numbers only';
+    }
+    if (st) {
+      if (it && u.unit === 'case') st.textContent = it.name + ' comes in cases — ' + fmtQty(it.perCase) + ' per case. Count cases; the total figures itself.';
+      else if (it && u.unit === 'pallet') st.textContent = it.name + ' comes on pallets — ' + fmtQty(it.casesPerPallet) + ' cases per pallet, ' + fmtQty(it.perCase) + ' per case. Count pallets; the total figures itself.';
+      else st.textContent = '';
+    }
+  }
+  $('invTkName').addEventListener('input', tkStructShow);
+  $('invTkName').addEventListener('change', tkStructShow);
   $('invTkOpen').addEventListener('click', function () {
     takerOpen = !takerOpen;
     renderTaker();
@@ -1727,13 +1902,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var v = Number(raw);
     if (!name) { st.textContent = 'Name the item first.'; $('invTkName').focus(); return; }
     if (raw === '' || isNaN(v) || v < 0 || Math.floor(v) !== v) { st.textContent = 'Counts are exact — a whole number, zero or more.'; $('invTkQty').focus(); return; }
+    var sit = shelfItemByName(name);
+    var u = countUnitOf(sit);
+    var entry = { name: name, qty: v * u.per };
+    if (u.unit === 'case' || u.unit === 'pallet') { entry.uqty = v; entry.umode = u.unit; }
     var draft = takerLoad();
     var found = -1;
     draft.entries.forEach(function (e, i) { if (sameName(e.name, name)) found = i; });
-    if (found >= 0) { draft.entries[found].qty = v; st.textContent = 'Updated — ' + name + ' now counted ' + fmtQty(v) + '.'; }
-    else { draft.entries.push({ name: name, qty: v }); st.textContent = ''; }
+    if (found >= 0) { draft.entries[found] = entry; st.textContent = 'Updated — ' + name + ' now counted ' + (entry.umode ? countQtyText({ countedCases: entry.umode === 'case' ? v : undefined, countedPallets: entry.umode === 'pallet' ? v : undefined, counted: entry.qty }) : fmtQty(v)) + '.'; }
+    else { draft.entries.push(entry); st.textContent = ''; }
     takerSave();
     $('invTkName').value = ''; $('invTkQty').value = '';
+    tkStructShow();
     renderTaker();
     $('invTkName').focus();
   });
@@ -1776,7 +1956,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     draft.entries.forEach(function (e) {
       var it = shelfItemByName(e.name);
       if (it) {
-        lines.push({ itemId: it.id, name: it.name, unit: it.unit || '', onHand: round3(num(it.qty)), counted: e.qty, skipped: false });
+        var tkLn = { itemId: it.id, name: it.name, unit: it.unit || '', onHand: round3(num(it.qty)), counted: e.qty, skipped: false };
+        if (e.umode === 'case') tkLn.countedCases = e.uqty;
+        if (e.umode === 'pallet') tkLn.countedPallets = e.uqty;
+        lines.push(tkLn);
         doCount(it, e.qty);
       } else {
         var nit = { v: 1, id: newId('inv'), name: e.name, unit: 'each', qty: 0 };
@@ -1784,8 +1967,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         writeMove(nit, 'count', e.qty, '', e.qty);
       }
     });
-    var rec = { v: 1, kind: kind === 'monthly' ? 'monthly' : 'weekly', phase: kind, period: kind === 'monthly' ? monthKeyR(now) : isoWeekKeyR(now), lines: lines, by: myName, at: atIso };
+    var rec = { v: 1, id: newId('cnt'), kind: kind === 'monthly' ? 'monthly' : 'weekly', phase: kind, period: kind === 'monthly' ? monthKeyR(now) : isoWeekKeyR(now), lines: lines, by: myName, at: atIso };
     writeRec('inv-count:', rec, function () {});
+    countsList.unshift(rec);
+    if (!overlayCounts[roomKey()]) overlayCounts[roomKey()] = {};
+    overlayCounts[roomKey()][countKeyOf(rec)] = rec;
     if (kind !== 'monthly') {
       var chk = { v: 1, week: dayKey(mondayOf(now)), done: lines.length, skipped: [], by: myName, at: atIso, phase: kind };
       writeRec('inv-check:', chk, function () {});
@@ -1920,6 +2106,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (a) return { key: 'assigned', rec: a };
     return { key: 'open', rec: null };
   }
+  function reqAssignedToMe(q) {
+    var a = reqAssignById[q.id];
+    return !!(a && (a.to || []).some(function (hn) { return sameName(hn, myName); }));
+  }
   function reqVisible(q) {
     if (myLeadRole) return true;
     if (sameName(q.by, myName)) return true;
@@ -1971,13 +2161,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function renderReqs() {
     var board = $('invReqBoard');
     if (!board) return;
-    $('invRqPanel').style.display = reqOpen ? '' : 'none';
+    /* the employee's request page is their assigned forms only
+       (Trevor, Dec 6, 2026): no filing form, no lead tools, no other
+       crew's requests standing here — leads keep the whole board */
+    var openBtn = $('invRqOpen');
+    if (openBtn) openBtn.style.display = myLeadRole ? '' : 'none';
+    $('invRqPanel').style.display = (reqOpen && myLeadRole) ? '' : 'none';
     rqStockShow();
     renderReqCompose();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
-    var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(reqVisible);
+    var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return myLeadRole ? reqVisible(q) : reqAssignedToMe(q); });
     all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
-    if (!all.length) { board.innerHTML = '<p class="empty">No requests stand here — file the first one with 📥 REQUEST.</p>'; return; }
+    if (!all.length) { board.innerHTML = myLeadRole ? '<p class="empty">No requests stand here — file the first one with 📥 REQUEST.</p>' : '<p class="empty">No requests are assigned to you right now — when a lead assigns one, its form stands here, ready to pick and drop.</p>'; return; }
     var h = '';
     all.forEach(function (q) {
       var stt = reqStatus(q);
@@ -1988,6 +2183,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
           (stt.rec.notified ? ' · 📬 ' + esc(q.by || 'the requester') + ' notified' : '') +
           (cf ? ' · ✅ <b>Drop confirmed</b> by ' + esc(cf.by || '—') : ' · 🟠 drop awaiting confirmation') + '</div>';
+        var sg0 = dropSignById[q.id];
+        if (sg0) h += '<div class="mvmeta">✍️ <b>Signed at the drop</b> by <b>' + esc(sg0.by || '—') + '</b>, ' + esc(fmtWhen(sg0.at)) + '</div>';
         if (Array.isArray(stt.rec.lines) && stt.rec.lines.length) {
           h += '<div class="mvmeta">' + stt.rec.lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>') + '</div>';
         }
@@ -2038,6 +2235,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   $('invRqName').addEventListener('input', rqStockShow);
   $('invRqName').addEventListener('change', rqStockShow);
+  $('invRqName').addEventListener('change', rqModeShow);
   function rqMode() { var p = $('invRqModePallet'); if (p && p.checked) return 'pallet'; var c = $('invRqModeCase'); return (c && c.checked) ? 'case' : 'single'; }
   function rqCaseTotal() {
     var el = $('invRqCaseTotal');
@@ -2057,6 +2255,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function rqModeShow() {
     var m = rqMode();
+    /* a case item's filed structure fills the form's own boxes —
+       the amount per case the shelf carries, offered, never forced */
+    var sit = shelfItemByName(trim($('invRqName').value));
+    if (sit) {
+      if (m === 'case' && num(sit.perCase) > 0 && !trim($('invRqPerCase').value)) $('invRqPerCase').value = String(sit.perCase);
+      if (m === 'pallet' && num(sit.casesPerPallet) > 0 && num(sit.perCase) > 0) {
+        if (!trim($('invRqCasesPerPallet').value)) $('invRqCasesPerPallet').value = String(sit.casesPerPallet);
+        if (!trim($('invRqPalletPerCase').value)) $('invRqPalletPerCase').value = String(sit.perCase);
+      }
+    }
     $('invRqQtyFld').style.display = m === 'single' ? '' : 'none';
     $('invRqCaseFld').style.display = m === 'case' ? '' : 'none';
     $('invRqPalletFld').style.display = m === 'pallet' ? '' : 'none';
@@ -2363,9 +2571,89 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         h += '<div class="mvmeta">🟠 <b>Awaiting confirmation</b> — a lead still has to check this drop.</div>';
         if (myLeadRole) h += '<div class="btnrow"><button class="btn small" type="button" data-rqconfirm="' + esc(q.id) + '">✅ CONFIRM DROP</button></div>';
       }
+      var sg = dropSignById[q.id];
+      if (sg) {
+        h += '<div class="mvmeta">✍️ <b>Signed at the drop</b> by <b>' + esc(sg.by || '—') + '</b>, ' + esc(fmtWhen(sg.at)) + '</div>';
+        if (Array.isArray(sg.lines) && sg.lines.length) h += '<div class="mvmeta">' + sg.lines.map(function (ln) { return esc(signLineText(ln, d)); }).join('<br>') + '</div>';
+      } else if (signOpenId === q.id) {
+        h += signFormHTML(q, d);
+      } else {
+        h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqsign="' + esc(q.id) + '">✍️ Sign for the drop…</button></div>';
+      }
       h += '</div>';
     });
     board.innerHTML = h;
+  }
+  /* one signed line in plain words: what the receiver counted
+     against what was dropped, the line's own unit first */
+  function signLineText(ln, d) {
+    var name = String(ln.name || '');
+    var dropped = null;
+    if (d && Array.isArray(d.lines)) { for (var i = 0; i < d.lines.length; i++) { if (sameName(d.lines[i].name, name)) { dropped = num(d.lines[i].picked != null ? d.lines[i].picked : d.lines[i].qty); break; } } }
+    var rec = num(ln.received);
+    var F = ln.mode === 'pallet' ? fmtBig : fmtQty;
+    var t;
+    if (ln.receivedPallets != null) t = name + ' — received ' + fmtBig(ln.receivedPallets) + ' ' + palletWord(ln.receivedPallets) + ' (' + F(rec) + ' total)';
+    else if (ln.receivedCases != null) t = name + ' — received ' + fmtQty(ln.receivedCases) + ' ' + caseWord(ln.receivedCases) + ' (' + F(rec) + ' total)';
+    else t = name + ' — received ' + F(rec);
+    if (dropped != null) {
+      t += ' of ' + F(dropped);
+      if (rec < dropped) t += ' — ' + F(dropped - rec) + ' short';
+      else if (rec > dropped) t += ' — ' + F(rec - dropped) + ' over';
+    }
+    return t;
+  }
+  function signFormHTML(q, d) {
+    var lines = (Array.isArray(d.lines) && d.lines.length) ? d.lines : (q.items || []);
+    var h = '<div class="invform"><div class="fld"><label><b>Received</b> — count what actually arrived, in each line\'s own unit (cases, pallets, or items); the dropped amount stands beside each line</label>';
+    lines.forEach(function (ln, i) {
+      var picked = ln.picked != null ? num(ln.picked) : num(ln.qty);
+      var pu = pickUnitOf(ln);
+      var upicked = ln.pickedPallets != null ? num(ln.pickedPallets) : (ln.pickedCases != null ? num(ln.pickedCases) : Math.round(picked / pu.per));
+      var fv = signState[q.id] && signState[q.id][i] != null ? signState[q.id][i] : String(upicked);
+      var ex = reqExplain(ln);
+      var ask = ((ln.mode === 'case' || ln.mode === 'pallet') && ex) ? ex : ('×' + fmtQty(num(ln.qty)));
+      h += '<div class="rqfill"><span class="rqfname"><b>' + esc(ln.name) + '</b> dropped ' + esc(ask) + '</span>' +
+        '<input type="number" min="0" step="1" inputmode="numeric" data-sg="' + esc(q.id) + '" data-idx="' + i + '" value="' + esc(fv) + '" aria-label="Received quantity for ' + esc(ln.name) + '"><span class="rqunit">' + esc(pickUnitLabel(ln).replace('picked', 'received')) + '</span></div>';
+    });
+    h += '</div>' +
+      '<div class="fld"><label for="invSgName-' + esc(q.id) + '"><b>Signed by</b> — the name of the person who took the drop</label><input type="text" id="invSgName-' + esc(q.id) + '" maxlength="60" value="' + esc(myName) + '"></div>' +
+      '<div class="btnrow"><button class="btn small" type="button" data-rqsigndo="' + esc(q.id) + '">✍️ SIGN</button>' +
+      '<button class="btn small ghost" type="button" data-rqsignclose="' + esc(q.id) + '">Close</button></div>' +
+      '<div class="statusline" data-rqsignmsg="' + esc(q.id) + '"></div></div>';
+    return h;
+  }
+  function doSignDrop(id) {
+    var msgEl = document.querySelector('[data-rqsignmsg="' + id + '"]');
+    function say(t) { if (msgEl) msgEl.textContent = t; }
+    var q = reqsById[id], d = reqDoneById[id];
+    if (!q || !d || dropSignById[id]) return;
+    var nameEl = $('invSgName-' + id);
+    var signer = trim(nameEl ? nameEl.value : '');
+    if (!signer) { say('The receiver signs with their name — enter it above.'); return; }
+    var lines = (Array.isArray(d.lines) && d.lines.length) ? d.lines : (q.items || []);
+    var out = [], bad = '';
+    lines.forEach(function (ln, i) {
+      var inp = document.querySelector('[data-sg="' + id + '"][data-idx="' + i + '"]');
+      var raw = inp ? trim(inp.value) : (signState[id] && signState[id][i] != null ? signState[id][i] : '');
+      var v = Number(raw);
+      if (raw === '' || isNaN(v) || v < 0 || Math.floor(v) !== v) { if (!bad) bad = 'Every line needs its received number — whole numbers, zero or more. (' + ln.name + ')'; out.push(null); return; }
+      var pu = pickUnitOf(ln);
+      var sl = { name: ln.name, received: v * pu.per };
+      if (ln.mode === 'case') { sl.mode = 'case'; sl.cases = num(ln.cases); sl.perCase = num(ln.perCase); sl.receivedCases = v; }
+      else if (ln.mode === 'pallet') { sl.mode = 'pallet'; sl.pallets = num(ln.pallets); sl.casesPerPallet = num(ln.casesPerPallet); sl.perCase = num(ln.perCase); sl.receivedPallets = v; }
+      else if (ln.mode) sl.mode = ln.mode;
+      out.push(sl);
+    });
+    if (bad) { say(bad); return; }
+    var srec = { v: 1, id: id, req: id, lines: out, by: signer, at: new Date().toISOString() };
+    writeRec('invdrop-sign:', srec, function () {});
+    dropSignById[id] = srec;
+    overlayReq(id, { sign: srec });
+    signOpenId = '';
+    delete signState[id];
+    dropFlash('✍️ Signed at the drop by ' + signer + ' — a lead still confirms it to close.');
+    render();
   }
   function dropFlash(txt) { var f = $('invDropFlash'); if (f) f.textContent = txt; }
   function doConfirmDrop(id) {
@@ -2383,8 +2671,373 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   });
   $('invDropBoard').addEventListener('click', function (ev) {
     var t = ev.target;
+    function closest(attr) { var n = t; while (n && n !== ev.currentTarget) { if (n.getAttribute && n.getAttribute(attr)) return n; n = n.parentNode; } return null; }
+    var cf = closest('data-rqconfirm');
+    if (cf) { doConfirmDrop(cf.getAttribute('data-rqconfirm')); return; }
+    var so = closest('data-rqsign');
+    if (so) { signOpenId = so.getAttribute('data-rqsign'); renderDrops(); return; }
+    var sc = closest('data-rqsignclose');
+    if (sc) { signOpenId = ''; renderDrops(); return; }
+    var sd = closest('data-rqsigndo');
+    if (sd) { doSignDrop(sd.getAttribute('data-rqsigndo')); return; }
+  });
+  $('invDropBoard').addEventListener('input', function (ev) {
+    var t = ev.target;
+    if (!t || !t.getAttribute) return;
+    var id = t.getAttribute('data-sg');
+    if (!id) return;
+    if (!signState[id]) signState[id] = {};
+    signState[id][t.getAttribute('data-idx')] = t.value;
+  });
+
+  /* ---------- 🛒 ORDER STOCK — the business orders stock IN ----------
+     Trevor's order, Dec 6, 2026: the internal request flow asks the
+     warehouse; this is the other direction — a manager files a stock
+     order from what the shelves show, and the owner sees the orders
+     that are needed. The needs list reads the shelf (at or under the
+     low line, or out), grouped by who each item is ordered from
+     (the inv: record's from), with a suggested amount standing in
+     the box — the shortfall below the low mark, rounded up to whole
+     cases (pallets for a pallet item); an out-of-stock item with no
+     low mark suggests one case / one pallet / one item. Filing
+     writes ONE invorder: per supplier; receiving walks the stock
+     onto the shelf through the ledger's own restock write, and the
+     sibling invorder-recv: closes the order — the placed record is
+     never rewritten. Owner + manager seats only. */
+  function overlayOrd(id, patch) {
+    var rk = roomKey();
+    if (!overlayOrds[rk]) overlayOrds[rk] = {};
+    if (!overlayOrds[rk][id]) overlayOrds[rk][id] = {};
+    Object.keys(patch).forEach(function (k) { overlayOrds[rk][id][k] = patch[k]; });
+  }
+  function supplierOf(it) { return trim(it && it.from); }
+  function supplierName(s) { return s || 'Supplier not set'; }
+  function structText(it) {
+    if (!it) return '';
+    if (num(it.casesPerPallet) > 0 && num(it.perCase) > 0) return fmtQty(it.perCase) + ' per case · ' + fmtQty(it.casesPerPallet) + ' cases per pallet · 1 pallet = ' + fmtBig(num(it.casesPerPallet) * num(it.perCase));
+    if (num(it.perCase) > 0) return fmtQty(it.perCase) + ' per case';
+    return '';
+  }
+  /* the suggested amount for the next shipment, from standing data
+     only — healthy stock with its low mark met suggests nothing */
+  function suggestFor(it) {
+    var onHand = num(it.qty);
+    var u = countUnitOf(it);
+    var hasLow = it.lowAt != null && it.lowAt !== '';
+    if (hasLow && onHand < num(it.lowAt)) {
+      var short = num(it.lowAt) - onHand;
+      var n = Math.max(1, Math.ceil(short / u.per));
+      var word = u.unit === 'pallet' ? fmtBig(n) + ' ' + palletWord(n) : (u.unit === 'case' ? fmtQty(n) + ' ' + caseWord(n) : fmtQty(n) + ' ' + singleWord(n));
+      var tail = '';
+      if (u.unit === 'pallet') tail = ' (' + fmtQty(n * num(it.casesPerPallet)) + ' ' + caseWord(n * num(it.casesPerPallet)) + ' · ' + fmtBig(n * u.per) + ' total)';
+      else if (u.unit === 'case') tail = ' (' + fmtQty(n * u.per) + ' total)';
+      return { uqty: n, unit: u.unit, text: 'On hand ' + fmtQty(onHand) + ' · low mark ' + fmtQty(it.lowAt) + ' · suggested: ' + word + tail };
+    }
+    if (onHand <= 0) {
+      var w2 = u.unit === 'pallet' ? '1 pallet' : (u.unit === 'case' ? '1 case' : '1 item');
+      return { uqty: 1, unit: u.unit, text: 'On hand 0 · out of stock · suggested: ' + w2 + (u.unit === 'single' ? '' : ' (' + fmtBig(u.per) + ' total)') };
+    }
+    return null;
+  }
+  function needsItems() { return itemList().filter(function (it) { return itemState(it) !== 'ok'; }); }
+  function groupBySupplier(items) {
+    var groups = {}, order = [];
+    items.forEach(function (it) {
+      var s = supplierOf(it);
+      if (!groups[s]) { groups[s] = []; order.push(s); }
+      groups[s].push(it);
+    });
+    order.sort(function (a, b) { if (a === '') return 1; if (b === '') return -1; return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+    return order.map(function (s) { return { supplier: s, items: groups[s] }; });
+  }
+  function ordLineFrom(it, uqty) {
+    var u = countUnitOf(it);
+    var ln = { name: it.name, qty: round3(uqty * u.per), mode: u.unit };
+    if (u.unit === 'case') { ln.cases = uqty; ln.perCase = num(it.perCase); }
+    if (u.unit === 'pallet') { ln.pallets = uqty; ln.casesPerPallet = num(it.casesPerPallet); ln.perCase = num(it.perCase); }
+    return ln;
+  }
+  function ordLineQtyText(it, uqty) {
+    var ln = ordLineFrom(it, uqty);
+    return reqExplain(ln) || (fmtQty(ln.qty) + ' ' + singleWord(ln.qty));
+  }
+  function renderOrdNeeds() {
+    var box = $('invOrdNeeds');
+    if (!box) return;
+    if (!cur || !loaded) { box.innerHTML = '<p class="empty">Reading the shelves…</p>'; return; }
+    var needs = needsItems();
+    if (!needs.length) { box.innerHTML = '<p class="empty">Nothing needs ordering — every shelf stands over its low line.</p>'; return; }
+    var h = '';
+    groupBySupplier(needs).forEach(function (g) {
+      h += '<div class="mvmeta" style="margin-top:.6rem"><b>Ordered from: ' + esc(supplierName(g.supplier)) + '</b></div>';
+      g.items.forEach(function (it) {
+        var st = itemState(it);
+        var sg = suggestFor(it);
+        h += '<div class="moverow"><div class="mvtop"><span><b>' + esc(it.name) + '</b></span><span>' + (st === 'out' ? '<span class="chip out">OUT</span>' : '<span class="chip low">⚠ LOW</span>') + '</span></div>' +
+          '<div class="mvmeta">On hand <b>' + esc(fmtQty(it.qty)) + ' ' + esc(it.unit || 'units') + '</b>' + (it.lowAt != null && it.lowAt !== '' ? ' · low mark <b>' + esc(fmtQty(it.lowAt)) + '</b>' : '') + (structText(it) ? ' · ' + esc(structText(it)) : '') + '</div>' +
+          (sg ? '<div class="mvmeta">' + esc(sg.text) + '</div>' : '') +
+          '<div class="btnrow"><button class="btn small ghost" type="button" data-ordadd="' + esc(it.id) + '">➕ ADD TO THE ORDER</button></div></div>';
+      });
+    });
+    box.innerHTML = h;
+  }
+  function renderOrdCompose() {
+    var list = $('invOrdList'), sum = $('invOrdSummary');
+    if (!list) return;
+    if (!ordDraft.length) { list.innerHTML = '<p class="empty">Nothing on the order yet — add from the needs list, or pick any shelf item below.</p>'; if (sum) sum.textContent = ''; return; }
+    var byId = {};
+    ordDraft.forEach(function (e) { byId[e.itemId] = e; });
+    var its = ordDraft.map(function (e) { return itemsById[e.itemId] || { id: e.itemId, name: e.name, from: e.from }; });
+    var h = '';
+    groupBySupplier(its).forEach(function (g) {
+      h += '<div class="mvmeta" style="margin-top:.6rem"><b>Ordered from: ' + esc(supplierName(g.supplier)) + '</b></div>';
+      g.items.forEach(function (it) {
+        var e = byId[it.id];
+        h += '<div class="moverow"><div class="mvtop"><span><b>' + esc(e.name) + '</b></span><span class="mvdelta">' + esc(ordLineQtyText(it, e.uqty)) + '</span></div>' +
+          '<div class="btnrow"><button class="btn small ghost" type="button" data-ordrm="' + esc(it.id) + '">✕ Remove</button></div></div>';
+      });
+    });
+    list.innerHTML = h;
+    if (sum) {
+      var groups = {};
+      ordDraft.forEach(function (e) { groups[supplierOf(itemsById[e.itemId] || { from: e.from })] = 1; });
+      var n = Object.keys(groups).length;
+      sum.textContent = 'You are ordering: ' + ordDraft.map(function (e) { return e.name + ' — ' + ordLineQtyText(itemsById[e.itemId] || { name: e.name }, e.uqty); }).join(' — and ') + '. Filing writes ' + n + (n === 1 ? ' order' : ' orders') + ' — one per supplier.';
+    }
+  }
+  function ordItemShow() {
+    var sel = $('invOrdItem'), lab = $('invOrdQtyLabel'), st = $('invOrdStruct'), q = $('invOrdQty');
+    if (!sel) return;
+    var it = itemsById[sel.value];
+    if (!it) { if (lab) lab.innerHTML = '<b>Quantity</b>'; if (st) st.textContent = ''; return; }
+    var u = countUnitOf(it);
+    var sg = suggestFor(it);
+    if (lab) lab.innerHTML = '<b>Quantity</b> — ' + (u.unit === 'case' ? 'cases' : (u.unit === 'pallet' ? 'pallets' : 'items')) + (structText(it) ? ' (' + esc(structText(it)) + ')' : '');
+    if (st) st.textContent = 'On hand ' + fmtQty(it.qty) + ' ' + (it.unit || 'units') + ' in the warehouse' + (sg ? ' · ' + sg.text : ' · the shelf is healthy — order what you judge.');
+    if (q && document.activeElement !== q) q.value = sg ? String(sg.uqty) : '';
+  }
+  function renderOrdBoard() {
+    var board = $('invOrdBoard');
+    if (!board) return;
+    if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the orders…</p>'; return; }
+    var all = Object.keys(ordsById).map(function (id) { return ordsById[id]; });
+    all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+    if (!all.length) { board.innerHTML = '<p class="empty">No stock orders stand here — file the first one from the shelves above.</p>'; return; }
+    var bySup = {}, order = [];
+    all.forEach(function (o) { var s = trim(o.supplier); if (!bySup[s]) { bySup[s] = []; order.push(s); } bySup[s].push(o); });
+    order.sort(function (a, b) { if (a === '') return 1; if (b === '') return -1; return a.toLowerCase() < b.toLowerCase() ? -1 : 1; });
+    var h = '';
+    order.forEach(function (s) {
+      h += '<div class="mvmeta" style="margin-top:.6rem"><b>Ordered from: ' + esc(supplierName(s)) + '</b></div>';
+      bySup[s].forEach(function (o) {
+        var rc = ordRecvById[o.id];
+        h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(reqItemsText(o)) + '</span></div>' +
+          '<div class="mvmeta">filed by <b>' + esc(o.by || '—') + '</b> · ' + esc(fmtWhen(o.at)) + (o.note ? ' · “' + esc(o.note) + '”' : '') + '</div>';
+        if (rc) h += '<div class="mvmeta">✅ <b>Received</b> by <b>' + esc(rc.by || '—') + '</b>, ' + esc(fmtWhen(rc.at)) + ' — the stock is on the shelf.</div>';
+        else {
+          h += '<div class="mvmeta">🟠 <b>Placed</b> — waiting to come in.</div>';
+          if (myLeadRole) h += '<div class="btnrow"><button class="btn small" type="button" data-ordrecv="' + esc(o.id) + '">✅ RECEIVED — stock it in</button></div>';
+        }
+        h += '</div>';
+      });
+    });
+    board.innerHTML = h;
+  }
+  function renderFromList() {
+    var dl = $('invFromNames');
+    if (!dl) return;
+    var seen = {}, h = '';
+    itemList().forEach(function (it) { var s = supplierOf(it); if (s && !seen[s]) { seen[s] = 1; h += '<option value="' + esc(s) + '">'; } });
+    if (dl.innerHTML !== h) dl.innerHTML = h;
+  }
+  function renderOrders() {
+    var panel = $('invOrdPanel');
+    if (!panel) return;
+    panel.style.display = ordOpen ? '' : 'none';
+    if (!myLeadRole) return;
+    var sel = $('invOrdItem');
+    if (sel) {
+      var curVal = sel.value;
+      var h = '';
+      groupBySupplier(itemList()).forEach(function (g) {
+        h += '<optgroup label="Ordered from: ' + esc(supplierName(g.supplier)) + '">';
+        g.items.forEach(function (it) { h += '<option value="' + esc(it.id) + '">' + esc(it.name) + '</option>'; });
+        h += '</optgroup>';
+      });
+      if (sel.innerHTML !== h) { sel.innerHTML = h; if (curVal && itemsById[curVal]) sel.value = curVal; }
+    }
+    renderOrdNeeds();
+    renderOrdCompose();
+    ordItemShow();
+    renderOrdBoard();
+    renderFromList();
+  }
+  function ordFlash(txt) { var f = $('invOrdFlash'); if (f) f.textContent = txt; }
+  function ordAdd(itemId, uqtyOverride) {
+    var it = itemsById[itemId];
+    if (!it) return;
+    var qv = uqtyOverride;
+    if (qv == null) { var sg = suggestFor(it); qv = sg ? sg.uqty : 0; }
+    var found = -1;
+    ordDraft.forEach(function (e, i) { if (e.itemId === itemId) found = i; });
+    var entry = { itemId: itemId, name: it.name, from: supplierOf(it), uqty: qv };
+    if (found >= 0) ordDraft[found] = entry; else ordDraft.push(entry);
+    renderOrdCompose();
+  }
+  $('invOrdOpen').addEventListener('click', function () { ordOpen = !ordOpen; renderOrders(); });
+  $('invOrdItem').addEventListener('change', ordItemShow);
+  $('invOrdNeeds').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== ev.currentTarget) { if (t.getAttribute && t.getAttribute('data-ordadd')) { ordAdd(t.getAttribute('data-ordadd')); return; } t = t.parentNode; }
+  });
+  $('invOrdList').addEventListener('click', function (ev) {
+    var t = ev.target;
     while (t && t !== ev.currentTarget) {
-      if (t.getAttribute && t.getAttribute('data-rqconfirm')) { doConfirmDrop(t.getAttribute('data-rqconfirm')); return; }
+      if (t.getAttribute && t.getAttribute('data-ordrm') != null) {
+        var rid = t.getAttribute('data-ordrm');
+        ordDraft = ordDraft.filter(function (e) { return e.itemId !== rid; });
+        renderOrdCompose();
+        return;
+      }
+      t = t.parentNode;
+    }
+  });
+  $('invOrdAdd').addEventListener('click', function () {
+    var st = $('invOrdStatus');
+    var sel = $('invOrdItem');
+    var it = sel ? itemsById[sel.value] : null;
+    if (!it) { st.textContent = 'Pick an item first.'; return; }
+    var raw = trim($('invOrdQty').value), v = Number(raw);
+    var u = countUnitOf(it);
+    if (raw === '' || isNaN(v) || v <= 0) { st.textContent = 'A quantity over zero is needed.'; $('invOrdQty').focus(); return; }
+    if (u.unit !== 'single' && Math.floor(v) !== v) { st.textContent = 'Cases and pallets are whole numbers.'; $('invOrdQty').focus(); return; }
+    ordAdd(it.id, v);
+    st.textContent = '';
+  });
+  $('invOrdFile').addEventListener('click', function () {
+    var st = $('invOrdStatus');
+    if (!cur || !myLeadRole) return;
+    if (!ordDraft.length) { st.textContent = 'Add what needs ordering first — from the needs list or the item picker.'; return; }
+    var note = trim($('invOrdNote').value);
+    var its = ordDraft.map(function (e) { return itemsById[e.itemId] || { id: e.itemId, name: e.name, from: e.from }; });
+    var byId = {};
+    ordDraft.forEach(function (e) { byId[e.itemId] = e; });
+    var filed = 0;
+    groupBySupplier(its).forEach(function (g) {
+      var lines = g.items.map(function (it) { return ordLineFrom(it, byId[it.id].uqty); }).filter(function (ln) { return ln.qty > 0; });
+      if (!lines.length) return;
+      var rec = { v: 1, id: newId('iord'), supplier: g.supplier, items: lines, note: note, by: myName, at: new Date().toISOString(), status: 'placed' };
+      writeRec('invorder:', rec, function () {});
+      ordsById[rec.id] = rec;
+      overlayOrd(rec.id, { rec: rec });
+      filed++;
+    });
+    ordDraft = [];
+    $('invOrdNote').value = ''; $('invOrdQty').value = '';
+    ordFlash('✅ Filed ' + filed + (filed === 1 ? ' stock order' : ' stock orders') + ' — one per supplier, standing in Orders needed below.');
+    render();
+  });
+  function doReceiveOrder(id) {
+    if (!myLeadRole || ordRecvById[id]) return;
+    var o = ordsById[id];
+    if (!o) return;
+    (o.items || []).forEach(function (ln) {
+      var it = shelfItemByName(ln.name);
+      if (it) writeMove(it, 'restock', num(ln.qty), 'Stock order', round3(num(it.qty) + num(ln.qty)));
+      else {
+        var nit = { v: 1, id: newId('inv'), name: ln.name, unit: 'each', qty: 0 };
+        if (ln.perCase != null) nit.perCase = ln.perCase;
+        if (ln.casesPerPallet != null) nit.casesPerPallet = ln.casesPerPallet;
+        if (o.supplier) nit.from = o.supplier;
+        writeMove(nit, 'restock', num(ln.qty), 'Stock order', num(ln.qty));
+      }
+    });
+    var rrec = { v: 1, id: newId('iorc'), ord: id, by: myName, at: new Date().toISOString() };
+    writeRec('invorder-recv:', rrec, function () {});
+    ordRecvById[id] = rrec;
+    overlayOrd(id, { recv: rrec });
+    ordFlash('✅ Received — ' + reqItemsText(o) + ' is on the shelf.');
+    render();
+  }
+  $('invOrdBoard').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== ev.currentTarget) { if (t.getAttribute && t.getAttribute('data-ordrecv')) { doReceiveOrder(t.getAttribute('data-ordrecv')); return; } t = t.parentNode; }
+  });
+
+  /* ---------- 🗄️ THE INVENTORY DATABASE (owner + manager) ----------
+     a read-only window over the same records: the shelf store for
+     the shelf rows, the inv-count: filings for last-counted and the
+     count history — the same numbers the warehouse list and the
+     Reports sheets read, so the book agrees with itself. */
+  function shelfQtyText(it) {
+    var q = num(it.qty), u = it.unit || 'units';
+    var t = fmtQty(q) + ' ' + u;
+    var cu = countUnitOf(it);
+    if (cu.unit === 'pallet') {
+      if (q > 0 && q % cu.per === 0) t += ' — ' + fmtBig(q / cu.per) + ' ' + palletWord(q / cu.per) + ' on hand';
+      else if (q > 0 && num(it.perCase) > 0 && q % num(it.perCase) === 0) t += ' — ' + fmtQty(q / num(it.perCase)) + ' ' + caseWord(q / num(it.perCase)) + ' on hand';
+      t += ' (' + structText(it) + ')';
+    } else if (cu.unit === 'case') {
+      if (q > 0 && q % num(it.perCase) === 0) t += ' — ' + fmtQty(q / num(it.perCase)) + ' ' + caseWord(q / num(it.perCase)) + ' on hand';
+      t += ' (' + fmtQty(it.perCase) + ' per case)';
+    }
+    return t;
+  }
+  function lastCountLineFor(it) {
+    for (var i = 0; i < countsList.length; i++) {
+      var c = countsList[i];
+      var lines = c.lines || [];
+      for (var j = 0; j < lines.length; j++) {
+        var ln = lines[j];
+        if ((ln.itemId && ln.itemId === it.id) || (!ln.itemId && sameName(ln.name, it.name))) return { count: c, line: ln };
+      }
+    }
+    return null;
+  }
+  function countKindLabel(c) {
+    if (c.phase && TK_KINDS[c.phase]) return TK_KINDS[c.phase];
+    return c.kind === 'monthly' ? '🗓️ Monthly' : '🔢 Weekly count';
+  }
+  function renderDb() {
+    var shelfBox = $('invDbShelf'), cntBox = $('invDbCounts');
+    if (!shelfBox || !cntBox) return;
+    if (!myLeadRole) return;
+    if (!cur || !loaded) { shelfBox.innerHTML = '<p class="empty">Reading the database…</p>'; cntBox.innerHTML = ''; return; }
+    var items = itemList();
+    if (!items.length) shelfBox.innerHTML = '<p class="empty">The shelf is empty — the database starts when the stock does.</p>';
+    else {
+      var h = '<table class="gtable"><thead><tr><th>Item</th><th>On hand</th><th>Low line</th><th>Last counted</th><th>Ordered from</th></tr></thead><tbody>';
+      items.forEach(function (it) {
+        var lc = lastCountLineFor(it);
+        h += '<tr><td><b>' + esc(it.name) + '</b></td>' +
+          '<td>' + esc(shelfQtyText(it)) + '</td>' +
+          '<td>' + (it.lowAt != null && it.lowAt !== '' ? esc(fmtQty(it.lowAt)) : '—') + '</td>' +
+          '<td>' + (lc ? esc(countQtyText(lc.line)) + '<div class="gsub">' + esc(fmtWhen(lc.count.at)) + ' · by ' + esc(lc.count.by || '—') + '</div>' : '— never counted') + '</td>' +
+          '<td>' + (supplierOf(it) ? esc(supplierOf(it)) : '—') + '</td></tr>';
+      });
+      h += '</tbody></table>';
+      shelfBox.innerHTML = h;
+    }
+    if (!countsList.length) { cntBox.innerHTML = '<p class="empty">No counts filed yet — 🧮 Take inventory files the first one.</p>'; return; }
+    var h2 = '';
+    countsList.forEach(function (c) {
+      var ck = countKeyOf(c);
+      var lines = c.lines || [];
+      h2 += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(countKindLabel(c)) + '</span><span>' + lines.length + (lines.length === 1 ? ' item' : ' items') + '</span></div>' +
+        '<div class="mvmeta">filed by <b>' + esc(c.by || '—') + '</b> · ' + esc(fmtWhen(c.at)) + (c.period ? ' · ' + esc(c.period) : '') + '</div>';
+      if (dbOpenCount === ck) {
+        h2 += '<div class="mvmeta">' + lines.map(function (ln) { return esc(countLineText(ln)) + (ln.skipped ? ' · skipped' : ''); }).join('<br>') + '</div>';
+      } else {
+        h2 += '<div class="btnrow"><button class="btn small ghost" type="button" data-dbopen="' + esc(ck) + '">Open the sheet</button></div>';
+      }
+      h2 += '</div>';
+    });
+    cntBox.innerHTML = h2;
+  }
+  $('invDbCounts').addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== ev.currentTarget) {
+      if (t.getAttribute && t.getAttribute('data-dbopen')) { dbOpenCount = t.getAttribute('data-dbopen'); renderDb(); return; }
       t = t.parentNode;
     }
   });
