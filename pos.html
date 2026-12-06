@@ -4220,6 +4220,134 @@ function fetchRoom(room, limit) {
   }
   window.__powGuestReceipt = { text: grReceiptText, send: grSendReceipt, buttonsFor: grButtonsFor, open: grOpenCompose, status: grStatus };
 /* POW-GUESTRECEIPT-END */
+/* POW-SENDRCPT-START */
+  /* ---------- 📩 SEND THE RECEIPT TO THE GUEST (POW-SENDRCPT, Dec 6, 2026) ----------
+     Trevor's order: "Make it so you can send the receipt of guest to
+     guest smartphone through email or text message so they can settle
+     payment on own device."
+     On every OPEN tab in the Tab Manager — the panel where the settle
+     actions live — one more button stands: 📩 Send receipt to guest.
+     It asks for the guest's email OR phone (one field, prefilled from
+     the contact riding the order when the workplace already holds
+     it), then:
+       📧 Email receipt — subject "Your receipt from <Business>" and
+         the receipt in plain text (business, item lines with
+         quantities and prices, subtotal, tax lines, tip when one
+         stands, adjustments folded, TOTAL), ending "Settle your tab
+         here:" + the tab window link (spTabLink — the same link the
+         receipt's own SETTLE YOUR TAB section carries), where the
+         guest settles on their own phone;
+       💬 Text receipt — the short form: business, total, same link.
+     The honesty law stands, as with every POW send: POW has no mail
+     or text server of its own. A tap queues ONE notify:
+     {kind:'receipt'} outbox record in the orders room — the family's
+     shape, the guest-receipt send's own record (grSendReceipt),
+     fields for fields, the guest contact and the pay link riding —
+     for the future sending service, AND opens the staff member's own
+     Mail / Messages app composed; the note on the card says exactly
+     that. POW never claims it sent anything. A tab with no items
+     grows no button. A tab already settled (a pay: record stands)
+     sends the receipt with the family's settled line in place of the
+     settle line, the tab link still riding for the guest to open. */
+  var srOpenFor = null;   /* oid whose guest-send panel stands open (this device only) */
+  var srStatus = {};      /* oid -> the plain-words note standing on the card (this device only) */
+  function srTotals(e) {
+    var o = e.o, oid = e.row.id;
+    var math = spAdjustMath(o, oid, roomRows);
+    var gt = spGuestTipFor(oid);
+    var tip = gt ? round2(gt.amt) : ((typeof o.tip === 'number' && isFinite(o.tip)) ? round2(o.tip) : 0);
+    var pay = stlPayFor(oid);
+    var total = pay ? round2(((typeof pay.total === 'number' && isFinite(pay.total)) ? pay.total : math.eff) + ((typeof pay.tip === 'number' && isFinite(pay.tip)) ? pay.tip : tip)) : round2(math.eff + tip);
+    return { math: math, tip: tip, pay: pay, total: total };
+  }
+  function srReceiptBody(e) {
+    var o = e.o, oid = e.row.id, t = srTotals(e), L = [];
+    L.push(spEst());
+    L.push('Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' · for ' + o.forName : ''));
+    L.push('--------------------------------');
+    o.items.forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); });
+    L.push('--------------------------------');
+    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    L.push('Subtotal: ' + money(sub));
+    if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {   /* 🧾 POW-TAXLINES, the receipt's own split rule */
+      if (o.taxStateAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('State tax: ' + money(o.taxStateAmt));
+      if (o.taxFedAmt > 0 || (o.taxStateAmt === 0 && o.taxFedAmt === 0)) L.push('Federal tax: ' + money(o.taxFedAmt));
+    }
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
+    if (t.tip > 0) L.push('Tip: ' + money(t.tip));
+    if (t.math.removed > 0) L.push('Removed items: −' + money(t.math.removed));
+    if (t.math.discounts > 0) L.push('Discount: −' + money(t.math.discounts));
+    L.push('TOTAL: ' + money(t.total));
+    if (t.pay) { L.push('✓ SETTLED — ' + money(t.total) + ' paid'); L.push('Your tab: ' + spTabLink(oid)); }
+    else L.push('Settle your tab here: ' + spTabLink(oid));
+    return L.join('\n');
+  }
+  function srSmsBody(e) {
+    var t = srTotals(e);
+    return spEst() + ' — Order #' + e.o.n + ' · TOTAL ' + money(t.total) + (t.pay ? ' · paid. Your tab: ' : '. Settle your tab here: ') + spTabLink(e.row.id);
+  }
+  function srSend(e, channel) {
+    var o = e.o, oid = e.row.id;
+    var inp = $('srTo-' + oid), to = inp ? trim(inp.value) : '';
+    if (channel === 'email' && !(to.indexOf('@') > 0)) { srStatus[oid] = 'Type the guest\'s email address first — or tap 💬 Text receipt with their phone number.'; var n1 = $('srNote-' + oid); if (n1) n1.textContent = srStatus[oid]; else tmRender(); return false; }
+    if (channel === 'text' && spCustDigits(to).length < 7) { srStatus[oid] = 'Type the guest\'s phone number first — or tap 📧 Email receipt with their email.'; var n2 = $('srNote-' + oid); if (n2) n2.textContent = srStatus[oid]; else tmRender(); return false; }
+    var body = channel === 'email' ? srReceiptBody(e) : srSmsBody(e);
+    var cust = spCustFromOrder(o) || {};
+    var rec = { v: 1, kind: 'receipt', oid: oid, channel: channel, to: to, email: channel === 'email' ? to : (cust.email || ''), phone: channel === 'text' ? to : (cust.phone || ''), via: channel, body: body, link: spTabLink(oid), at: new Date().toISOString(), by: myName, sent: 0 };
+    insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(rec), function () {});
+    var url = channel === 'email'
+      ? 'mailto:' + to + '?subject=' + encodeURIComponent('Your receipt from ' + spEst()) + '&body=' + encodeURIComponent(body)
+      : 'sms:' + to.replace(/[^0-9+]/g, '') + '?&body=' + encodeURIComponent(body);
+    grOpenCompose(url);
+    srStatus[oid] = channel === 'email'
+      ? '📧 Receipt opened in your Mail app, addressed to ' + to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)'
+      : '💬 Receipt opened in your Messages app, addressed to ' + to + ' — tap send there to send it to your guest. (POW queued the request; your app does the sending.)';
+    tmRender();
+    return true;
+  }
+  function srPanelFor(e) {
+    var o = e.o, oid = e.row.id;
+    if (!o.items || !o.items.length) return null;   /* a tab with no items grows no send button */
+    var wrap = document.createElement('div');
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.className = 'btn small'; btn.style.marginTop = '.5rem'; btn.textContent = '📩 Send receipt to guest';
+    btn.addEventListener('click', function () { srOpenFor = (srOpenFor === oid) ? null : oid; tmRender(); });
+    wrap.appendChild(btn);
+    if (srOpenFor === oid) {
+      var cust = spCustFromOrder(o);
+      var panel = document.createElement('div');
+      panel.style.marginTop = '.45rem';
+      var lab = document.createElement('div'); lab.className = 'onote';
+      lab.textContent = 'The guest settles on their own phone — the receipt carries the tab link. POW has no mail server of its own: your own Mail / Messages app opens with it composed, and POW queues the request for the sending service.';
+      panel.appendChild(lab);
+      var row = document.createElement('div');
+      row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.marginTop = '.35rem'; row.style.alignItems = 'center';
+      var inp = document.createElement('input');
+      inp.type = 'text'; inp.id = 'srTo-' + oid; inp.placeholder = 'Guest email or phone'; inp.style.maxWidth = '220px';
+      if (cust) inp.value = cust.email || cust.phone || '';
+      row.appendChild(inp);
+      var eb = document.createElement('button');
+      eb.type = 'button'; eb.className = 'btn small ghost'; eb.textContent = '📧 Email receipt';
+      eb.addEventListener('click', function () { srSend(e, 'email'); });
+      row.appendChild(eb);
+      var tb = document.createElement('button');
+      tb.type = 'button'; tb.className = 'btn small ghost'; tb.textContent = '💬 Text receipt';
+      tb.addEventListener('click', function () { srSend(e, 'text'); });
+      row.appendChild(tb);
+      panel.appendChild(row);
+      var note = document.createElement('div');
+      note.className = 'onote'; note.id = 'srNote-' + oid; note.textContent = srStatus[oid] || '';
+      panel.appendChild(note);
+      wrap.appendChild(panel);
+    } else if (srStatus[oid]) {
+      var st = document.createElement('div');
+      st.className = 'onote'; st.id = 'srNote-' + oid; st.textContent = srStatus[oid];
+      wrap.appendChild(st);
+    }
+    return wrap;
+  }
+/* POW-SENDRCPT-END */
 
 /* POW-GIFTSEND-START */
   /* ---------- 🎁 SEND THE GIFT CARD (POW-GIFTSEND, Dec 5, 2026) ----------
@@ -4780,6 +4908,7 @@ function fetchRoom(room, limit) {
       div.appendChild(act);
       if (ttPickerOid === oid && ttCanTransfer(holder)) div.appendChild(ttPickerFor(e, holder));
       var grt = grButtonsFor(e, null); if (grt) div.appendChild(grt);
+      var srp = srPanelFor(e); if (srp) div.appendChild(srp);   /* POW-SENDRCPT wiring */
       if (psStatus[oid]) { var psn2 = document.createElement('div'); psn2.className = 'onote'; psn2.textContent = psStatus[oid]; div.appendChild(psn2); }   /* POW-PAYSENDPREF: the send's plain-words note */
       var lk = document.createElement('div');
       lk.id = 'tmLink-' + oid; lk.className = 'onote'; lk.style.display = 'none'; lk.style.wordBreak = 'break-all';
