@@ -306,10 +306,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div id="invRqList"></div>
         <div class="statusline" id="invRqSummary"></div>
         <div class="fld">
-          <label for="invRqName"><b>Item</b> — choose from the warehouse list or type; its warehouse stock shows as you go, and anything else can be asked for too</label>
-          <input type="text" id="invRqName" list="invTkNames" maxlength="60" placeholder="e.g. Coca Cola" autocomplete="off">
+          <label for="invRqItem"><b>Item</b> — choose from the warehouse drop menu; its warehouse stock shows as you go</label>
+          <select id="invRqItem"></select>
         </div>
         <div class="statusline" id="invRqStock"></div>
+        <div id="invRqTypeWrap" style="display:none">
+          <div class="fld">
+            <label for="invRqName"><b>Item name</b> — type an item the warehouse doesn't carry yet</label>
+            <input type="text" id="invRqName" list="invTkNames" maxlength="60" placeholder="e.g. Dragon Fruit Soda" autocomplete="off">
+          </div>
+        </div>
+        <p class="fineprint"><a href="#" id="invRqTypeToggle">Not in the warehouse? Type it instead</a></p>
         <div class="fld">
           <label><b>Pallet, case, or single item</b> — ask by the pallet, by the case, or as single items</label>
           <div class="tkkind" role="radiogroup" aria-label="Pallet, case, or single item">
@@ -2213,6 +2220,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('invRqPanel').style.display = (reqOpen && me) ? '' : 'none';
     rqStockShow();
     renderReqCompose();
+    renderRqDrop();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
     var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return myLeadRole ? reqVisible(q) : sameName(q.by, myName); });
     all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
@@ -2371,6 +2379,100 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       t = t.parentNode;
     }
   });
+  /* ---------- the warehouse drop menu on the request form
+     (Trevor's refinement, Dec 6, 2026, 17:28 CT): "Make it so the
+     items opens up into a drop menu of the different items to
+     select instead of a type." The item entry is a drop menu
+     listing every standing warehouse shelf item for this
+     workplace: its name + on-hand in its own unit with the case
+     and pallet equivalents (shelfQtyText's own words). Choosing
+     an item is the way a shelf item enters the request: its
+     exact shelf name goes into the form's item box (byte-
+     identical, so the ask matches the shelf), the ask switches
+     to the item's own counting mode, and the form's own
+     machinery (rqStockShow / rqModeShow) speaks the stock word
+     and fills the case and pallet structure from the shelf
+     record — so the filed invreq: line carries the shelf's
+     perCase / casesPerPallet exactly as the tap-picker build
+     proved. Typing stands only as the slim escape: "Not in the
+     warehouse? Type it instead" reveals the item box for stock
+     the warehouse does not carry yet, feeding the same add path.
+     An empty warehouse leaves one disabled word standing in the
+     menu: "The warehouse shelf is empty". */
+  function renderRqDrop() {
+    var sel = $('invRqItem');
+    if (!sel) return;
+    var items = itemList();
+    if (!items.length) {
+      sel.innerHTML = '<option value="" disabled selected>The warehouse shelf is empty</option>';
+      return;
+    }
+    var h = '<option value="">Choose an item from the warehouse…</option>';
+    items.forEach(function (it) {
+      h += '<option value="' + esc(it.id) + '">' + esc(it.name + ' — ' + shelfQtyText(it)) + '</option>';
+    });
+    sel.innerHTML = h;
+    /* the menu mirrors the name the form already carries, so a
+       refresh while stock moves never loses the chosen item, and
+       a typed escape name leaves the menu standing at the top */
+    sel.value = '';
+    var curName = trim($('invRqName').value);
+    if (curName) items.forEach(function (it) { if (sameName(it.name, curName)) sel.value = it.id; });
+  }
+  function rqDropChoose() {
+    var sel = $('invRqItem');
+    var id = sel ? sel.value : '';
+    if (!id) {
+      $('invRqName').value = '';
+      rqStockShow();
+      rqModeShow();
+      return;
+    }
+    var it = null;
+    itemList().forEach(function (x) { if (x.id === id) it = x; });
+    if (!it) { renderRqDrop(); return; }
+    $('invRqName').value = it.name;
+    var cu = countUnitOf(it);
+    var radio = cu.unit === 'pallet' ? $('invRqModePallet') : (cu.unit === 'case' ? $('invRqModeCase') : $('invRqModeSingle'));
+    if (radio) radio.checked = true;
+    rqStockShow();
+    rqModeShow();
+    var qf = cu.unit === 'pallet' ? $('invRqPallets') : (cu.unit === 'case' ? $('invRqCases') : $('invRqQty'));
+    if (qf) qf.focus();
+  }
+  $('invRqItem').addEventListener('change', rqDropChoose);
+  /* after an ADD the form's own handler clears the item box; the
+     menu follows it back to the top so the next item starts fresh
+     (a refused add leaves the name standing, and the menu keeps
+     the choice standing with it) */
+  $('invRqAdd').addEventListener('click', function () {
+    if (!trim($('invRqName').value)) { var sel = $('invRqItem'); if (sel) sel.value = ''; }
+  });
+  /* typing in the escape box unpicks the menu the moment the words
+     stop naming the chosen shelf item — one source of truth: the
+     item box the add path reads */
+  $('invRqName').addEventListener('input', function () {
+    var sel = $('invRqItem');
+    if (!sel || !sel.value) return;
+    var it = null;
+    itemList().forEach(function (x) { if (x.id === sel.value) it = x; });
+    if (it && !sameName(it.name, trim($('invRqName').value))) sel.value = '';
+  });
+  var rqTypeOpen = false;
+  function renderRqType() {
+    var wrap = $('invRqTypeWrap');
+    if (wrap) wrap.style.display = rqTypeOpen ? '' : 'none';
+    var t = $('invRqTypeToggle');
+    if (t) t.textContent = rqTypeOpen ? 'Use the warehouse drop menu instead' : 'Not in the warehouse? Type it instead';
+  }
+  $('invRqTypeToggle').addEventListener('click', function (ev) {
+    ev.preventDefault();
+    rqTypeOpen = !rqTypeOpen;
+    renderRqType();
+    if (rqTypeOpen) { var n = $('invRqName'); if (n) n.focus(); }
+  });
+  renderRqDrop();
+  renderRqType();
   $('invRqFile').addEventListener('click', function () {
     var st = $('invRqStatus');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
@@ -3276,6 +3378,12 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 .powcTkWinTxt{white-space:pre-wrap;word-wrap:break-word;font-size:13px}
 .powcTkWinActs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
 .powcTkWinActs .powcTkBtn{margin-top:0}
+#powcBtn.inhead{position:relative;right:auto;bottom:auto;width:44px;height:44px;margin-left:auto;flex:0 0 auto;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+#powcBtn.inhead svg{width:19px;height:19px}
+#powcBtn.inhead + .pow-mark,#powcBtn.inhead + .powmark,#powcBtn.inhead + #powMark{margin-left:0}
+#powcThemeSlot{display:inline-flex;align-items:center;flex:none}
+#powcThemeSlot:empty{display:none}
+#powcBubble #powThemeBtn{position:static;margin:0;background:none;color:inherit;border:1px solid currentColor;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;line-height:1.25;box-shadow:none;cursor:pointer;flex:none}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -3508,6 +3616,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     bub.className = 'powcCard'; bub.id = 'powcBubble'; bub.style.display = 'none';
     bub.innerHTML =
       '<div class="powcHead"><span class="powcChan" id="powcChanName"></span>' +
+      '<span id="powcThemeSlot"></span>' +
       '<button type="button" class="powcSwitch" id="powcSwitch"></button></div>' +
       '<div id="powcNow"><span class="powcWho" id="powcWho">Quiet on this channel.</span><span class="powcWhen" id="powcWhen"></span>' +
       '<div class="powcTxt" id="powcTxt">Your station rides with you — bursts on your channel play here, on any page.</div></div>' +
@@ -3532,7 +3641,49 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     wireTalk($('powcTalk'));
     $('powcTkList').addEventListener('change', tkOnChange);
     $('powcTkList').addEventListener('click', tkOnClick);
+    placeRadio();
+    hostTheme();
     paintStation();
+  }
+  /* ============ the header slot — Trevor, Dec 6, 2026, 17:13 CT ============
+     The radio stands in the header, in the light/dark button's slot beside
+     the wordmark, where it is seen at a glance — and the light/dark button
+     moves into this bubble, beside the WT switch, so neither is ever lost.
+     A page whose header offers no wordmark keeps the floating button. */
+  function powcMark() {
+    var heads = document.querySelectorAll('header');
+    for (var i = 0; i < heads.length; i++) { var m = heads[i].querySelector('.pow-mark,.powmark,#powMark'); if (m) return m; }
+    return document.querySelector('.pow-mark,.powmark');
+  }
+  function placeRadio() {
+    var btn = $('powcBtn'); if (!btn) return;
+    var mark = powcMark();
+    if (mark && mark.parentNode && mark !== btn) {
+      mark.parentNode.insertBefore(btn, mark);
+      btn.classList.add('inhead');
+    }
+  }
+  function themeEffHere() {
+    if (window.__powThemeEff) { try { return window.__powThemeEff(); } catch (e) {} }
+    var t = null; try { t = localStorage.getItem('powThemeV1'); } catch (e) {}
+    if (t === 'light' || t === 'dark') return t;
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  }
+  function hostTheme() {
+    var slot = $('powcThemeSlot'); if (!slot) return;
+    var tb = document.getElementById('powThemeBtn');
+    if (tb) { slot.appendChild(tb); return; }
+    tb = document.createElement('button');
+    tb.type = 'button'; tb.id = 'powThemeBtn'; tb.className = 'pow-theme-btn'; tb.setAttribute('data-powc-made', '1');
+    function label() { var t = themeEffHere(); tb.textContent = (t === 'light') ? '\u263e' : '\u2600'; tb.title = (t === 'light') ? 'Switch to dark mode' : 'Switch to light mode'; tb.setAttribute('aria-label', tb.title); }
+    tb.addEventListener('click', function () {
+      try { localStorage.setItem('powThemeV1', themeEffHere() === 'light' ? 'dark' : 'light'); } catch (e) {}
+      if (window.__powApplyTheme) { window.__powApplyTheme(); }
+      else { document.documentElement.classList.toggle('light', themeEffHere() === 'light'); }
+      label();
+    });
+    label();
+    slot.appendChild(tb);
   }
   function paintStation() {
     var btn = $('powcBtn'); if (!btn || !station) return;
