@@ -2171,22 +2171,35 @@ label();
     gtSb = window.supabase.createClient(SB_URL, SB_KEY);
     return gtSb;
   }
-  function gtFetch(limit) {
+  function gtFetchRoom(room, limit) {
     return new Promise(function (res) {
       var c = gtClient();
       if (!c) { res(null); return; }
-      c.from('chat_messages').select('id,hero_name,body,created_at').eq('room', gtRoom).order('created_at', { ascending: false }).limit(limit || 300)
+      c.from('chat_messages').select('id,room,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 300)
         .then(function (r) { res((r && r.data) || []); }, function () { res(null); });
     });
   }
-  function gtInsert(body, hero) {
+  function gtFetch(limit) { return gtFetchRoom(gtRoom, limit); }
+  /* POW-PAYFIX: the workplace's rooms — every station room of this
+     one business (orders:<wp>:<code>); gift cards live business-wide */
+  var gtWpPrefix = 'orders:' + slug(gtCh || gtWp) + ':';
+  function gtFetchWp(limit) {
     return new Promise(function (res) {
       var c = gtClient();
       if (!c) { res(null); return; }
-      c.from('chat_messages').insert({ user_id: null, hero_name: hero || 'Guest', body: body, room: gtRoom }).select('id,user_id,hero_name,body,created_at')
+      c.from('chat_messages').select('id,room,hero_name,body,created_at').like('room', gtWpPrefix + '%').order('created_at', { ascending: false }).limit(limit || 500)
+        .then(function (r) { res((r && r.data) || []); }, function () { res(null); });
+    });
+  }
+  function gtInsertRoom(body, hero, room) {
+    return new Promise(function (res) {
+      var c = gtClient();
+      if (!c) { res(null); return; }
+      c.from('chat_messages').insert({ user_id: null, hero_name: hero || 'Guest', body: body, room: room }).select('id,user_id,hero_name,body,created_at')
         .then(function (r) { res(r && r.data ? r.data[0] : null); }, function () { res(null); });
     });
   }
+  function gtInsert(body, hero) { return gtInsertRoom(body, hero, gtRoom); }
 
   /* ---------- record parsing — the family's shapes, mirrored ---------- */
   function jparse(body, prefix) {
@@ -2227,6 +2240,29 @@ label();
       if (key && !m[key]) m[key] = g;
     });
     return m;
+  }
+  /* POW-PAYFIX: find a gift card across the whole workplace. The
+     tab's own room stands first (its standing record for the code
+     wins); otherwise the newest standing record in any of the
+     business's rooms is the card, and that room is its HOME — the
+     redemption marker and any remainder are written there, so the
+     card can never spend twice in any room. wpRows arrive
+     newest-first; the first record seen per (room, code) is that
+     room's standing record for the code. */
+  function gtGiftSearch(rows, wpRows, code) {
+    var own = gtGiftByCode(rows)[code] || null;
+    if (own) return { card: own, room: gtRoom };
+    var seen = {}, found = null;
+    (wpRows || []).forEach(function (r) {
+      if (found) return;
+      var g = gtParseGift(r.body);
+      if (!g) return;
+      var key = String(r.room || '') + '|' + trim(g.code).toUpperCase();
+      if (seen[key]) return;
+      seen[key] = 1;
+      if (trim(g.code).toUpperCase() === code) found = { card: g, room: r.room || gtRoom };
+    });
+    return found;
   }
 
   /* the settle-up math — POW-SETTLEFIX's formula, mirrored exactly:
@@ -2420,6 +2456,10 @@ label();
      state replaces it), and it lives only in this guest window.
      POW never holds money; a gift card is the business's own
      card, and no copy here claims otherwise. */
+  /* POW-PAYFIX (Dec 5, 2026): gift cards belong to the BUSINESS,
+     not to one station's room — the lookup searches every room of
+     the workplace, the marker + remainder land in the card's home
+     room, and the adjust: stays in the tab's room (gtApplyGift). */
   function gtGiftRowHtml(m) {
     if (!m || m.pay) return '';
     var h = '<div class="gt-gift"><h2 style="text-align:center;margin-top:.4rem">🎁 HAVE A GIFT CARD?</h2>';
@@ -2442,31 +2482,47 @@ label();
       var fresh = gtBuildModel(rows);
       if (!fresh.found || String(fresh.oid) !== String(m.oid)) { done('That could not be checked — ask your server and they\'ll resend your tab.'); return; }
       if (fresh.pay) { done('This tab is already closed.'); return; }
-      var card = gtGiftByCode(rows)[code] || null;
-      if (!card) { done('That code doesn\'t match a gift card here.'); return; }
-      if (card.redeemed) { done('That gift card has already been redeemed.'); return; }
-      var cardAmt = round2(Number(card.amt) || 0);
-      if (!(cardAmt > 0)) { done('That gift card has no balance left.'); return; }
-      var applied = round2(Math.min(cardAmt, fresh.math.eff));
-      if (!(applied > 0)) { done('Your tab is already at $0.00 — there\'s nothing for the gift card to cover.'); return; }
-      var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
-      var left = round2(cardAmt - applied), newDue = round2(fresh.math.eff - applied), at = new Date().toISOString();
-      gtInsert('adjust:' + JSON.stringify({ oid: fresh.oid, kind: 'discount', amt: applied, reason: 'Gift card ' + code, by: hero, at: at }), hero).then(function (r1) {
-        if (!r1) { done('That could not be applied — check your connection and try again.'); return; }
-        gtInsert('gift:' + JSON.stringify({ code: code, amt: cardAmt, appliedAmt: applied, oid: fresh.oid, redeemed: 1, at: at }), hero).then(function () {
-          function finish() {
-            var msg;
-            if (left > 0) msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '. You still have ' + money(left) + ' on gift card ' + code + '-R — keep that code.';
-            else if (newDue <= 0) msg = '🎁 ' + money(applied) + ' applied — your tab is covered by the gift card. Your server will close it out.';
-            else msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '.';
-            gtState.giftBusy = false;
-            gtState.giftMsg = msg;
-            gtLoad();
-          }
-          if (left > 0) gtInsert('gift:' + JSON.stringify({ code: code + '-R', amt: left, oid: null, redeemed: 0, at: at }), hero).then(function () { finish(); });
-          else finish();
-        });
+      /* POW-PAYFIX: a gift card belongs to the whole business, not
+         to one station's room — the tab's own room is checked
+         first, then every room of the workplace */
+      var own = gtGiftByCode(rows)[code] || null;
+      if (own) { withCard({ card: own, room: gtRoom }); return; }
+      gtFetchWp(500).then(function (wpRows) {
+        if (wpRows === null) { done('That could not be checked — check your connection and try again.'); return; }
+        var found = gtGiftSearch(rows, wpRows, code);
+        if (!found) { done('That code doesn\'t match a gift card here.'); return; }
+        withCard(found);
       });
+      function withCard(found) {
+        var card = found.card;
+        if (card.redeemed) { done('That gift card has already been redeemed.'); return; }
+        var cardAmt = round2(Number(card.amt) || 0);
+        if (!(cardAmt > 0)) { done('That gift card has no balance left.'); return; }
+        var applied = round2(Math.min(cardAmt, fresh.math.eff));
+        if (!(applied > 0)) { done('Your tab is already at $0.00 — there\'s nothing for the gift card to cover.'); return; }
+        var hero = (fresh.o.forName && fresh.o.forName !== 'the counter') ? fresh.o.forName : 'Guest';
+        var left = round2(cardAmt - applied), newDue = round2(fresh.math.eff - applied), at = new Date().toISOString();
+        gtInsert('adjust:' + JSON.stringify({ oid: fresh.oid, kind: 'discount', amt: applied, reason: 'Gift card ' + code, by: hero, at: at }), hero).then(function (r1) {
+          if (!r1) { done('That could not be applied — check your connection and try again.'); return; }
+          /* POW-PAYFIX: the redemption marker lands in the card's
+             HOME room — the room its standing record was found in —
+             so the card can never spend twice, in any room */
+          gtInsertRoom('gift:' + JSON.stringify({ code: code, amt: cardAmt, appliedAmt: applied, oid: fresh.oid, redeemed: 1, at: at }), hero, found.room).then(function () {
+            function finish() {
+              var msg;
+              if (left > 0) msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '. You still have ' + money(left) + ' on gift card ' + code + '-R — keep that code.';
+              else if (newDue <= 0) msg = '🎁 ' + money(applied) + ' applied — your tab is covered by the gift card. Your server will close it out.';
+              else msg = '🎁 ' + money(applied) + ' applied — your tab is now ' + money(newDue) + '.';
+              gtState.giftBusy = false;
+              gtState.giftMsg = msg;
+              gtLoad();
+            }
+            /* POW-PAYFIX: the remainder card lives in the home room too */
+            if (left > 0) gtInsertRoom('gift:' + JSON.stringify({ code: code + '-R', amt: left, oid: null, redeemed: 0, at: at }), hero, found.room).then(function () { finish(); });
+            else finish();
+          });
+        });
+      }
     });
   }
   function gtWireGift() {
@@ -2590,10 +2646,18 @@ label();
       h += gtZeroPanelHtml(m, zg);
     } else {
     h += '<h2 style="text-align:center;margin-top:1rem">CLOSE OUT YOUR TAB</h2>';
+    /* POW-PAYFIX: the close-out block stands on every unpaid tab —
+       open or DONE — because the guest tab IS the close (tabs are
+       auto-sent at DONE for closing out). A standing claim keeps
+       its note ("Your server is on it" and family) but no longer
+       swallows the block: the payment choices stay under it, and
+       picking a different way writes a fresh claim — the latest
+       word is the one that stands. */
     if (m.claim) {
       h += '<p class="fineprint" style="font-size:.98rem">' + esc(gtClaimedText(m.claim.via)) + '</p>';
-    } else {
-      h += '<div id="gtOptions">';
+      h += '<p class="fineprint" style="text-align:center">Changed your mind? Pick another way below — your server follows your latest word.</p>';
+    }
+    h += '<div id="gtOptions">';
       if (m.settings.sqLink) {
         h += '<div class="btnrow"><button class="btn big" id="gtCardBtn" type="button">💳 PAY WITH PHONE</button></div>';
         h += '<div id="gtPaidWrap" style="display:' + (gtState.cardOpened ? 'block' : 'none') + '"><p class="fineprint">When you\'ve finished in the checkout, mark it here — your server confirms every payment before the tab closes.</p><div class="btnrow"><button class="btn" id="gtPaidBtn" type="button">✅ I PAID — tap after paying</button></div></div>';
@@ -2605,7 +2669,6 @@ label();
       h += '</div>';
       h += '<div class="statusline" id="gtStatus"></div>';
       h += '</div>';
-    }
     }
     if (!zg) h += gtGiftRowHtml(m);
     h += gtReceiptRowHtml(m);
@@ -2631,7 +2694,7 @@ label();
   function gtClaim(via) {
     var m = gtState.model;
     if (!m || !m.found || gtState.busy) return;
-    if (m.claim) { gtRender(m); return; }   /* a claim already stands — never a second */
+    if (m.claim && m.claim.via === via) { gtRender(m); return; }   /* POW-PAYFIX: that same word already stands — never a duplicate. A DIFFERENT way to pay writes a fresh claim; the latest claim stands, here and on the register (claims read newest-first, first-seen) */
     gtState.busy = true;
     var st = $('gtStatus');
     if (st) st.textContent = 'Marking your tab…';
@@ -2654,7 +2717,7 @@ label();
   if (box) box.innerHTML = '<div class="card"><p class="empty">Opening your tab…</p></div>';
   gtLoad();
   setInterval(gtLoad, 15000);   /* the paid state lands here the moment the register closes the tab */
-  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
+  window.__powGuestTab = { room: gtRoom, buildModel: gtBuildModel, claim: gtClaim, load: gtLoad, state: gtState, claimedText: gtClaimedText, receiptText: gtReceiptText, queueReceipt: gtQueueReceipt, applyGift: gtApplyGift, giftByCode: gtGiftByCode, giftSearch: gtGiftSearch, fetchWp: gtFetchWp, wpPrefix: gtWpPrefix, parseGift: gtParseGift, zeroGift: gtZeroGift, zeroClose: gtZeroClose, holder: gtHolder, parseTransfer: gtParseTransfer };
 })();
 /* POW-GUESTTAB-END */
 </script>
