@@ -684,6 +684,22 @@ function fetchRoom(room, limit) {
     } } catch (e) {}
     return null;
   }
+  function parseClockEdit(body) {
+    if (String(body || '').indexOf('clockedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(10));
+      if (o && typeof o.sid === 'number' && o.reason) {
+        return {
+          sid: o.sid,
+          in: (typeof o.in === 'number') ? o.in : null,
+          outSet: Object.prototype.hasOwnProperty.call(o, 'out'),
+          out: (typeof o.out === 'number') ? o.out : null,
+          reason: String(o.reason), by: String(o.by || ''), at: (typeof o.at === 'number') ? o.at : 0
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
   function parseBreak(body) {
     if (String(body || '').indexOf('break:') !== 0) return null;
     try {
@@ -820,6 +836,23 @@ function fetchRoom(room, limit) {
         if (!prev.edit && c.edit) prev.edit = c.edit;
       }
     });
+    /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid layers over the
+       grouped session — the corrected in/out are what hours and pay
+       figure on, and an edit can close a shift whose clock-out was
+       missed. The base clock: records are never rewritten; the
+       correction rides the session as its ✏️ edited marker. */
+    var editBySid = {};
+    roomRows.forEach(function (r) {
+      var ce = parseClockEdit(r.body);
+      if (ce && !editBySid[String(ce.sid)]) editBySid[String(ce.sid)] = ce;
+    });
+    out.forEach(function (c) {
+      var ce = editBySid[String(c.sid)];
+      if (!ce) return;
+      if (typeof ce.in === 'number') c.in = ce.in;
+      if (ce.outSet) c.out = ce.out;
+      c.edit = { by: ce.by, reason: ce.reason };
+    });
     return out;
   }
   function breakMsFor(hero, sid, inMs, outMs) {
@@ -955,12 +988,13 @@ function fetchRoom(room, limit) {
     if (s.closed) {
       h += esc(fmtClockT(s.out)) + '</span>';
       if (s.breakMs > 0) h += '<span class="fw">break ' + esc(fmtHours(s.breakMs)) + ' out</span>';
-      if (s.edit) h += '<span class="fw">✎ fixed by ' + esc(s.edit.by) + '</span>';
+      if (s.edit) h += '<span class="fw" title="' + esc(s.edit.reason || '') + '">✏️ edited by ' + esc(s.edit.by) + '</span>';
       h += '<span class="ft">' + esc(fmtHours(s.netMs));
       if (rate && rate.kind === 'hourly') h += ' · ' + money(round2((s.netMs / 3600000) * rate.rate));
       h += '</span>';
     } else {
       h += '…</span>';
+      if (s.edit) h += '<span class="fw" title="' + esc(s.edit.reason || '') + '">✏️ edited by ' + esc(s.edit.by) + '</span>';
       h += '<span class="ft">' + (s.day === todayKey() ? 'On the clock now — not counted yet.' : 'Clock-out not recorded — not counted.') + '</span>';
     }
     return h + '</div>';
