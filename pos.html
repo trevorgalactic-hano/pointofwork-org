@@ -2499,6 +2499,14 @@ function fetchRoom(room, limit) {
     return null;
   }
   var sfGiftShown = {};   /* oid -> {code, amt} minted on this device, shown big on the card */
+  var sfGiftDesign = {};   /* POW-GIFTSEND: oid -> the design key picked in the panel; unpicked renders Classic */
+  var GS_DESIGNS = [
+    { key: 'classic', label: '⬛ Classic POW' },
+    { key: 'gold', label: '🌟 Gold Celebration' },
+    { key: 'birthday', label: '🎂 Birthday' },
+    { key: 'thanks', label: '🙏 Thank You' }
+  ];
+  function sfGiftDesignFor(oid) { var d = sfGiftDesign[oid]; for (var i = 0; i < GS_DESIGNS.length; i++) if (GS_DESIGNS[i].key === d) return d; return 'classic'; }
   function sfMintGift(e, amt) {
     var o = e.o, oid = e.row.id, reason = sfReason(oid);
     if (!reason) { sfNote(oid, 'Pick a reason first — the gift card carries it too.'); return; }
@@ -2531,12 +2539,12 @@ function fetchRoom(room, limit) {
       (rows || []).forEach(function (r) { var g = spParseGift(r.body); if (g) taken[g.code] = 1; });
       var code = sfGiftCode(taken);
       if (!code) { sfNote(oid, 'Could not mint a fresh code — try once more.'); return; }
-      var rec = { v: 1, code: code, amt: amt, oid: oid, by: myName, reason: reason, at: new Date().toISOString(), redeemed: 0 };
+      var rec = { v: 1, code: code, amt: amt, oid: oid, by: myName, reason: reason, at: new Date().toISOString(), redeemed: 0, design: sfGiftDesignFor(oid) };
       var __fund = sfEseFund[oid];   /* POW-ESECOIN: an ESE-funded mint carries its funding on the card itself */
       if (__fund && __fund.amt === amt) { rec.ese = __fund.cost; rec.usd = amt; rec.eseFunded = 1; }
       insertMsg(rm, 'gift:' + JSON.stringify(rec), function (row) {
         if (!row) { sfNote(oid, 'The gift card could not be written — check your connection and try again.'); return; }
-        sfGiftShown[oid] = { code: code, amt: amt };
+        sfGiftShown[oid] = { code: code, amt: amt, design: rec.design };
         if (__fund && __fund.amt === amt) {   /* POW-ESECOIN: the owner's ledger pays for the card */
           insertMsg(ESE_ROOM, 'ese:' + JSON.stringify({ email: __fund.email, delta: eseRound3(-__fund.cost), why: 'gift-fund', wp: slug(cur.channel || cur.name || ''), oid: oid, code: code, at: new Date().toISOString() }), function () {});
           eseMyBal = eseRound3(eseMyBal - __fund.cost);
@@ -2634,6 +2642,21 @@ function fetchRoom(room, limit) {
     gb.addEventListener('click', function () { sfMintGift(e, round2(Number(gin.value) || 0)); });
     grow.appendChild(gb);
     zone.appendChild(grow);
+    var dprow = document.createElement('div');
+    dprow.style.marginTop = '.45rem'; dprow.style.display = 'flex'; dprow.style.gap = '.5rem'; dprow.style.flexWrap = 'wrap'; dprow.style.alignItems = 'center';
+    var dl2 = document.createElement('span'); dl2.className = 'onote'; dl2.textContent = '🎨 Card design:'; dprow.appendChild(dl2);
+    GS_DESIGNS.forEach(function (d) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.id = 'sfGiftDesign-' + oid + '-' + d.key;
+      b.className = 'btn small' + (sfGiftDesignFor(oid) === d.key ? '' : ' ghost');
+      b.textContent = d.label;
+      b.addEventListener('click', function () {
+        sfGiftDesign[oid] = d.key;
+        GS_DESIGNS.forEach(function (dd) { var el = $('sfGiftDesign-' + oid + '-' + dd.key); if (el) el.className = 'btn small' + (dd.key === d.key ? '' : ' ghost'); });
+      });
+      dprow.appendChild(b);
+    });
+    zone.appendChild(dprow);
     if (wpSettings && wpSettings.ese) {
       var erow = document.createElement('div');
       erow.style.marginTop = '.4rem'; erow.style.display = 'flex'; erow.style.gap = '.5rem'; erow.style.flexWrap = 'wrap'; erow.style.alignItems = 'center';
@@ -2654,6 +2677,7 @@ function fetchRoom(room, limit) {
       var bl = document.createElement('div'); bl.className = 'onote';
       bl.textContent = spCustFromOrder(o) ? 'Queued to the guest and standing here — hand them the code too, so it is never lost.' : 'No guest contact rides this order — show the guest this code, or write it on their receipt.';
       zone.appendChild(bl);
+      if (typeof gsButtonsFor === 'function') { var gsw = gsButtonsFor(e, shown); if (gsw) zone.appendChild(gsw); }
     }
     var rrow = document.createElement('div');
     rrow.style.marginTop = '.55rem'; rrow.style.display = 'flex'; rrow.style.gap = '.5rem'; rrow.style.flexWrap = 'wrap'; rrow.style.alignItems = 'center';
@@ -3316,6 +3340,96 @@ function fetchRoom(room, limit) {
   }
   window.__powGuestReceipt = { text: grReceiptText, send: grSendReceipt, buttonsFor: grButtonsFor, open: grOpenCompose, status: grStatus };
 /* POW-GUESTRECEIPT-END */
+
+/* POW-GIFTSEND-START */
+  /* ---------- 🎁 SEND THE GIFT CARD (POW-GIFTSEND, Dec 5, 2026) ----------
+     Trevor: "Make it so you can text them their gift card number and
+     customize the gift card graphics that you send them — or email them
+     from the email of the manager or employee or owner."
+     After a gift card is minted at settle-up, its confirmation carries
+     📧 Email card / 💬 Text card. The honesty law stands, exactly as
+     the receipt send beside it: POW has no mail or text server of its
+     own. A tap queues ONE notify:{kind:'gift'} in the orders room AND
+     opens the signed-in staff member's OWN Mail / Messages app composed
+     — so the card arrives from the owner, the manager, or the employee
+     at the register, from their own email or number. The message
+     carries the business, the amount, the code in plain text, and the
+     card link (/gift?code=&wp=), where the guest sees the card itself
+     in the design picked at mint — the gift: record's design field;
+     cards minted before designs render Classic. */
+  var gsStatus = {};   /* oid -> the plain-words note standing on the panel (this device only) */
+  function gsCardLink(code) {
+    var wp = cur ? slug(cur.channel || cur.name || '') : '';
+    return location.origin + '/gift?code=' + encodeURIComponent(code) + '&wp=' + encodeURIComponent(wp);
+  }
+  function gsGiftBody(gift) {
+    return '🎁 You have a gift card from ' + spEst() + '!\n' +
+      'Amount: ' + money(gift.amt) + '\n' +
+      'Your gift card code: ' + gift.code + '\n' +
+      'See your card: ' + gsCardLink(gift.code) + '\n' +
+      'Show the code when you order — we want you back.\n' +
+      '— ' + myName + ' at ' + spEst();
+  }
+  function gsSendGift(e, gift, channel, to) {
+    if (!e || !gift || !gift.code) return false;
+    to = trim(to || '');
+    if (!to) return false;
+    var oid = e.row.id, cust = spCustFromOrder(e.o);
+    if (channel === 'email' && to.indexOf('@') < 1) {
+      gsStatus[oid] = 'That does not look like an email address — type the guest email, or use Text card.';
+      if (typeof tmRender === 'function') tmRender();
+      return false;
+    }
+    var rec = { v: 1, kind: 'gift', code: gift.code, amt: round2(Number(gift.amt) || 0), biz: spEst(), oid: oid, channel: channel, to: to,
+      email: channel === 'email' ? to : ((cust && cust.email) || ''), phone: channel === 'text' ? to : ((cust && cust.phone) || ''), via: channel,
+      body: gsGiftBody(gift), link: gsCardLink(gift.code), design: gift.design || 'classic',
+      at: new Date().toISOString(), by: myName, sent: 0 };
+    insertMsg(ordersRoom(cur), 'notify:' + JSON.stringify(rec), function () {});
+    var url = channel === 'email'
+      ? 'mailto:' + to + '?subject=' + encodeURIComponent('🎁 Your ' + money(gift.amt) + ' gift card from ' + spEst()) + '&body=' + encodeURIComponent(rec.body)
+      : 'sms:' + to + '?&body=' + encodeURIComponent(rec.body);
+    grOpenCompose(url);
+    gsStatus[oid] = channel === 'email'
+      ? '📧 Card opened in your Mail app, addressed to ' + to + ' — tap send there and the card goes from your email to your guest. (POW queued the request; your app does the sending.)'
+      : '💬 Card opened in your Messages app, addressed to ' + to + ' — tap send there and the card goes from your number to your guest. (POW queued the request; your app does the sending.)';
+    if (typeof renderBoard === 'function') renderBoard();
+    if (typeof tmRender === 'function') tmRender();
+    return true;
+  }
+  function gsButtonsFor(e, gift) {
+    if (!e || !gift || !gift.code) return null;
+    var oid = e.row.id, cust = spCustFromOrder(e.o);
+    var wrap = document.createElement('div');
+    var lab = document.createElement('div'); lab.className = 'onote'; lab.style.marginTop = '.5rem';
+    lab.textContent = '📤 Send the card to your guest:'; wrap.appendChild(lab);
+    var row = document.createElement('div');
+    row.style.display = 'flex'; row.style.gap = '.5rem'; row.style.flexWrap = 'wrap'; row.style.marginTop = '.35rem'; row.style.alignItems = 'center';
+    var typed = function () { var i = $('gsTo-' + oid); return i ? trim(i.value) : ''; };
+    if (!cust) {
+      var inp = document.createElement('input');
+      inp.type = 'text'; inp.id = 'gsTo-' + oid; inp.placeholder = 'Guest email or phone'; inp.style.maxWidth = '220px';
+      row.appendChild(inp);
+    }
+    var eb = document.createElement('button');
+    eb.type = 'button'; eb.className = 'btn small ghost'; eb.textContent = '📧 Email card';
+    eb.addEventListener('click', function () { gsSendGift(e, gift, 'email', (cust && cust.email) ? cust.email : typed()); });
+    row.appendChild(eb);
+    var tb = document.createElement('button');
+    tb.type = 'button'; tb.className = 'btn small ghost'; tb.textContent = '💬 Text card';
+    tb.addEventListener('click', function () { gsSendGift(e, gift, 'text', (cust && cust.phone) ? cust.phone : typed()); });
+    row.appendChild(tb);
+    wrap.appendChild(row);
+    var hon = document.createElement('div'); hon.className = 'onote';
+    hon.textContent = 'Opens your own Mail/Messages — the card comes from you.';
+    wrap.appendChild(hon);
+    if (gsStatus[oid]) {
+      var st = document.createElement('div'); st.className = 'onote'; st.id = 'gsStatus-' + oid; st.textContent = gsStatus[oid];
+      wrap.appendChild(st);
+    }
+    return wrap;
+  }
+  window.__powGiftSend = { link: gsCardLink, body: gsGiftBody, send: gsSendGift, buttonsFor: gsButtonsFor, status: gsStatus, designs: GS_DESIGNS };
+/* POW-GIFTSEND-END */
 
 
 /* POW-TABMANAGER-START */
