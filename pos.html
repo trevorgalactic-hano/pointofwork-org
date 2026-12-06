@@ -238,6 +238,7 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .voidbox{margin-top:.5rem;border:1px dashed var(--red);border-radius:10px;padding:.6rem}
 #sheetOverlay{display:none;position:fixed;inset:0;background:rgba(0,0,0,.85);z-index:60;overflow:auto;padding:1.2rem .6rem 2rem}
 #sheetPaper{background:#fff;color:#111;max-width:400px;margin:0 auto;border-radius:6px;padding:1.1rem 1rem 1.3rem;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.86rem;line-height:1.5;white-space:pre-wrap;word-break:break-word}
+#sheetPaper canvas.pow-settle-qr{display:block;margin:.7rem auto .1rem;background:#fff;border-radius:6px;max-width:100%}
 #sheetActions{max-width:400px;margin:.9rem auto 0;display:flex;gap:.5rem;justify-content:center}
 /* ===== 🪄 POW MAGIC at the register ===== */
 .mgwords{font-size:1rem;color:var(--ink);line-height:1.6}
@@ -1551,7 +1552,7 @@ function fetchRoom(room, limit) {
         var rBtn = document.createElement('button');
         rBtn.type = 'button'; rBtn.className = 'btn small ghost'; rBtn.textContent = '🧾 Receipt';
         rBtn.style.marginLeft = (st === 'NEW' || st === 'MAKING') ? '.45rem' : '0';
-        rBtn.addEventListener('click', function () { showSheet(buildReceipt(e, srec)); });
+        rBtn.addEventListener('click', function () { showReceiptSheet(e, srec); });
         act.appendChild(rBtn);
       }
       div.appendChild(act);
@@ -2276,10 +2277,98 @@ function fetchRoom(room, limit) {
     }
     if (o.note) L.push('Note: ' + o.note);
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
+    var stlLines = stlReceiptLines(o, e.row.id, srec);
+    for (var sli = 0; sli < stlLines.length; sli++) L.push(stlLines[sli]);
     L.push('--------------------------------');
     L.push('Thank you! 🇺🇸');
     return L.join('\n');
   }
+
+  /* ---------- 🧾 SETTLE YOUR TAB — THE RECEIPT CARRIES THE LINK (POW-SETTLELINK, Dec 5, 2026) ----------
+     Trevor: "once they integrate the payment systems the POS generates
+     the payment link and sends it attached to the receipt — the correct
+     amount of the tab for settlement." A provider's own hosted link
+     carries a FIXED amount, so the link the POS generates is the
+     workplace's own TAB WINDOW (spTabLink — /pay?wp=&ch=&code=&oid=):
+     it always shows the tab's true current total (POW-SETTLEFIX
+     effTotal — adjustments folded) and its 💳 Pay with phone hands off
+     to the owner's connected processor. The receipt carries the amount
+     due, the link as text, and the link's QR (stlDrawQR below). The one
+     provider whose link takes the amount in the URL is PayPal.me —
+     there the direct link rides too, amount filled in; no amount is
+     ever glued onto any other provider's link. No payment system
+     connected → no section, never a dead link. A tab with a pay: record
+     standing reads ✓ SETTLED with the paid total instead of a pay link.
+     A register-paid sale (tender on the order) grows no section — its
+     Paid-by line already stands on the receipt's face. */
+  var stlSettingsOverride = null;   /* fixture seam only — production reads the room */
+  function stlSettings() {
+    if (stlSettingsOverride) return stlSettingsOverride;
+    for (var i = 0; i < roomRows.length; i++) { var s = parseSettingsRec(roomRows[i].body); if (s) return s; }
+    return wpSettings;
+  }
+  function stlPayFor(oid) {
+    for (var i = 0; i < roomRows.length; i++) { var p = spParsePay(roomRows[i].body); if (p && String(p.oid) === String(oid)) return p; }
+    return null;
+  }
+  function stlConnected(st) { return !!(st && (trim(st.sqLink) || (st.sqApp && st.sqLoc))); }
+  function stlPaypalLink(st, amount) {
+    var link = trim(st && st.sqLink);
+    if (!st || st.provider !== 'paypal' || !link) return '';
+    var m = link.match(/^https?:\/\/(www\.)?paypal\.me\/([^/?#]+)\/?$/i);
+    if (!m) return '';   /* not a bare paypal.me/<name> link (or an amount already rides it) — never glue */
+    return 'https://paypal.me/' + m[2] + '/' + (Math.round(Number(amount || 0) * 100) / 100).toFixed(2);
+  }
+  function stlInfo(o, oid) {
+    var pay = stlPayFor(oid);
+    if (pay) return { state: 'settled', total: (typeof pay.total === 'number' && isFinite(pay.total)) ? round2(pay.total) : spEffTotal(o, oid, roomRows) };
+    if (o && o.tender) return null;
+    var st = stlSettings();
+    if (!stlConnected(st)) return null;
+    var eff = spEffTotal(o, oid, roomRows);
+    return { state: 'due', total: eff, link: spTabLink(oid), paypal: stlPaypalLink(st, eff), provider: st.provider || '' };
+  }
+  function stlReceiptLines(o, oid, srec) {
+    if (srec && srec.st === 'VOID') return [];
+    var inf = stlInfo(o, oid);
+    if (!inf) return [];
+    if (inf.state === 'settled') return ['--------------------------------', '✓ SETTLED — ' + money(inf.total) + ' paid'];
+    var L = ['--------------------------------', 'SETTLE YOUR TAB', 'Amount due: ' + money(inf.total), 'Pay here: ' + inf.link];
+    if (inf.paypal) L.push('PayPal — amount filled in: ' + inf.paypal);
+    else L.push('The link opens your tab — pay the amount shown there.');
+    return L;
+  }
+  /* the QR draw — POWMENU's drawQR, mirrored exactly as /pay mirrors it:
+     the vendored GALAQR renderer, on-device; the payload also rides the
+     canvas (data-payload) and window.__powQrPayloads, as the family keeps
+     it, so the payload can be checked without reading pixels. */
+  function stlDrawQR(canvas, text) {
+    window.__powQrPayloads = window.__powQrPayloads || [];
+    window.__powQrPayloads.push(text);
+    canvas.setAttribute('data-payload', text);
+    try {
+      var qr = GALAQR.make(text), n = qr.size, quiet = 4, cells = n + quiet * 2, cell = 6, size = cell * cells;
+      canvas.width = size; canvas.height = size;
+      var ctx = canvas.getContext('2d');
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#000000';
+      for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (qr.modules[r][c]) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+      return true;
+    } catch (e) { return false; }
+  }
+  function showReceiptSheet(e, srec) {
+    showSheet(buildReceipt(e, srec));
+    if (srec && srec.st === 'VOID') return;
+    var inf = stlInfo(e.o, e.row.id);
+    if (!inf || inf.state !== 'due' || !inf.link) return;
+    var paper = $('sheetPaper'); if (!paper) return;
+    var cv = document.createElement('canvas');
+    cv.className = 'pow-settle-qr'; cv.setAttribute('aria-label', 'QR code for this tab\'s payment link');
+    paper.appendChild(cv);
+    try { if (!stlDrawQR(cv, inf.link)) cv.style.display = 'none'; } catch (err) { cv.style.display = 'none'; }
+  }
+  window.__powSettleLink = { info: stlInfo, lines: stlReceiptLines, paypalLink: stlPaypalLink, settings: stlSettings, receipt: buildReceipt, show: showReceiptSheet,
+    setFixtureState: function (s) { if (!s) return; if (s.rows) roomRows = s.rows; if (s.kit) cur = s.kit; stlSettingsOverride = s.settings || null; } };
 
   /* ---------- the shift + the Z-report ---------- */
   function renderShift() {
