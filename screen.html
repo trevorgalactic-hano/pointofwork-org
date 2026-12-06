@@ -190,6 +190,11 @@ input[type=text]:focus,select:focus{outline:none;border-color:var(--gold)}
 .stationchip.home{border-color:var(--gold)}
 .stationchip.viewing{border-color:var(--blue);background:var(--panel2)}
 .stationchip .sarrow{color:var(--dim);font-size:1.1rem}
+/* ===== the station front door (Dec 6, 2026): the select leads, the board follows ===== */
+#scrStrip{display:none}
+#scrStationList{display:flex;flex-direction:column;gap:.6rem;margin-top:.6rem}
+#scrStationList .stationchip{flex:none;width:100%}
+.scrbackrow{margin-top:1.1rem}
 /* ===== the board ===== */
 .boardhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:.6rem 1rem;margin-top:1.4rem}
 .boardhead .bstation{font-size:clamp(1.7rem,4vw,2.6rem);font-weight:800;color:#fff}
@@ -380,6 +385,22 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
   </div>
 
   <div id="appView">
+    <div class="card" id="scrSelectView">
+      <h2>🎯 Pick your station</h2>
+      <p class="fineprint" style="margin-top:0">This screen works one station on the line. Tap your station — its board opens, and this screen remembers it for next time.</p>
+      <div id="scrStationList"><p class="empty">Your workplace's stations land here.</p></div>
+    </div>
+    <div id="scrBoardWrap" style="display:none">
+    <div class="scrbackrow"><button class="btn small ghost" id="scrStationsBtn" type="button">← Stations</button></div>
+    <div class="boardhead">
+      <span class="bstation" id="scrBoardStation">—</span>
+      <span class="baction" id="scrBoardAction"></span>
+      <span class="bcount" id="scrBoardCount"></span>
+      <span class="bview" id="scrBoardView"></span>
+    </div>
+    <div class="boardgrid" id="scrBoard"></div>
+    <p class="empty" id="scrBoardEmpty" style="display:none;margin-top:1rem">Nothing at this station right now — the line is clear. New orders land here the moment they arrive.</p>
+    </div>
     <div class="card" id="daySigninCard">
       <h2>📋 Daily sign-in — log into your workplace screen</h2>
       <p class="fineprint" style="margin-top:0">Every day starts here: your name, your organization, your station. Start the day and this screen stands on the workplace's record — Control and the crew see it signed in.</p>
@@ -479,20 +500,6 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
 
     <div class="strip" id="scrStrip"></div>
 
-    <div class="posdoors">
-      <a class="posdoor" href="/pos">🧾 OPEN POS — THE REGISTER</a>
-      <a class="posdoor alt" href="/screens">🖥️ Screens Control</a>
-      <a class="posdoor alt" href="/walkietalkie">📻 Walkie Talkie</a>
-    </div>
-
-    <div class="boardhead">
-      <span class="bstation" id="scrBoardStation">—</span>
-      <span class="baction" id="scrBoardAction"></span>
-      <span class="bcount" id="scrBoardCount"></span>
-      <span class="bview" id="scrBoardView"></span>
-    </div>
-    <div class="boardgrid" id="scrBoard"></div>
-    <p class="empty" id="scrBoardEmpty" style="display:none;margin-top:1rem">Nothing at this station right now — the line is clear. New orders land here the moment they arrive.</p>
     <div class="card" id="magicCard">
       <h2>🪄 MAGIC ON THE LINE</h2>
       <p class="fineprint" style="margin-top:0">POW Magic is this workplace's own assistant. It reads the same records this screen reads — the orders, the line, the sign-ins — and turns them into plain words. Every number it speaks comes from the records in front of it; when the records don't carry an answer, Magic says so. No outside service, no keys — and Magic reads the work, never the people.</p>
@@ -700,6 +707,7 @@ function fetchRoom(room, limit) {
     if (typeof c.day !== 'string') c.day = '';
     if (typeof c.org !== 'string') c.org = '';
     if (typeof c.hero !== 'string') c.hero = '';
+    if (typeof c.picked !== 'boolean') c.picked = false;
     saveCfg(c);
     return c;
   }
@@ -745,6 +753,8 @@ function fetchRoom(room, limit) {
   var stations = DEFAULT_LINE.map(function (n) { return { name: n, action: '' }; });
   var homeStation = '';       /* this screen's home station name */
   var viewStation = '';       /* station being viewed ('' = the home station) */
+  var scrView = 'select';     /* the front door: 'select' = pick a station; 'board' = a station's board */
+  var viewDecided = false;    /* the open-on call is made once per workplace, in applyRoom */
   var manageDirty = false;
   var manageLine = null;      /* working copy while the manage view is edited */
   var registeredKey = '';     /* room|station|name last written as a screen: record */
@@ -826,13 +836,15 @@ function fetchRoom(room, limit) {
       homeStation = set.station;
       viewStation = '';
       setByControl = true;
-      cfg.room = ordersRoom(cur); cfg.station = homeStation; saveCfg(cfg);
+      cfg.room = ordersRoom(cur); cfg.station = homeStation; cfg.picked = true; saveCfg(cfg);
       registeredKey = ''; /* force a fresh registration at the new station */
     }
     registerScreen();
     renderSetup();
     renderStrip();
     renderBoard();
+    renderSelect();
+    decideView();
     if (!manageDirty) renderManage();
     dailyOnRoom();
     renderMagic();
@@ -891,6 +903,7 @@ function fetchRoom(room, limit) {
       'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span>';
     homeStation = '';
     viewStation = '';
+    viewDecided = false;
     roomRows = [];
     registeredKey = '';
     $('scrName').value = cfg.name || '';
@@ -898,6 +911,7 @@ function fetchRoom(room, limit) {
     loadRoom();
   }
   $('scrSelect').addEventListener('change', function () { pick(this.value); });
+  $('scrStationsBtn').addEventListener('click', function () { showSelect(); });
   $('scrName').addEventListener('change', function () {
     cfg.name = trim(this.value).slice(0, 40);
     this.value = cfg.name;
@@ -921,10 +935,10 @@ function fetchRoom(room, limit) {
         homeStation = s.name;
         viewStation = '';
         setByControl = false;
-        cfg.room = ordersRoom(cur); cfg.station = homeStation; saveCfg(cfg);
+        cfg.room = ordersRoom(cur); cfg.station = homeStation; cfg.picked = true; saveCfg(cfg);
         registeredKey = '';
         registerScreen();
-        renderSetup(); renderStrip(); renderBoard();
+        renderSetup(); renderStrip(); renderBoard(); showBoard();
       });
       row.appendChild(b);
     });
@@ -956,6 +970,62 @@ function fetchRoom(room, limit) {
       });
       strip.appendChild(b);
     });
+  }
+
+  /* ---------- the station front door: pick a station, then its board ----------
+     The page opens on the select (renderSelect): the workplace's stations as
+     big rows with their open-order counts — the same stations array and the
+     same counting as the line strip. Tapping a row is a station pick by hand,
+     the setup picker's own move: it becomes this screen's home station and is
+     remembered in cfg (powScreenV1) with cfg.picked set, so a screen that
+     lives at a station reopens on that station's board; the select stays one
+     tap away on the board's ← Stations button. A station defaulted by the
+     line (never picked) does not set picked — the select stays the front
+     door until a person picks. */
+  function renderSelect() {
+    var list = $('scrStationList');
+    if (!list) return;
+    list.innerHTML = '';
+    if (!cur) { list.innerHTML = '<p class="empty">No workplace on this device yet — set one up below.</p>'; return; }
+    var orders = computeOrders();
+    var counts = stations.map(function () { return 0; });
+    orders.forEach(function (e) { if (e.idx >= 0) counts[e.idx]++; });
+    stations.forEach(function (s, i) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'stationchip' + (s.name === homeStation ? ' home' : '');
+      b.innerHTML = '<span class="stag">' + (s.name === homeStation ? '📺 YOUR STATION' : 'STATION ' + (i + 1) + ' OF ' + stations.length) + '</span>' +
+        '<span class="sname">' + esc(s.name) + (i < stations.length - 1 ? ' <span class="sarrow">→</span>' : ' <span class="sarrow">🏁</span>') + '</span>' +
+        '<span class="scount">' + counts[i] + '</span>' +
+        (s.action ? '<span class="stag" style="color:var(--gold)">' + esc(s.action) + '</span>' : '');
+      b.addEventListener('click', function () { pickStation(s.name); });
+      list.appendChild(b);
+    });
+  }
+  function pickStation(name) {
+    if (stationIndex(name) < 0) return;
+    homeStation = name;
+    viewStation = '';
+    setByControl = false;
+    cfg.room = ordersRoom(cur); cfg.station = name; cfg.picked = true; saveCfg(cfg);
+    registeredKey = '';
+    registerScreen();
+    renderSetup(); renderStrip(); renderSelect(); renderBoard();
+    showBoard();
+  }
+  function showBoard() { scrView = 'board'; renderView(); }
+  function showSelect() { scrView = 'select'; renderView(); }
+  function renderView() {
+    var sel = $('scrSelectView'), bw = $('scrBoardWrap');
+    if (sel) sel.style.display = scrView === 'board' ? 'none' : '';
+    if (bw) bw.style.display = scrView === 'board' ? '' : 'none';
+  }
+  function decideView() {
+    if (!viewDecided) {
+      viewDecided = true;
+      scrView = (cfg.picked && cfg.room === ordersRoom(cur) && stationIndex(cfg.station) >= 0) ? 'board' : 'select';
+    }
+    renderView();
   }
 
   /* ---------- the board ---------- */
