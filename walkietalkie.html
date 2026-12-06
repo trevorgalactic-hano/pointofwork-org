@@ -363,6 +363,7 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
       </div>
       <div id="wtMemoBar" class="memob" style="display:none"><span class="memob-label">▶ Your memo:</span><audio id="wtMemoPlay" controls preload="metadata"></audio><button id="wtMemoDiscard" type="button" class="kbdx" aria-label="Discard this memo">✕</button></div>
       <div class="fineprint" id="wtMicHint" style="margin-top:.5rem">🎙️ Tap 🎙️ to record a voice memo — or just type. SEND posts it.</div>
+      <div class="fineprint" style="margin-top:.25rem">🔔 New bursts chirp while the radio is open.</div>
     </div>
 
     <div class="card">
@@ -569,12 +570,13 @@ function memoParts(body) {
    anything sends. The session discipline below fixes the second.
 
    THE SILENCE GUARD. Before a memo can send, the page measures the
-   loudest sample it captured. A stream of pure zeros is a device that
-   cannot capture at all: nothing sends, the member hears "I didn't
-   hear anything," and the device takes the keyboard road from then
-   on. Quieter than a voice but not zero — a member who simply didn't
-   speak — gets the same plain line and nothing sends, but no road
-   changes: the next tap may catch them fine.
+   loudest sample it captured. A stream of pure zeros sends nothing:
+   the member hears "I didn't hear anything" and the keyboard bar
+   rises for THAT message — but the device is not convicted (round 3,
+   below): the next tap records again. Quieter than a voice but not
+   zero — a member who simply didn't speak — gets the same plain
+   line and nothing sends. No outcome of any single cycle changes
+   the road for the next one.
 
    SIZE, HONESTLY. 16000 Hz mono 16-bit WAV runs about 32 KB a second,
    so the 30-second cap makes a memo of about 960 KB — about 1.28
@@ -585,33 +587,65 @@ function memoParts(body) {
 
    THE SESSION DISCIPLINE (the standard the dictation fix set, applied
    to the whole memo): every start is generation-stamped and builds a
-   FRESH microphone stream, a FRESH audio graph, and a FRESH
-   recognition object; every exit — stop, SEND, failure, the 30-second
-   cap, the page hiding — routes through ONE teardown that stops the
-   tracks, closes the graph, detaches the handlers, and clears every
-   flag, so tap number two, three, or ten behaves exactly like tap
-   number one. A recognition start that throws because the last
-   session is still letting go is recovered silently — teardown, one
-   fresh start — and is never shown to the member. No member-facing
-   text on this page ever names a failure in the machine's words:
-   refusals arrive in plain words, or as the keyboard road.
+   FRESH microphone stream, fresh nodes on the one shared bench, and
+   a FRESH recognition object; every exit — stop, SEND, failure, the
+   30-second cap, the page hiding — routes through ONE teardown that
+   stops the tracks, disconnects the nodes, detaches the handlers,
+   and clears every flag, so tap number two, three, or ten behaves
+   exactly like tap number one. A recognition start that throws
+   because the last session is still letting go is recovered
+   silently — teardown, one fresh start — and is never shown to the
+   member. No member-facing text on this page ever names a failure
+   in the machine's words: refusals arrive in plain words, or as the
+   keyboard road.
 
-   THE KEYBOARD ROAD stands exactly as designed. A web page's own
-   dictation is not something iOS allows inside an in-app webview,
-   which is why the one dictation that always works there is the
-   KEYBOARD's own 🎙️ in a focused text field:
+   ROUND 3 (the same night): Trevor's screenshot from the next test
+   — taken inside the Gmail app's webview — shows memos one and two
+   landed, and the third never completed. The headline defect is
+   the LATCH: whatever made cycle three's capture fail once, round
+   2's fall-to-keyboard wrote the PERMANENT powWtKeyboardV1 latch,
+   so the radio never offered recording again — one bad cycle
+   convicted the device for good. That is why the keyboard road is
+   now per-message wherever the APIs exist (below), and why an old
+   latch is wiped on load. The second thread is the bench churn,
+   still fixed here: round 2 built a FRESH audio context per memo,
+   inside the mic promise (past the tap's gesture), and closed it
+   fire-and-forget at teardown — the close's own promise discarded,
+   its release never verified before the next bench was built.
+   Phones hand out running benches grudgingly and take them back in
+   their own time; a fresh bench can start suspended and never run
+   — no callbacks, no samples — and the silence guard then ate the
+   finished memo exactly as if the device had spoken zeros. So now
+   the page keeps ONE bench: built lazily, woken inside the tap
+   itself, never closed per cycle; cycles disconnect only their own
+   nodes and stop only their own stream. And the guard learned the
+   difference between a stream of zeros (the bench ran and heard
+   silence — this message falls back, nothing more) and no
+   callbacks at all (the bench never ran — the bench is retired,
+   and the next tap builds a fresh one and records again).
+
+   THE KEYBOARD ROAD. A web page's own dictation is not something
+   iOS allows inside an in-app webview, which is why the one
+   dictation that always works there is the KEYBOARD's own 🎙️ in a
+   focused text field. Round 3 made the road PER-MESSAGE wherever
+   the device HAS the recording APIs:
      · No capture API at all (no getUserMedia / no audio context) →
-       the keyboard road, directly, every tap.
-     · Capture asked and refused (permission denied, a webview with
-       no mic to give, a graph that won't start, a stream of pure
-       zeros) → the SAME tap lands on the keyboard road with the
-       reason in plain words, and the device remembers (localStorage
-       powWtKeyboardV1): every later tap goes straight to the
-       keyboard. No retry-loop, ever.
-     · Recognition refusing with not-allowed / service-not-allowed /
-       network → the same memory: a memo already recording keeps its
-       sound and simply goes out without words, and later taps take
-       the keyboard road.
+       the keyboard road, directly, every tap. This is the ONLY case
+       that writes the permanent latch (localStorage
+       powWtKeyboardV1): a capability fact about the browser, never
+       a verdict on a failed cycle.
+     · Capture asked and refused, a graph that won't start, a bench
+       that never ran, a stream of pure zeros → THAT message falls
+       back: the keyboard bar rises for it with the reason in plain
+       words, and the NEXT tap retries a full fresh recording.
+     · Recognition refusing (not-allowed / service-not-allowed /
+       network) costs the scribe only: the memo already recording
+       keeps its sound and goes out without words, and the next tap
+       tries the scribe again.
+   And a latch written by an older build — back when one bad cycle
+   convicted the whole device — is wiped on load wherever the APIs
+   exist, so a phone already carrying the old verdict gets its
+   microphone back the moment this build opens.
    On the keyboard road, 🎙️ focuses the box and raises the big
    instruction bar above the composer, and the status line never
    claims POW is listening — on that road POW never hears a voice at
@@ -643,6 +677,7 @@ var WT_MAX_BODY = 1500000;    /* characters of 'audio:' + dataURL a memo may tak
 var WT_PEAK_MIN = 0.004;      /* quieter than this is not a voice */
 var wtSR = null, wtBase = '', wtSRSession = 0;
 var wtCap = null, wtMemo = null, wtStarting = false, wtCapGen = 0;
+var wtAC = null;
 function wtEl(id) { return document.getElementById(id); }
 function wtHint(msg) { var h = wtEl('wtMicHint'); if (h && msg != null) h.textContent = msg; }
 function wtBoxText() { var i = wtEl('wtText'); return i ? i.value.replace(/^\s+|\s+$/g, '') : ''; }
@@ -665,9 +700,14 @@ function wtKeyboardTap(input, hint) {
   if (input) { try { input.focus(); } catch (e) {} }
 }
 function wtFallToKeyboard(hint) {
-  /* Capture was asked and this device refused: remember it, land on
-     the keyboard road in the same tap, and say why in plain words. */
-  wtSetKbdFlag();
+  /* Capture was asked and this tap refused: THIS message lands on
+     the keyboard road, with the reason in plain words — and nothing
+     is remembered against the device. The permanent latch is
+     written only where the recording APIs themselves are absent: a
+     capability fact about the browser, never a verdict on a failed
+     cycle. Where the APIs exist, the next tap retries a full fresh
+     recording. */
+  if (!wtCaptureSupported()) wtSetKbdFlag();
   wtShowKbdBar();
   if (hint) hint.textContent = WT_HINT_CANTREC;
   var input = wtEl('wtText'); if (input) { try { input.focus(); } catch (e) {} }
@@ -712,10 +752,11 @@ function wtStartSR(input, capGen) {
     sr.onerror = function (ev) {
       if (session !== wtSRSession || wtSR !== sr) return;
       var code = ev && ev.error ? String(ev.error) : '';
-      /* a hard refusal teaches this device the keyboard road for good;
-         either way the recording keeps its sound, and this memo simply
-         goes out without words — a transcript is never invented */
-      if (code === 'not-allowed' || code === 'service-not-allowed' || code === 'network') wtSetKbdFlag();
+      /* even a hard refusal costs the scribe only: the recording
+         keeps its sound, this memo simply goes out without words —
+         a transcript is never invented — and the next tap tries the
+         scribe again. A refusal is a failed cycle, never a verdict
+         on the device, so nothing is latched here. */
       wtEndSR();
       if (wtCap) wtHint(WT_HINT_REC_VOICE_ONLY);
     };
@@ -784,8 +825,23 @@ function wtWavDataUrl(samples, srcRate, dstRate) {
 function wtDeliverMemo(samples, srcRate, sendAfter) {
   var peak = 0;
   for (var i = 0; i < samples.length; i++) { var a = Math.abs(samples[i]); if (a > peak) peak = a; }
-  if (!samples.length || peak === 0) {
-    wtSetKbdFlag();
+  if (!samples.length) {
+    /* the bench never turned on: not one audio callback arrived, so
+       this cycle proves nothing about the device — the bench itself
+       is the suspect. Retire it: the next tap builds a fresh bench
+       under the tap and records again. THIS message falls back in
+       plain words, and no latch is written — a failure is not a
+       capability. */
+    wtAC = null;
+    wtShowKbdBar();
+    wtHint(WT_HINT_NOSIGNAL);
+    return;
+  }
+  if (peak === 0) {
+    /* the bench ran and heard a stream of pure zeros: this memo
+       falls back — the keyboard bar rises for it — and nothing
+       sends. The device is not convicted; the next tap records
+       again. */
     wtShowKbdBar();
     wtHint(WT_HINT_NOSIGNAL);
     var inp = wtEl('wtText'); if (inp) { try { inp.focus(); } catch (e) {} }
@@ -802,6 +858,25 @@ function wtDeliverMemo(samples, srcRate, sendAfter) {
   if (sendAfter) wtPostMemo(audio, wtBoxText());
   else { wtMemo = { audio: audio }; wtShowPreview(); wtHint(WT_HINT_PREVIEW); }
 }
+/* ----- the bench: ONE audio context for the whole page -----
+   Built lazily, exactly once, and woken — never rebuilt — on every
+   tap. A cycle borrows the bench, hangs its own nodes on it, and at
+   teardown takes its nodes and its stream away again; the bench
+   itself is closed only if it dies (state 'closed'), and a bench
+   that never ran a cycle is retired by the guard, so the next tap
+   builds its replacement under the tap. */
+function wtSharedAC() {
+  if (wtAC && wtAC.state !== 'closed') return wtAC;
+  var AC = window.AudioContext || window.webkitAudioContext;
+  if (!AC) { wtAC = null; return null; }
+  try { wtAC = new AC(); } catch (e) { wtAC = null; return null; }
+  return wtAC;
+}
+function wtWakeAC() {
+  var ac = wtSharedAC();
+  if (ac && ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
+  return ac;
+}
 /* ----- the capture: one generation-stamped session, one teardown -----
    A start asks for the microphone under a fresh generation stamp; if
    anything supersedes that stamp while the ask is out (the page hid,
@@ -816,25 +891,36 @@ function wtTeardownCap(ctx) {
   try { if (ctx.proc) { ctx.proc.onaudioprocess = null; ctx.proc.disconnect(); } } catch (e) {}
   try { if (ctx.src) ctx.src.disconnect(); } catch (e) {}
   try { if (ctx.gain) ctx.gain.disconnect(); } catch (e) {}
-  try { if (ctx.ac) ctx.ac.close(); } catch (e) {}
+  /* the bench (ctx.ac) is the page's ONE shared audio context — it is
+     never closed per cycle. Only this cycle's nodes disconnect and
+     its stream stops; the bench stays built for the next memo. */
   wtStopStream(ctx.stream);
 }
 function wtStartCapture(input, btn, hint) {
   var gen = ++wtCapGen;
+  /* the bench wakes HERE — synchronously, inside the tap — so it is
+     built and resumed under the member's own gesture, the one moment
+     the phone always honors. Round 2 built a fresh bench per memo
+     inside the mic promise, after the gesture had passed, and let
+     each teardown close it; by the third memo the phone stopped
+     handing out running benches. One bench, woken per tap, is the
+     whole fix. */
+  var ac = wtWakeAC();
+  if (!ac) { wtFallToKeyboard(hint); return; }
   wtStarting = true;
   navigator.mediaDevices.getUserMedia({ audio: true }).then(function (stream) {
     if (gen !== wtCapGen) { wtStopStream(stream); return; }   /* superseded while asking — close it and walk away */
     wtStarting = false;
-    var AC = window.AudioContext || window.webkitAudioContext;
-    var ac = null, src = null, proc = null, gain = null;
+    ac = wtSharedAC();   /* the same bench, unless it was retired while the ask was out */
+    if (!ac) { wtStopStream(stream); wtFallToKeyboard(hint); return; }
+    var src = null, proc = null, gain = null;
     try {
-      ac = new AC();
       src = ac.createMediaStreamSource(stream);
       proc = ac.createScriptProcessor(4096, 1, 1);
       gain = ac.createGain(); gain.gain.value = 0;
     } catch (e) {
       wtStopStream(stream);
-      try { if (ac) ac.close(); } catch (e2) {}
+      if (ac.state === 'closed') wtAC = null;   /* a dead bench is retired, never closed twice */
       wtFallToKeyboard(hint);
       return;
     }
@@ -849,6 +935,7 @@ function wtStartCapture(input, btn, hint) {
       ctx.count += d.length;
     };
     try { src.connect(proc); proc.connect(gain); gain.connect(ac.destination); } catch (e) {}
+    wtHideKbdBar();   /* a bar left up by a failed cycle has done its job once a recording is live */
     if (ac.state === 'suspended' && ac.resume) { try { ac.resume(); } catch (e) {} }
     if (btn) btn.classList.add('listening');
     wtHint(WT_HINT_REC);
@@ -934,6 +1021,15 @@ function wtStopDictate() {
 document.addEventListener('visibilitychange', function () { if (document.hidden) wtStopDictate(); });
 window.addEventListener('pagehide', function () { wtStopDictate(); });
 (function () {
+  /* Round-3 migration, before anything reads the road: a latch
+     written by an older build was a failure verdict, not a
+     capability fact. Wherever this device HAS the recording APIs
+     the old latch is wiped, so a phone convicted by one bad cycle
+     gets its microphone back the moment this build opens. Where the
+     APIs are absent the latch is written — the one case it may
+     stand for — and the road is the keyboard's either way. */
+  if (wtCaptureSupported()) { try { localStorage.removeItem(WT_KBD_FLAG); } catch (e) {} }
+  else wtSetKbdFlag();
   var d = wtEl('wtMemoDiscard');
   if (d) d.addEventListener('click', function () { wtClearMemo(); var i = wtEl('wtText'); if (i) i.value = ''; wtHint(WT_HINT_DEFAULT); });
   var x = wtEl('wtKbdDismiss');
@@ -1095,6 +1191,7 @@ function insertMsg(room, body, after) {
     var row = document.createElement('div'); row.className = 'msgrow';
     row.setAttribute('data-oid', String(m.id));
     var mine = m.hero_name === myName;
+    if (window.powAlert) window.powAlert.noteBurst(m, mine, liveRender);
     row.innerHTML = '<span class="who">' + (mine ? 'You' : esc(m.hero_name)) + '</span><span class="when">' + esc(fmtTime(m.created_at)) + '</span>';
     var what = document.createElement('div'); what.className = 'what';
     if (body.indexOf('audio:') === 0) {
@@ -1875,5 +1972,69 @@ document.body.appendChild(btn);
 label();
 })();
 </script>
+<script>
+/* ===== 🔔 ARRIVAL ALERTS — WALKIE TALKIE · Dec 5, 2026 =====
+   Trevor's order: "it should get an alert sound when you get a walkie
+   talkie." When a burst from SOMEONE ELSE lands live in the open
+   channel, the radio chirps — a two-tone blip (880 Hz → 1320 Hz, about
+   a tenth of a second each) synthesized on-device with WebAudio; no
+   audio file is fetched, ever — and the phone gives one short buzz
+   ([120]) where it supports vibrate. Your own bursts never chirp, and
+   history never chirps: the hook rides the same live-render flag the
+   background-radio disruption uses. A web page may only make sound
+   after a tap, so the chirp arms on the first tap anywhere on the page
+   (the 🎙️ tap counts); before that, arrivals stay silent and nothing
+   errors. Only while the radio is open and on screen.
+   POW-ALERTS-WT-START */
+(function () {
+  if (window.powAlert) return;
+  var ctx = null, tapped = false;
+  function arm() {
+    tapped = true;
+    try {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      if (!ctx) ctx = new AC();
+      if (ctx.state === 'suspended') { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); }
+    } catch (e) {}
+  }
+  if (typeof document !== 'undefined' && document.addEventListener) {
+    document.addEventListener('pointerdown', arm, true);
+    document.addEventListener('click', arm, true);
+  }
+  function chirp() {
+    if (!tapped || !ctx) return;
+    try {
+      if (ctx.state !== 'running') { var p = ctx.resume(); if (p && p.catch) p.catch(function () {}); return; }
+      var t0 = ctx.currentTime;
+      var o = ctx.createOscillator(), g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(880, t0);
+      o.frequency.setValueAtTime(1320, t0 + 0.09);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(0.08, t0 + 0.015);
+      g.gain.setValueAtTime(0.08, t0 + 0.16);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.19);
+      o.connect(g); g.connect(ctx.destination);
+      o.start(t0); o.stop(t0 + 0.2);
+    } catch (e) {}
+  }
+  function buzz() {
+    try {
+      if (typeof navigator === 'undefined' || typeof navigator.vibrate !== 'function') return;
+      navigator.vibrate([120]);
+    } catch (e) {}
+  }
+  function noteBurst(m, mine, live) {
+    if (!m || mine || !live) return;
+    if (typeof document !== 'undefined' && document.hidden) return;
+    buzz();
+    chirp();
+  }
+  window.powAlert = { noteBurst: noteBurst };
+  /* POW-ALERTS-WT-END */
+})();
+</script>
+
 </body>
 </html>
