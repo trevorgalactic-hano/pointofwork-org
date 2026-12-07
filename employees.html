@@ -2429,21 +2429,51 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   }
 
   /* ================= channels, resolved the walkie-talkie's own way ================= */
-  var HOUSE = [
-    { room: 'wt:home', label: 'Home', tag: 'CH 1', house: true },
-    { room: 'wt:work', label: 'Work', tag: 'CH 2', house: true },
-    { room: 'wt:crew', label: 'Crew', tag: 'CH 3', house: true }
+  /* ----- HOUSE CHANNELS, SEALED PER BUSINESS (Dec 6, 2026 — Trevor's
+     ruling: "Seal the house channels per business too"). Home / Work /
+     Crew are NOT a POW-wide commons: each business's house channels are
+     its own rooms ('wt:home:<slug>', 'wt:work:<slug>', 'wt:crew:<slug>'),
+     resolved through the signed-in member's OWN businesses — the same
+     membership proof the workplace channels and the pager scope ride:
+     the session's business first (stamped from the member's own login
+     record at sign-in), then the session-filtered kits (myKits). A crew
+     member of business A can never join, hear or post to business B's
+     house channels: B's house rooms are never in A's channel list, so
+     no subscribe, fetch or send from this layer can reach them. A
+     session that can name no business of its own gets NO house channel
+     at all. ----- */
+  var HOUSE_DEFS = [
+    { key: 'home', label: 'Home' },
+    { key: 'work', label: 'Work' },
+    { key: 'crew', label: 'Crew' }
   ];
+  function myHouseBiz() {
+    var out = [], seen = {};
+    function add(s, n) { s = slug(s); if (!s || seen[s]) return; seen[s] = 1; out.push({ slug: s, name: n || s }); }
+    try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) add(f.entitySlug || (f.entity ? slug(f.entity) : ''), f.entity || ''); } catch (e) {}
+    myKits().forEach(function (k) { add(kitChannel(k), kitEst(k)); add(kitEst(k), kitEst(k)); });
+    return out;
+  }
+  function houseChannels() {
+    var out = [];
+    myHouseBiz().forEach(function (b) {
+      HOUSE_DEFS.forEach(function (h) {
+        out.push({ room: 'wt:' + h.key + ':' + b.slug, label: h.label, tag: 'CH ' + (out.length + 1), house: true, wp: b.name });
+      });
+    });
+    return out;
+  }
+  function isLegacyHouseRoom(room) { return room === 'wt:home' || room === 'wt:work' || room === 'wt:crew'; }
   function resolveChannels(done) {
-    channels = HOUSE.slice();
+    channels = houseChannels();
     var kits = myKits();
     sb.from('member_state').select('state_value').eq('user_id', me.id).eq('state_key', 'wt_channels').then(function (r) {
       var created = [], joined = [];
       if (r && r.data && r.data[0] && r.data[0].state_value) {
         try { var v = JSON.parse(r.data[0].state_value); if (v) { created = v.created || []; joined = v.joined || []; } } catch (e) {}
       }
-      created.forEach(function (c) { channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
-      joined.forEach(function (c) { if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1) }); });
+      created.forEach(function (c) { if (isLegacyHouseRoom(c.room)) return; channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
+      joined.forEach(function (c) { if (isLegacyHouseRoom(c.room)) return; if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1) }); });
       if (!kits.length) { done(); return; }
       var pending = kits.length;
       kits.forEach(function (k) {
@@ -3592,15 +3622,19 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
         myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
         crewGate(function () { resolveChannels(function () {
           var saved = loadStation();
-          station = saved || { room: 'wt:home', label: 'Home', tag: 'CH 1', on: 1, offSince: null };
-          var c = chanByRoom(station.room);
-          if (!c) { c = channels[0]; station.room = c.room; }
-          station.label = c.label; station.tag = c.tag || '';
-          if (station.on == null) station.on = 1;
-          saveStation();
+          station = saved || null;
+          var c = station ? chanByRoom(station.room) : null;
+          if (!c) c = channels[0] || null;
+          if (c) {
+            if (!station) station = { room: c.room, on: 1, offSince: null };
+            station.room = c.room;
+            station.label = c.label; station.tag = c.tag || '';
+            if (station.on == null) station.on = 1;
+            saveStation();
+          }
           if (IS_WT) { wtSyncBoot(); return; }
           buildUI();
-          if (station.on) joinRoom();
+          if (station && station.on) joinRoom();
           else paintStation();
           if (!IS_PAGER) { buildPop(); pagerBoot(); }
         }); });
