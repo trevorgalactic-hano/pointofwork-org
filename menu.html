@@ -412,6 +412,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var tipPct = 0;         /* pay-first guests: a tip on the subtotal (before tax)… */
   var tipCustom = null;   /* …or a custom dollar amount, when Custom $ is picked */
   var todayOrders = 0;    /* order: rows standing today — the next n */
+  var openSess = '';      /* 🪑 POW-SESSBILL: the open seating's key for this page's table (the seat: record's own at) — resolved fresh at order time; '' = no seating stands open */
   var placing = false, placed = false;
 
   if (!room) { $('gmBadLink').style.display = 'block'; return; }
@@ -471,6 +472,76 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (String(body || '').indexOf('order:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
     return null;
+  }
+
+  /* ---------- 🪑 POW-SESSBILL — session-bound table bills (Trevor's
+     order, Dec 7, 2026): "when they do the QR code in order to a table
+     that it separates the bills for the table by when the table is
+     opened and when the table is closed… they could keep reordering
+     as long as they're not closed out yet to the same table and bill.
+     And then when they close out, it clears the table for the next
+     table to come and get service."
+     A seating IS one bill: it opens with the host's seat: record and
+     closes at close-out (its orders DONE with their pay: standing —
+     the same test the host floor reads). The session key is the seat
+     record's own `at` — deterministic from the record itself, so
+     every reader of the room recomputes the same key. This page
+     stamps it on the order (rec.sess) when a seating stands open for
+     the page's table, so the order lands on that seating's one bill;
+     no seating open → no stamp, and the order stands as its own
+     counter bill, exactly as before. The lookup never blocks an
+     order: a failed read stamps nothing. */
+  function parseSeatRec(body) {
+    if (String(body || '').indexOf('seat:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.table) return o; } catch (e) {}
+    return null;
+  }
+  function parseSeatClearRec(body) {
+    if (String(body || '').indexOf('seat-clear:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(11)); if (o && o.table) return o; } catch (e) {}
+    return null;
+  }
+  function sessOrderTableKey(o) {
+    if (!o) return '';
+    if (o.table) return trim(o.table).toLowerCase();
+    var by = String(o.by || '');
+    if (by.indexOf('QR · ') === 0) return trim(by.slice(5)).toLowerCase();
+    if (o.via === 'qr' && o.forName) return trim(o.forName).toLowerCase();
+    return '';
+  }
+  function openSessFor(rows) {
+    if (!table || !rows) return '';
+    var key = trim(table).toLowerCase();
+    var seat = null;
+    for (var i = 0; i < rows.length; i++) {
+      var sc = parseSeatClearRec(rows[i].body);
+      if (sc && trim(sc.table).toLowerCase() === key) return '';   /* the newest word for this table is a clear — nobody stands seated */
+      var s = parseSeatRec(rows[i].body);
+      if (s && trim(s.table).toLowerCase() === key) { seat = s; break; }
+    }
+    if (!seat || !seat.at) return '';
+    var seatAt = Date.parse(seat.at) || 0;
+    var payByOid = {}, statusByOid = {}, live = 0, settled = 0;
+    rows.forEach(function (r) {
+      var p = parsePayRec(r.body); if (p && p.oid != null && !payByOid[p.oid]) payByOid[p.oid] = p;
+      var s2 = tlParseStatus(r.body); if (s2 && s2.oid != null && !statusByOid[s2.oid]) statusByOid[s2.oid] = s2;
+    });
+    rows.forEach(function (r) {
+      var o = parseOrder(r.body); if (!o) return;
+      var member = (o.sess && String(o.sess) === String(seat.at)) ||
+        (!o.sess && sessOrderTableKey(o) === key && (Date.parse(o.at) || Date.parse(r.created_at) || 0) >= seatAt - 1000);
+      if (!member) return;
+      var s3 = statusByOid[r.id];
+      if (s3 && s3.st === 'VOID') return;   /* annulled — it never owed, and it never closes a seating */
+      live++;
+      if (s3 && s3.st === 'DONE' && payByOid[r.id]) settled++;
+    });
+    if (live > 0 && settled === live) return '';   /* closed out — the next order starts a fresh bill */
+    return String(seat.at);
+  }
+  function resolveSess(cb) {
+    if (!table || !sb) { openSess = ''; cb(); return; }
+    fetchRoom(800).then(function (rows) { openSess = rows ? openSessFor(rows) : ''; cb(); });
   }
 
   function fetchRoom(limit) {
@@ -1240,6 +1311,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       forName: forName(), note: trim($('gmNote').value), by: takenBy(),
       at: new Date().toISOString(), via: 'qr'
     };
+    if (table && openSess) rec.sess = openSess;   /* 🪑 POW-SESSBILL: this order lands on the open seating's one bill */
     if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
     var gc = formCust();
     if (gc) rec.cust = gc;
@@ -1487,7 +1559,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     placing = true; renderTicket();
     var st = $('gmPlaceStatus');
     st.textContent = 'Sending your order to the crew…';
-    var rec = buildRecord();
+    var rec = null;
     var done = function (row) {
       placing = false;
       if (row && rec.cust) rememberGuest(rec.cust, rec.total);
@@ -1497,9 +1569,15 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     /* 🧾 POW-TABLIMIT: the tab check stands between the built record
        and the write — over the customer's allowed total the order is
        NOT written and the guest reads why, in plain numbers. */
-    tlGate(rec, function (blocked) {
-      if (blocked) { placing = false; renderTicket(); st.textContent = blocked; return; }
-      sendOrder();
+    /* 🪑 POW-SESSBILL: the seating resolves on a fresh read first,
+       then the record is built with its stamp — the gate and the
+       write below run exactly as they always have. */
+    resolveSess(function () {
+      rec = buildRecord();
+      tlGate(rec, function (blocked) {
+        if (blocked) { placing = false; renderTicket(); st.textContent = blocked; return; }
+        sendOrder();
+      });
     });
     function sendOrder() {
     if (!sb) { done(null); return; }
