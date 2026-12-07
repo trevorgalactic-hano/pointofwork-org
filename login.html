@@ -1768,9 +1768,66 @@ function fetchRoom(room, limit) {
     fld.style.display = 'none';
   })();
 
+  /* ---------- INVITE LOCK VALIDATION (Dec 7, 2026) ----------
+     Trevor's ruling, mirrored from the front door: only the
+     organization that sends the link shows up — and a role invite is
+     honored only when the business it names stands in the POW
+     directory (pow:entities, read directly with the visitor's own
+     client, the way the front door's loadEntities reads it — this
+     page's fetchRoom serves signed-in members only). A link naming a
+     business that does not stand shows the plain invalid state in
+     place of the join line: the seat stays locked, the sign-up
+     button is disabled, and powSignup writes nothing. A directory
+     read that fails, or a directory with no standing businesses at
+     all, leaves the standing lock untouched — fail soft, exactly
+     like the front door, and never a fallback to any list (this
+     sign-up has never carried an organization list). */
+  var INVITE_STATE_L = 'none';
+  var inviteWaitersL = [];
+  function inviteInvalidMsgL() { return '🎫 This invite link isn\'t valid — ask the owner or manager who sent it for a fresh invite link.'; }
+  (function validateInvite() {
+    var inv = inviteRole();
+    if (!inv) return;
+    INVITE_STATE_L = 'pending';
+    function settle(state) {
+      INVITE_STATE_L = state;
+      var w = inviteWaitersL; inviteWaitersL = [];
+      for (var i = 0; i < w.length; i++) { try { w[i](); } catch (e) {} }
+    }
+    if (!sb || !sb.from) { settle('unverified'); return; }
+    try {
+      sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: false }).limit(300).then(function (r) {
+        if (!r || r.error || !r.data) { settle('unverified'); return; }
+        var found = false, saw = false;
+        r.data.forEach(function (row) {
+          var body = String((row && row.body) || '');
+          if (body.indexOf('entity:') !== 0) return;
+          saw = true;
+          try { var o = JSON.parse(body.slice(7)); if (o && slug(o.slug || o.name || '') === slug(inv.wp)) found = true; } catch (e) {}
+        });
+        if (found) { settle('valid'); return; }
+        if (!saw) { settle('unverified'); return; }
+        settle('invalid');
+        var join = $('powInviteJoin');
+        if (join) { join.innerHTML = ''; var p = document.createElement('p'); p.style.margin = '.1rem 0 .2rem'; p.textContent = inviteInvalidMsgL(); join.appendChild(p); join.style.display = ''; }
+        var btn = $('powSignupBtn'); if (btn) btn.disabled = true;
+        var st = $('powSignupStatus'); if (st) st.textContent = inviteInvalidMsgL();
+      }, function () { settle('unverified'); });
+    } catch (e) { settle('unverified'); }
+  })();
+
   /* ---------- SIGN UP ---------- */
   function powSignup() {
     var st = $('powSignupStatus');
+    /* INVITE LOCK (Dec 7, 2026): a role invite joins only on a link
+       that validated — while the directory read is still out the
+       sign-up waits for it; on a dead link nothing is written. */
+    if (INVITE_STATE_L === 'invalid') { st.textContent = inviteInvalidMsgL(); return; }
+    if (INVITE_STATE_L === 'pending') {
+      st.textContent = 'Checking the invite…';
+      inviteWaitersL.push(function () { powSignup(); });
+      return;
+    }
     var first = trim(val('powSuFirst')), last = trim(val('powSuLast'));
     var name = first && last ? first + ' ' + last : '';
     var email = trim(val('powSuEmail'));
