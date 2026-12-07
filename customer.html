@@ -669,7 +669,22 @@ html.light.pow-fs body{background:#ffffff}
     }
     return byEmail;
   }
-  function eseBalance() {
+  function eseWpOf(place) { return slug(place.channel || place.name || place.est || ''); }
+  function eseBalanceAt(wp) {
+    /* ORGANIZATION ISOLATION (Dec 6, 2026): ESE is summed per
+       establishment — the wp every ledger line carries is the pot it
+       belongs to, and a pot is spendable only at its own business.
+       A line with no wp belongs to no establishment: it still counts
+       in the wallet total below, but it is spendable nowhere. */
+    var sum = 0;
+    (eseRows || []).forEach(function (r) {
+      var L = parseEse(r.body);
+      if (L && String(L.email).toLowerCase() === myEmail && String(L.wp || '') === String(wp || '')) sum += Number(L.delta) || 0;
+    });
+    return eseRound3(sum);
+  }
+  function eseBalance(wp) {
+    if (wp) return eseBalanceAt(wp);
     var sum = 0, any = false;
     (eseRows || []).forEach(function (r) {
       var L = parseEse(r.body);
@@ -695,16 +710,18 @@ html.light.pow-fs body{background:#ffffff}
     }
     return null;
   }
-  function eseBizList() {   /* ESE-enabled businesses from my receipts history — the only ones the exchange offers */
-    return (eseBuilt || []).filter(function (b) { return b && b.eseEnabled && b.receipts && b.receipts.length; });
+  function eseBizList() {   /* ESE-enabled businesses from my receipts history where I hold a balance at that business — the only ones the exchange offers (per-establishment, Dec 6, 2026) */
+    return (eseBuilt || []).filter(function (b) { return b && b.eseEnabled && b.receipts && b.receipts.length && eseBalanceAt(eseWpOf(b.place)) > 0; });
   }
   function eseSetStatus(msg) { var el = $('eseGiftStatus'); if (el) el.textContent = msg || ''; }
   function eseCostPreview() {
     var inp = $('eseUsdAmt'), line = $('eseCostLine');
     if (!line) return;
     var usd = Math.floor(Number(inp ? inp.value : 0) || 0);
-    if (usd >= 1) line.textContent = 'Costs ' + eseFmt(usd / ESE_USD_VALUE) + ' ESE · your balance: ' + eseFmt(eseBalance()) + ' ESE';
-    else line.textContent = 'Your balance: ' + eseFmt(eseBalance()) + ' ESE';
+    var sel = $('eseBizSel'), bal = eseBalance(), at = null;
+    if (sel && sel.value) { (eseBuilt || []).forEach(function (b) { if (b && b.place && b.place.room === sel.value) at = b.place; }); if (at) bal = eseBalanceAt(eseWpOf(at)); }
+    if (usd >= 1) line.textContent = 'Costs ' + eseFmt(usd / ESE_USD_VALUE) + ' ESE · your balance' + (at ? ' at ' + at.est : '') + ': ' + eseFmt(bal) + ' ESE';
+    else line.textContent = 'Your balance' + (at ? ' at ' + at.est : '') + ': ' + eseFmt(bal) + ' ESE';
   }
   function renderEse(built) {
     if (built) eseBuilt = built;
@@ -779,8 +796,8 @@ html.light.pow-fs body{background:#ffffff}
     var usd = Math.floor(Number(amtInp ? amtInp.value : 0) || 0);
     if (!(usd >= ESE_GIFT_MIN_USD)) { eseSetStatus('Gift cards start at ' + money(ESE_GIFT_MIN_USD) + ' — that is 0.100 ESE.'); return; }
     var cost = eseRound3(usd / ESE_USD_VALUE);
-    var bal = eseBalance();
-    if (cost > bal) { eseSetStatus('Not enough ESE — a ' + money(usd) + ' card costs ' + eseFmt(cost) + ' ESE and your balance is ' + eseFmt(bal) + ' ESE.'); return; }
+    var bal = eseBalanceAt(eseWpOf(biz.place));
+    if (cost > bal) { eseSetStatus('Not enough ESE at ' + biz.place.est + ' — a ' + money(usd) + ' card costs ' + eseFmt(cost) + ' ESE and your balance there is ' + eseFmt(bal) + ' ESE. ESE never crosses businesses.'); return; }
     var btn = $('eseGiftBtn'); if (btn) btn.disabled = true;
     eseSetStatus('Making your gift card…');
     var place = biz.place;
@@ -794,7 +811,7 @@ html.light.pow-fs body{background:#ffffff}
         if (!row) { if (btn) btn.disabled = false; eseSetStatus('The gift card could not be written — check your connection and try again.'); return; }
         var led = { email: myEmail, delta: eseRound3(-cost), why: 'gift', wp: slug(place.channel), code: code, at: new Date().toISOString() };
         insertMsg(CUSTOMERS_ROOM, 'ese:' + JSON.stringify(led), function () {
-          eseWriteProfileEse(eseRound3(bal - cost), function () {
+          eseWriteProfileEse(eseRound3(eseBalance() - cost), function () {
             var res = $('eseGiftResult');
             if (res) res.innerHTML = '<div class="codebig">' + esc(code) + '</div><p style="text-align:center;margin:.2rem 0 0"><b>Redeemable at ' + esc(place.est) + ' — ' + money(usd) + '</b></p><p class="fineprint" style="text-align:center;margin:.15rem 0 0">Bought with ' + eseFmt(cost) + ' ESE · Minted by PointOfWork.org</p>';
             eseSetStatus('');
@@ -812,14 +829,14 @@ html.light.pow-fs body{background:#ffffff}
   function eseRedeemOffer(place, coupon, btn) {
     var price = eseRound3(Number(coupon.esePrice) || 0);
     if (!(price > 0)) return;
-    var bal = eseBalance();
+    var bal = eseBalanceAt(eseWpOf(place));
     var slot = $('eseOfferCode-' + String(coupon.code).replace(/[^a-zA-Z0-9]/g, ''));
-    if (price > bal) { if (slot) slot.textContent = 'Not enough ESE — this offer is ' + eseFmt(price) + ' ESE and your balance is ' + eseFmt(bal) + ' ESE.'; return; }
+    if (price > bal) { if (slot) slot.textContent = 'Not enough ESE at ' + place.est + ' — this offer is ' + eseFmt(price) + ' ESE and your balance there is ' + eseFmt(bal) + ' ESE.'; return; }
     if (btn) btn.disabled = true;
     var led = { email: myEmail, delta: eseRound3(-price), why: 'offer', wp: slug(place.channel), code: coupon.code, at: new Date().toISOString() };
     insertMsg(CUSTOMERS_ROOM, 'ese:' + JSON.stringify(led), function (row) {
       if (!row) { if (btn) btn.disabled = false; if (slot) slot.textContent = 'That did not go through — try once more.'; return; }
-      eseWriteProfileEse(eseRound3(bal - price), function () {
+      eseWriteProfileEse(eseRound3(eseBalance() - price), function () {
         eseOfferShown[coupon.code] = 1;
         if (slot) slot.innerHTML = 'Your code: <span class="mono"><b>' + esc(coupon.code) + '</b></span> — show it at ' + esc(place.est) + '.';
         eseRefresh(null);
