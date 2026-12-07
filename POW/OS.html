@@ -275,7 +275,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      firstName / lastName parts the record carries, else the
      session's hero. An email address is
      never a name: a record whose only word is an email greets plainly.
-     Signed out, no greeting stands at all. The header box keeps the
+     Signed out, no greeting stands at all — and a deleted account
+     (a deleted: tombstone standing on this same read) is refused
+     the same way. The header box keeps the
      business name only — the greeting stands on its own line here
      by THE DESKTOP. */
   (function () {
@@ -317,9 +319,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.hero) sesHero = clean(s.hero); } catch (e) {}
         function fallback() { return (sesHero && !isEmail(sesHero)) ? sesHero : ''; }
         sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (res) {
-          var mine = null;
+          var mine = null, tomb = false;
           ((res && res.data) || []).forEach(function (row) {
             var b = String(row.body || '');
+            if (b.indexOf('deleted:') === 0) {
+              try {
+                var d = JSON.parse(b.slice(8));
+                if (d && ((d.uid && String(d.uid) === String(me.id)) ||
+                  (me.email && d.email && String(d.email).toLowerCase() === String(me.email).toLowerCase()))) tomb = true;
+              } catch (e) {}
+              return;
+            }
             if (b.indexOf('powlogin:') !== 0) return;
             try {
               var o = JSON.parse(b.slice(9));
@@ -329,7 +339,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
               if (isMe && (!mine || (+o.at || 0) >= (+mine.at || 0))) mine = o;
             } catch (e) {}
           });
-          show(nameFromRecord(mine) || fallback());
+          if (!tomb) show(nameFromRecord(mine) || fallback());
         }, function () { show(fallback()); });
       }, function () {});
     }, 250);
@@ -414,6 +424,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </script>
     <a class="tile" id="tile-employee" href="/employee"><div class="ticon">🧑‍💼</div><div class="tname">Employee</div><div class="tjob">Join the crew</div></a>
     <a class="tile" href="/employees"><div class="ticon">👥</div><div class="tname">Employees</div><div class="tjob">The crew roster</div></a>
+    <!-- Invite: the leads' door to the dashboard's 🤝 INVITE YOUR CREW
+         card, where the invite links stand. A door like any other in
+         the doors set: it stands in the manager default set (ALLKEYS)
+         and on the owner's desktop, it is NOT in the employee default
+         set — and the Manage tab or the workplace doors map can move
+         it per person or per workplace, same as any door. -->
+    <a class="tile" id="tile-invite" href="/dashboard#invite"><div class="ticon">🤝</div><div class="tname">Invite</div><div class="tjob">Invite new employees</div></a>
+    <!-- Settings: every seat's own door to its account — edit the
+         name, phone and alert reach on the member's own powlogin:
+         record, change the password by email, or delete the account.
+         A door like any other in the doors set (it stands in the
+         employee default set too — a member's own account is never
+         part of the working set a lead shapes away by default), and
+         the Manage tab or the workplace doors map can move it per
+         person or per workplace, same as any door. -->
+    <a class="tile" id="tile-settings" href="#powSettingsCard"><div class="ticon">⚙️</div><div class="tname">Settings</div><div class="tjob">Your account — edit or delete</div></a>
     <a class="tile" href="/deep"><div class="ticon">📡</div><div class="tname">Deep</div><div class="tjob">Monitor and workplace builder</div></a>
     <a class="tile" href="/magic"><div class="ticon">🪄</div><div class="tname">Magic</div><div class="tjob">Instant Intelligence — ask your workplace</div></a>
     <a class="tile" href="/database"><div class="ticon">🗄️</div><div class="tname">Employee Database</div><div class="tjob">Every employee, their sales and their work</div></a>
@@ -547,6 +573,64 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   })();
   </script>
 
+  <!-- ===== ⚙️ ACCOUNT SETTINGS — the member's own desk (Trevor, Dec 6, 2026) =====
+       "Make an option to delete account and a setting dashboard on
+       the os page to edit account settings and delete account."
+       Every seat's own card: a member edits ONLY their own account —
+       the first + last name the sign-up collected (their hero is the
+       two composed, so the greeting, the roster and the assign lists
+       follow), their phone, and where copies of their pages and
+       radio calls also reach them (the powlogin: record's notify
+       word) — saved as a fresh powlogin: record through the front
+       door's own write, the latest record standing. The password
+       rides email alone, the Manage card's own way: a reset link,
+       never a password typed into, shown, or stored by this page.
+       The danger zone deletes the account: a deleted: tombstone on
+       pow:logins retires the account at every POW door that honors
+       it (this page's own resolution refuses it on sight), the
+       member's powlogin: / photo: / crew-room membership records the
+       page can reach are removed, and the member is signed out.
+       An owner is warned plainly first: their business is left
+       without them as owner — the business itself is NOT deleted. -->
+  <div class="card" id="powSettingsCard" style="display:none">
+    <h2>⚙️ ACCOUNT SETTINGS</h2>
+    <p class="fineprint" id="powSetLead" style="margin-top:0">Your own account — the name your crew sees, the phone and the alert reach on your record, and the door out if you ever need it. Reading your account…</p>
+    <h3>✏️ Edit your account</h3>
+    <label class="flabel" for="powSetFirst"><b>First name</b> — the first name your crew knows you by</label>
+    <input type="text" id="powSetFirst" autocomplete="given-name" maxlength="60">
+    <label class="flabel" for="powSetLast"><b>Last name</b> — your name at work is the two together</label>
+    <input type="text" id="powSetLast" autocomplete="family-name" maxlength="60">
+    <label class="flabel" for="powSetPhone"><b>Phone</b> — for text notifications, optional</label>
+    <input type="text" id="powSetPhone" autocomplete="tel" maxlength="24">
+    <p class="fineprint" style="margin:.6rem 0 0"><b>Alerts</b> — where a copy of your pages and radio calls also reaches you, off this screen:</p>
+    <label style="display:flex;align-items:center;gap:.55rem;padding:.3rem 0;cursor:pointer"><input type="checkbox" id="powSetByEmail" style="width:1.15rem;height:1.15rem;flex:none"> <span>📧 Email me a copy</span></label>
+    <label style="display:flex;align-items:center;gap:.55rem;padding:.3rem 0;cursor:pointer"><input type="checkbox" id="powSetByText" style="width:1.15rem;height:1.15rem;flex:none"> <span>💬 Text me a copy</span> <span class="fineprint">— texts need a phone on your record</span></label>
+    <div class="btnrow">
+      <button class="btn" id="powSetSave" type="button">💾 SAVE CHANGES</button>
+      <button class="btn ghost small" id="powSetPw" type="button">🔑 CHANGE MY PASSWORD</button>
+    </div>
+    <div class="statusline" id="powSetStatus"></div>
+    <p class="fineprint">Changing your password rides email alone: the button sends a reset link to your account email, and the link brings you back to set the new one. Your password is never typed into, shown, or stored by this page — passwords live in the secure sign-in system alone.</p>
+    <div id="powSetDanger" style="border:2px solid #ff3b30;border-radius:10px;padding:.8rem;margin-top:1rem">
+      <h3 style="color:#ff3b30;margin-top:0">🗑️ Delete your account</h3>
+      <p class="fineprint" style="margin-top:0">Deleting your account removes your Point of Work profile, your photo, and your membership in your workplace(s), and signs you out. It cannot be undone by your crew.</p>
+      <div class="btnrow"><button class="btn ghost small" id="powSetDelBtn" type="button" style="border-color:#ff3b30;color:#ff3b30">🗑️ DELETE MY ACCOUNT</button></div>
+      <div id="powSetDelConfirm" style="display:none">
+        <p class="fineprint" id="powSetDelWhat" style="margin-top:0"></p>
+        <p class="fineprint" id="powSetDelOwner" style="display:none"></p>
+        <p class="fineprint">The honest word: your deletion record retires your sign-in here the moment you confirm — every POW door that honors it turns you away. Full removal from the secure sign-in list itself is a dashboard step for the system's owner; this page cannot reach it, and does not pretend to.</p>
+        <label class="flabel" for="powSetDelWord"><b>Type DELETE</b> — in capitals, to prove this is really you, and really goodbye</label>
+        <input type="text" id="powSetDelWord" autocomplete="off" placeholder="DELETE" maxlength="6">
+        <div class="btnrow">
+          <button class="btn" id="powSetDelFinal" type="button" disabled style="background:#ff3b30;border-color:#ff3b30;color:#fff">🗑️ DELETE MY ACCOUNT FOR GOOD</button>
+          <button class="btn ghost small" id="powSetDelCancel" type="button">Keep my account</button>
+        </div>
+        <div class="statusline" id="powSetDelStatus"></div>
+      </div>
+    </div>
+    <div class="btnrow" style="margin-top:.6rem"><button class="btn ghost small" id="powSetClose" type="button">Close</button></div>
+  </div>
+  <!-- /powSettingsCard -->
   <!-- ===== 📣 POW UPDATES — Point of Work's word to subscribed owners =====
        The newest update: records from the central book (pow:members),
        read fresh on every load by the POWUPDATES module at the end of
@@ -752,7 +836,33 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           .then(function (x) { res((x && x.data) || []); }, function () { res([]); });
       });
     }
+/* ORGANIZATION ISOLATION (Dec 6, 2026): every page this device sends
+   carries its workplace in the body — a 'page:' envelope
+   {v:1, wp, wpName, body} — so the receiving side can prove the page
+   belongs to the receiver's own business before it surfaces. The
+   workplace is the session's own business (powSessionV1, stamped by
+   the front door from the member's own login record). Email-addressed
+   copies keep the plain body, and a body already stamped is left
+   alone. No session business on this device -> the page goes as it
+   always has, and the receiver's crew check decides. */
+if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) {
+  try {
+    if (String(room || '').indexOf('pager:') !== 0) return body;
+    var target = String(room).slice(6);
+    try { target = decodeURIComponent(target); } catch (e) {}
+    if (target.indexOf('@') >= 0) return body;
+    var s = String(body == null ? '' : body);
+    if (s.indexOf('page:') === 0) return body;
+    var f = null;
+    try { f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+    var wp = f ? String(f.entitySlug || '') : '', wn = f ? String(f.entity || '') : '';
+    if (!wp && wn) wp = wn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!wp) return body;
+    return 'page:' + JSON.stringify({ v: 1, wp: wp, wpName: wn, body: s });
+  } catch (e) { return body; }
+};
     function insertMsg(r, body, after) {
+      if (window.__powIsoStampPage) body = window.__powIsoStampPage(r, body);
       if (!sb || !me) { if (after) after(null); return; }
       sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: r }).select('id,user_id,hero_name,body,created_at')
         .then(function (x) { if (after) after(x && x.data ? x.data[0] : null); }, function () { if (after) after(null); });
@@ -851,7 +961,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       myLeadRole = leadRoleIn(crewRows, myName);
       if (!myLeadRole && myLogin && cur) {
         var lr = String(myLogin.role || '');
-        if ((lr === 'owner' || lr === 'manager') && (!myLogin.entitySlug || myLogin.entitySlug === slug(kitChannel(cur)) || myLogin.entitySlug === slug(kitEst(cur)))) myLeadRole = lr;
+        /* ORGANIZATION ISOLATION (Dec 6, 2026): the fallback seat
+           counts only when the login record belongs to THIS
+           workplace — a record with no entitySlug confers no seat
+           anywhere, and a record from another business confers none
+           here */
+        if ((lr === 'owner' || lr === 'manager') && myLogin.entitySlug && (myLogin.entitySlug === slug(kitChannel(cur)) || myLogin.entitySlug === slug(kitEst(cur)))) myLeadRole = lr;
       }
     }
     function leadRoleIn(crewRows, name) {
@@ -1366,7 +1481,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
          channel, or code to fill the card. */
       card.style.display = '';
       $('powEstLine').textContent = '🏢 ' + myBizName;
-      $('powEstMeta').innerHTML = 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 open your invite link here, or ask your owner to send it again.';
+      $('powEstMeta').innerHTML = (window.__powRole === 'owner')
+        ? 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 its workplace kit, join code and all, stands only on the device that set this business up, so this device can\u2019t open its rooms. Work from that device for now.'
+        : 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 open the invite link your owner sent you on this device, and your workplace lands here.';
       $('powSwitchRow').style.display = 'none';
       var ib = $('powInvites'); if (ib) ib.innerHTML = '';
       applyTiles();
@@ -1489,17 +1606,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
             if (b.indexOf('powlogin:') !== 0) return;
             try { var o = JSON.parse(b.slice(9)); if (o && o.uid === SES.uid && o.hero) myHero = String(o.hero); } catch (e) {}
           });
-          return sbw.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200);
+          return sbw.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200);
         }).then(function (er) {
           if (!er) return;
           var keep = activeKit(); /* capture BEFORE the set grows — after growth the standing index resolves against the new view */
           var grew = false;
+          var entSeen = {};
           ((er && er.data) || []).forEach(function (row) {
             var b = String(row.body || '');
             if (b.indexOf('entity:') !== 0) return;
             try {
               var o = JSON.parse(b.slice(7));
-              if (o && o.slug && !mySlugs[o.slug] && (o.ownerUid === SES.uid || (myHero && o.ownerHero === myHero))) { mySlugs[o.slug] = true; grew = true; }
+              if (!o || !o.slug || entSeen[o.slug]) return;
+              entSeen[o.slug] = true; /* ORGANIZATION ISOLATION (Dec 6, 2026): rows arrive oldest first, so the first standing record per business is its owner of record — and widening matches ownerUid ONLY, never the owner's display name */
+              if (!mySlugs[o.slug] && o.ownerUid === SES.uid) { mySlugs[o.slug] = true; grew = true; }
             } catch (e) {}
           });
           if (grew) {
@@ -1509,6 +1629,58 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
             renderEstablished();
           }
         }, function () {});
+      } catch (e) {}
+    }, 250);
+  }
+
+  /* ============ ACCOUNT DISCOVERY — the desktop heals its own kit ============
+     (OS troubleshoot fix, Dec 6, 2026) The Assign module on this same
+     desktop already discovers a kit-less signed-in lead's workplace
+     from the account: the orders room itself is the source
+     (orders:<slug>:% — the newest room under the prefix names the
+     standing room, and its tail is the code), and the kit it makes is
+     saved to this device so the whole desktop heals with it. The
+     desktop core never ran that discovery, so on a fresh device the
+     established card's first paint told even a healable owner his
+     device "isn't set up" and sent him to an owner above him who does
+     not exist. Now the desktop runs the same discovery for itself:
+     scoped to the login business, only when no kit for it stands on
+     this device, and the kit it makes is the Assign module's own
+     shape, persisted with the same dedupe, so both modules heal the
+     same way and never mint a second kit between them. When no room
+     stands yet under the business's prefix, nothing is made — the
+     card above stands as the truth of it. */
+  if (mySlugs && mySlug && myBizName && !activeKit()) {
+    var dTries = 0;
+    var dTimer = setInterval(function () {
+      dTries++;
+      if (dTries > 24) { clearInterval(dTimer); return; }
+      if (!(window.supabase && window.supabase.createClient)) return;
+      clearInterval(dTimer);
+      try {
+        var sbd = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz');
+        sbd.from('chat_messages').select('room,created_at').like('room', 'orders:' + mySlug + ':%').order('created_at', { ascending: false }).limit(1)
+          .then(function (r) {
+            var row = (r && r.data && r.data[0]) || null;
+            if (!row || !row.room) return;
+            var rest = String(row.room).slice('orders:'.length);
+            var ci = rest.lastIndexOf(':');
+            if (ci < 0) return;
+            var code = rest.slice(ci + 1);
+            if (!code) return;
+            var kit = { id: 'acct-' + mySlug, est: myBizName, name: myBizName, channel: myBizName, code: code, room: 'wt:u:' + mySlug + ':' + code, at: Date.now(), via: 'account' };
+            var list = loadKits(), dup = false;
+            for (var i = 0; i < list.length; i++) {
+              if (slug(list[i].est || '') === mySlug && trim(list[i].code) === code) { dup = true; break; }
+            }
+            if (!dup) { list.push(kit); kits = list; saveKits(); }
+            kits = loadKits();
+            var v = viewKits();
+            activeIdx = -1;
+            for (var j = 0; j < v.length; j++) { if (slug(v[j].est) === mySlug || slug(v[j].channel) === mySlug) activeIdx = j; }
+            if (activeIdx < 0) activeIdx = v.length - 1;
+            renderEstablished();
+          }, function () {});
       } catch (e) {}
     }, 250);
   }
@@ -1762,6 +1934,7 @@ label();
     });
   }
   function insertMsg(r, body, after) {
+    if (window.__powIsoStampPage) body = window.__powIsoStampPage(r, body);
     if (!sb || !me) { if (after) after(null); return; }
     sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: r }).select('id,user_id,hero_name,body,created_at')
       .then(function (x) { if (after) after(x && x.data ? x.data[0] : null); }, function () { if (after) after(null); });
@@ -2401,7 +2574,7 @@ label();
     ['board', '/board'], ['control', '/control'], ['controls', '/controls'],
     ['receipts', '/receipts'], ['receipt', '/receipt'], ['owner', '/owner'],
     ['manual', '/manual'], ['membership', '/pricing'], ['manager', '/manager'],
-    ['employee', '/employee'], ['employees', '/employees'], ['deep', '/deep'],
+    ['employee', '/employee'], ['employees', '/employees'], ['invite', '/dashboard#invite'], ['settings', '#powSettingsCard'], ['deep', '/deep'],
     ['magic', '/magic'], ['database', '/database'], ['marketing', '/database#marketing'],
     ['activity', '/activity'], ['accountant', '/accountant'], ['reports', '/reports'],
     ['inventory', '/inventory'],
@@ -2641,7 +2814,7 @@ label();
     ['controls', '/controls', 'Controls'], ['receipts', '/receipts', 'Receipts'], ['receipt', '/receipt', 'Customer Receipt'],
     ['owner', '/owner', 'Owner'], ['manual', '/manual', 'Setup Manual'], ['membership', '/pricing', 'Membership'],
     ['manager', '/manager', 'Manager'], ['manage', '#powManageCard', 'Manage'], ['employee', '/employee', 'Employee'],
-    ['employees', '/employees', 'Employees'], ['deep', '/deep', 'Deep'], ['magic', '/magic', 'Magic'],
+    ['employees', '/employees', 'Employees'], ['invite', '/dashboard#invite', 'Invite'], ['settings', '#powSettingsCard', 'Settings'], ['deep', '/deep', 'Deep'], ['magic', '/magic', 'Magic'],
     ['database', '/database', 'Employee Database'], ['marketing', '/database#marketing', 'Marketing'],
     ['activity', '/activity', 'Activity'], ['accountant', '/accountant', 'Time Clock (Accountant)'],
     ['reports', '/reports', 'Reports'], ['inventory', '/inventory', 'Inventory'],
@@ -2652,7 +2825,7 @@ label();
   CATALOG.forEach(function (d) { BYHREF[d[1]] = d[0]; BYKEY[d[0]] = d; ALLKEYS.push(d[0]); });
   /* Trevor's default employee set — twelve door keys; the thirteenth
      named door, the time clock, rides the Dashboard (see the header). */
-  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager'];
+  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager', 'settings'];  /* + Settings (Dec 6, 2026): a member's own account door stands in the default set too */
 
   /* ---------- the session (the login-scoped identity) ---------- */
   var SES = null;
@@ -3152,6 +3325,448 @@ label();
 
 </script>
 
+<script id="pow-settings">
+/* ===== ⚙️ ACCOUNT SETTINGS — the member's own desk (Trevor, Dec 6, 2026) =====
+   "Make an option to delete account and a setting dashboard on the os
+   page to edit account settings and delete account."
+
+   EDIT — a member edits ONLY their own account, and the save is the
+   front door's own write: a fresh powlogin: record on pow:logins for
+   each workplace word the member holds, built exactly the way
+   /login's writePowLogin builds it (v:1, uid, email, hero, role, at,
+   then entity / band / phone / firstName / lastName / notify /
+   remind / tag carried word for word), the latest record standing.
+   The hero is the first + last name composed — the sign-up's own
+   rule — so the greeting, the roster and the assign lists follow
+   from the same record. Phone is sanitized the login's way; the
+   alert reach is the record's notify word {byEmail, byText}, the
+   very word the pager and the radio honor. The password button
+   fires Supabase's own reset email (the Manage card's flow, redirect
+   to /login) — no password is ever typed into, shown, stored, or
+   sent by this page.
+
+   DELETE — the danger zone, two steps and a typed word:
+     1. a deleted: tombstone {v:1, uid, email, hero, at} is written
+        to pow:logins FIRST. Every POW resolution that reads the
+        book honors it: this module's own boot refuses a tombstoned
+        account on sight (signs it out and returns it to the front
+        door), and the name greeting's read refuses it too. The
+        front door (/login) needs the same one-line check — noted
+        as the follow-up ship in this build's report.
+     2. the member's own records the page can reach are removed:
+        their powlogin: rows, and in each of their workplaces' crew
+        rooms their crew: / lead: / photo: entries and the empdesk:
+        word keyed to their email — plus their profiles row, the
+        sign-in system's name card, attempted fail-soft. Another
+        member's records are never matched, so never touched.
+     3. the member is signed out (the desktop's own sign-out road)
+        and lands on the main page.
+   An OWNER deleting is warned in plain words first: the business
+   is left without them as owner — the crew and any other owners
+   and managers keep working, and the business itself is NOT
+   deleted. The panel also says the honest limit out loud: a web
+   page cannot strike the account from the secure sign-in list
+   itself — the tombstone retires it at every POW door, and full
+   removal from that list is the system owner's dashboard step. */
+(function () {
+  'use strict';
+  var card = document.getElementById('powSettingsCard');
+  if (!card) return;
+
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+  function isEmail(s) { return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(s || '')); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  /* the login's own shapes, mirrored word for word */
+  function cleanPhone(s) { return String(s == null ? '' : s).replace(/[^0-9+\- ]/g, '').replace(/^\s+|\s+$/g, '').slice(0, 24); }
+  function parseNotify(o) {
+    if (!o || typeof o !== 'object') return null;
+    return { byEmail: o.byEmail !== false, byText: o.byText === true };
+  }
+  function parsePowLogin(body) {
+    var o = jparse(body, 'powlogin:');
+    if (!o || !o.uid) return null;
+    return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), band: String(o.band || ''), phone: String(o.phone || ''), firstName: String(o.firstName || ''), lastName: String(o.lastName || ''), notify: parseNotify(o.notify), remind: o.remind ? o.remind : null, tag: String(o.tag || ''), at: Number(o.at) || 0 };
+  }
+  function parseDeleted(body) { var o = jparse(body, 'deleted:'); return (o && (o.uid || o.email)) ? o : null; }
+  function parseEntity(body) { var o = jparse(body, 'entity:'); return (o && o.slug) ? o : null; }
+  function parseLead(body) { var o = jparse(body, 'lead:'); return (o && o.display) ? o : null; }
+  function parsePhoto(body) { var o = jparse(body, 'photo:'); return (o && o.hero) ? o : null; }
+  function parseEmpdesk(body) { var o = jparse(body, 'empdesk:'); return (o && o.email) ? o : null; }
+  function parseCrew(body, heroName) {
+    body = String(body == null ? '' : body);
+    var out = { hero: heroName || '', display: '' };
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') { out.hero = j.hero || j.hero_name || out.hero; out.display = j.display || j.display_name || j.name || ''; return out; }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+
+  /* ---------- live state ---------- */
+  var sb = null, me = null;
+  var loginRows = [];        /* every row of pow:logins, as read at boot */
+  var myRecs = [];           /* all of my powlogin: records (parsed) */
+  var myRec = null;          /* the latest — the standing word */
+  var myNames = {};          /* lowercase name -> 1: every name my records carry, + my email */
+  var myPlaces = [];         /* [{name, slug}] my workplaces, from my records + my entities */
+  var myBiz = [];            /* [{name, slug}] businesses I own (entity: ownerUid / ownerHero) */
+  var refused = false;
+
+  function getClient() {
+    if (sb) return sb;
+    if (window.supabase && window.supabase.createClient) {
+      try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) {}
+    }
+    return sb;
+  }
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      var c = getClient();
+      if (!c || !me) { res([]); return; }
+      c.from('chat_messages').select('id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 200)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertRec(room, body, heroName, after) {
+    var c = getClient();
+    if (!c || !me) { if (after) after(null); return; }
+    c.from('chat_messages').insert({ user_id: me.id, hero_name: heroName || (myRec ? myRec.hero : ''), body: body, room: room }).select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+  }
+  function deleteRow(id) {
+    var c = getClient();
+    if (!c) return Promise.resolve(false);
+    return c.from('chat_messages').delete().eq('id', id).then(function () { return true; }, function () { return false; });
+  }
+
+  /* ---------- identity ---------- */
+  function isMine(o) {
+    if (!o || !me) return false;
+    if (o.uid && String(o.uid) === String(me.id)) return true;
+    if (me.email && o.email && sameName(o.email, me.email)) return true;
+    return false;
+  }
+  function findTombstone(rows, user) {
+    var hit = null;
+    (rows || []).forEach(function (r) {
+      var d = parseDeleted(r.body);
+      if (!d) return;
+      var m = (d.uid && user && String(d.uid) === String(user.id)) ||
+        (user && user.email && d.email && sameName(d.email, user.email));
+      if (m && (!hit || (Number(d.at) || 0) >= (Number(hit.at) || 0))) hit = d;
+    });
+    return hit;
+  }
+  function collectMine(rows) {
+    myRecs = []; myRec = null; myNames = {}; myPlaces = [];
+    var placeSeen = {};
+    (rows || []).forEach(function (r) {
+      var o = parsePowLogin(r.body);
+      if (!o || !isMine(o)) return;
+      myRecs.push(o);
+      if (!myRec || o.at >= myRec.at) myRec = o;
+      if (o.hero) myNames[o.hero.toLowerCase()] = 1;
+      if (o.firstName || o.lastName) myNames[trim((o.firstName + ' ' + o.lastName)).toLowerCase()] = 1;
+      var es = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (es && !placeSeen[es]) { placeSeen[es] = 1; myPlaces.push({ name: o.entity || es, slug: es }); }
+    });
+    if (me && me.email) myNames[String(me.email).toLowerCase()] = 1;
+    if (myRec && myRec.email) myNames[String(myRec.email).toLowerCase()] = 1;
+  }
+  function collectEntities(rows) {
+    myBiz = [];
+    var seen = {};
+    (rows || []).forEach(function (r) {
+      var o = parseEntity(r.body);
+      if (!o) return;
+      var mine = (o.ownerUid && me && String(o.ownerUid) === String(me.id)) || (o.ownerHero && myNames[String(o.ownerHero).toLowerCase()]);
+      if (!mine || seen[o.slug]) return;
+      seen[o.slug] = 1;
+      myBiz.push({ name: String(o.name || o.slug), slug: String(o.slug) });
+      var known = false;
+      for (var i = 0; i < myPlaces.length; i++) if (myPlaces[i].slug === String(o.slug)) known = true;
+      if (!known) myPlaces.push({ name: String(o.name || o.slug), slug: String(o.slug) });
+    });
+    paintOwnerWarning();
+  }
+  function nameInMine(name) { return !!(name && myNames[String(name).toLowerCase()]); }
+
+  /* ---------- the refusal + the way out (the desktop's own sign-out road) ---------- */
+  function clearStoredSession() {
+    try {
+      var keys = [];
+      for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i) || ''; if (k.indexOf('sb-') === 0 && k.slice(-11) === '-auth-token') keys.push(k); }
+      keys.forEach(function (k) { localStorage.removeItem(k); });
+    } catch (e) {}
+  }
+  function leave() {
+    try { localStorage.removeItem('powSessionV1'); } catch (e) {}
+    function go() { try { location.replace('/'); } catch (e) {} }
+    var c = getClient();
+    try {
+      if (c && c.auth) { c.auth.signOut().then(go, function () { clearStoredSession(); go(); }); return; }
+    } catch (e) {}
+    clearStoredSession(); go();
+  }
+  function refuse() {
+    if (refused) return;
+    refused = true;
+    leave();
+  }
+
+  /* ---------- the form ---------- */
+  function setStatus(t) { var st = $('powSetStatus'); if (st) st.textContent = t; }
+  function fillForm() {
+    var lead = $('powSetLead'), save = $('powSetSave'), pw = $('powSetPw'), del = $('powSetDelBtn');
+    if (!myRec) {
+      if (lead) lead.textContent = 'Your account record could not be found in the book — sign in again at the front door and this page will know you. Nothing here can be saved or deleted until it does.';
+      [save, pw, del].forEach(function (b) { if (b) b.disabled = true; });
+      return;
+    }
+    var first = myRec.firstName, last = myRec.lastName;
+    if ((!first && !last) && myRec.hero && !isEmail(myRec.hero)) {
+      var parts = myRec.hero.split(/\s+/);
+      first = parts[0] || ''; last = parts.slice(1).join(' ');
+    }
+    if ($('powSetFirst')) $('powSetFirst').value = first || '';
+    if ($('powSetLast')) $('powSetLast').value = last || '';
+    if ($('powSetPhone')) $('powSetPhone').value = myRec.phone || '';
+    var n = myRec.notify || { byEmail: true, byText: false };
+    if ($('powSetByEmail')) $('powSetByEmail').checked = n.byEmail !== false;
+    if ($('powSetByText')) $('powSetByText').checked = n.byText === true;
+    if (lead) lead.textContent = 'Signed in as ' + (me.email || myRec.email) + ' · ' + myRec.role + (myRec.entity ? (' · ' + myRec.entity) : '') + '. Everything on this card is yours alone — it writes only to your own record.';
+  }
+  /* the front door's own write, mirrored: one fresh record per
+     workplace word I hold, so every roster reads the new name */
+  function buildRecord(src, upd) {
+    var out = { v: 1, uid: src.uid, email: src.email, hero: upd.hero, role: src.role, at: Date.now() };
+    if (src.entity) { out.entity = src.entity; out.entitySlug = src.entitySlug || slug(src.entity); }
+    if (src.band) out.band = src.band;
+    if (upd.phone) out.phone = upd.phone;
+    if (upd.firstName) out.firstName = upd.firstName;
+    if (upd.lastName) out.lastName = upd.lastName;
+    out.notify = { byEmail: upd.notify.byEmail !== false, byText: upd.notify.byText === true };
+    if (src.remind) out.remind = src.remind;
+    if (src.tag) out.tag = src.tag;
+    return out;
+  }
+  function saveProfile() {
+    if (!me || !myRec) return;
+    var first = trim($('powSetFirst') ? $('powSetFirst').value : '');
+    var last = trim($('powSetLast') ? $('powSetLast').value : '');
+    if (!first || !last) { setStatus('Your name needs both a first and a last name — the way the sign-up asked for them — before it can be saved.'); return; }
+    var upd = {
+      hero: (first + ' ' + last).replace(/\s+/g, ' '),
+      firstName: first, lastName: last,
+      phone: cleanPhone($('powSetPhone') ? $('powSetPhone').value : ''),
+      notify: { byEmail: $('powSetByEmail') ? !!$('powSetByEmail').checked : true, byText: $('powSetByText') ? !!$('powSetByText').checked : false }
+    };
+    var groups = {}, order = [];
+    myRecs.forEach(function (r) {
+      var k = r.entitySlug || r.entity || '';
+      if (!groups[k]) { groups[k] = r; order.push(k); }
+      else if (r.at >= groups[k].at) groups[k] = r;
+    });
+    if (!order.length) { groups[''] = myRec; order = ['']; }
+    var save = $('powSetSave');
+    if (save) save.disabled = true;
+    setStatus('Saving…');
+    var pending = order.length, failed = 0;
+    order.forEach(function (k) {
+      var rec = buildRecord(groups[k], upd);
+      insertRec('pow:logins', 'powlogin:' + JSON.stringify(rec), upd.hero, function (row) {
+        if (!row) failed++;
+        pending--;
+        if (pending > 0) return;
+        if (save) save.disabled = false;
+        if (failed) { setStatus('That did not save — check your connection and try again.'); return; }
+        myRecs = order.map(function (kk) { return buildRecord(groups[kk], upd); });
+        myRec = myRecs[myRecs.length - 1];
+        collectMineNamesOnly(upd);
+        try {
+          var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+          if (s) { s.hero = upd.hero; s.firstName = upd.firstName; s.lastName = upd.lastName; localStorage.setItem('powSessionV1', JSON.stringify(s)); }
+        } catch (e) {}
+        var g = $('powGreeting');
+        if (g) { g.textContent = '👋 Welcome, ' + upd.hero; g.style.display = ''; }
+        setStatus('Saved ✓ — your crew sees the new name from here on.');
+      });
+    });
+  }
+  function collectMineNamesOnly(upd) {
+    myNames[upd.hero.toLowerCase()] = 1;
+    myNames[trim((upd.firstName + ' ' + upd.lastName)).toLowerCase()] = 1;
+  }
+  function changePassword() {
+    if (!me || !me.email) { setStatus('Your account email is not on hand here — sign in again at the front door, then this button can send the reset.'); return; }
+    var c = getClient();
+    if (!c || !c.auth) { setStatus('The sign-in library could not load — check your connection and try again.'); return; }
+    var btn = $('powSetPw');
+    if (btn) btn.disabled = true;
+    setStatus('Sending your password reset email…');
+    c.auth.resetPasswordForEmail(me.email, { redirectTo: location.origin + '/login' }).then(function (res) {
+      if (btn) btn.disabled = false;
+      if (res && res.error) { setStatus('⚠️ ' + (res.error.message || 'Could not send the reset email.')); return; }
+      setStatus('✅ Reset email sent to ' + me.email + ' — the link brings you back to set a new password.');
+    }, function () { if (btn) btn.disabled = false; setStatus('⚠️ The reset email did not go out — check your connection and try again.'); });
+  }
+
+  /* ---------- delete ---------- */
+  function paintOwnerWarning() {
+    var el = $('powSetDelOwner');
+    if (!el) return;
+    if (!myBiz.length) { el.style.display = 'none'; el.textContent = ''; return; }
+    var names = myBiz.map(function (b) { return b.name; }).join(', ');
+    el.textContent = '⚠️ You own ' + names + '. Deleting your account leaves ' + (myBiz.length > 1 ? 'those businesses' : 'that business') + ' without you as owner — your crew and its other owners and managers keep working, and the business itself is NOT deleted.';
+    el.style.display = '';
+  }
+  function paintDelWhat() {
+    var el = $('powSetDelWhat');
+    if (!el) return;
+    var names = myPlaces.map(function (p) { return p.name; }).join(', ');
+    el.textContent = 'Deleting removes your Point of Work profile, your photo, and your membership in ' + (names || 'your workplace(s)') + ', and signs you out. It cannot be undone by your crew.';
+    paintOwnerWarning();
+  }
+  function crewRoomsForDelete() {
+    var rooms = {}, out = [];
+    function add(r) { if (r && !rooms[r]) { rooms[r] = 1; out.push(r); } }
+    myPlaces.forEach(function (p) { add('crew:' + slug(p.name)); add('crew:' + p.slug); });
+    try {
+      var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+      (Array.isArray(kits) ? kits : []).forEach(function (k) {
+        var es = slug(k.est || k.name || ''), ch = slug(k.channel || k.name || k.est || '');
+        var hit = false;
+        myPlaces.forEach(function (p) { if (p.slug === es || p.slug === ch) hit = true; });
+        if (hit) { add('crew:' + ch); add('crew:' + es); }
+      });
+    } catch (e) {}
+    return out;
+  }
+  function collectDeleteIds(done) {
+    var ids = {}, list = [];
+    function take(id) { if (id != null && !ids[id]) { ids[id] = 1; list.push(id); } }
+    loginRows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && isMine(o)) take(r.id); });
+    var rooms = crewRoomsForDelete();
+    if (!rooms.length) { done(list); return; }
+    var pending = rooms.length;
+    rooms.forEach(function (room) {
+      fetchRoom(room, 300).then(function (rows) {
+        rows.forEach(function (r) {
+          var b = String(r.body || '');
+          if (b.indexOf('photo:') === 0) { var ph = parsePhoto(b); if ((ph && nameInMine(ph.hero)) || nameInMine(r.hero_name)) take(r.id); return; }
+          if (b.indexOf('lead:') === 0) { var ld = parseLead(b); if (ld && nameInMine(ld.display)) take(r.id); return; }
+          if (b.indexOf('empdesk:') === 0) { var ed = parseEmpdesk(b); if (ed && me.email && sameName(ed.email, me.email)) take(r.id); return; }
+          if (b.indexOf('crew:') === 0) { var cr = parseCrew(b, r.hero_name); if (nameInMine(cr.display) || nameInMine(cr.hero)) take(r.id); return; }
+        });
+        pending--;
+        if (pending <= 0) done(list);
+      });
+    });
+  }
+  function doDelete() {
+    if (!me || refused) return;
+    var fin = $('powSetDelFinal'), st = $('powSetDelStatus');
+    if (fin) fin.disabled = true;
+    if (st) st.textContent = 'Deleting your account…';
+    var tomb = { v: 1, uid: me.id, email: me.email || (myRec ? myRec.email : ''), hero: myRec ? myRec.hero : '', at: Date.now() };
+    insertRec('pow:logins', 'deleted:' + JSON.stringify(tomb), tomb.hero, function (row) {
+      if (!row) {
+        if (st) st.textContent = 'The deletion could not be recorded — check your connection and try again. Nothing was deleted.';
+        if (fin) fin.disabled = false;
+        return;
+      }
+      collectDeleteIds(function (ids) {
+        var jobs = ids.map(function (id) { return deleteRow(id); });
+        var c = getClient();
+        if (c) { try { jobs.push(c.from('profiles').delete().eq('id', me.id).then(function () { return true; }, function () { return false; })); } catch (e) {} }
+        Promise.all(jobs).then(function () { leave(); }, function () { leave(); });
+      });
+    });
+  }
+
+  /* ---------- wiring ---------- */
+  var tile = $('tile-settings');
+  function openCard() {
+    card.style.display = '';
+    try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  }
+  if (tile) tile.addEventListener('click', function (ev) { ev.preventDefault(); openCard(); });
+  if (String(location.hash || '') === '#powSettingsCard') openCard();
+  var closeBtn = $('powSetClose');
+  if (closeBtn) closeBtn.addEventListener('click', function () { card.style.display = 'none'; });
+  var saveBtn = $('powSetSave');
+  if (saveBtn) saveBtn.addEventListener('click', saveProfile);
+  var pwBtn = $('powSetPw');
+  if (pwBtn) pwBtn.addEventListener('click', changePassword);
+  var delBtn = $('powSetDelBtn'), delBox = $('powSetDelConfirm'), word = $('powSetDelWord'), finBtn = $('powSetDelFinal'), cancelBtn = $('powSetDelCancel');
+  if (delBtn && delBox) delBtn.addEventListener('click', function () {
+    delBox.style.display = '';
+    paintDelWhat();
+    if (word) { word.value = ''; }
+    if (finBtn) finBtn.disabled = true;
+    try { delBox.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
+  });
+  if (word && finBtn) word.addEventListener('input', function () { finBtn.disabled = trim(word.value) !== 'DELETE'; });
+  if (cancelBtn && delBox) cancelBtn.addEventListener('click', function () {
+    delBox.style.display = 'none';
+    if (word) word.value = '';
+    if (finBtn) finBtn.disabled = true;
+    var st = $('powSetDelStatus'); if (st) st.textContent = '';
+  });
+  if (finBtn) finBtn.addEventListener('click', doDelete);
+
+  /* ---------- boot: resolve the account, and refuse a deleted one ---------- */
+  var booted = false;
+  function boot() {
+    if (booted) return;
+    booted = true;
+    var c = getClient();
+    if (!c || !c.auth) return;
+    c.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!sess || !sess.user) return; /* signed out — the login wall owns the door */
+      me = sess.user;
+      fetchRoom('pow:logins', 400).then(function (rows) {
+        loginRows = rows || [];
+        if (findTombstone(loginRows, me)) { refuse(); return; }
+        collectMine(loginRows);
+        fillForm();
+        fetchRoom('pow:entities', 200).then(function (erows) { collectEntities(erows || []); }, function () {});
+      });
+    }, function () {});
+  }
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    if (tries > 24) { clearInterval(timer); return; }
+    if (!(window.supabase && window.supabase.createClient)) return;
+    clearInterval(timer);
+    boot();
+  }, 250);
+
+  /* the harness's door — the same functions the card runs on */
+  window.__powAcctSettings = { findTombstone: findTombstone, buildRecord: buildRecord, parsePowLogin: parsePowLogin, collectDeleteIds: collectDeleteIds, saveProfile: saveProfile, doDelete: doDelete };
+})();
+</script>
+
 <!-- POW-COMMSLAYER-START · POW COMMS LAYER 1.0 · Dec 6, 2026 — Trevor's design (voice, Dec 6, 09:44–09:46 CT):
      the walkie-talkie CARRIES with the signed-in crew member through the whole site on their station —
      a small round speech button rides every staff page and the Power OS; a burst on THEIR channel plays
@@ -3215,6 +3830,12 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 .powcTkWinTxt{white-space:pre-wrap;word-wrap:break-word;font-size:13px}
 .powcTkWinActs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
 .powcTkWinActs .powcTkBtn{margin-top:0}
+#powcBtn.inhead{position:relative;right:auto;bottom:auto;width:44px;height:44px;margin-left:auto;flex:0 0 auto;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+#powcBtn.inhead svg{width:19px;height:19px}
+#powcBtn.inhead + .pow-mark,#powcBtn.inhead + .powmark,#powcBtn.inhead + #powMark{margin-left:0}
+#powcThemeSlot{display:inline-flex;align-items:center;flex:none}
+#powcThemeSlot:empty{display:none}
+#powcBubble #powThemeBtn{position:static;margin:0;background:none;color:inherit;border:1px solid currentColor;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;line-height:1.25;box-shadow:none;cursor:pointer;flex:none}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -3338,6 +3959,108 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     saveInbox(box);
     return found;
   }
+  /* ----- ORGANIZATION ISOLATION (Dec 6, 2026): a page surfaces on
+     this layer only when it belongs to one of MY workplaces. A stamped
+     page ('page:' + JSON {v:1, wp, wpName, body} — the envelope every
+     crew page now writes) surfaces when its wp is one of my
+     workplaces' slugs. A legacy unstamped page surfaces only when its
+     sender belongs to one of my workplaces: when the row carries the
+     sender's account id, that account's own login record must stand
+     in one of my workplaces (a same-named stranger from another
+     business never rides in on a shared name); an id-less legacy row
+     falls back to the sender standing in one of my workplaces' crew
+     rooms (the roster read the family already trusts), or the sender
+     being me — my own reminders to myself. A page from another
+     business never merges and never pops. When no workplace of mine
+     can be named at all (no kits, no session business), the layer
+     cannot scope and behaves exactly as before. ----- */
+  function pgEnvelope(body) {
+    var s = String(body || '');
+    if (s.indexOf('page:') !== 0) return null;
+    try { var o = JSON.parse(s.slice(5)); if (o && typeof o === 'object' && typeof o.body === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function pgCrewName(body, heroName) {
+    var s = String(body == null ? '' : body);
+    if (s.indexOf('lead:') === 0) {
+      try { var o = JSON.parse(s.slice(5)); if (o && o.display) return { name: String(o.display), left: !!o.left }; } catch (e) {}
+      return null;
+    }
+    var j = null;
+    try { j = JSON.parse(s); } catch (e) {}
+    if (j && typeof j === 'object') {
+      var nm = j.display || j.display_name || j.name || j.hero || j.hero_name || heroName || '';
+      return nm ? { name: String(nm), left: !!j.left } : null;
+    }
+    if (s.indexOf('crew:') === 0) {
+      var parts = s.split(':');
+      var h = parts[1] || '';
+      try { h = decodeURIComponent(h); } catch (e) {}
+      var dn = parts[2] || h || heroName || '';
+      return dn ? { name: String(dn), left: false } : null;
+    }
+    return heroName ? { name: String(heroName), left: false } : null;
+  }
+  var pgScopeP = null;
+  function pgScope() {
+    if (pgScopeP) return pgScopeP;
+    var slugs = {}, rooms = [];
+    try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f && f.entitySlug) slugs[String(f.entitySlug)] = 1; } catch (e) {}
+    myKits().forEach(function (k) { slugs[slug(kitEst(k))] = 1; slugs[slug(kitChannel(k))] = 1; });
+    Object.keys(slugs).forEach(function (s) { if (s) rooms.push('crew:' + s); });
+    var names = {};
+    var jobs = rooms.map(function (rm) {
+      return fetchRoom(rm, 400, false).then(function (rows) {
+        var seen = {};
+        (rows || []).forEach(function (r) {
+          var c = pgCrewName(r && r.body, r && r.hero_name);
+          if (!c || !c.name) return;
+          var key = c.name.toLowerCase();
+          if (seen[key]) return; /* rows arrive newest first — the first word per name stands */
+          seen[key] = 1;
+          if (!c.left) names[key] = 1;
+        });
+      }, function () {});
+    });
+    var uids = {};
+    pgScopeP = Promise.all(jobs).then(function () {
+      return fetchRoom('pow:logins', 800, false).then(function (lrows) {
+        (lrows || []).forEach(function (r) {
+          var o = null;
+          try { o = JSON.parse(String((r && r.body) || '').slice(9)); } catch (e) {}
+          if (!o || !o.uid) return;
+          if ((o.entitySlug && slugs[String(o.entitySlug)]) || (o.entity && slugs[slug(String(o.entity))])) uids[String(o.uid)] = 1;
+        });
+      }, function () {});
+    }).then(function () { return { slugs: slugs, names: names, uids: uids, scoped: rooms.length > 0 }; });
+    return pgScopeP;
+  }
+  function pgAdmit(r, scope) {
+    var env = pgEnvelope(r && r.body);
+    if (env) {
+      if (env.wp && scope.slugs[String(env.wp)]) { var rr = {}; for (var k in r) rr[k] = r[k]; rr.body = env.body; return rr; }
+      return null;
+    }
+    if (!scope.scoped) return r;
+    if (r && r.user_id) return scope.uids[String(r.user_id)] ? r : null; /* the sender's account decides — a same-named stranger from another business never rides in on a shared name */
+    var from = String((r && r.hero_name) || '');
+    if (from && myName && from.toLowerCase() === String(myName).toLowerCase()) return r;
+    if (from && scope.names[from.toLowerCase()]) return r;
+    return null;
+  }
+  function pgPurgeForeign(scope) {
+    if (!scope.scoped) return;
+    var box = loadInbox(), kept = [], changed = false;
+    box.forEach(function (e) {
+      if (!e || e.src !== 'net') { kept.push(e); return; }
+      var env = pgEnvelope(e.body);
+      if (env) { if (env.wp && scope.slugs[String(env.wp)]) { e.body = env.body; kept.push(e); } else changed = true; return; }
+      var from = String(e.from || '');
+      if ((from && myName && from.toLowerCase() === String(myName).toLowerCase()) || (from && scope.names[from.toLowerCase()])) kept.push(e);
+      else changed = true;
+    });
+    if (changed) saveInbox(kept);
+  }
   function inboxEntry(id) {
     var box = loadInbox();
     for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) return box[i]; }
@@ -3447,6 +4170,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     bub.className = 'powcCard'; bub.id = 'powcBubble'; bub.style.display = 'none';
     bub.innerHTML =
       '<div class="powcHead"><span class="powcChan" id="powcChanName"></span>' +
+      '<span id="powcThemeSlot"></span>' +
       '<button type="button" class="powcSwitch" id="powcSwitch"></button></div>' +
       '<div id="powcNow"><span class="powcWho" id="powcWho">Quiet on this channel.</span><span class="powcWhen" id="powcWhen"></span>' +
       '<div class="powcTxt" id="powcTxt">Your station rides with you — bursts on your channel play here, on any page.</div></div>' +
@@ -3471,7 +4195,49 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     wireTalk($('powcTalk'));
     $('powcTkList').addEventListener('change', tkOnChange);
     $('powcTkList').addEventListener('click', tkOnClick);
+    placeRadio();
+    hostTheme();
     paintStation();
+  }
+  /* ============ the header slot — Trevor, Dec 6, 2026, 17:13 CT ============
+     The radio stands in the header, in the light/dark button's slot beside
+     the wordmark, where it is seen at a glance — and the light/dark button
+     moves into this bubble, beside the WT switch, so neither is ever lost.
+     A page whose header offers no wordmark keeps the floating button. */
+  function powcMark() {
+    var heads = document.querySelectorAll('header');
+    for (var i = 0; i < heads.length; i++) { var m = heads[i].querySelector('.pow-mark,.powmark,#powMark'); if (m) return m; }
+    return document.querySelector('.pow-mark,.powmark');
+  }
+  function placeRadio() {
+    var btn = $('powcBtn'); if (!btn) return;
+    var mark = powcMark();
+    if (mark && mark.parentNode && mark !== btn) {
+      mark.parentNode.insertBefore(btn, mark);
+      btn.classList.add('inhead');
+    }
+  }
+  function themeEffHere() {
+    if (window.__powThemeEff) { try { return window.__powThemeEff(); } catch (e) {} }
+    var t = null; try { t = localStorage.getItem('powThemeV1'); } catch (e) {}
+    if (t === 'light' || t === 'dark') return t;
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  }
+  function hostTheme() {
+    var slot = $('powcThemeSlot'); if (!slot) return;
+    var tb = document.getElementById('powThemeBtn');
+    if (tb) { slot.appendChild(tb); return; }
+    tb = document.createElement('button');
+    tb.type = 'button'; tb.id = 'powThemeBtn'; tb.className = 'pow-theme-btn'; tb.setAttribute('data-powc-made', '1');
+    function label() { var t = themeEffHere(); tb.textContent = (t === 'light') ? '\u263e' : '\u2600'; tb.title = (t === 'light') ? 'Switch to dark mode' : 'Switch to light mode'; tb.setAttribute('aria-label', tb.title); }
+    tb.addEventListener('click', function () {
+      try { localStorage.setItem('powThemeV1', themeEffHere() === 'light' ? 'dark' : 'light'); } catch (e) {}
+      if (window.__powApplyTheme) { window.__powApplyTheme(); }
+      else { document.documentElement.classList.toggle('light', themeEffHere() === 'light'); }
+      label();
+    });
+    label();
+    slot.appendChild(tb);
   }
   function paintStation() {
     var btn = $('powcBtn'); if (!btn || !station) return;
@@ -4006,17 +4772,21 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     paintPopMore();
   }
   function onPageRow(r) {
-    var entry = mergePageRow(r, false);
-    if (!entry) return; /* past 24 hours — it never pops */
-    var popped = loadPopped();
-    if (popped.map['srv' + r.id]) return;
-    if (entry.read) { popped.map['srv' + r.id] = 1; savePopped(popped.map); return; }
-    evaluateHeld(false).then(function (held) {
-      if (held) {
-        if (!heldPages.some(function (e) { return e.id === entry.id; })) heldPages.push(entry);
-        return;
-      }
-      queuePop(entry);
+    pgScope().then(function (scope) {
+      var rr = pgAdmit(r, scope);
+      if (!rr) return; /* a page from another business — it never lands here */
+      var entry = mergePageRow(rr, false);
+      if (!entry) return; /* past 24 hours — it never pops */
+      var popped = loadPopped();
+      if (popped.map['srv' + rr.id]) return;
+      if (entry.read) { popped.map['srv' + rr.id] = 1; savePopped(popped.map); return; }
+      evaluateHeld(false).then(function (held) {
+        if (held) {
+          if (!heldPages.some(function (e) { return e.id === entry.id; })) heldPages.push(entry);
+          return;
+        }
+        queuePop(entry);
+      });
     });
   }
   function queuePop(entry) {
@@ -4087,13 +4857,16 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   function pagerBoot() {
     var popped = loadPopped();
     fetchRoom(myPagerRoom(), 60, false).then(function (rows) {
-      rows.forEach(function (r) { mergePageRow(r, false); });
-      pruneExpiredPages();
-      if (popped.first) {
-        var box = loadInbox();
-        box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
-        savePopped(popped.map);
-      }
+      pgScope().then(function (scope) {
+        pgPurgeForeign(scope);
+        rows.forEach(function (r) { var rr = pgAdmit(r, scope); if (rr) mergePageRow(rr, false); });
+        pruneExpiredPages();
+        if (popped.first) {
+          var box = loadInbox();
+          box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
+          savePopped(popped.map);
+        }
+      });
       try {
         pageCh = sb.channel('powc-pager-' + myPagerRoom()).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + myPagerRoom() }, function (p) { if (p && p.new) onPageRow(p.new); }).subscribe();
       } catch (e) {}
