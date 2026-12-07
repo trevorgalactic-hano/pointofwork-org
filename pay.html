@@ -913,11 +913,99 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
      it the same way). A table's tab IS its live orders (the /layout
      rule): today's
      open orders whose For names a table on the floor plan group into ONE
-     tab bill under that label; every other open order stands alone. */
+     tab bill under that label; every other open order stands alone.
+     🪑 POW-SESSBILL (Dec 7, 2026) narrows that grouping to the
+     seating: a table's tab is ONE SEATING's live orders — the seating
+     that opened with the host's seat: record and closes at close-out.
+     Orders carry the seating's key as `sess` (the seat record's own
+     `at`, stamped at order time by /menu and the register); orders
+     written before stamps derive it from the seat words standing for
+     their table. Two seatings at one table in a day are two tabs,
+     and a stray order after a seating's close-out joins nothing —
+     it stands alone, like every other open order without a seating. */
   function statusByOid(rows) {
     var m = {};
     rows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
     return m;
+  }
+  function parseSeatRec(body) {
+    if (String(body || '').indexOf('seat:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.table) return o; } catch (e) {}
+    return null;
+  }
+  function parseSeatClearRec(body) {
+    if (String(body || '').indexOf('seat-clear:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(11)); if (o && o.table) return o; } catch (e) {}
+    return null;
+  }
+  /* an order's floor-table key: its `table` stamp (a server ticket),
+     or a guest QR order's label (its taken-by "QR · <label>", or its
+     For when the For names the table) — '' when it names no table on
+     the floor plan */
+  function billTableKey(o, tableLabels) {
+    if (!o) return '';
+    if (o.table && tableLabels[labelKey(o.table)]) return labelKey(o.table);
+    var by = String(o.by || '');
+    if (by.indexOf('QR · ') === 0 && tableLabels[labelKey(by.slice(5))]) return labelKey(by.slice(5));
+    if (o.forName && tableLabels[labelKey(o.forName)]) return labelKey(o.forName);
+    return '';
+  }
+  /* 🪑 POW-SESSBILL: attribute every one of today's orders to its
+     seating — returns { rowId: '<labelKey>|<sess>' }; orders with no
+     seating are absent from the map. The `sess` stamp is
+     authoritative; an unstamped order derives from the seat words
+     standing for its table: the latest seat: at or before it, unless
+     that seating had already closed out (every attributed order DONE
+     with its pay: standing) before it arrived — a stray order after
+     close-out joins nothing. Orders are walked oldest-first so a
+     seating's close is figured from the orders that truly came
+     before each arrival. */
+  function sessAttribution(rows, tableLabels, stMap, payMap) {
+    var words = {};   /* labelKey -> [{kind, at, sess}] oldest first */
+    (rows || []).forEach(function (r) {
+      if (!isToday(r.created_at)) return;
+      var s = parseSeatRec(r.body), sc = s ? null : parseSeatClearRec(r.body);
+      var rec = s || sc; if (!rec) return;
+      var lk = labelKey(rec.table || '');
+      if (!lk || !tableLabels[lk]) return;
+      if (!words[lk]) words[lk] = [];
+      words[lk].push({ kind: s ? 'seat' : 'clear', at: Date.parse(r.created_at) || Date.parse(rec.at) || 0, sess: s ? String(s.at || '') : '' });
+    });
+    Object.keys(words).forEach(function (lk) { words[lk].sort(function (a, b) { return a.at - b.at; }); });
+    var todays = [];
+    (rows || []).forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || !isToday(r.created_at)) return;
+      todays.push({ row: r, o: o });
+    });
+    todays.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); });
+    var attr = {}, state = {};   /* state: sessKey -> {count, allClosed, closeAt} */
+    todays.forEach(function (e) {
+      var lk = billTableKey(e.o, tableLabels);
+      if (!lk) return;
+      var skey = '';
+      if (e.o.sess) {
+        skey = lk + '|' + String(e.o.sess);   /* the stamp names its seating outright */
+      } else {
+        var t = Date.parse(e.row.created_at) || Date.parse(e.o.at) || 0;
+        var wlist = words[lk] || [], cand = null;
+        for (var i = 0; i < wlist.length; i++) { if (wlist[i].at <= t + 1000) cand = wlist[i]; else break; }
+        if (cand && cand.kind === 'seat' && cand.sess) {
+          var ck = lk + '|' + cand.sess, cs = state[ck];
+          if (!(cs && cs.count > 0 && cs.allClosed && cs.closeAt <= t)) skey = ck;
+        }
+      }
+      if (!skey) return;
+      attr[e.row.id] = skey;
+      var s = stMap[e.row.id];
+      if (s && s.st === 'VOID') return;   /* annulled — it never owed, and it never closes a seating */
+      var st2 = state[skey] || (state[skey] = { count: 0, allClosed: true, closeAt: 0 });
+      st2.count++;
+      var closed = !!(payMap[e.row.id] && s && s.st === 'DONE');
+      if (!closed) st2.allClosed = false;
+      else { var pa = Date.parse(payMap[e.row.id].at) || 0; if (pa > st2.closeAt) st2.closeAt = pa; }
+    });
+    return attr;
   }
   function buildBills(rows) {
     var stMap = statusByOid(rows);
@@ -926,6 +1014,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     for (var i = 0; i < rows.length; i++) { var L = parseLayout(rows[i].body); if (L) { lay = L; break; } }
     var tableLabels = {};
     if (lay) lay.tables.forEach(function (t) { if (t && t.label) tableLabels[labelKey(t.label)] = t.label; });
+    var attr = sessAttribution(rows, tableLabels, stMap, payMap);   /* 🪑 POW-SESSBILL: rowId -> '<labelKey>|<sess>' */
     var open = [];
     rows.forEach(function (r) {
       var o = parseOrder(r.body);
@@ -939,10 +1028,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     open.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); }); /* oldest first — longest waiting */
     var bills = [], tabByKey = {};
     open.forEach(function (e) {
-      var key = labelKey(e.o.forName || '');
-      if (key && tableLabels[key]) {
-        var tb = tabByKey[key];
-        if (!tb) { tb = { kind: 'tab', key: 't:' + key, label: tableLabels[key], entries: [], total: 0, items: 0 }; tabByKey[key] = tb; bills.push(tb); }
+      var sk = attr[e.row.id] || '';
+      if (sk) {
+        var lk = sk.split('|')[0];
+        var tb = tabByKey[sk];
+        if (!tb) { tb = { kind: 'tab', key: 't:' + sk, label: tableLabels[lk], sess: sk.slice(lk.length + 1), entries: [], total: 0, items: 0 }; tabByKey[sk] = tb; bills.push(tb); }
         tb.entries.push(e); tb.total = round2(tb.total + (Number(e.o.total) || 0));
         e.o.items.forEach(function (it) { tb.items += Number(it.qty) || 0; });
       } else {
@@ -1617,7 +1707,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     });
     if (b.kind === 'tab') {
       steps.push({ run: function (done) {
-        var rec = { v: 1, table: b.label, by: myName, at: Date.now() };
+        var rec = { v: 1, table: b.label, by: myName, at: Date.now() }; if (b.sess) rec.sess = b.sess;   /* 🪑 POW-SESSBILL: the close names the seating it sealed */
         insertMsg(rm, 'tab-close:' + JSON.stringify(rec), function (row) { done(!!row); });
       } });
     }
@@ -1963,7 +2053,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (bill.kind === 'tab') {
       steps.push({ label: 'closing the tab', run: function (done) {
         if (prog.tabDone) { done(true); return; }
-        var rec = { v: 1, table: bill.label, by: myName, at: Date.now() };
+        var rec = { v: 1, table: bill.label, by: myName, at: Date.now() }; if (bill.sess) rec.sess = bill.sess;   /* 🪑 POW-SESSBILL: the close names the seating it sealed */
         insertMsg(rm, 'tab-close:' + JSON.stringify(rec), function (row) { if (row) prog.tabDone = true; done(!!row); });
       } });
     }
