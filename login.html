@@ -1106,6 +1106,39 @@ function fetchRoom(room, limit) {
     } catch (e) {}
     return null;
   }
+  /* ---------- DELETED ACCOUNTS (Dec 6, 2026) ----------
+     The OS Settings delete writes a tombstone into this same room:
+       body  deleted: + JSON {v:1, uid, email, hero, at}
+     A tombstone retires the account at every POW door that honors it.
+     This door honors it in the account resolution below (backfill):
+     a signing-in account whose uid OR email matches a tombstone is
+     refused before any record is written or any workplace is opened —
+     the session is signed out, the local session is cleared, and the
+     line under the form says so in plain words. Any tombstone stands;
+     there is no un-delete record. Like every read on this page, a
+     failed read fails soft (no tombstone found) — the OS boot guard
+     is the second lock on the same door. */
+  function parseDeleted(body) {
+    if (String(body || '').indexOf('deleted:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(8));
+      if (o && (o.uid || o.email)) return { uid: String(o.uid || ''), email: String(o.email || ''), hero: String(o.hero || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function findDeleted(uid, email) {
+    var em = trim(email || '').toLowerCase();
+    return fetchRoom(DB_ROOM, 400).then(function (rows) {
+      var hit = null;
+      rows.forEach(function (r) {
+        if (hit) return;
+        var o = parseDeleted(r.body);
+        if (!o) return;
+        if ((o.uid && o.uid === uid) || (o.email && em && o.email.toLowerCase() === em)) hit = o;
+      });
+      return hit;
+    });
+  }
   function writePowLogin(rec, after) {
     function go() {
       var out = { v: 1, uid: rec.uid, email: rec.email, hero: rec.hero, role: rec.role, at: Date.now() };
@@ -1243,12 +1276,15 @@ function fetchRoom(room, limit) {
     return seq.then(function () { return best; });
   }
   function backfill(user) {
-    return findMyRecord(user.id).then(function (mine) {
-      if (mine) return mine;
-      return deriveRole().then(function (role) {
-        return new Promise(function (res) {
-          var newRec = { uid: user.id, email: user.email || '', hero: myName, role: role };
-          writePowLogin(newRec, function () { res(newRec); });
+    return findDeleted(user.id, user.email).then(function (del) {
+      if (del) return { deleted: true };
+      return findMyRecord(user.id).then(function (mine) {
+        if (mine) return mine;
+        return deriveRole().then(function (role) {
+          return new Promise(function (res) {
+            var newRec = { uid: user.id, email: user.email || '', hero: myName, role: role };
+            writePowLogin(newRec, function () { res(newRec); });
+          });
         });
       });
     });
@@ -1287,7 +1323,17 @@ function fetchRoom(room, limit) {
       localStorage.setItem(ASKED_KEY, JSON.stringify(a));
     } catch (e) {}
   }
+  function refuseDeleted(st) {
+    /* the deleted account's road out: no workplace opens, the local
+       session is cleared, the Auth session is signed out, and the one
+       plain line stands under the form. */
+    try { localStorage.removeItem('powSessionV1'); } catch (e) {}
+    me = null;
+    if (sb && sb.auth && sb.auth.signOut) { try { sb.auth.signOut(); } catch (e) {} }
+    st.textContent = 'This account was deleted.';
+  }
   function enterOrAskPhone(user, rec, st) {
+    if (rec && rec.deleted) { refuseDeleted(st); return; }
     var card = $('powPhoneCard');
     if (!rec || rec.phone || !card || askedPhone(user.id)) { enterApp(st, '✅ You are in — opening your workplace…'); return; }
     markAskedPhone(user.id);
