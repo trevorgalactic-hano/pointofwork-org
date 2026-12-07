@@ -961,6 +961,22 @@ function fetchRoom(room, limit) {
     try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
     return null;
   }
+  /* 🪑 POW-SESSBILL (Dec 7, 2026): the session key of the seating
+     standing open at a table — the seat: record's own `at`, read live
+     from the host stand's state (the POWHOST block below keeps it
+     current). Both order writers stamp it as rec.sess beside
+     rec.table, so a server ticket lands on the same one bill as the
+     party's QR orders. No seating open (or the stand not ready) →
+     '' and the ticket stands alone, exactly as before. */
+  function powSessFor(label) {
+    try {
+      var H = window.__powHost;
+      if (!H || !H.state) return '';
+      var st = H.state().seatState || {};
+      var s = st[String(label || '').replace(/^\s+|\s+$/g, '').toLowerCase()];
+      return (s && s.active && s.rec && s.rec.at) ? String(s.rec.at) : '';
+    } catch (e) { return ''; }
+  }
   function parseStatus(body) {
     if (String(body || '').indexOf('status:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
@@ -1875,7 +1891,7 @@ function fetchRoom(room, limit) {
       var note = trim($('posNote').value);
       var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: effTaxRate(), tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
       if (tipAmt > 0) rec.tip = tipAmt;
-      var hpSend = window.__powHostPick; if (hpSend && hpSend.table) rec.table = hpSend.table;   /* 🪑 POWHOST: the ticket carries its table */
+      var hpSend = window.__powHostPick; if (hpSend && hpSend.table) { rec.table = hpSend.table; var ssSend = powSessFor(hpSend.table); if (ssSend) rec.sess = ssSend; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill */
       if (taxSplitOn()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
@@ -2055,7 +2071,7 @@ function fetchRoom(room, limit) {
     var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: tName, tendered: null, change: null, sq: sqVal };
     if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
     if (typeof f.taxStateAmt === 'number' && typeof f.taxFedAmt === 'number') { rec.taxStateAmt = f.taxStateAmt; rec.taxFedAmt = f.taxFedAmt; }   /* 🧾 POW-TAXLINES */
-    var hpSq = window.__powHostPick; if (hpSq && hpSq.table) rec.table = hpSq.table;   /* 🪑 POWHOST: the ticket carries its table */
+    var hpSq = window.__powHostPick; if (hpSq && hpSq.table) { rec.table = hpSq.table; var ssSq = powSessFor(hpSq.table); if (ssSq) rec.sess = ssSq; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill */
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
@@ -7285,6 +7301,19 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
    the room — a seating, a DONE, a reservation lands on every host
    stand and register in the room within seconds.
 
+   Dec 7, 2026 — POW-SESSBILL (Trevor's order: bills separate by when
+   a table is opened and when it is closed; a party keeps reordering
+   onto the same bill until close-out): a seating's session key is
+   its seat: record's own `at`. Writers stamp it on orders as `sess`
+   (the register's two writers above; /menu for QR orders). The
+   floor's stamped set below is the seating's bill membership: an
+   order belongs when its sess stamp names this seating, or — for
+   orders written before stamps — when it carries this spot's table
+   (its `table` stamp, or a QR order's For / taken-by label) at or
+   after the seat. Guest QR orders count in the set, so a QR-only
+   seating now derives CLEARED — READY when its bill closes, exactly
+   like a server-ticket seating.
+
    Dec 7, 2026 — the HOST TILE (Trevor's order: "the layout they build
    in POS systems opens up to the host tile"): the Power OS desktop
    carries a Host door into this stand (/pos?view=host, the workplace
@@ -7379,6 +7408,23 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {}, readyNotified = {};
   var selectedLabel = '', curRoom = '', sig = '', spotsSig = '';
 
+  /* 🪑 POW-SESSBILL: an order's table identity for session membership —
+     its `table` stamp (a server ticket), or a guest QR order's label
+     (its For, or its taken-by "QR · <label>"). '' = no table. */
+  function orderTableKey(o) {
+    if (!o) return '';
+    if (o.table) return labelKey(o.table);
+    var by = String(o.by || '');
+    if (by.indexOf('QR · ') === 0) return labelKey(by.slice(5));
+    if (o.via === 'qr' && o.forName) return labelKey(o.forName);
+    return '';
+  }
+  function sessMember(e, key, sessAt, seatAtMs) {
+    var o = e.o;
+    if (o.sess) return String(o.sess) === String(sessAt || '');   /* the stamp is authoritative — it names its seating */
+    if (orderTableKey(o) !== key) return false;
+    return (Date.parse(o.at) || Date.parse(e.row.created_at) || 0) >= seatAtMs - 1000;
+  }
   function collect(rows) {
     var layout = null, seatWord = {}, orderList = [], statusByOid = {}, payByOid = {}, resvs = {}, resvStates = {}, notified = {};
     rows.forEach(function (r) {
@@ -7400,7 +7446,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       var w = seatWord[k];
       if (w.kind !== 'seat') { seatState[k] = { active: false, rec: w.rec }; return; }
       var seatAt = w.rec._t || Date.parse(w.rec.at) || 0;
-      var stamped = orderList.filter(function (e) { return e.o.table && labelKey(e.o.table) === k && (Date.parse(e.o.at) || Date.parse(e.row.created_at) || 0) >= seatAt - 1000; });
+      var stamped = orderList.filter(function (e) { return sessMember(e, k, w.rec.at, seatAt); });
       var live = stamped.some(function (e) { var s2 = statusByOid[e.row.id]; return !s2 || (s2.st !== 'DONE' && s2.st !== 'VOID'); });
       /* CLEARED — the check closed: every ticket stamped on this seat
          stands DONE with its pay: word on record. Derived from the
