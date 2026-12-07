@@ -81,8 +81,10 @@ textarea{resize:vertical}
 .confitem{display:flex;justify-content:space-between;gap:1rem;padding:.3rem 0;border-bottom:1px solid var(--line);font-size:1rem}
 .confmods{color:var(--gold);font-weight:700;font-size:.92rem;padding:.05rem 0 .3rem;border-bottom:1px solid var(--line)}
 .tmods{color:var(--gold);font-weight:700;font-size:.92rem;padding:.1rem 0 .35rem;border-bottom:1px solid var(--line)}
-#gmModList label{display:flex;align-items:center;gap:.6rem;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:1rem;cursor:pointer}
-#gmModList input{width:1.3rem;height:1.3rem;flex:0 0 auto}
+#gmModList{display:flex;flex-wrap:wrap;gap:.45rem;padding:.35rem .2rem}
+.modchip{font:inherit;font-size:.95rem;font-weight:700;border-radius:999px;padding:.42rem .85rem;cursor:pointer;border:1.5px solid var(--dim);background:transparent;color:var(--dim)}
+.modchip.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.modchip.on::before{content:'\2713  '}
 .confitem:last-of-type{border-bottom:none}
 </style>
 <style id="pow-osd-style">
@@ -196,7 +198,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 
     <div class="card" id="gmModCard" style="display:none">
       <h2 id="gmModTitle">🧂 Make it your way</h2>
-      <p class="fineprint" style="margin-top:0">Ticked comes on it. Untick anything you don't want, tick anything you'd like added — the kitchen sees it on your ticket. It never changes the price.</p>
+      <p class="fineprint" style="margin-top:0">Filled comes on it. Tap a filled chip to take anything off, tap an outlined chip to add it — the kitchen sees it on your ticket. It never changes the price.</p>
       <div id="gmModList"></div>
       <div style="margin-top:.7rem;display:flex;gap:.5rem;flex-wrap:wrap">
         <button class="btn" id="gmModOk" type="button">✓ Add to my order</button>
@@ -731,11 +733,18 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     $('gmModTitle').textContent = '🧂 ' + it.name + ' — make it your way';
     var box = $('gmModList'); box.innerHTML = '';
     ing.forEach(function (g) {
-      var lab = document.createElement('label');
-      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = g; cb.checked = on.indexOf(g) >= 0;
-      lab.appendChild(cb);
-      lab.appendChild(document.createTextNode(g + (on.indexOf(g) >= 0 ? '' : ' — not on it normally')));
-      box.appendChild(lab);
+      var onIt = on.indexOf(g) >= 0;
+      var chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'modchip' + (onIt ? ' on' : '');
+      chip.textContent = g;
+      chip.setAttribute('data-ing', g);
+      chip.setAttribute('aria-pressed', onIt ? 'true' : 'false');
+      chip.setAttribute('aria-label', g + (onIt ? ' — on it normally' : ' — not on it normally'));
+      chip.addEventListener('click', function () {
+        var nowOn = chip.classList.toggle('on');
+        chip.setAttribute('aria-pressed', nowOn ? 'true' : 'false');
+      });
+      box.appendChild(chip);
     });
     $('gmModCard').style.display = 'block';
     try { $('gmModCard').scrollIntoView({ block: 'nearest' }); } catch (e) {}
@@ -746,11 +755,12 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (!modItem) { closeModPanel(); return; }
     var it = modItem, ing = itemIng(it), on = itemOn(it, ing);
     var removed = [], added = [];
-    var cbs = $('gmModList').querySelectorAll('input[type=checkbox]');
-    for (var ci = 0; ci < cbs.length; ci++) {
-      var wasOn = on.indexOf(cbs[ci].value) >= 0;
-      if (wasOn && !cbs[ci].checked) removed.push(cbs[ci].value);
-      if (!wasOn && cbs[ci].checked) added.push({ name: cbs[ci].value });
+    var chips = $('gmModList').querySelectorAll('.modchip');
+    for (var ci = 0; ci < chips.length; ci++) {
+      var gName = chips[ci].getAttribute('data-ing');
+      var wasOn = on.indexOf(gName) >= 0;
+      if (wasOn && !chips[ci].classList.contains('on')) removed.push(gName);
+      if (!wasOn && chips[ci].classList.contains('on')) added.push({ name: gName });
     }
     closeModPanel();
     if (!removed.length && !added.length) { addToTicket(it); return; }
