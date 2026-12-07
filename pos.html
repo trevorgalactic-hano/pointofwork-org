@@ -210,8 +210,10 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .ingedit{flex-basis:100%;border-top:1px dashed var(--line);padding:.5rem 0 .2rem}
 .ingedit label{display:block;font-size:.85rem;color:var(--ink);margin-top:.35rem}
 .ingedit input{width:100%;margin-top:.2rem}
-.modpanel-list label{display:flex;align-items:center;gap:.6rem;padding:.5rem .2rem;border-bottom:1px solid var(--line);font-size:1rem;cursor:pointer}
-.modpanel-list input{width:1.3rem;height:1.3rem;flex:0 0 auto}
+.modpanel-list{display:flex;flex-wrap:wrap;gap:.45rem;padding:.35rem .2rem}
+.modchip{font:inherit;font-size:.95rem;font-weight:700;border-radius:999px;padding:.42rem .85rem;cursor:pointer;border:1.5px solid var(--dim);background:transparent;color:var(--dim)}
+.modchip.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.modchip.on::before{content:'\2713  '}
 .padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
 .padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
 .ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
@@ -474,7 +476,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="posModCard" style="display:none">
       <h2 id="posModTitle">🧂 Build it</h2>
-      <p class="fineprint" style="margin-top:0">Ticked = on the plate. Untick to take it off, tick to add it — the kitchen sees NO / ADD on the ticket. The price never changes.</p>
+      <p class="fineprint" style="margin-top:0">Filled = on the plate. Tap a filled chip to take it off, tap an outlined chip to add it — the kitchen sees NO / ADD on the ticket. The price never changes.</p>
       <div class="modpanel-list" id="posModList"></div>
       <div style="margin-top:.7rem;display:flex;gap:.5rem;flex-wrap:wrap">
         <button class="btn" id="posModOk" type="button">✓ Add to the order</button>
@@ -1759,9 +1761,10 @@ function fetchRoom(room, limit) {
     renderPad(); renderMenu();
   }
   /* ---------- 🧂 the build panel (POW-MODS): tapping an item that carries
-     an ingredient list opens this first. The standard build stands ticked;
-     untick = REMOVE, tick an off one = ADD. No diffs → the plain line,
-     exactly as before. The panel never touches the price. ---------- */
+     an ingredient list opens this first. The standard build stands as
+     FILLED chips; tap one off = REMOVE, tap an outlined one on = ADD.
+     No diffs → the plain line, exactly as before. The panel never
+     touches the price. ---------- */
   var modItem = null;
   function tapItem(it) { if (it && itemIng(it)) openModPanel(it); else if (it) addToPad(it.name, it.price); }
   function openModPanel(it) {
@@ -1770,11 +1773,18 @@ function fetchRoom(room, limit) {
     $('posModTitle').textContent = '🧂 Build the ' + it.name;
     var box = $('posModList'); box.innerHTML = '';
     ing.forEach(function (g) {
-      var lab = document.createElement('label');
-      var cb = document.createElement('input'); cb.type = 'checkbox'; cb.value = g; cb.checked = on.indexOf(g) >= 0;
-      lab.appendChild(cb);
-      lab.appendChild(document.createTextNode(g + (on.indexOf(g) >= 0 ? '' : ' — not on it standard')));
-      box.appendChild(lab);
+      var onIt = on.indexOf(g) >= 0;
+      var chip = document.createElement('button');
+      chip.type = 'button'; chip.className = 'modchip' + (onIt ? ' on' : '');
+      chip.textContent = g;
+      chip.setAttribute('data-ing', g);
+      chip.setAttribute('aria-pressed', onIt ? 'true' : 'false');
+      chip.setAttribute('aria-label', g + (onIt ? ' — on it standard' : ' — not on it standard'));
+      chip.addEventListener('click', function () {
+        var nowOn = chip.classList.toggle('on');
+        chip.setAttribute('aria-pressed', nowOn ? 'true' : 'false');
+      });
+      box.appendChild(chip);
     });
     $('posModCard').style.display = 'block';
     try { $('posModCard').scrollIntoView({ block: 'nearest' }); } catch (e) {}
@@ -1785,11 +1795,12 @@ function fetchRoom(room, limit) {
     if (!modItem) { closeModPanel(); return; }
     var it = modItem, ing = itemIng(it), on = itemOn(it, ing);
     var removed = [], added = [];
-    var cbs = $('posModList').querySelectorAll('input[type=checkbox]');
-    for (var ci = 0; ci < cbs.length; ci++) {
-      var wasOn = on.indexOf(cbs[ci].value) >= 0;
-      if (wasOn && !cbs[ci].checked) removed.push(cbs[ci].value);
-      if (!wasOn && cbs[ci].checked) added.push({ name: cbs[ci].value });
+    var chips = $('posModList').querySelectorAll('.modchip');
+    for (var ci = 0; ci < chips.length; ci++) {
+      var gName = chips[ci].getAttribute('data-ing');
+      var wasOn = on.indexOf(gName) >= 0;
+      if (wasOn && !chips[ci].classList.contains('on')) removed.push(gName);
+      if (!wasOn && chips[ci].classList.contains('on')) added.push({ name: gName });
     }
     closeModPanel();
     if (!removed.length && !added.length) { addToPad(it.name, it.price); return; }
@@ -3324,11 +3335,38 @@ function fetchRoom(room, limit) {
           var mine = found[String(myName || '').toLowerCase()];
           var role = (mine && !mine.left) ? String(mine.role || '') : '';
           if (role !== sfRole) { sfRole = role; renderBoard(); if (typeof tmRender === 'function') tmRender(); }
+          posLandByRole();   /* POS ROLE LANDING: land this role on its home ground (below) */
         }
       }, function () { left--; });
     });
   }
   function sfCanFix() { return sfRole === 'manager' || sfRole === 'owner'; }
+  /* ---------- POS ROLE LANDING (Dec 6, 2026 — Trevor's queue): opening
+     the register lands each role on its own home ground — an employee
+     lands on the order menu (the menu + pad cards), a manager or owner
+     lands on the POS dashboard (the shift desk at the top of the board).
+     Landing only moves the reader's eye: it opens nothing, unlocks
+     nothing and touches no gate — the membership check in pick(), the
+     sign-in gate and the register's own rules stand exactly as they
+     were, and the manager-logged-in register gate on the Power OS
+     desktop is untouched. The role is the roster's own word (sfRole,
+     the settle-fix gate's source). Runs once per room + role. ---------- */
+  var posLandKey = '';
+  function posLandingTarget(role) {
+    if (role === 'employee') return 'posMenuCard';
+    if (role === 'manager' || role === 'owner') return 'posShiftCard';
+    return '';
+  }
+  function posLandByRole() {
+    if (!cur || !sfRole) return;
+    var target = posLandingTarget(sfRole);
+    if (!target) return;
+    var key = ordersRoom(cur) + '|' + sfRole;
+    if (posLandKey === key) return;
+    posLandKey = key;
+    var el = $(target);
+    if (el) { try { el.scrollIntoView({ block: 'start' }); } catch (e) {} }
+  }
   /* ---------- the writes ---------- */
   function sfReason(oid) { var s = $('sfReason-' + oid); return s ? trim(s.value) : ''; }
   function sfNote(oid, text) { var s = $('sfStatus-' + oid); if (s) s.textContent = text; }
