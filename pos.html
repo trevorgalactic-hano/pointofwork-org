@@ -3359,7 +3359,7 @@ function fetchRoom(room, limit) {
   }
   function posLandByRole() {
     if (!cur || !sfRole) return;
-    var target = posLandingTarget(sfRole);
+    var target = window.__powHostDoor ? 'posHostCard' : posLandingTarget(sfRole);   /* 🪑 POWHOST DOOR: an explicit ?view=host link lands on the host stand — explicit links win */
     if (!target) return;
     var key = ordersRoom(cur) + '|' + sfRole;
     if (posLandKey === key) return;
@@ -7219,6 +7219,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 .hosttile.seated{border-color:var(--ink);background:var(--ink);color:var(--panel)}
 .hosttile.seated .htsub{color:var(--panel);opacity:.85}
 .hosttile.seated .htres{color:var(--panel);opacity:.85}
+.hosttile.cleared{border-style:dashed;border-color:var(--ink)}
+.hosttile.cleared .htsub{color:var(--ink);font-weight:800}
 .hosttile.sel{outline:2.5px solid var(--ink);outline-offset:1.5px}
 .hosttile .htlab{display:block;font-weight:800;font-size:.8rem}
 .hosttile .htsub{display:block;color:var(--dim);font-size:.68rem}
@@ -7281,7 +7283,19 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
    the first kit), reads and writes through the page's own wire (the
    comms script's sb / me / myName / insertMsg / fetchRoom), and polls
    the room — a seating, a DONE, a reservation lands on every host
-   stand and register in the room within seconds. ===== */
+   stand and register in the room within seconds.
+
+   Dec 7, 2026 — the HOST TILE (Trevor's order: "the layout they build
+   in POS systems opens up to the host tile"): the Power OS desktop
+   carries a Host door into this stand (/pos?view=host, the workplace
+   pre-fill riding along) — same floor, same book, one record set.
+   The book also takes an email beside the phone, and a reservation's
+   🔔 TABLE READY writes the family's notify: word {kind:'table-ready',
+   to, party, table, resv, sent:0} into this room's outbox; the row
+   then reads GUEST NOTIFIED — a state derived from that very record
+   on the next room read. And a spot whose last check stands DONE with
+   its pay: word on record reads CLEARED — READY on the floor, derived
+   from the tickets themselves, never a second state store. ===== */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -7358,13 +7372,15 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function parseSeatClear(body) { var o = jparse(body, 'seat-clear:'); return (o && o.table) ? o : null; }
   function parseResv(body) { var o = jparse(body, 'resv:'); return (o && o.id && o.party) ? o : null; }
   function parseResvState(body) { var o = jparse(body, 'resv-state:'); return (o && o.id && o.st) ? o : null; }
+  function parsePay(body) { var o = jparse(body, 'pay:'); return (o && o.oid) ? o : null; }
+  function parseNotifyReady(body) { var o = jparse(body, 'notify:'); return (o && o.kind === 'table-ready' && o.resv) ? o : null; }
 
   /* ---------- live state (rebuilt whole from every room read) ---------- */
-  var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {};
+  var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {}, readyNotified = {};
   var selectedLabel = '', curRoom = '', sig = '', spotsSig = '';
 
   function collect(rows) {
-    var layout = null, seatWord = {}, orderList = [], statusByOid = {}, resvs = {}, resvStates = {};
+    var layout = null, seatWord = {}, orderList = [], statusByOid = {}, payByOid = {}, resvs = {}, resvStates = {}, notified = {};
     rows.forEach(function (r) {
       var b = String(r.body || '');
       if (!layout) { var L = parseLayout(b); if (L) layout = L; }
@@ -7373,6 +7389,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       var st = parseSeat(b), sc = parseSeatClear(b);
       var word = st ? { kind: 'seat', rec: st } : (sc ? { kind: 'clear', rec: sc } : null);
       if (word) { var k = labelKey(word.rec.table); if (!(k in seatWord)) { word.rec._t = Date.parse(r.created_at) || Date.parse(word.rec.at) || 0; seatWord[k] = word; } }
+      var py = parsePay(b); if (py && !payByOid[py.oid]) payByOid[py.oid] = py;
+      var nt = parseNotifyReady(b); if (nt && !notified[nt.resv]) notified[nt.resv] = nt;
       var rv = parseResv(b); if (rv && !resvs[rv.id]) resvs[rv.id] = rv;
       var rs = parseResvState(b); if (rs && !(rs.id in resvStates)) resvStates[rs.id] = rs.st;
     });
@@ -7384,8 +7402,14 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       var seatAt = w.rec._t || Date.parse(w.rec.at) || 0;
       var stamped = orderList.filter(function (e) { return e.o.table && labelKey(e.o.table) === k && (Date.parse(e.o.at) || Date.parse(e.row.created_at) || 0) >= seatAt - 1000; });
       var live = stamped.some(function (e) { var s2 = statusByOid[e.row.id]; return !s2 || (s2.st !== 'DONE' && s2.st !== 'VOID'); });
-      seatState[k] = { active: stamped.length === 0 || live, rec: w.rec };
+      /* CLEARED — the check closed: every ticket stamped on this seat
+         stands DONE with its pay: word on record. Derived from the
+         tickets themselves, so the floor can never disagree with
+         the board. */
+      var cleared = stamped.length > 0 && stamped.every(function (e) { var s3 = statusByOid[e.row.id]; return s3 && s3.st === 'DONE' && !!payByOid[e.row.id]; });
+      seatState[k] = { active: stamped.length === 0 || live, cleared: cleared, rec: w.rec };
     });
+    readyNotified = notified;
     resvMap = {};
     Object.keys(resvs).forEach(function (id) { resvMap[id] = { rec: resvs[id], state: resvStates[id] || '' }; });
     resvTodayBySpot = {};
@@ -7399,8 +7423,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   }
   function signature() {
     return JSON.stringify([curRoom, spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }),
-      Object.keys(seatState).map(function (k) { var s = seatState[k]; return k + '=' + (s.active ? '1' : '0') + ':' + (s.active ? (s.rec.party || '') : ''); }),
-      Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); })]);
+      Object.keys(seatState).map(function (k) { var s = seatState[k]; return k + '=' + (s.active ? '1' : '0') + (s.cleared ? 'C' : '') + ':' + (s.active ? (s.rec.party || '') : ''); }),
+      Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); }), Object.keys(readyNotified).sort()]);
   }
   function spotByLabel(label) { for (var i = 0; i < spots.length; i++) if (spots[i].label === label) return spots[i]; return null; }
   function sectionOf(t) { return t.section || (t.shape === 'stool' ? 'Bar' : 'Floor'); }
@@ -7412,9 +7436,11 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     var style = 'left:' + (t.x / 12 * 100) + '%;top:' + (t.y / 8 * 100) + '%;width:' + (span / 12 * 100) + '%;height:' + (1 / 8 * 100) + '%';
     var sub = '';
     if (seat && seat.active) sub = '<span class="htsub">' + esc(seat.rec.party || 'Seated') + (seat.rec.size ? ' ×' + seat.rec.size : '') + ' · ' + esc(fmtTime(seat.rec._t || Date.parse(seat.rec.at) || Date.now())) + '</span>';
-    else if (!resv) sub = '<span class="htsub">Free</span>';
+    else if (seat && seat.cleared) sub = '<span class="htsub">CLEARED — READY</span>';
+    else if (resv) sub = '<span class="htsub">RESERVED</span>';
+    else sub = '<span class="htsub">READY</span>';
     var resLine = resv ? '<span class="htres">RES ' + esc(fmtTime(Number(resv.when) || 0)) + ' · ' + esc(resv.party || '') + '</span>' : '';
-    return '<button type="button" class="hosttile ' + t.shape + (seat && seat.active ? ' seated' : '') + (selectedLabel === t.label ? ' sel' : '') + '" style="' + style + '" data-label="' + esc(t.label) + '">' +
+    return '<button type="button" class="hosttile ' + t.shape + (seat && seat.active ? ' seated' : '') + (seat && seat.cleared ? ' cleared' : '') + (selectedLabel === t.label ? ' sel' : '') + '" style="' + style + '" data-label="' + esc(t.label) + '">' +
       '<span class="htlab">' + esc(t.label) + '</span>' + sub + resLine + '</button>';
   }
   function renderFloor() {
@@ -7445,7 +7471,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       $('posHostClear').addEventListener('click', function () { writeSeatClear(t.label); });
     } else {
       var resv = resvTodayBySpot[labelKey(t.label)];
-      seatBox.innerHTML = '<div class="fld" style="margin-top:.8rem"><label for="posHostParty">🪑 Seat a party at <b>' + esc(t.label) + '</b>' + (resv ? ' — 📅 RES ' + esc(fmtTime(Number(resv.when) || 0)) + ' · ' + esc(resv.party || '') : '') + '</label>' +
+      seatBox.innerHTML = '<div class="fld" style="margin-top:.8rem">' + (seat && seat.cleared ? '<p style="margin:.25rem 0">🧹 <b>' + esc(t.label) + '</b> stands <b>CLEARED — READY</b> — its last check closed. Seat the next party.</p>' : '') + '<label for="posHostParty">🪑 Seat a party at <b>' + esc(t.label) + '</b>' + (resv ? ' — 📅 RES ' + esc(fmtTime(Number(resv.when) || 0)) + ' · ' + esc(resv.party || '') : '') + '</label>' +
         '<div style="display:flex;gap:.5rem;flex-wrap:wrap"><input type="text" id="posHostParty" maxlength="40" placeholder="Party name — e.g. Nguyen" autocomplete="off" style="flex:2;min-width:10rem">' +
         '<input type="number" id="posHostSize" min="1" max="30" step="1" placeholder="Size" style="flex:0 0 6.5rem">' +
         '<button type="button" class="btn small" id="posHostSeatBtn">🪑 SEAT</button></div></div>';
@@ -7474,6 +7500,25 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
   /* ---------- reservations ---------- */
   function writeResvState(id, st) { writeRec('resv-state:', { v: 1, id: id, st: st, by: myNameNow(), at: new Date().toISOString() }, function () {}); }
+  /* 🔔 TABLE READY (Dec 7, 2026): the host tells the waiting party
+     their table is ready. The word rides the family's notify: outbox
+     in this room — {kind:'table-ready', to, party, table, sent:0} —
+     and the GUEST NOTIFIED state on the row derives from that very
+     record on the next room read, never from a second store. The
+     contact lives only on the reservation itself (its email or its
+     phone) — nothing new is kept on any guest. */
+  function notifyTableReady(id) {
+    var e = resvMap[id]; if (!e) return;
+    var r = e.rec;
+    var contact = trim(r.email || '') || trim(r.phone || '');
+    if (!contact) { statusEl.textContent = 'No email or phone on the ' + (r.party || 'party') + ' reservation — add a contact to the booking to send the table-ready update.'; return; }
+    var spot = r.spot || '';
+    if (!spot) { var sel = resvListEl.querySelector('[data-resv-spot="' + id + '"]'); spot = sel ? sel.value : ''; }
+    if (!spot) { statusEl.textContent = 'Pick the table for ' + (r.party || 'the party') + ' first — then tap TABLE READY.'; return; }
+    writeRec('notify:', { kind: 'table-ready', to: contact, party: r.party || '', table: spot, resv: id, by: myNameNow(), at: new Date().toISOString(), sent: 0 }, function (row) {
+      statusEl.textContent = row ? '🔔 ' + (r.party || 'Party') + ' — the table-ready update is in the outbox for ' + contact + ' · ' + spot + '.' : 'The update did not land — check the connection and try again.';
+    });
+  }
   function freeSpots() { return spots.filter(function (t) { var s = seatState[labelKey(t.label)]; return !(s && s.active); }); }
   function renderResvList() {
     var ds = dayStart(Date.now());
@@ -7487,6 +7532,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       if (seated) ctl = '<span class="chip st-done">✅ SEATED</span>';
       else {
         ctl = '<div class="resvact">';
+        if (readyNotified[r.id]) ctl += '<span class="chip st-done">🔔 GUEST NOTIFIED</span>';
+        else ctl += '<button type="button" class="btn small ghost" data-resv-ready="' + esc(r.id) + '">🔔 TABLE READY</button>';
         if (!r.spot) {
           var free = freeSpots();
           ctl += '<select data-resv-spot="' + esc(r.id) + '">' + (free.length ? free.map(function (t) { return '<option value="' + esc(t.label) + '">' + esc(t.label) + '</option>'; }).join('') : '<option value="">No free spot</option>') + '</select>';
@@ -7498,7 +7545,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       return '<div class="resvrow' + (seated ? ' done' : '') + '"><div class="resvmain"><b>' + esc(r.party || 'Party') + '</b>' +
         (r.size ? ' · party of ' + r.size : '') + ' · ' + esc(fmtDayTime(Number(r.when) || 0)) +
         (r.spot ? ' · 🪑 ' + esc(r.spot) : ' · no spot yet') +
-        (r.phone ? ' · ☎️ ' + esc(r.phone) : '') +
+        (r.phone ? ' · ☎️ ' + esc(r.phone) : '') + (r.email ? ' · ✉️ ' + esc(r.email) : '') +
         (r.note ? '<div class="onote">📝 ' + esc(r.note) + '</div>' : '') +
         (r.by ? '<div class="onote">Booked by ' + esc(r.by) + '</div>' : '') + '</div>' + ctl + '</div>';
     }).join('');
@@ -7508,6 +7555,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     for (var j = 0; j < cb.length; j++) cb[j].addEventListener('click', function () { writeResvState(this.getAttribute('data-resv-cancel'), 'cancelled'); statusEl.textContent = '✕ Reservation cancelled.'; });
     var nb = resvListEl.querySelectorAll('[data-resv-noshow]');
     for (var m = 0; m < nb.length; m++) nb[m].addEventListener('click', function () { writeResvState(this.getAttribute('data-resv-noshow'), 'noshow'); statusEl.textContent = 'Reservation marked no-show.'; });
+    var rd = resvListEl.querySelectorAll('[data-resv-ready]');
+    for (var q = 0; q < rd.length; q++) rd[q].addEventListener('click', function () { notifyTableReady(this.getAttribute('data-resv-ready')); });
   }
   function seatResv(id) {
     var e = resvMap[id]; if (!e) return;
@@ -7518,7 +7567,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     selectedLabel = spot;
   }
   function renderResvForm() {
-    var ids = ['posResvParty', 'posResvSize', 'posResvDate', 'posResvTime', 'posResvSpot', 'posResvPhone', 'posResvNote'];
+    var ids = ['posResvParty', 'posResvSize', 'posResvDate', 'posResvTime', 'posResvSpot', 'posResvPhone', 'posResvEmail', 'posResvNote'];
     var kept = {};
     ids.forEach(function (id) { var el = $(id); if (el) kept[id] = el.value; });
     var spotOpts = '<option value="">No spot yet — assign at seating</option>' + spots.map(function (t) { return '<option value="' + esc(t.label) + '">' + esc(t.label) + ' · ' + esc(sectionOf(t)) + '</option>'; }).join('');
@@ -7528,7 +7577,8 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       '<div class="fld"><label for="posResvDate"><b>Day</b></label><input type="date" id="posResvDate"></div>' +
       '<div class="fld"><label for="posResvTime"><b>Time</b></label><input type="time" id="posResvTime"></div>' +
       '<div class="fld"><label for="posResvSpot"><b>Spot</b> — a table or bar seat, or leave unassigned</label><select id="posResvSpot">' + spotOpts + '</select></div>' +
-      '<div class="fld"><label for="posResvPhone">Phone — optional</label><input type="text" id="posResvPhone" maxlength="24" placeholder="optional" autocomplete="off"></div>' +
+      '<div class="fld"><label for="posResvPhone">Phone — optional, for the table-ready update</label><input type="text" id="posResvPhone" maxlength="24" placeholder="optional" autocomplete="off"></div>' +
+      '<div class="fld"><label for="posResvEmail">Email — optional, for the table-ready update</label><input type="text" id="posResvEmail" maxlength="60" placeholder="optional" autocomplete="off"></div>' +
       '<div class="fld"><label for="posResvNote">Note — optional</label><input type="text" id="posResvNote" maxlength="120" placeholder="e.g. window seat, birthday" autocomplete="off"></div>' +
       '<div class="fld"><label>&nbsp;</label><button type="button" class="btn small" id="posResvBtn">📅 BOOK RESERVATION</button></div></div>' +
       '<div class="statusline" id="posResvMsg"></div>';
@@ -7549,10 +7599,10 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     if (!dv || !tv) { msg.textContent = 'Pick the day and time.'; return; }
     var when = new Date(dv + 'T' + tv).getTime();
     if (!when || isNaN(when)) { msg.textContent = 'That day and time did not read — check them and try again.'; return; }
-    var rec = { v: 1, id: newId('resv'), party: party, size: size, when: when, spot: $('posResvSpot').value || '', phone: trim($('posResvPhone').value), note: trim($('posResvNote').value), by: myNameNow(), at: new Date().toISOString() };
+    var rec = { v: 1, id: newId('resv'), party: party, size: size, when: when, spot: $('posResvSpot').value || '', phone: trim($('posResvPhone').value), email: trim($('posResvEmail').value), note: trim($('posResvNote').value), by: myNameNow(), at: new Date().toISOString() };
     writeRec('resv:', rec, function (row) {
       msg.textContent = row ? '📅 Booked — ' + party + (size ? ' ×' + size : '') + ', ' + fmtDayTime(when) + (rec.spot ? ' at ' + rec.spot : '') + '.' : 'The booking did not land — check the connection and try again.';
-      if (row) { $('posResvParty').value = ''; $('posResvPhone').value = ''; $('posResvNote').value = ''; }
+      if (row) { $('posResvParty').value = ''; $('posResvPhone').value = ''; $('posResvEmail').value = ''; $('posResvNote').value = ''; }
     });
   }
 
@@ -7617,16 +7667,46 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
   /* the fixture + console surface, in the family's __powX style */
   window.__powHost = {
-    state: function () { return { spots: spots, seatState: seatState, resvs: resvMap, pick: window.__powHostPick.table, room: curRoom, selected: selectedLabel }; },
+    state: function () { return { spots: spots, seatState: seatState, resvs: resvMap, notified: readyNotified, pick: window.__powHostPick.table, room: curRoom, selected: selectedLabel }; },
+    render: renderAll,
     refresh: refresh,
     pick: function (label) { window.__powHostPick.table = label || ''; if (pickEl) pickEl.value = window.__powHostPick.table; if (label) selectedLabel = label; syncInherit(); renderPickNote(); },
     select: function (label) { selectedLabel = label || ''; renderFloor(); renderSeatBox(false); },
     seat: writeSeat,
     clear: writeSeatClear,
     seatResv: seatResv,
+    notifyReady: notifyTableReady,
     resvState: writeResvState,
     collect: collect
   };
+})();
+
+/* ===== 🪑 POWHOST DOOR — ?view=host (Dec 7, 2026, Trevor's order: "the
+   layout they build in POS systems opens up to the host tile") — the
+   Power OS Host tile doors into the register with view=host: land the
+   reader on the host stand above, not on the register's role home
+   ground. An explicit link wins, the family's standing rule — so this
+   also raises window.__powHostDoor, which posLandByRole honors.
+   Landing only moves the reader's eye: it opens nothing, unlocks
+   nothing, and every gate on this page stands exactly as it was. ===== */
+(function () {
+  'use strict';
+  var view = '';
+  try { view = new URLSearchParams(window.location.search).get('view') || ''; } catch (e) {}
+  if (view !== 'host') return;
+  window.__powHostDoor = 1;
+  var landed = false, tries = 0;
+  function land() {
+    if (landed) return true;
+    var card = document.getElementById('posHostCard'), app = document.getElementById('appView');
+    if (!card || !app) return false;
+    if (window.getComputedStyle(app).display === 'none') return false;   /* the sign-in gate still stands — wait for the app */
+    landed = true;
+    try { card.scrollIntoView({ block: 'start' }); } catch (e) {}
+    return true;
+  }
+  var iv = setInterval(function () { tries++; if (land() || tries > 240) clearInterval(iv); }, 500);
+  document.addEventListener('pointerdown', function () { clearInterval(iv); }, { once: true });
 })();
 </script>
 </body>
