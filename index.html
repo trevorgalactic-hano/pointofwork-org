@@ -454,7 +454,7 @@ function fetchRoom(room, limit) {
     if (!q) return;
     var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
     if (!wp && !ch && !code) return;
-    var role = trim(q.get('as') || '').toLowerCase();
+    var role = trim(q.get('as') || q.get('role') || '').toLowerCase();
     /* ORGANIZATION ISOLATION (Dec 6, 2026) — login.html's invite
        guardrail, mirrored: a link can name a CREW seat only. as=owner
        is never honored from a link (owners are made by the owner
@@ -473,8 +473,51 @@ function fetchRoom(room, limit) {
     }
     INVITE = { wp: wp, ch: ch || wp, code: code, name: wp || ch, role: role };
   })();
+  /* ---------- INVITE LOCK (Dec 7, 2026) ----------
+     Trevor's ruling: only the organization that sends them the link
+     shows up on the sign-up for employees or managers — and nobody
+     chooses an organization at sign-up at all: crew arrive by invite
+     (locked to the inviting organization), owners CREATE theirs.
+     (The seat rides `as` on the front door's own links and `role` on
+     the /login dialect — the employees page sends both — so both are
+     honored above, with the standing guardrails: a link never names
+     an owner seat, and IT stands only with its code + room check.)
+     So an invite landing NEVER renders the workplace directory: from
+     the first paint the entity fields stand shut, the organization
+     selects carry the invite's organization alone, and the directory
+     read (loadEntities) only VALIDATES the link — the inviting
+     business must stand in pow:entities, the same directory the
+     picker was built from. A link whose business does not stand is
+     INVALID: a plain "this invite link isn't valid" state, the
+     sign-up button disabled, no join written — and never a fallback
+     to the full list. If the directory read itself fails or finds an
+     empty directory, the link stays locked to its own organization
+     (unverified) and the join proceeds as before — a failed read
+     never shows other businesses either. IT invites keep their own
+     standing-room gate at the write sites (verifyItInviteRoom) and
+     are not re-gated here. */
+  var INVITE_STATE = !INVITE ? 'none' : (INVITE.role === 'it' ? 'it' : 'pending');
+  var INVITE_READ_OK = false;
+  var inviteWaiters = [];
+  function inviteSettled(fn) {
+    if (INVITE_STATE === 'pending') { inviteWaiters.push(fn); return; }
+    fn();
+  }
+  function flushInviteWaiters() {
+    var w = inviteWaiters; inviteWaiters = [];
+    for (var i = 0; i < w.length; i++) { try { w[i](); } catch (e) {} }
+  }
+  function inviteInvalidMsg() { return '🎫 This invite link isn\'t valid — ask the owner or manager who sent it for a fresh invite link.'; }
+  function showInviteInvalid() {
+    var b = $('fdInvite');
+    if (b) { b.innerHTML = ''; b.textContent = inviteInvalidMsg(); b.style.display = 'block'; }
+    var sbtn = $('fdSignupBtn'); if (sbtn) sbtn.disabled = true;
+    var st = $('fdSignupStatus'); if (st) st.textContent = inviteInvalidMsg();
+    var on2 = $('fdEntName'); if (on2) on2.value = ''; /* the dead link's name stands nowhere */
+  }
   function writeInviteKit() {
     if (!INVITE || !INVITE.name) return;
+    if (INVITE_STATE === 'invalid') return; /* a dead link mints no kit */
     try {
       var kits = [];
       try { var rawKits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(rawKits)) kits = rawKits; } catch (e) {}
@@ -711,17 +754,38 @@ function fetchRoom(room, limit) {
   }
   function applyInviteEntity() {
     if (!INVITE || !INVITE.name) return;
-    var s = slug(INVITE.name), found = false;
-    for (var i = 0; i < entities.length; i++) if (entities[i].slug === s) found = true;
-    if (!found) entities.push({ name: INVITE.name, slug: s });
+    var s = slug(INVITE.name);
+    if (INVITE.role === 'it') {
+      /* IT invites keep their standing shape: the directory list
+         stands and the invite's workplace is added + selected. */
+      var found = false;
+      for (var i = 0; i < entities.length; i++) if (entities[i].slug === s) found = true;
+      if (!found) entities.push({ name: INVITE.name, slug: s });
+      ['fdEntSelect', 'fdLiOrg', 'enEntSelect'].forEach(function (id) {
+        var sel = $(id); if (!sel) return;
+        var has = false;
+        for (var j = 0; j < sel.options.length; j++) if (sel.options[j].value === s) has = true;
+        if (!has) { var o = document.createElement('option'); o.value = s; o.textContent = INVITE.name; sel.appendChild(o); }
+      });
+      var a = $('fdEntSelect'); if (a) a.value = s;
+      var b = $('fdLiOrg'); if (b) b.value = s;
+      syncEntityWraps();
+      return;
+    }
+    /* INVITE LOCK (Dec 7, 2026): the three organization selects carry
+       the invite's organization ALONE — no directory list is ever
+       rendered under an invite, so no other business's name or slug
+       appears anywhere in the flow. The canonical directory name
+       stands when the link validated; the link's own name stands
+       while the read is pending or unverified. */
+    var nm = INVITE.name;
+    for (var k = 0; k < entities.length; k++) if (entities[k].slug === s) nm = entities[k].name;
     ['fdEntSelect', 'fdLiOrg', 'enEntSelect'].forEach(function (id) {
       var sel = $(id); if (!sel) return;
-      var has = false;
-      for (var j = 0; j < sel.options.length; j++) if (sel.options[j].value === s) has = true;
-      if (!has) { var o = document.createElement('option'); o.value = s; o.textContent = INVITE.name; sel.appendChild(o); }
+      sel.innerHTML = '';
+      var o = document.createElement('option'); o.value = s; o.textContent = nm; sel.appendChild(o);
+      sel.value = s;
     });
-    var a = $('fdEntSelect'); if (a) a.value = s;
-    var b = $('fdLiOrg'); if (b) b.value = s;
     syncEntityWraps();
   }
   function applyInviteDoor() {
@@ -731,6 +795,14 @@ function fetchRoom(room, limit) {
     if (INVITE.role) {
       var els = document.querySelectorAll('input[name="fdRole"]');
       for (var i = 0; i < els.length; i++) els[i].checked = els[i].value === INVITE.role;
+    }
+    /* INVITE LOCK (Dec 7, 2026): a crew invite's seat is locked, not
+       just preset — the role radios stand disabled on the invite's
+       seat, the same lock /login's role-bound invites have always
+       shown. The checked radio still reads through roleNow(). */
+    if (INVITE.role === 'employee' || INVITE.role === 'manager') {
+      var rels = document.querySelectorAll('input[name="fdRole"]');
+      for (var r = 0; r < rels.length; r++) rels[r].disabled = true;
     }
     var on = $('fdEntName'); if (on && !on.value) on.value = INVITE.name;
     syncEntityWraps();
@@ -872,6 +944,38 @@ function fetchRoom(room, limit) {
   function loadEntities() {
     var sel = $('fdEntSelect');
     function finish(list) {
+      /* INVITE LOCK (Dec 7, 2026): under a crew invite this read only
+         validates the link — it never renders the directory. Valid:
+         the directory holds exactly one organization for this door,
+         the inviting one. Invalid (a read that succeeded, a directory
+         that stands, and the business absent): the invalid state,
+         zero organization names anywhere. Unreadable or empty
+         directory: the link's own organization alone, unverified. */
+      if (INVITE && INVITE.name && INVITE.role !== 'it') {
+        var want = slug(INVITE.name), foundEnt = null;
+        for (var fi = 0; fi < list.length; fi++) if (list[fi].slug === want) foundEnt = list[fi];
+        if (foundEnt) {
+          INVITE_STATE = 'valid';
+          entities = [foundEnt];
+          applyInviteEntity();
+        } else if (INVITE_READ_OK && list.length) {
+          INVITE_STATE = 'invalid';
+          entities = [];
+          ['fdEntSelect', 'fdLiOrg', 'enEntSelect'].forEach(function (id) {
+            var s2 = $(id); if (!s2) return;
+            s2.innerHTML = '';
+            var p0 = document.createElement('option'); p0.value = ''; p0.textContent = 'Choose your workplace…'; s2.appendChild(p0);
+          });
+          showInviteInvalid();
+          syncEntityWraps();
+        } else {
+          INVITE_STATE = 'unverified';
+          entities = [{ name: INVITE.name, slug: want }];
+          applyInviteEntity();
+        }
+        flushInviteWaiters();
+        return;
+      }
       entities = list;
       sel.innerHTML = '';
       var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
@@ -880,6 +984,7 @@ function fetchRoom(room, limit) {
       fillOrgSelect($('fdLiOrg'));
       fillOrgSelect($('enEntSelect'));
       applyInviteEntity();
+      if (roleNow() === 'owner') syncEntityWraps(); /* a late directory load must not refill an owner's emptied picker */
     }
     var doneFlag = false;
     function fin(list) { if (doneFlag) return; doneFlag = true; finish(list); }
@@ -891,6 +996,7 @@ function fetchRoom(room, limit) {
       sb.from('chat_messages').select('body,created_at').eq('room', ENT_ROOM).order('created_at', { ascending: false }).limit(300).then(function (r) {
         var bySlug = {}, list = [];
         if (r && !r.error && r.data) {
+          INVITE_READ_OK = true;
           /* ORGANIZATION ISOLATION (Dec 6, 2026): rows arrive newest
              first, and the OLDEST standing record per business is its
              owner of record — so the LAST word seen for a slug is the
@@ -916,11 +1022,43 @@ function fetchRoom(room, limit) {
 
   /* ---------- role → which entity field shows ---------- */
   function roleNow() { var el = document.querySelector('input[name="fdRole"]:checked'); return el ? el.value : 'employee'; }
+  /* OWNER CREATES (Dec 7, 2026): an owner never sees an organization
+     list — while the owner seat stands, the sign-up picker is EMPTIED
+     (placeholder alone), so no list and no other business's name is
+     presented to an owner at all. Switching the seat back to crew
+     refills it from the directory exactly as loadEntities built it. */
+  var entSelectCleared = false;
+  function clearEntSelect() {
+    var sel = $('fdEntSelect'); if (!sel) return;
+    sel.innerHTML = '';
+    var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
+    entSelectCleared = true;
+  }
+  function refillEntSelect() {
+    if (!entSelectCleared) return;
+    var sel = $('fdEntSelect'); if (!sel) return;
+    sel.innerHTML = '';
+    var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
+    entities.forEach(function (en) { var o = document.createElement('option'); o.value = en.slug; o.textContent = en.name; sel.appendChild(o); });
+    var ox = document.createElement('option'); ox.value = '__other__'; ox.textContent = "My workplace isn't listed — type it"; sel.appendChild(ox);
+    entSelectCleared = false;
+  }
   function syncEntityWraps() {
+    /* INVITE LOCK (Dec 7, 2026): under an invite there is no
+       organization choice to show at all — the inviting organization
+       stands alone in the banner, and every entity field stays shut. */
+    if (INVITE && INVITE.name && INVITE.role !== 'it') {
+      $('entOwnerWrap').style.display = 'none';
+      var tpi = $('fdTrialPick'); if (tpi) tpi.style.display = 'none';
+      $('entPickWrap').style.display = 'none';
+      $('entTypeWrap').style.display = 'none';
+      return;
+    }
     var owner = roleNow() === 'owner';
     $('entOwnerWrap').style.display = owner ? 'block' : 'none';
     var tp = $('fdTrialPick'); if (tp) tp.style.display = owner ? 'block' : 'none';
     $('entPickWrap').style.display = owner ? 'none' : 'block';
+    if (owner) clearEntSelect(); else refillEntSelect();
     $('entTypeWrap').style.display = (!owner && $('fdEntSelect').value === '__other__') ? 'block' : 'none';
   }
   var roleEls = document.querySelectorAll('input[name="fdRole"]');
@@ -983,6 +1121,9 @@ function fetchRoom(room, limit) {
      link outranks both doors: it names its own seat (applyInviteDoor).
      LOG IN stays one door for every role — signing in is not priced. */
   function pickDoor(mode) {
+    /* INVITE LOCK (Dec 7, 2026): an invite names its own seat — the
+       two sign-up doors never override it. */
+    if (INVITE && INVITE.role) { showTab('signup'); return; }
     showTab('signup');
     var want = mode === 'owner' ? 'owner' : 'employee';
     var els = document.querySelectorAll('input[name="fdRole"]');
@@ -1049,8 +1190,8 @@ function fetchRoom(room, limit) {
       rec.uid = user.id; rec.email = user.email || rec.email || '';
       if (!rec.hero) rec.hero = myName;
       rec.band = band;
-      if (!mine && INVITE && INVITE.role) rec.role = INVITE.role;
-      if (INVITE && INVITE.name) { rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name); }
+      if (!mine && INVITE && INVITE.role && INVITE_STATE !== 'invalid') rec.role = INVITE.role;
+      if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') { rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name); }
       /* ORGANIZATION ISOLATION (Dec 6, 2026): an owner seat is honored
          only where the directory's oldest standing record names this
          account its owner. A record claiming owner at a business
@@ -1069,7 +1210,7 @@ function fetchRoom(room, limit) {
          panel below reads the same pick). Owners enter with the
          organization on their own record, exactly as before; an invite
          link names its own workplace and outranks the form. */
-      if (!INVITE && rec.role !== 'owner' && !orgFromLoginForm()) {
+      if ((!INVITE || INVITE_STATE === 'invalid') && rec.role !== 'owner' && !orgFromLoginForm()) {
         if (sb && sb.auth) { try { sb.auth.signOut().then(function () {}, function () {}); } catch (e) {} }
         clearSessionFlag();
         st.textContent = 'Pick the organization you work for — your owner opens the business; crew join it here.';
@@ -1119,7 +1260,7 @@ function fetchRoom(room, limit) {
   function showEntryPanel(user, rec) {
     pendingEntry = { user: user, rec: rec, org: null };
     var org = null;
-    if (INVITE && INVITE.name) org = { name: INVITE.name, slug: slug(INVITE.name) };
+    if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') org = { name: INVITE.name, slug: slug(INVITE.name) };
     else if (rec.role === 'owner') { if (rec.entity) org = { name: rec.entity, slug: rec.entitySlug || slug(rec.entity) }; }
     else {
       org = orgFromLoginForm();
@@ -1239,6 +1380,15 @@ function fetchRoom(room, limit) {
   function fdSignup() {
     var st = $('fdSignupStatus');
     if (!bandOk(st)) return;
+    /* INVITE LOCK (Dec 7, 2026): a crew invite joins only on a link
+       that validated — while the directory read is still out the
+       sign-up waits for it; on a dead link nothing is written. */
+    if (INVITE_STATE === 'invalid') { st.textContent = inviteInvalidMsg(); return; }
+    if (INVITE_STATE === 'pending') {
+      st.textContent = 'Checking the invite…';
+      inviteSettled(function () { fdSignup(); });
+      return;
+    }
     var first = trim(val('fdSuFirst')), last = trim(val('fdSuLast'));
     var name = first && last ? first + ' ' + last : '';
     var email = trim(val('fdSuEmail'));
