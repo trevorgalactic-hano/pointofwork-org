@@ -573,7 +573,33 @@ function holdToTalk(btn, maxMs, sendFn, labelEl) {
   btn.addEventListener('pointercancel', end);
 }
 function audioEl(body) { var a = document.createElement('audio'); a.controls = true; a.preload = 'metadata'; a.src = String(body).slice(6); return a; }
+/* ORGANIZATION ISOLATION (Dec 6, 2026): every page this device sends
+   carries its workplace in the body — a 'page:' envelope
+   {v:1, wp, wpName, body} — so the receiving side can prove the page
+   belongs to the receiver's own business before it surfaces. The
+   workplace is the session's own business (powSessionV1, stamped by
+   the front door from the member's own login record). Email-addressed
+   copies keep the plain body, and a body already stamped is left
+   alone. No session business on this device -> the page goes as it
+   always has, and the receiver's crew check decides. */
+if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) {
+  try {
+    if (String(room || '').indexOf('pager:') !== 0) return body;
+    var target = String(room).slice(6);
+    try { target = decodeURIComponent(target); } catch (e) {}
+    if (target.indexOf('@') >= 0) return body;
+    var s = String(body == null ? '' : body);
+    if (s.indexOf('page:') === 0) return body;
+    var f = null;
+    try { f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+    var wp = f ? String(f.entitySlug || '') : '', wn = f ? String(f.entity || '') : '';
+    if (!wp && wn) wp = wn.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    if (!wp) return body;
+    return 'page:' + JSON.stringify({ v: 1, wp: wp, wpName: wn, body: s });
+  } catch (e) { return body; }
+};
 function insertMsg(room, body, after) {
+  if (window.__powIsoStampPage) body = window.__powIsoStampPage(room, body);
   if (!sb || !me) return;
   sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
 }
@@ -1037,15 +1063,18 @@ function insertMsg(room, body, after) {
       if (plsWT > 24) { clearInterval(plsWTimer); return; }
       if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
       clearInterval(plsWTimer);
-      sb.from('chat_messages').select('body').eq('room', 'pow:entities').limit(200).then(function (r) {
+      sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
         var plsKeep = cur; /* captured before the set grows */
         var grew = false;
+        var entSeen = {};
         ((r && r.data) || []).forEach(function (row) {
           var b = String(row.body || '');
           if (b.indexOf('entity:') !== 0) return;
           try {
             var o = JSON.parse(b.slice(7));
-            if (o && o.slug && !plsSlugs[o.slug] && (o.ownerUid === me.id || (typeof myName !== 'undefined' && myName && o.ownerHero === myName))) { plsSlugs[o.slug] = true; grew = true; }
+            if (!o || !o.slug || entSeen[o.slug]) return;
+            entSeen[o.slug] = true; /* ORGANIZATION ISOLATION (Dec 6, 2026): rows arrive oldest first, so the first standing record per business is its owner of record — a later record naming the same business never displaces it — and widening matches ownerUid ONLY, never the owner's display name */
+            if (!plsSlugs[o.slug] && o.ownerUid === me.id) { plsSlugs[o.slug] = true; grew = true; }
           } catch (e) {}
         });
         if (grew) { renderPicker(); }
@@ -1241,8 +1270,11 @@ function insertMsg(room, body, after) {
       (rows || []).forEach(function (r) {
         var o = dpRlParseLogin(r.body);
         if (!o || !cur) return;
-        var ok = (!o.entity && !o.entitySlug)
-          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+        /* ORGANIZATION ISOLATION (Dec 6, 2026): a login record with
+           NO entity fields counts for no workplace — the entity-less
+           pass that once let it confer a role at every business is
+           gone (the OS Manage roster's rule, now everywhere) */
+        var ok = (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
           || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
         if (!ok) return;
         var k = o.hero.toLowerCase();
@@ -1758,8 +1790,11 @@ function insertMsg(room, body, after) {
       (rows || []).forEach(function (r) {
         var o = itRlParseLogin(r.body);
         if (!o || !cur) return;
-        var ok = (!o.entity && !o.entitySlug)
-          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+        /* ORGANIZATION ISOLATION (Dec 6, 2026): a login record with
+           NO entity fields counts for no workplace — the entity-less
+           pass that once let it confer a role at every business is
+           gone (the OS Manage roster's rule, now everywhere) */
+        var ok = (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
           || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
         if (!ok) return;
         var k = o.hero.toLowerCase();
@@ -2005,8 +2040,11 @@ function insertMsg(room, body, after) {
       (rows || []).forEach(function (r) {
         var o = parseLogin(r.body);
         if (!o || !cur) return;
-        var ok = (!o.entity && !o.entitySlug)
-          || (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
+        /* ORGANIZATION ISOLATION (Dec 6, 2026): a login record with
+           NO entity fields counts for no workplace — the entity-less
+           pass that once let it confer a role at every business is
+           gone (the OS Manage roster's rule, now everywhere) */
+        var ok = (o.entitySlug && (o.entitySlug === slug(kEst(cur)) || o.entitySlug === slug(kChannel(cur))))
           || (o.entity && (o.entity.toLowerCase() === kEst(cur).toLowerCase() || o.entity.toLowerCase() === kChannel(cur).toLowerCase()));
         if (!ok) return;
         var k = o.hero.toLowerCase();
@@ -2277,6 +2315,12 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 .powcTkWinTxt{white-space:pre-wrap;word-wrap:break-word;font-size:13px}
 .powcTkWinActs{display:flex;gap:7px;flex-wrap:wrap;margin-top:10px}
 .powcTkWinActs .powcTkBtn{margin-top:0}
+#powcBtn.inhead{position:relative;right:auto;bottom:auto;width:44px;height:44px;margin-left:auto;flex:0 0 auto;box-shadow:0 1px 6px rgba(0,0,0,.35)}
+#powcBtn.inhead svg{width:19px;height:19px}
+#powcBtn.inhead + .pow-mark,#powcBtn.inhead + .powmark,#powcBtn.inhead + #powMark{margin-left:0}
+#powcThemeSlot{display:inline-flex;align-items:center;flex:none}
+#powcThemeSlot:empty{display:none}
+#powcBubble #powThemeBtn{position:static;margin:0;background:none;color:inherit;border:1px solid currentColor;border-radius:999px;padding:4px 10px;font:inherit;font-size:13px;line-height:1.25;box-shadow:none;cursor:pointer;flex:none}
 </style>
 <script id="powcScript">
 /* POW COMMS LAYER 1.0 — see the START banner above. One block, identical on every staff page;
@@ -2400,6 +2444,108 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     saveInbox(box);
     return found;
   }
+  /* ----- ORGANIZATION ISOLATION (Dec 6, 2026): a page surfaces on
+     this layer only when it belongs to one of MY workplaces. A stamped
+     page ('page:' + JSON {v:1, wp, wpName, body} — the envelope every
+     crew page now writes) surfaces when its wp is one of my
+     workplaces' slugs. A legacy unstamped page surfaces only when its
+     sender belongs to one of my workplaces: when the row carries the
+     sender's account id, that account's own login record must stand
+     in one of my workplaces (a same-named stranger from another
+     business never rides in on a shared name); an id-less legacy row
+     falls back to the sender standing in one of my workplaces' crew
+     rooms (the roster read the family already trusts), or the sender
+     being me — my own reminders to myself. A page from another
+     business never merges and never pops. When no workplace of mine
+     can be named at all (no kits, no session business), the layer
+     cannot scope and behaves exactly as before. ----- */
+  function pgEnvelope(body) {
+    var s = String(body || '');
+    if (s.indexOf('page:') !== 0) return null;
+    try { var o = JSON.parse(s.slice(5)); if (o && typeof o === 'object' && typeof o.body === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function pgCrewName(body, heroName) {
+    var s = String(body == null ? '' : body);
+    if (s.indexOf('lead:') === 0) {
+      try { var o = JSON.parse(s.slice(5)); if (o && o.display) return { name: String(o.display), left: !!o.left }; } catch (e) {}
+      return null;
+    }
+    var j = null;
+    try { j = JSON.parse(s); } catch (e) {}
+    if (j && typeof j === 'object') {
+      var nm = j.display || j.display_name || j.name || j.hero || j.hero_name || heroName || '';
+      return nm ? { name: String(nm), left: !!j.left } : null;
+    }
+    if (s.indexOf('crew:') === 0) {
+      var parts = s.split(':');
+      var h = parts[1] || '';
+      try { h = decodeURIComponent(h); } catch (e) {}
+      var dn = parts[2] || h || heroName || '';
+      return dn ? { name: String(dn), left: false } : null;
+    }
+    return heroName ? { name: String(heroName), left: false } : null;
+  }
+  var pgScopeP = null;
+  function pgScope() {
+    if (pgScopeP) return pgScopeP;
+    var slugs = {}, rooms = [];
+    try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f && f.entitySlug) slugs[String(f.entitySlug)] = 1; } catch (e) {}
+    myKits().forEach(function (k) { slugs[slug(kitEst(k))] = 1; slugs[slug(kitChannel(k))] = 1; });
+    Object.keys(slugs).forEach(function (s) { if (s) rooms.push('crew:' + s); });
+    var names = {};
+    var jobs = rooms.map(function (rm) {
+      return fetchRoom(rm, 400, false).then(function (rows) {
+        var seen = {};
+        (rows || []).forEach(function (r) {
+          var c = pgCrewName(r && r.body, r && r.hero_name);
+          if (!c || !c.name) return;
+          var key = c.name.toLowerCase();
+          if (seen[key]) return; /* rows arrive newest first — the first word per name stands */
+          seen[key] = 1;
+          if (!c.left) names[key] = 1;
+        });
+      }, function () {});
+    });
+    var uids = {};
+    pgScopeP = Promise.all(jobs).then(function () {
+      return fetchRoom('pow:logins', 800, false).then(function (lrows) {
+        (lrows || []).forEach(function (r) {
+          var o = null;
+          try { o = JSON.parse(String((r && r.body) || '').slice(9)); } catch (e) {}
+          if (!o || !o.uid) return;
+          if ((o.entitySlug && slugs[String(o.entitySlug)]) || (o.entity && slugs[slug(String(o.entity))])) uids[String(o.uid)] = 1;
+        });
+      }, function () {});
+    }).then(function () { return { slugs: slugs, names: names, uids: uids, scoped: rooms.length > 0 }; });
+    return pgScopeP;
+  }
+  function pgAdmit(r, scope) {
+    var env = pgEnvelope(r && r.body);
+    if (env) {
+      if (env.wp && scope.slugs[String(env.wp)]) { var rr = {}; for (var k in r) rr[k] = r[k]; rr.body = env.body; return rr; }
+      return null;
+    }
+    if (!scope.scoped) return r;
+    if (r && r.user_id) return scope.uids[String(r.user_id)] ? r : null; /* the sender's account decides — a same-named stranger from another business never rides in on a shared name */
+    var from = String((r && r.hero_name) || '');
+    if (from && myName && from.toLowerCase() === String(myName).toLowerCase()) return r;
+    if (from && scope.names[from.toLowerCase()]) return r;
+    return null;
+  }
+  function pgPurgeForeign(scope) {
+    if (!scope.scoped) return;
+    var box = loadInbox(), kept = [], changed = false;
+    box.forEach(function (e) {
+      if (!e || e.src !== 'net') { kept.push(e); return; }
+      var env = pgEnvelope(e.body);
+      if (env) { if (env.wp && scope.slugs[String(env.wp)]) { e.body = env.body; kept.push(e); } else changed = true; return; }
+      var from = String(e.from || '');
+      if ((from && myName && from.toLowerCase() === String(myName).toLowerCase()) || (from && scope.names[from.toLowerCase()])) kept.push(e);
+      else changed = true;
+    });
+    if (changed) saveInbox(kept);
+  }
   function inboxEntry(id) {
     var box = loadInbox();
     for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) return box[i]; }
@@ -2509,6 +2655,7 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     bub.className = 'powcCard'; bub.id = 'powcBubble'; bub.style.display = 'none';
     bub.innerHTML =
       '<div class="powcHead"><span class="powcChan" id="powcChanName"></span>' +
+      '<span id="powcThemeSlot"></span>' +
       '<button type="button" class="powcSwitch" id="powcSwitch"></button></div>' +
       '<div id="powcNow"><span class="powcWho" id="powcWho">Quiet on this channel.</span><span class="powcWhen" id="powcWhen"></span>' +
       '<div class="powcTxt" id="powcTxt">Your station rides with you — bursts on your channel play here, on any page.</div></div>' +
@@ -2533,7 +2680,49 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     wireTalk($('powcTalk'));
     $('powcTkList').addEventListener('change', tkOnChange);
     $('powcTkList').addEventListener('click', tkOnClick);
+    placeRadio();
+    hostTheme();
     paintStation();
+  }
+  /* ============ the header slot — Trevor, Dec 6, 2026, 17:13 CT ============
+     The radio stands in the header, in the light/dark button's slot beside
+     the wordmark, where it is seen at a glance — and the light/dark button
+     moves into this bubble, beside the WT switch, so neither is ever lost.
+     A page whose header offers no wordmark keeps the floating button. */
+  function powcMark() {
+    var heads = document.querySelectorAll('header');
+    for (var i = 0; i < heads.length; i++) { var m = heads[i].querySelector('.pow-mark,.powmark,#powMark'); if (m) return m; }
+    return document.querySelector('.pow-mark,.powmark');
+  }
+  function placeRadio() {
+    var btn = $('powcBtn'); if (!btn) return;
+    var mark = powcMark();
+    if (mark && mark.parentNode && mark !== btn) {
+      mark.parentNode.insertBefore(btn, mark);
+      btn.classList.add('inhead');
+    }
+  }
+  function themeEffHere() {
+    if (window.__powThemeEff) { try { return window.__powThemeEff(); } catch (e) {} }
+    var t = null; try { t = localStorage.getItem('powThemeV1'); } catch (e) {}
+    if (t === 'light' || t === 'dark') return t;
+    return document.documentElement.classList.contains('light') ? 'light' : 'dark';
+  }
+  function hostTheme() {
+    var slot = $('powcThemeSlot'); if (!slot) return;
+    var tb = document.getElementById('powThemeBtn');
+    if (tb) { slot.appendChild(tb); return; }
+    tb = document.createElement('button');
+    tb.type = 'button'; tb.id = 'powThemeBtn'; tb.className = 'pow-theme-btn'; tb.setAttribute('data-powc-made', '1');
+    function label() { var t = themeEffHere(); tb.textContent = (t === 'light') ? '\u263e' : '\u2600'; tb.title = (t === 'light') ? 'Switch to dark mode' : 'Switch to light mode'; tb.setAttribute('aria-label', tb.title); }
+    tb.addEventListener('click', function () {
+      try { localStorage.setItem('powThemeV1', themeEffHere() === 'light' ? 'dark' : 'light'); } catch (e) {}
+      if (window.__powApplyTheme) { window.__powApplyTheme(); }
+      else { document.documentElement.classList.toggle('light', themeEffHere() === 'light'); }
+      label();
+    });
+    label();
+    slot.appendChild(tb);
   }
   function paintStation() {
     var btn = $('powcBtn'); if (!btn || !station) return;
@@ -3068,17 +3257,21 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
     paintPopMore();
   }
   function onPageRow(r) {
-    var entry = mergePageRow(r, false);
-    if (!entry) return; /* past 24 hours — it never pops */
-    var popped = loadPopped();
-    if (popped.map['srv' + r.id]) return;
-    if (entry.read) { popped.map['srv' + r.id] = 1; savePopped(popped.map); return; }
-    evaluateHeld(false).then(function (held) {
-      if (held) {
-        if (!heldPages.some(function (e) { return e.id === entry.id; })) heldPages.push(entry);
-        return;
-      }
-      queuePop(entry);
+    pgScope().then(function (scope) {
+      var rr = pgAdmit(r, scope);
+      if (!rr) return; /* a page from another business — it never lands here */
+      var entry = mergePageRow(rr, false);
+      if (!entry) return; /* past 24 hours — it never pops */
+      var popped = loadPopped();
+      if (popped.map['srv' + rr.id]) return;
+      if (entry.read) { popped.map['srv' + rr.id] = 1; savePopped(popped.map); return; }
+      evaluateHeld(false).then(function (held) {
+        if (held) {
+          if (!heldPages.some(function (e) { return e.id === entry.id; })) heldPages.push(entry);
+          return;
+        }
+        queuePop(entry);
+      });
     });
   }
   function queuePop(entry) {
@@ -3149,13 +3342,16 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
   function pagerBoot() {
     var popped = loadPopped();
     fetchRoom(myPagerRoom(), 60, false).then(function (rows) {
-      rows.forEach(function (r) { mergePageRow(r, false); });
-      pruneExpiredPages();
-      if (popped.first) {
-        var box = loadInbox();
-        box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
-        savePopped(popped.map);
-      }
+      pgScope().then(function (scope) {
+        pgPurgeForeign(scope);
+        rows.forEach(function (r) { var rr = pgAdmit(r, scope); if (rr) mergePageRow(rr, false); });
+        pruneExpiredPages();
+        if (popped.first) {
+          var box = loadInbox();
+          box.forEach(function (e) { if (e && e.src === 'net') popped.map[e.id] = 1; });
+          savePopped(popped.map);
+        }
+      });
       try {
         pageCh = sb.channel('powc-pager-' + myPagerRoom()).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + myPagerRoom() }, function (p) { if (p && p.new) onPageRow(p.new); }).subscribe();
       } catch (e) {}
