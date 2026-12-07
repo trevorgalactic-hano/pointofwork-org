@@ -784,6 +784,15 @@ function fetchRoom(room, limit) {
   var manageDirty = false;
   var manageLine = null;      /* working copy while the manage view is edited */
   var registeredKey = '';     /* room|station|name last written as a screen: record */
+  /* POW KITCHEN DOOR (Dec 7, 2026): the Kitchen tile on the Power OS
+     desktop doors here carrying ?station=<name> — a cook opens straight
+     into their own station — or ?station=all for the whole line on one
+     board. The link is honored once per workplace (pick() re-arms it);
+     a name the line does not carry is ignored and the picker stands. */
+  var linkStation = '';
+  try { linkStation = trim(new URLSearchParams(location.search).get('station') || ''); } catch (e) {}
+  var linkStationDone = false;
+  var allView = false;        /* the ALL STATIONS board: every station, one screen */
   var ordCh = null;
 
   function stationIndex(name) { for (var i = 0; i < stations.length; i++) if (stations[i].name === name) return i; return -1; }
@@ -865,6 +874,14 @@ function fetchRoom(room, limit) {
       cfg.room = ordersRoom(cur); cfg.station = homeStation; cfg.picked = true; saveCfg(cfg);
       registeredKey = ''; /* force a fresh registration at the new station */
     }
+    /* the Kitchen door's word: a ?station= link opens that station's
+       board (a pick, remembered like a tap on the picker); ?station=all
+       opens the whole line. Honored once per workplace. */
+    if (linkStation && !linkStationDone) {
+      linkStationDone = true;
+      if (linkStation.toLowerCase() === 'all') { allView = true; viewDecided = true; scrView = 'board'; }
+      else if (stationIndex(linkStation) >= 0) pickStation(linkStation);
+    }
     registerScreen();
     renderSetup();
     renderStrip();
@@ -930,6 +947,8 @@ function fetchRoom(room, limit) {
     homeStation = '';
     viewStation = '';
     viewDecided = false;
+    linkStationDone = false;
+    allView = false;
     roomRows = [];
     registeredKey = '';
     $('scrName').value = cfg.name || '';
@@ -960,6 +979,7 @@ function fetchRoom(room, limit) {
       b.addEventListener('click', function () {
         homeStation = s.name;
         viewStation = '';
+        allView = false;
         setByControl = false;
         cfg.room = ordersRoom(cur); cfg.station = homeStation; cfg.picked = true; saveCfg(cfg);
         registeredKey = '';
@@ -984,13 +1004,14 @@ function fetchRoom(room, limit) {
     stations.forEach(function (s, i) {
       var b = document.createElement('button');
       b.type = 'button';
-      var viewing = (viewStation || homeStation) === s.name;
+      var viewing = !allView && (viewStation || homeStation) === s.name;
       b.className = 'stationchip' + (s.name === homeStation ? ' home' : '') + (viewing ? ' viewing' : '');
       b.innerHTML = '<span class="stag">' + (s.name === homeStation ? '📺 YOUR STATION' : 'STATION ' + (i + 1) + ' OF ' + stations.length) + '</span>' +
         '<span class="sname">' + esc(s.name) + (i < stations.length - 1 ? ' <span class="sarrow">→</span>' : ' <span class="sarrow">🏁</span>') + '</span>' +
         '<span class="scount">' + counts[i] + '</span>' +
         (s.action ? '<span class="stag" style="color:var(--gold)">' + esc(s.action) + '</span>' : '');
       b.addEventListener('click', function () {
+        allView = false;
         viewStation = (s.name === homeStation) ? '' : s.name;
         renderStrip(); renderBoard();
       });
@@ -1016,6 +1037,16 @@ function fetchRoom(room, limit) {
     var orders = computeOrders();
     var counts = stations.map(function () { return 0; });
     orders.forEach(function (e) { if (e.idx >= 0) counts[e.idx]++; });
+    var totalOpen = 0;
+    counts.forEach(function (c) { totalOpen += c; });
+    var ab = document.createElement('button');
+    ab.type = 'button';
+    ab.className = 'stationchip' + (allView ? ' home' : '');
+    ab.innerHTML = '<span class="stag">EVERY STATION</span>' +
+      '<span class="sname">ALL STATIONS</span>' +
+      '<span class="scount">' + totalOpen + '</span>';
+    ab.addEventListener('click', function () { showAllBoard(); });
+    list.appendChild(ab);
     stations.forEach(function (s, i) {
       var b = document.createElement('button');
       b.type = 'button';
@@ -1032,6 +1063,7 @@ function fetchRoom(room, limit) {
     if (stationIndex(name) < 0) return;
     homeStation = name;
     viewStation = '';
+    allView = false;
     setByControl = false;
     cfg.room = ordersRoom(cur); cfg.station = name; cfg.picked = true; saveCfg(cfg);
     registeredKey = '';
@@ -1080,7 +1112,71 @@ function fetchRoom(room, limit) {
     return p.join(' · ');
   }
   function shownStation() { return viewStation || homeStation; }
+  /* one order card — built once, stood on the station board and on the
+     ALL STATIONS board alike; DONE and Send back write the same status:
+     records either way (xOut / sendBack) */
+  function buildCard(e, idx) {
+    var o = e.o;
+    var card = document.createElement('div');
+    card.className = 'ocard';
+    if (e.hold) { card.style.borderColor = 'var(--gold)'; card.style.borderStyle = 'dashed'; }
+    var itemsTxt = o.items.map(function (i) { var t = i.qty + ' × ' + esc(i.name); var mt = scrModsText(i.mods); if (mt) t += '<br><span style="color:var(--gold);font-weight:700">🧂 ' + esc(mt) + '</span>'; return t; }).join('<br>');
+    card.innerHTML =
+      '<div class="onum">#' + o.n + '</div>' +
+      '<div class="ofor">for ' + esc(o.forName || 'the counter') + '</div>' +
+      (e.hold ? '<div style="margin-top:.5rem"><span style="display:inline-block;background:var(--gold);color:#000;font-weight:800;font-size:1.05rem;border-radius:999px;padding:.3rem .9rem">⏸ HELD — held by Control</span></div>' : '') +
+      '<div class="oitems">' + itemsTxt + '</div>' +
+      (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
+      '<div class="ometa"><span>⏱️ <span class="' + waitClass(e.row.created_at) + '" data-wait="' + esc(e.row.created_at) + '">' + waitText(e.row.created_at) + '</span><span data-waitlab="' + esc(e.row.created_at) + '">' + waitLabel(e.row.created_at) + '</span> waiting</span>' +
+      '<span>🕐 in ' + esc(fmtTime(e.row.created_at)) + '</span>' +
+      '<span>Taken by ' + esc(o.by || e.row.hero_name || '') + '</span></div>';
+    var act2 = document.createElement('div');
+    act2.className = 'oact';
+    var last = idx === stations.length - 1;
+    var xb = document.createElement('button');
+    xb.type = 'button';
+    xb.className = 'xbtn' + (last ? ' last' : '');
+    xb.textContent = 'DONE';
+    xb.disabled = !!e.hold;   /* a held order cannot move until Control releases it */
+    if (e.hold) xb.title = '⏸ Held by Control — it is released from Screens Control';
+    xb.addEventListener('click', function () { xOut(e, idx, xb); });
+    act2.appendChild(xb);
+    var bb = document.createElement('button');
+    bb.type = 'button';
+    bb.className = 'backbtn';
+    bb.textContent = '↩ Send back' + (idx > 0 ? ' to ' + stations[idx - 1].name : '');
+    bb.disabled = idx === 0 || !!e.hold;
+    if (e.hold) bb.title = '⏸ Held by Control — it is released from Screens Control';
+    bb.addEventListener('click', function () { sendBack(e, idx, bb); });
+    act2.appendChild(bb);
+    card.appendChild(act2);
+    return card;
+  }
+
+  /* ---------- the ALL STATIONS board: the whole line on one screen ---------- */
+  function showAllBoard() { allView = true; viewStation = ''; renderStrip(); renderBoard(); showBoard(); }
+  function renderBoardAll() {
+    var all = computeOrders();
+    $('scrBoardStation').textContent = 'ALL STATIONS';
+    $('scrBoardAction').textContent = '';
+    $('scrBoardCount').textContent = all.length ? all.length + (all.length === 1 ? ' order' : ' orders') : '';
+    $('scrBoardView').innerHTML = '👀 The whole line on one board.';
+    var box = $('scrBoard');
+    box.innerHTML = '';
+    $('scrBoardEmpty').style.display = all.length ? 'none' : 'block';
+    stations.forEach(function (s, i) {
+      var mine = all.filter(function (e) { return e.idx === i; });
+      if (!mine.length) return;
+      var h = document.createElement('div');
+      h.style.cssText = 'font-weight:800;font-size:1.3rem;letter-spacing:.02em;margin:1.2rem 0 .2rem';
+      h.textContent = s.name + ' — ' + mine.length + (mine.length === 1 ? ' order' : ' orders');
+      box.appendChild(h);
+      mine.forEach(function (e) { box.appendChild(buildCard(e, i)); });
+    });
+  }
+
   function renderBoard() {
+    if (allView) { renderBoardAll(); return; }
     var name = shownStation();
     var idx = stationIndex(name);
     var orders = computeOrders().filter(function (e) { return e.idx === idx; });
@@ -1094,43 +1190,7 @@ function fetchRoom(room, limit) {
     var box = $('scrBoard');
     box.innerHTML = '';
     $('scrBoardEmpty').style.display = orders.length ? 'none' : 'block';
-    orders.forEach(function (e) {
-      var o = e.o;
-      var card = document.createElement('div');
-      card.className = 'ocard';
-      if (e.hold) { card.style.borderColor = 'var(--gold)'; card.style.borderStyle = 'dashed'; }
-      var itemsTxt = o.items.map(function (i) { var t = i.qty + ' × ' + esc(i.name); var mt = scrModsText(i.mods); if (mt) t += '<br><span style="color:var(--gold);font-weight:700">🧂 ' + esc(mt) + '</span>'; return t; }).join('<br>');
-      card.innerHTML =
-        '<div class="onum">#' + o.n + '</div>' +
-        '<div class="ofor">for ' + esc(o.forName || 'the counter') + '</div>' +
-        (e.hold ? '<div style="margin-top:.5rem"><span style="display:inline-block;background:var(--gold);color:#000;font-weight:800;font-size:1.05rem;border-radius:999px;padding:.3rem .9rem">⏸ HELD — held by Control</span></div>' : '') +
-        '<div class="oitems">' + itemsTxt + '</div>' +
-        (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
-        '<div class="ometa"><span>⏱️ <span class="' + waitClass(e.row.created_at) + '" data-wait="' + esc(e.row.created_at) + '">' + waitText(e.row.created_at) + '</span><span data-waitlab="' + esc(e.row.created_at) + '">' + waitLabel(e.row.created_at) + '</span> waiting</span>' +
-        '<span>🕐 in ' + esc(fmtTime(e.row.created_at)) + '</span>' +
-        '<span>Taken by ' + esc(o.by || e.row.hero_name || '') + '</span></div>';
-      var act2 = document.createElement('div');
-      act2.className = 'oact';
-      var last = idx === stations.length - 1;
-      var xb = document.createElement('button');
-      xb.type = 'button';
-      xb.className = 'xbtn' + (last ? ' last' : '');
-      xb.textContent = 'DONE';
-      xb.disabled = !!e.hold;   /* a held order cannot move until Control releases it */
-      if (e.hold) xb.title = '⏸ Held by Control — it is released from Screens Control';
-      xb.addEventListener('click', function () { xOut(e, idx, xb); });
-      act2.appendChild(xb);
-      var bb = document.createElement('button');
-      bb.type = 'button';
-      bb.className = 'backbtn';
-      bb.textContent = '↩ Send back' + (idx > 0 ? ' to ' + stations[idx - 1].name : '');
-      bb.disabled = idx === 0 || !!e.hold;
-      if (e.hold) bb.title = '⏸ Held by Control — it is released from Screens Control';
-      bb.addEventListener('click', function () { sendBack(e, idx, bb); });
-      act2.appendChild(bb);
-      card.appendChild(act2);
-      box.appendChild(card);
-    });
+    orders.forEach(function (e) { box.appendChild(buildCard(e, idx)); });
   }
   /* the waiting clocks tick without a room read */
   setInterval(function () {
