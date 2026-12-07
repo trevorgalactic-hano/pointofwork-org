@@ -86,6 +86,172 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
 .foot .stamp{color:var(--ink);font-weight:600}
 @media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
 </style>
+<script id="pow-support-gate">
+/* ===== 🛠️ LEAD IT TECH SUPPORT — the gate (Trevor's order, Dec 6, 2026) =====
+   "Make it so my trevormagicimagine@icloud.com can open all the
+   different businesses' POW OS systems if they need tech support."
+   Trevor's account is the LEAD IT seat of Point of Work Systems, and
+   this script is its door. It runs in the head, before the role gate
+   and every desktop module, because the whole OS scopes itself from
+   two on-device records — powSessionV1 (whose business the OS serves)
+   and galaWorkplacesV1 (the workplace kits) — and both are read as
+   each module parses.
+
+   THE DOOR: /POW/OS.html?wp=<slug>&code=<code>&support=1 — the link
+   the Owners Registry mints per business, its code read out of the
+   business's own orders room name (a join code lives on the creating
+   device; the room name is its one server-side trace).
+
+   THE GATE: the door opens ONLY for the Lead IT's own Auth session —
+   uid e8bbc177-7a02-4316-837b-bb84a2b971f8 or the email
+   trevormagicimagine@icloud.com, read from the stored session (the
+   same sb-…-auth-token the fleet's login wall reads) and re-verified
+   against the live session by the pow-support module at the foot of
+   the page. A hero name never opens it; a stored record never opens
+   it. For anyone else the three params are ignored completely — the
+   OS behaves exactly as it always has.
+
+   THE VISIT: for the Lead IT, this script stashes the account's own
+   session + kits untouched (powSupportStashV1), then scopes the OS
+   to the support business for this visit only: a support kit built
+   from the URL joins the kits list, and the session flag's business
+   pair (entity / entitySlug) points at it — uid, role and hero stay
+   the Lead IT's own, because he is himself, visiting as support, not
+   a member. NO powlogin, member or crew record is written, ever:
+   entering support is a visit, not a membership. Leaving the page
+   (pagehide), or any later OS load without the support params,
+   restores the stash — the business never joins his switcher for
+   good. A business whose slug names no entity record stops the visit
+   on the module's honest line: "That business could not be found." */
+(function () {
+  'use strict';
+  var OWNER_UID = 'e8bbc177-7a02-4316-837b-bb84a2b971f8';
+  var OWNER_EMAIL = 'trevormagicimagine@icloud.com';
+  var STASH_KEY = 'powSupportStashV1';
+  var NAME_KEY = 'powSupportNameV1';
+  var SES_KEY = 'powSessionV1';
+  var WP_KEY = 'galaWorkplacesV1';
+
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function trimS(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function storedUser() {
+    try {
+      for (var i = 0; i < localStorage.length; i++) {
+        var k = localStorage.key(i) || '';
+        if (k.indexOf('sb-') === 0 && k.slice(-11) === '-auth-token') {
+          var o = JSON.parse(localStorage.getItem(k) || 'null');
+          var u = o && (o.user || (o.currentSession && o.currentSession.user));
+          if (u) return { id: String(u.id || ''), email: String(u.email || '') };
+        }
+      }
+    } catch (e) {}
+    return null;
+  }
+  function isOwnerUser(u) {
+    if (!u) return false;
+    if (String(u.id || '') === OWNER_UID) return true;
+    return String(u.email || '').toLowerCase() === OWNER_EMAIL;
+  }
+  function readStash() {
+    var raw = null;
+    try { raw = sessionStorage.getItem(STASH_KEY) || localStorage.getItem(STASH_KEY); } catch (e) {}
+    if (!raw) return null;
+    try { var o = JSON.parse(raw); return (o && typeof o === 'object') ? o : null; } catch (e) { return null; }
+  }
+  function writeStash(o) {
+    try { sessionStorage.setItem(STASH_KEY, JSON.stringify(o)); } catch (e) {}
+    try { localStorage.setItem(STASH_KEY, JSON.stringify(o)); } catch (e) {}
+  }
+  function restoreStash(st) {
+    if (!st) return;
+    try {
+      if (st.ses == null) localStorage.removeItem(SES_KEY); else localStorage.setItem(SES_KEY, st.ses);
+      if (st.kits == null) localStorage.removeItem(WP_KEY); else localStorage.setItem(WP_KEY, st.kits);
+    } catch (e) {}
+    try { sessionStorage.removeItem(STASH_KEY); } catch (e) {}
+    try { localStorage.removeItem(STASH_KEY); } catch (e) {}
+  }
+  function cachedName(slugv) {
+    try {
+      var o = JSON.parse(sessionStorage.getItem(NAME_KEY) || 'null');
+      if (o && o.slug === slugv && o.name) return String(o.name);
+    } catch (e) {}
+    return '';
+  }
+  function params() {
+    var q = {};
+    try {
+      var parts = String(location.search || '').replace(/^\?/, '').split('&');
+      for (var i = 0; i < parts.length; i++) {
+        if (!parts[i]) continue;
+        var kv = parts[i].split('=');
+        var k = decodeURIComponent(kv[0] || '');
+        var v = kv.length > 1 ? decodeURIComponent(kv.slice(1).join('=') || '') : '';
+        if (k) q[k] = v;
+      }
+    } catch (e) {}
+    return q;
+  }
+
+  var q = params();
+  var wantSlug = slug(q.wp || '');
+  var wantCode = trimS(q.code || '');
+  var armed = (q.support === '1' && wantSlug && wantCode) ? { slug: wantSlug, code: wantCode } : null;
+  var stash = readStash();
+
+  if (!armed) {
+    /* Not a support visit — if a crashed visit left its stash behind,
+       the account's own session and kits go back before anything
+       else on the page reads them. */
+    if (stash) { restoreStash(stash); try { sessionStorage.removeItem(NAME_KEY); } catch (e) {} }
+    window.__powSupport = null;
+    return;
+  }
+  if (!isOwnerUser(storedUser())) {
+    /* Not the Lead IT: the params grant nothing. If a stash for this
+       very visit is standing, the storage under it is support-scoped
+       and not this visitor's to keep — put the account's own back. */
+    if (stash && stash.slug === armed.slug && stash.code === armed.code) restoreStash(stash);
+    window.__powSupport = null;
+    return;
+  }
+
+  if (!stash || stash.slug !== armed.slug || stash.code !== armed.code) {
+    var sesRaw = null, kitsRaw = null;
+    try { sesRaw = localStorage.getItem(SES_KEY); } catch (e) {}
+    try { kitsRaw = localStorage.getItem(WP_KEY); } catch (e) {}
+    stash = { slug: armed.slug, code: armed.code, ses: sesRaw, kits: kitsRaw, at: Date.now() };
+    writeStash(stash);
+  }
+
+  /* The business's display name is verified against pow:entities by
+     the pow-support module at the foot of the page; until then the
+     slug stands as the name — every room derives from the slug either
+     way, and once the real name is known it is cached
+     (powSupportNameV1) so later loads arm with it from this first
+     script on. */
+  var name = cachedName(armed.slug) || armed.slug;
+
+  var kits = [];
+  try { var kr = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); if (Array.isArray(kr)) kits = kr; } catch (e) {}
+  kits = kits.filter(function (k) { return !(k && k.id === 'pow-support-' + armed.slug); });
+  kits.push({ id: 'pow-support-' + armed.slug, est: name, name: name, channel: name, code: armed.code, room: 'wt:u:' + armed.slug + ':' + armed.code, support: true });
+  try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {}
+
+  var ses = {};
+  try { ses = JSON.parse(localStorage.getItem(SES_KEY) || 'null') || {}; } catch (e) { ses = {}; }
+  if (!ses || typeof ses !== 'object' || Array.isArray(ses)) ses = {};
+  ses.entity = name;
+  ses.entitySlug = armed.slug;
+  ses.support = 1;
+  try { localStorage.setItem(SES_KEY, JSON.stringify(ses)); } catch (e) {}
+
+  window.__powSupport = { slug: armed.slug, code: armed.code, name: name, nameAtArm: name, state: 'arming' };
+  window.addEventListener('pagehide', function () { var st = readStash(); if (st) restoreStash(st); });
+  window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) { try { location.reload(); } catch (e) {} } });
+})();
+</script>
+
 <script>
 /* ===== ROLE GATE — each seat sees only its own doors on the desktop =====
    The front door stamps the signed-in role into powSessionV1 {uid, role, at}.
@@ -3764,6 +3930,133 @@ label();
 
   /* the harness's door — the same functions the card runs on */
   window.__powAcctSettings = { findTombstone: findTombstone, buildRecord: buildRecord, parsePowLogin: parsePowLogin, collectDeleteIds: collectDeleteIds, saveProfile: saveProfile, doDelete: doDelete };
+})();
+</script>
+
+<style id="pow-support-style">
+/* 🛠️ LEAD IT TECH SUPPORT banner — POW black & white, standing at the
+   very top of the desktop for the whole visit. */
+#powSupportBanner{position:sticky;top:0;z-index:2000;background:#000;color:#fff;border:2px solid #fff;border-radius:12px;padding:.7rem .9rem;margin:0 0 1rem}
+#powSupportBanner .psb-line{font-weight:900;letter-spacing:.03em;font-size:1rem;line-height:1.35}
+#powSupportBanner .psb-sub{color:#a8a8a8;font-size:.86rem;margin-top:.15rem;line-height:1.45}
+html.light #powSupportBanner{background:#fff;color:#000;border-color:#000}
+html.light #powSupportBanner .psb-sub{color:#5a5a5a}
+#powSupportMissing{position:fixed;inset:0;z-index:2147483600;background:#000;color:#fff;display:flex;align-items:flex-start;justify-content:center;padding:2rem 1rem;overflow:auto}
+#powSupportMissing .card{max-width:34rem;width:100%}
+html.light #powSupportMissing{background:#fff;color:#000}
+</style>
+<script id="pow-support">
+/* ===== 🛠️ LEAD IT TECH SUPPORT — the visit itself =====
+   The gate script in the head (pow-support-gate) has already decided:
+   window.__powSupport stands only when the system owner — the Lead IT
+   seat, trevormagicimagine@icloud.com — arrived with
+   ?wp=<slug>&code=<code>&support=1. This module finishes the job
+   against the LIVE session (the head read the stored session; this
+   read is the library's own word):
+     - live session is not the Lead IT → the visit is undone (the
+       account's own session + kits are restored from the stash) and
+       the plain OS reloads;
+     - the slug names no business in pow:entities → the stash is
+       restored and the page stops on the honest line;
+     - the slug stands → the banner goes up. If this load armed with
+       the slug as a placeholder name, the business's real name is
+       cached and the page reloads once, so every part of the OS —
+       header, doors, rooms — paints with the real name from its
+       first script on.
+   Nothing here writes a powlogin, member or crew record: support is
+   a visit, never a membership. */
+(function () {
+  'use strict';
+  var SUP = window.__powSupport;
+  if (!SUP) return;
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var OWNER_UID = 'e8bbc177-7a02-4316-837b-bb84a2b971f8';
+  var OWNER_EMAIL = 'trevormagicimagine@icloud.com';
+  var STASH_KEY = 'powSupportStashV1';
+  var NAME_KEY = 'powSupportNameV1';
+  var SES_KEY = 'powSessionV1';
+  var WP_KEY = 'galaWorkplacesV1';
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function isOwnerUser(u) {
+    if (!u) return false;
+    if (String(u.id || '') === OWNER_UID) return true;
+    return String(u.email || '').toLowerCase() === OWNER_EMAIL;
+  }
+  function readStash() {
+    var raw = null;
+    try { raw = sessionStorage.getItem(STASH_KEY) || localStorage.getItem(STASH_KEY); } catch (e) {}
+    if (!raw) return null;
+    try { var o = JSON.parse(raw); return (o && typeof o === 'object') ? o : null; } catch (e) { return null; }
+  }
+  function restoreStash(st) {
+    if (!st) return;
+    try {
+      if (st.ses == null) localStorage.removeItem(SES_KEY); else localStorage.setItem(SES_KEY, st.ses);
+      if (st.kits == null) localStorage.removeItem(WP_KEY); else localStorage.setItem(WP_KEY, st.kits);
+    } catch (e) {}
+    try { sessionStorage.removeItem(STASH_KEY); } catch (e) {}
+    try { localStorage.removeItem(STASH_KEY); } catch (e) {}
+  }
+  function undoVisit() { var st = readStash(); if (st) restoreStash(st); }
+  function denyVisit() {
+    SUP.state = 'denied';
+    undoVisit();
+    window.__powSupport = null;
+    try { location.replace('/POW/OS.html'); } catch (e) {}
+  }
+  function paintBanner(name) {
+    if ($('powSupportBanner')) return;
+    var b = document.createElement('div');
+    b.id = 'powSupportBanner';
+    b.innerHTML = '<div class="psb-line">🛠️ LEAD IT TECH SUPPORT — ' + esc(name) + ' · Point of Work Systems</div>' +
+      '<div class="psb-sub">You are viewing as support, not a member. Entering support wrote no membership record, and this business leaves your switcher when you leave this page.</div>';
+    var wrap = document.querySelector('.wrap');
+    if (wrap) wrap.insertBefore(b, wrap.firstChild);
+    else if (document.body) document.body.insertBefore(b, document.body.firstChild);
+  }
+  function notFound() {
+    SUP.state = 'notfound';
+    undoVisit();
+    try { sessionStorage.removeItem(NAME_KEY); } catch (e) {}
+    if ($('powSupportMissing') || !document.body) return;
+    var ov = document.createElement('div');
+    ov.id = 'powSupportMissing';
+    ov.innerHTML = '<div class="card"><h2>🛠️ LEAD IT TECH SUPPORT</h2><p>That business could not be found.</p><p style="margin:.6rem 0 0"><a class="btn ghost small" href="/POW/OS">⌂ Back to POW OS</a></p></div>';
+    document.body.appendChild(ov);
+  }
+  function boot() {
+    if (!window.supabase || !window.supabase.createClient) { undoVisit(); return; }
+    var sb = window.supabase.createClient(SB_URL, SB_KEY);
+    sb.auth.getSession().then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      if (!isOwnerUser(sess && sess.user)) { denyVisit(); return; }
+      sb.from('chat_messages').select('id,body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: false }).limit(800).then(function (rr) {
+        var rows = (rr && rr.data) || [], ent = null;
+        for (var i = 0; i < rows.length; i++) {
+          var b = String(rows[i].body || '');
+          if (b.indexOf('entity:') !== 0) continue;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (o && slug(o.slug || o.name) === SUP.slug) { ent = o; break; }
+          } catch (e) {}
+        }
+        if (!ent) { notFound(); return; }
+        var name = String(ent.name || SUP.slug);
+        SUP.name = name;
+        SUP.state = 'active';
+        paintBanner(name);
+        if (SUP.nameAtArm !== name) {
+          try { sessionStorage.setItem(NAME_KEY, JSON.stringify({ slug: SUP.slug, name: name })); } catch (e) {}
+          try { location.replace(location.href); } catch (e) {}
+        }
+      }, function () { notFound(); });
+    }, function () { denyVisit(); });
+  }
+  boot();
 })();
 </script>
 
