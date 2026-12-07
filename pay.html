@@ -248,6 +248,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <div class="btnrow" style="margin-top:0"><button class="btn ghost small" id="payBack" type="button">← All bills</button></div>
         <h2 id="payBillHead" style="margin-top:.6rem">🧾 THE BILL</h2>
         <div id="payBillBody"></div>
+        <div id="paySplitZone"></div>
       </div>
 
       <div class="card" id="payStepCard">
@@ -1007,6 +1008,236 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     });
     return attr;
   }
+  /* ---------- ✂️ POW-SPLITBILLS (Dec 7, 2026) ----------
+     Trevor's order: "Can you make it so they can split a bill? —
+     either equally or split a bill by order? Or they could split
+     multiple persons to each different bill and make different
+     bills for the order for one table."
+     ONE engine, three doors: a split plan partitions ONE seating's
+     bill (the session rule stands — a split never reaches across
+     seatings) into K payable part bills.
+       split:    {v:1, sess, table, mode:'equal'|'items'|'person',
+                  parts:[{id, name, lines?{oid:[lineIdx,…]}}], by, at}
+                 — the latest split: word for a seating stands; a
+                 later {void:1} word undoes it. 'equal' parts carry
+                 no lines: every part shares every order of the
+                 seating equally. 'items'/'person' parts name the
+                 lines they carry; lines no part names stand as a
+                 derived rest part, so nothing is ever lost.
+       partpay:  {v:1, sess, part, oid, amt, tip, confirm, tender,
+                  sq?, sig?, by, at} — one part's payment for one
+                 order, written by the family's own finish roads
+                 (the customer's mark, or the server-verified close).
+     A part is a real bill: it pays through the same screens, the
+     same pay link, the same tenders, and lands its own receipt.
+     The seating itself closes with the family's ordinary words —
+     one pay: {confirm:'split'} + status: DONE per order and the
+     tab's tab-close: — written exactly once, only when EVERY part
+     has paid, so the floor's CLEARED — READY, the guest tab and
+     the register all see the seating close the moment it truly
+     does, and never a moment before. A split can be undone back
+     to one bill until the first partpay: stands; then it locks.
+     Tips ride each part as their own line (apportioned from the
+     orders' tips; a part-scoped tip: word — {oid, part, amt} —
+     overrides that part's share) and are never taxed: the tax
+     shares are figured from the orders' tax alone.
+     POW-SPLITBILLS-START */
+  function sp2ParseSplit(body) {
+    var o = jparse(body, 'split:');
+    return (o && o.sess) ? o : null;
+  }
+  function sp2ParsePartpay(body) {
+    var o = jparse(body, 'partpay:');
+    return (o && o.sess && o.part && o.oid) ? o : null;
+  }
+  function sp2ParsePartTip(body) {
+    var o = jparse(body, 'tip:');
+    return (o && o.oid && o.part && typeof o.amt === 'number' && isFinite(o.amt)) ? o : null;
+  }
+  /* the latest split: word per seating (rows arrive newest-first).
+     The lock is structural, not just a button state: once a
+     partpay: stands for a seating, only words written at or before
+     that first payment count — a later plan or void, from any
+     device, cannot re-plan or undo a split money has moved on */
+  function sp2SplitBySess(rows) {
+    var firstPayAt = {};
+    (rows || []).forEach(function (r) {
+      var p = sp2ParsePartpay(r.body);
+      if (p) { var t = String(r.created_at || ''); if (!firstPayAt[p.sess] || t < firstPayAt[p.sess]) firstPayAt[p.sess] = t; }
+    });
+    var m = {};
+    (rows || []).forEach(function (r) {
+      var s = sp2ParseSplit(r.body); if (!s) return;
+      var fp = firstPayAt[s.sess];
+      if (fp && String(r.created_at || '') > fp) return;
+      if (!m[s.sess]) m[s.sess] = s;
+    });
+    return m;
+  }
+  /* 'sess|part' -> { oid: partpay record } */
+  function sp2PartpayByKey(rows) {
+    var m = {};
+    (rows || []).forEach(function (r) {
+      var p = sp2ParsePartpay(r.body); if (!p) return;
+      var k = p.sess + '|' + p.part;
+      if (!m[k]) m[k] = {};
+      if (!m[k][p.oid]) m[k][p.oid] = p;
+    });
+    return m;
+  }
+  /* 'oid|part' -> the guest's standing tip for that part */
+  function sp2PartTipByKey(rows) {
+    var m = {};
+    (rows || []).forEach(function (r) { var t = sp2ParsePartTip(r.body); if (t && !((String(t.oid) + '|' + t.part) in m)) m[String(t.oid) + '|' + t.part] = round2(t.amt); });
+    return m;
+  }
+  /* largest-remainder apportionment, in cents: the shares sum
+     EXACTLY to the total; remainder cents land on the largest
+     fractional shares, ties to the earliest part */
+  function sp2Apportion(total, weights) {
+    var cents = Math.round((Number(total) || 0) * 100);
+    var n = weights.length, out = [], i;
+    if (!n) return out;
+    var w = weights.map(function (x) { return Math.max(0, Number(x) || 0); });
+    var wsum = 0; for (i = 0; i < n; i++) wsum += w[i];
+    if (wsum <= 0) { w = w.map(function () { return 1; }); wsum = n; }
+    var raw = [], used = 0;
+    for (i = 0; i < n; i++) { raw.push(Math.floor(cents * w[i] / wsum)); used += raw[i]; }
+    var left = cents - used;
+    var order = w.map(function (wv, idx) { return { idx: idx, frac: (cents * wv / wsum) - raw[idx] }; })
+      .sort(function (a, b) { return (b.frac - a.frac) || (a.idx - b.idx); });
+    for (i = 0; i < order.length && left > 0; i++) { raw[order[i].idx]++; left--; }
+    for (i = 0; i < n; i++) out.push(raw[i] / 100);
+    return out;
+  }
+  /* a line's money: its price × qty plus its added mods' prices —
+     the same figures the bill body prints */
+  function sp2LineAmt(it) {
+    var a = (Number(it.price) || 0) * (Number(it.qty) || 0);
+    if (it.mods && Array.isArray(it.mods.added)) it.mods.added.forEach(function (m) { a += Number(m.price) || 0; });
+    return round2(a);
+  }
+  /* the partition itself: a tab bill + its plan -> the part bills.
+     Every part's slice of every order is figured per component
+     (subtotal, tax, tip — and the state/federal tax lines when the
+     order carries them) by the one apportionment, so the parts
+     sum to the bill to the cent. A part-scoped guest tip replaces
+     that part's tip share for that order. Slices already standing
+     in a partpay: word are the paid ones; the rest stand open. */
+  function sp2PlanParts(tab, plan, ppMap, ptMap) {
+    var parts = (plan.parts || []).map(function (p) { return { id: String(p.id), name: String(p.name || p.id), lines: p.lines || null }; });
+    if (plan.mode !== 'equal') {
+      var covered = {};
+      parts.forEach(function (p) { if (p.lines) Object.keys(p.lines).forEach(function (oid) { (p.lines[oid] || []).forEach(function (li) { covered[oid + '|' + li] = 1; }); }); });
+      var restLines = {};
+      tab.entries.forEach(function (e) { e.o.items.forEach(function (it, li) { if (!covered[e.row.id + '|' + li]) { if (!restLines[e.row.id]) restLines[e.row.id] = []; restLines[e.row.id].push(li); } }); });
+      if (Object.keys(restLines).length) parts.push({ id: 'rest', name: 'The rest of the tab', lines: restLines });
+    }
+    var per = parts.map(function () { return {}; });   /* partIdx -> oid -> slice */
+    tab.entries.forEach(function (e) {
+      var o = e.o, oid = e.row.id;
+      var weights = parts.map(function (p) {
+        if (plan.mode === 'equal') return 1;
+        var idxs = (p.lines && p.lines[oid]) || [];
+        var w = 0; idxs.forEach(function (li) { if (o.items[li]) w += sp2LineAmt(o.items[li]); });
+        return w;
+      });
+      var sub = (typeof o.subtotal === 'number') ? o.subtotal : round2((Number(o.total) || 0) - (Number(o.tax) || 0) - (Number(o.tip) || 0));
+      var tax = (typeof o.tax === 'number') ? o.tax : 0;
+      var tip = (typeof o.tip === 'number' && o.tip > 0) ? o.tip : 0;
+      var subSh = sp2Apportion(sub, weights), taxSh = sp2Apportion(tax, weights), tipSh = sp2Apportion(tip, weights);
+      var stSh = null, fdSh = null;
+      if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') {
+        stSh = sp2Apportion(o.taxStateAmt, weights); fdSh = sp2Apportion(o.taxFedAmt, weights);
+        var drift = Math.round((tax - round2(o.taxStateAmt + o.taxFedAmt)) * 100);
+        if (drift !== 0 && fdSh.length) fdSh[0] = round2(fdSh[0] + drift / 100);
+        for (var q = 0; q < parts.length; q++) { var d2 = round2(taxSh[q] - round2(stSh[q] + fdSh[q])); if (d2 !== 0) fdSh[q] = round2(fdSh[q] + d2); }
+      }
+      parts.forEach(function (p, pi) {
+        var idxs2 = plan.mode === 'equal' ? o.items.map(function (_, li) { return li; }) : (((p.lines || {})[oid]) || []);
+        if (plan.mode !== 'equal' && !idxs2.length) return;
+        var items = idxs2.map(function (li) { return o.items[li]; }).filter(Boolean);
+        var tipV = tipSh[pi];
+        var tk = String(oid) + '|' + p.id;
+        if (ptMap && (tk in ptMap)) tipV = ptMap[tk];   /* the guest's own tip for this part stands over the share */
+        var so = Object.assign({}, o, { items: items, subtotal: subSh[pi], tax: taxSh[pi], tip: tipV, total: round2(subSh[pi] + taxSh[pi] + tipV) });
+        if (stSh) { so.taxStateAmt = stSh[pi]; so.taxFedAmt = fdSh[pi]; so.tax = round2(stSh[pi] + fdSh[pi]); so.total = round2(so.subtotal + so.tax + tipV); }
+        per[pi][oid] = { row: e.row, o: so, st: e.st, held: e.held, oid: oid, partId: p.id };
+      });
+    });
+    return parts.map(function (p, pi) {
+      var all = Object.keys(per[pi]).map(function (oid) { return per[pi][oid]; });
+      all.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); });
+      var paidSet = (ppMap && ppMap[tab.sess + '|' + p.id]) || {};
+      var open = all.filter(function (s) { return !paidSet[s.oid]; });
+      var total = 0, items = 0;
+      open.forEach(function (s) { total = round2(total + s.o.total); s.o.items.forEach(function (it) { items += Number(it.qty) || 0; }); });
+      return { part: p, slices: all, openSlices: open, total: total, items: items, paidCount: all.length - open.length };
+    });
+  }
+  /* a split tab stands as its parts — one payable bill per part
+     with anything still open on it; a settled part leaves the list
+     (its money stands in its partpay: words) */
+  function sp2ExpandTab(tab, plan, ppMap, ptMap) {
+    var pp = sp2PlanParts(tab, plan, ppMap, ptMap);
+    var anyPaid = false;
+    pp.forEach(function (x) { if (x.paidCount > 0) anyPaid = true; });
+    var out = [];
+    pp.forEach(function (x) {
+      if (!x.openSlices.length) return;
+      out.push({ kind: 'part', key: 's:' + tab.sess + ':' + x.part.id, label: tab.label, sess: tab.sess, partId: x.part.id, partName: x.part.name, splitMode: plan.mode, splitLocked: anyPaid, entries: x.openSlices, allSlices: x.slices, total: x.total, items: x.items });
+    });
+    return out;
+  }
+  /* a seating's split standing, read off the room alone: the plan,
+     the lock (any partpay: stands), which parts are paid, whether
+     every part has paid (the close), whether the family's ordinary
+     close already stands (allPaid), and the seating's orders */
+  function sp2Coverage(rows, sess) {
+    var out = { plan: null, locked: false, complete: false, allPaid: false, partsPaid: {}, tab: null, allEntries: [] };
+    var plan = sp2SplitBySess(rows)[sess] || null;
+    out.plan = plan;
+    var ppMap = sp2PartpayByKey(rows);
+    Object.keys(ppMap).forEach(function (k) { if (k.indexOf(sess + '|') === 0) out.locked = true; });
+    var lay = null;
+    for (var i = 0; i < rows.length; i++) { var L = parseLayout(rows[i].body); if (L) { lay = L; break; } }
+    if (!lay) return out;
+    var tableLabels = {};
+    lay.tables.forEach(function (t) { if (t && t.label) tableLabels[labelKey(t.label)] = t.label; });
+    var stMap = statusByOid(rows), payMap = payByOid(rows);
+    var attr = sessAttribution(rows, tableLabels, stMap, payMap);
+    var entries = [], total = 0, paidCount = 0, label = '', tot = 0;
+    rows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || !isToday(r.created_at)) return;
+      var sk = attr[r.id] || '';
+      if (!sk || sk.split('|')[1] !== sess) return;
+      var s = stMap[r.id] || null;
+      if (s && s.st === 'VOID') return;
+      label = tableLabels[sk.split('|')[0]] || label;
+      total++;
+      var ent = { row: r, o: o, st: s ? s.st : 'NEW', held: !!(s && s.hold) };
+      out.allEntries.push(ent);
+      if (payMap[r.id]) { paidCount++; return; }
+      entries.push(ent); tot = round2(tot + (Number(o.total) || 0));
+    });
+    out.allPaid = total > 0 && paidCount === total;
+    if (!entries.length) return out;
+    entries.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); });
+    out.tab = { kind: 'tab', key: 't:' + labelKey(label) + '|' + sess, label: label, sess: sess, entries: entries, total: tot, items: 0 };
+    if (!plan || plan.void) return out;
+    var pp = sp2PlanParts(out.tab, plan, ppMap, sp2PartTipByKey(rows));
+    var complete = pp.length > 0, anySlice = false;
+    pp.forEach(function (x) {
+      out.partsPaid[x.part.id] = x.slices.length > 0 && x.openSlices.length === 0;
+      if (x.slices.length) anySlice = true;
+      if (x.openSlices.length > 0) complete = false;
+    });
+    out.complete = complete && anySlice && out.locked;
+    return out;
+  }
+  /* POW-SPLITBILLS-END (the write roads stand with the screen below) */
+
   function buildBills(rows) {
     var stMap = statusByOid(rows);
     var payMap = payByOid(rows);   /* POW-ORDERTAB: a standing pay: is the only close */
@@ -1040,6 +1271,18 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         bills.push({ kind: 'order', key: 'o:' + e.row.id, entries: [e], total: round2(Number(e.o.total) || 0), items: cnt });
       }
     });
+    /* ✂️ POW-SPLITBILLS: a tab whose seating carries a live split
+       plan stands as its parts — one payable bill per part */
+    var splitMap = sp2SplitBySess(rows);
+    var ppMap = sp2PartpayByKey(rows);
+    var ptMap = sp2PartTipByKey(rows);
+    var expanded = [];
+    bills.forEach(function (b) {
+      var plan = (b.kind === 'tab' && b.sess) ? splitMap[b.sess] : null;
+      if (!plan || plan.void) { expanded.push(b); return; }
+      sp2ExpandTab(b, plan, ppMap, ptMap).forEach(function (pb) { expanded.push(pb); });
+    });
+    bills = expanded;
     bills.sort(function (a, b) { return String(a.entries[0].row.created_at).localeCompare(String(b.entries[0].row.created_at)); });
     return bills;
   }
@@ -1128,6 +1371,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var parts = bill.entries.map(function (e) { return receiptTextFor(e, est); });
     var txt = parts.join('\n\n');
     if (bill.kind === 'tab') txt += '\n\n--------------------------------\nTab total paid: ' + money(bill.total);
+    if (bill.kind === 'part') txt += '\n\n--------------------------------\n' + bill.partName + ' — one part of the ' + bill.label + ' tab · this part paid: ' + money(bill.total);
     if (confirm === 'signature') txt += '\nSigned on this phone ✓ — the signature is kept with this bill.';
     else if (confirm === 'passcode') txt += '\nConfirmed with a passcode ✓ — the customer\'s own mark.';
     return txt;
@@ -1137,7 +1381,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
      the signature image embedded when one was taken). It is saved to
      the device through a blob URL — a real file, never a dead button. */
   function receiptDownloadHtml(bill, est, confirm, sig) {
-    var title = bill.kind === 'tab' ? ('Receipt — Tab ' + bill.label + ' · ' + est) : ('Receipt — Order #' + bill.entries[0].o.n + ' · ' + est);
+    var title = bill.kind === 'tab' ? ('Receipt — Tab ' + bill.label + ' · ' + est) : (bill.kind === 'part' ? ('Receipt — ' + bill.partName + ' · Tab ' + bill.label + ' · ' + est) : ('Receipt — Order #' + bill.entries[0].o.n + ' · ' + est));
     var sigBlock = (confirm === 'signature' && sig)
       ? '\n<div style="border-top:1px dashed #999;margin-top:14px;padding-top:8px"><div style="color:#555;font-size:12px;letter-spacing:.08em;font-weight:700">CUSTOMER\'S SIGNATURE</div><img src="' + sig + '" alt="The customer\'s signature" style="max-width:300px;width:70%;height:auto;display:block;margin-top:4px"></div>'
       : '';
@@ -1147,6 +1391,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       esc(combinedReceiptText(bill, est, confirm)) + '</pre>' + sigBlock + '\n</div>\n</body>\n</html>';
   }
   function receiptFileName(bill) {
+    if (bill.kind === 'part') return 'POW-receipt-tab-' + slug(bill.label || 'tab') + '-' + slug(bill.partName || 'part') + '.html';
     if (bill.kind === 'tab') return 'POW-receipt-tab-' + slug(bill.label || 'tab') + '.html';
     return 'POW-receipt-order-' + bill.entries[0].o.n + '.html';
   }
@@ -1198,6 +1443,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     parseOrder: parseOrder, parseStatus: parseStatus, parseSettings: parseSettings, parseLayout: parseLayout, parsePay: parsePay,
     ordersRoom: ordersRoom, kitEst: kitEst, kitChannel: kitChannel,
     statusByOid: statusByOid, payByOid: payByOid, buildBills: buildBills, pickSettings: pickSettings,
+    sp2ParseSplit: sp2ParseSplit, sp2SplitBySess: sp2SplitBySess, sp2PartpayByKey: sp2PartpayByKey, sp2PartTipByKey: sp2PartTipByKey,
+    sp2Apportion: sp2Apportion, sp2LineAmt: sp2LineAmt, sp2PlanParts: sp2PlanParts, sp2ExpandTab: sp2ExpandTab, sp2Coverage: sp2Coverage,
     parseCustRec: parseCustRec, custDigits: custDigits, custFromValues: custFromValues, custMatch: custMatch, rememberCustomer: rememberCustomer,
     sqPlatform: sqPlatform, sqIosUrl: sqIosUrl, sqAndroidUrl: sqAndroidUrl,
     receiptTextFor: receiptTextFor, combinedReceiptText: combinedReceiptText,
@@ -1275,6 +1522,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       wpSettings = pickSettings(rows);
       bills = buildBills(rows);
       spPayMap = payByOid(rows);
+      sp2PPMap = sp2PartpayByKey(rows);
       spClaimMap = spClaimByOid(rows);
       spSentMap = spSentByOid(rows);
       renderBills();
@@ -1285,6 +1533,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         else if (still && !tenderArm && !finishing) { curBill = still; renderBillBody(); renderPayStep(); }
       }
       renderGate();
+      sp2HealSplits(rows);
       if (!sqTried) { sqTried = true; sqHandleCallback(); }
     });
   }
@@ -1302,6 +1551,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- the bills list ---------- */
   function billTitle(b) {
     if (b.kind === 'tab') return '🍽️ ' + b.label + ' — the tab';
+    if (b.kind === 'part') return '🍽️ ' + b.label + ' — ' + b.partName;
     var o = b.entries[0].o;
     return '🧾 Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' — for ' + o.forName : '');
   }
@@ -1316,7 +1566,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var when = '';
       try { when = new Date(e0.row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) {}
       var chip = e0.held ? '⏸ HELD' : e0.st;
-      var meta = b.items + (b.items === 1 ? ' item' : ' items') + ' · since ' + when + ' · ' + chip + (b.kind === 'tab' ? ' · ' + b.entries.length + (b.entries.length === 1 ? ' order' : ' orders') : '') + (e0.o.by ? ' · taken by ' + e0.o.by : '');
+      var meta = b.items + (b.items === 1 ? ' item' : ' items') + ' · since ' + when + ' · ' + chip + (b.kind === 'tab' ? ' · ' + b.entries.length + (b.entries.length === 1 ? ' order' : ' orders') : '') + (b.kind === 'part' ? ' · one part of the tab — split ' + (b.splitMode === 'equal' ? 'equally' : b.splitMode === 'person' ? 'by person' : 'by item') : '') + (e0.o.by ? ' · taken by ' + e0.o.by : '');
       btn.innerHTML = '<span class="bname">' + esc(billTitle(b)) + '<span class="bmeta">' + esc(meta) + '</span></span><span class="bdue">' + money(b.total) + '</span>';
       box.appendChild(btn);
       var spz = spBillZone(b);
@@ -1335,6 +1585,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- opening a bill ---------- */
   function openBill(b) {
     curBill = b;
+    sp2Ui = { open: false, mode: 'equal', eqN: '3', partCount: 2, names: {}, assign: {} };   /* ✂️ POW-SPLITBILLS: a fresh split panel per bill */
+    if (b.kind === 'tab') b.entries.forEach(function (e) { e.o.items.forEach(function (it, li) { sp2Ui.assign[e.row.id + '|' + li] = 0; }); });
     tenderArm = null; finishing = false; finishedBill = false; finProg = null; finSig = ''; finConfirm = '';
     markMode = 'sig'; sigInk = false; passOk = false;
     grabbed = { email: '', phone: '' };
@@ -1374,7 +1626,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var subT = 0, taxT = 0, tipT = 0, taxST = 0, taxFT = 0, splitT = 0;   /* 🧾 POW-TAXLINES: the split sums ride beside taxT */
     b.entries.forEach(function (e) {
       var o = e.o;
-      if (b.kind === 'tab') h += '<h3>Order #' + o.n + ' · taken by ' + esc(o.by || e.row.hero_name || '') + '</h3>';
+      if (b.kind !== 'order') h += '<h3>Order #' + o.n + ' · taken by ' + esc(o.by || e.row.hero_name || '') + '</h3>';
       o.items.forEach(function (i) {
         h += '<div class="iline"><span class="iqty">' + esc(i.qty) + ' ×</span><span class="iname">' + esc(i.name) + '</span><span class="iamt">' + money(i.price * i.qty) + '</span></div>';
         if (i.mods) {
@@ -1387,7 +1639,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       taxT = round2(taxT + ((typeof o.tax === 'number') ? o.tax : 0));
       if (typeof o.taxStateAmt === 'number' && typeof o.taxFedAmt === 'number') { taxST = round2(taxST + o.taxStateAmt); taxFT = round2(taxFT + o.taxFedAmt); splitT = round2(splitT + o.taxStateAmt + o.taxFedAmt); }   /* 🧾 POW-TAXLINES */
       tipT = round2(tipT + ((typeof o.tip === 'number' && o.tip > 0) ? o.tip : 0));
-      if (b.kind === 'tab') h += '<div class="totrow"><span>Order #' + o.n + ' total</span><span>' + money(o.total) + '</span></div>';
+      if (b.kind !== 'order') h += '<div class="totrow"><span>Order #' + o.n + (b.kind === 'part' ? ' — this part' : ' total') + '</span><span>' + money(o.total) + '</span></div>';
     });
     h += '<div style="margin-top:.6rem"><div class="totrow"><span>Subtotal</span><span>' + money(subT) + '</span></div>';
     if (taxT > 0 && splitT === taxT) {   /* 🧾 POW-TAXLINES: every taxed order on this bill carries the split — show its two lines */
@@ -1398,6 +1650,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (tipT > 0) h += '<div class="totrow"><span>Tip</span><span>' + money(tipT) + '</span></div>';
     h += '<div class="totrow grand"><span>TOTAL DUE</span><span>' + money(b.total) + '</span></div></div>';
     $('payBillBody').innerHTML = h;
+    renderSplitZone();
   }
 
   /* ---------- the payment step ---------- */
@@ -1477,7 +1730,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var pend = {
       room: room(), billKey: curBill.key, n: first.n,
       cents: Math.round(curBill.total * 100),
-      notes: curBill.kind === 'tab' ? ('Tab ' + curBill.label + ' — Order #' + first.n) : ('Order #' + first.n),
+      notes: curBill.kind === 'tab' ? ('Tab ' + curBill.label + ' — Order #' + first.n) : (curBill.kind === 'part' ? ('Tab ' + curBill.label + ' · ' + curBill.partName + ' — Order #' + first.n) : ('Order #' + first.n)),
       at: Date.now()
     };
     sqSavePending(pend);
@@ -1565,6 +1818,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
        POW sends the link and records the close — the money itself
        lands in the business's own payment account; check it there. */
   var spPayMap = {}, spClaimMap = {}, spSentMap = {};
+  var sp2PPMap = {};        /* ✂️ POW-SPLITBILLS: 'sess|part' -> { oid: partpay record } */
   var spListQr = {};        /* bill key -> the link + QR stand open on the list (this device) */
   var spSendingBills = {};  /* bill key -> a list send is mid-write on this device */
   var spClosingBills = {};  /* bill key -> a server-verified close is mid-write on this device */
@@ -1587,14 +1841,22 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var nt = spParseSentLink(r.body);
       if (!nt) return;
       var ids = (nt.oids && nt.oids.length) ? nt.oids : [nt.oid];
-      ids.forEach(function (id) { if (id && !m[id]) m[id] = nt; });
+      ids.forEach(function (id) { if (id && !m[id]) m[id] = nt; if (id && nt.part && !m[id + '|' + nt.part]) m[id + '|' + nt.part] = nt; });   /* ✂️ POW-SPLITBILLS: a part's sent link reads back under its part, never its siblings */
     });
     return m;
   }
-  function spBillPaid(b) { return !!b && b.entries.every(function (e) { return !!spPayMap[e.row.id]; }); }
+  function spBillPaid(b) {
+    if (!b) return false;
+    if (b.partId) { var pm = sp2PPMap[b.sess + '|' + b.partId] || {}; return b.entries.length > 0 && b.entries.every(function (e) { return !!pm[e.row.id]; }); }   /* ✂️ POW-SPLITBILLS: a part is paid when its partpay: words stand */
+    return b.entries.every(function (e) { return !!spPayMap[e.row.id]; });
+  }
   function spBillGate(b) {
     if (!b || spBillPaid(b)) return null;
-    for (var i = 0; i < b.entries.length; i++) { var e = b.entries[i]; if (!spPayMap[e.row.id] && spSentMap[e.row.id]) return spSentMap[e.row.id]; }
+    for (var i = 0; i < b.entries.length; i++) {
+      var e = b.entries[i];
+      if (b.partId) { var s2 = spSentMap[e.row.id + '|' + b.partId]; if (s2) return s2; }   /* ✂️ POW-SPLITBILLS: the gate watches this part's own link */
+      else if (!spPayMap[e.row.id] && spSentMap[e.row.id]) return spSentMap[e.row.id];
+    }
     return null;
   }
   function spBillClaim(b) {
@@ -1609,7 +1871,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     return { tender: 'CARD' };
   }
   function spLinkBodyFor(b) {
-    var what = b.kind === 'tab' ? ('the ' + b.label + ' tab') : ('Order #' + b.entries[0].o.n);
+    var what = b.kind === 'tab' ? ('the ' + b.label + ' tab') : (b.kind === 'part' ? ('the ' + b.partName + ' part of the ' + b.label + ' tab') : ('Order #' + b.entries[0].o.n));
     return '💳 ' + kitEst(kit) + ' — your bill of ' + money(b.total) + ' for ' + what + '. Pay here: ' + wpSettings.sqLink +
       ' — the total to pay is ' + money(b.total) + ' (the link opens our secure checkout; it can\'t carry the amount, so match it there). Thank you!';
   }
@@ -1627,6 +1889,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var via = cust.email ? 'email' : 'text';
     var oids = b.entries.map(function (e) { return e.row.id; });
     var out = { v: 1, kind: 'pay-link', to: via === 'email' ? cust.email : cust.phone, email: cust.email || '', phone: cust.phone || '', via: via, body: spLinkBodyFor(b), link: link, at: new Date().toISOString(), by: myName, sent: 0, oid: oids[0], oids: oids };
+    if (b.partId) { out.part = b.partId; out.sess = b.sess; }   /* ✂️ POW-SPLITBILLS: a part's link names its part, so its gate and its claim stay its own */
     insertMsg(room(), 'notify:' + JSON.stringify(out), function () { spSendingBills[b.key] = false; loadRoom(); });
     renderBills();
   }
@@ -1684,6 +1947,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function svCloseBill(b) {
     if (!b || spClosingBills[b.key]) return;
     spClosingBills[b.key] = true;
+    if (b.partId) { sp2ClosePart(b); return; }   /* ✂️ POW-SPLITBILLS: a part closes by its own road */
     var rm = room(), t = spRouteTender(), isCur = !!(curBill && curBill.key === b.key);
     var steps = [];
     b.entries.forEach(function (e) {
@@ -1727,6 +1991,109 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
           loadRoom();
           return;
         }
+        next();
+      });
+    })();
+  }
+
+  /* ---------- ✂️ POW-SPLITBILLS — the write roads ----------
+     sp2CompleteSplit writes the family's ordinary close for a
+     split seating whose every part has paid: one pay:
+     {confirm:'split', tender:'SPLIT', total, tip} + one status:
+     DONE per order and the tab's tab-close: — each only where it
+     does not already stand, so the close lands exactly once and
+     every reader (the floor, the guest tab, the register, the
+     day's books) sees the seating close the moment it truly does.
+     It runs at the end of either part-payment road, and as a heal
+     sweep on room loads, so a close interrupted mid-write still
+     lands on the next read. */
+  function sp2CompleteSplit(sess, after) {
+    fetchRoom(room(), 800).then(function (rows) {
+      var cov = sp2Coverage(rows, sess);
+      if (!cov.complete && !cov.allPaid) { if (after) after(false, null); return; }
+      if (cov.allPaid) { if (after) after(true, cov.allEntries); return; }
+      var payMap = payByOid(rows);
+      var tcSeen = false;
+      rows.forEach(function (r) { var tc = jparse(r.body, 'tab-close:'); if (tc && tc.sess === sess) tcSeen = true; });
+      var ppMap = sp2PartpayByKey(rows);
+      var tipByOid = {};
+      Object.keys(ppMap).forEach(function (k) {
+        if (k.indexOf(sess + '|') !== 0) return;
+        Object.keys(ppMap[k]).forEach(function (oid) { var rec = ppMap[k][oid]; tipByOid[oid] = round2((tipByOid[oid] || 0) + (typeof rec.tip === 'number' ? rec.tip : 0)); });
+      });
+      var rm = room(), steps = [];
+      (cov.tab ? cov.tab.entries : []).forEach(function (e) {
+        if (!payMap[e.row.id]) steps.push({ run: function (done) {
+          var rec = { v: 1, oid: e.row.id, confirm: 'split', tender: 'SPLIT', total: round2(Number(e.o.total) || 0), tip: tipByOid[e.row.id] || 0, by: myName, at: new Date().toISOString() };
+          insertMsg(rm, 'pay:' + JSON.stringify(rec), function (row) { done(!!row); });
+        } });
+        steps.push({ run: function (done) {
+          var rec = { v: 1, n: e.o.n, oid: e.row.id, st: 'DONE', by: myName, at: new Date().toISOString() };
+          insertMsg(rm, 'status:' + JSON.stringify(rec), function (row) {
+            if (row) {
+              var taker = e.o.by || e.row.hero_name || '';
+              if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + e.o.n + ' is DONE — thank you!', function () {});
+              powPageServerOnDone(rm, e.row.id, e.o.n);
+            }
+            done(!!row);
+          });
+        } });
+      });
+      if (!tcSeen && cov.tab) steps.push({ run: function (done) {
+        var rec = { v: 1, table: cov.tab.label, by: myName, at: Date.now() }; rec.sess = sess;   /* 🪑 POW-SESSBILL: the close names the seating it sealed */
+        insertMsg(rm, 'tab-close:' + JSON.stringify(rec), function (row) { done(!!row); });
+      } });
+      var idx = 0;
+      (function next() {
+        if (idx >= steps.length) { if (after) after(true, cov.allEntries); return; }
+        var st = steps[idx++];
+        st.run(function () { next(); });
+      })();
+    });
+  }
+  var sp2Healing = {};
+  function sp2HealSplits(rows) {
+    var sm = sp2SplitBySess(rows);
+    Object.keys(sm).forEach(function (sess) {
+      var plan = sm[sess];
+      if (!plan || plan.void || sp2Healing[sess] || finishing) return;
+      var cov = sp2Coverage(rows, sess);
+      if (cov.complete && !cov.allPaid && cov.tab) {
+        sp2Healing[sess] = true;
+        sp2CompleteSplit(sess, function () { sp2Healing[sess] = false; loadRoom(); });
+      }
+    });
+  }
+  /* the server-verified close of ONE part (the guest paid their
+     part by the link; the server verified): the part's partpay:
+     words land, and the seating's own close follows only when
+     that was the last open part */
+  function sp2ClosePart(b) {
+    var rm = room(), t = spRouteTender();
+    var pm = sp2PPMap[b.sess + '|' + b.partId] || {};
+    var steps = [];
+    b.entries.forEach(function (e) {
+      if (pm[e.row.id]) return;
+      steps.push({ run: function (done) {
+        var rec = { v: 1, sess: b.sess, part: b.partId, oid: e.row.id, amt: round2(Number(e.o.total) || 0), tip: (typeof e.o.tip === 'number' ? e.o.tip : 0), confirm: 'server-verified', tender: t.tender, by: myName, at: new Date().toISOString() };
+        if (t.sq) rec.sq = t.sq;
+        insertMsg(rm, 'partpay:' + JSON.stringify(rec), function (row) { done(!!row); });
+      } });
+    });
+    var idx = 0;
+    (function next() {
+      if (idx >= steps.length) {
+        spClosingBills[b.key] = false;
+        sp2CompleteSplit(b.sess, function (closed, allEntries) {
+          if (closed) { setTxt('payBillsStatus', '✅ ' + b.label + ' is closed — every part of the split is paid.'); queueThanksForBill({ entries: allEntries || b.entries }); }
+          else setTxt('payBillsStatus', '✅ ' + b.partName + ' is paid — the ' + b.label + ' tab closes when every part is paid.');
+          loadRoom();
+        });
+        return;
+      }
+      var st = steps[idx++];
+      st.run(function (ok) {
+        if (!ok) { spClosingBills[b.key] = false; setTxt('payBillsStatus', 'The close didn\'t fully land — check your connection and tap close again. What\'s already written stands.'); loadRoom(); return; }
         next();
       });
     })();
@@ -1797,7 +2164,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
 
   /* ---------- 📨 send the pay link ---------- */
   function payLinkBody() {
-    var what = curBill.kind === 'tab' ? ('the ' + curBill.label + ' tab') : ('Order #' + curBill.entries[0].o.n);
+    var what = curBill.kind === 'tab' ? ('the ' + curBill.label + ' tab') : (curBill.kind === 'part' ? ('the ' + curBill.partName + ' part of the ' + curBill.label + ' tab') : ('Order #' + curBill.entries[0].o.n));
     return '💳 ' + kitEst(kit) + ' — your bill of ' + money(curBill.total) + ' for ' + what + '. Pay here: ' + wpSettings.sqLink +
       ' — the total to pay is ' + money(curBill.total) + ' (the link opens our secure checkout; it can\'t carry the amount, so match it there). Thank you!';
   }
@@ -1856,6 +2223,139 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   });
   $('payLinkEmailBtn').addEventListener('click', function () { sendPayLink('email'); });
   $('payLinkTextBtn').addEventListener('click', function () { sendPayLink('text'); });
+
+  /* ---------- ✂️ POW-SPLITBILLS — the split panel ----------
+     The panel stands inside the bill card, in this page's own
+     components (btn / tbtn / btnrow / flabel / fineprint /
+     statusline / iline) and nothing else — no new colors, no new
+     shapes. Three doors into the one engine: equally, by item,
+     by person (the by-item grid with names on its parts). The
+     plan is written as one split: word; undo writes its void
+     word, and only while no partpay: stands for the seating. */
+  var sp2Ui = { open: false, mode: 'equal', eqN: '3', partCount: 2, names: {}, assign: {} };
+  function renderSplitZone() {
+    var zone = $('paySplitZone');
+    if (!zone) return;
+    var b = curBill;
+    if (!b || finishedBill) { zone.innerHTML = ''; return; }
+    if (b.kind === 'part') {
+      var h = '<p class="fineprint" style="margin:.7rem 0 0">✂️ <b style="color:var(--ink)">' + esc(b.partName) + '</b> — one part of the ' + esc(b.label) + ' tab, split ' + (b.splitMode === 'equal' ? 'equally' : b.splitMode === 'person' ? 'by person' : 'by item') + '. The table closes when every part is paid.</p>';
+      if (b.splitLocked) h += '<p class="fineprint" style="margin:.3rem 0 0">🔒 The split is locked — a part has been paid.</p>';
+      else h += '<div class="btnrow"><button class="btn ghost small" type="button" id="paySplitUndo">↩️ Undo the split — back to one bill</button></div>';
+      zone.innerHTML = h;
+      var ub = $('paySplitUndo');
+      if (ub) ub.addEventListener('click', sp2UndoSplit);
+      return;
+    }
+    if (b.kind !== 'tab' || !b.sess) { zone.innerHTML = ''; return; }
+    zone.innerHTML = '<div class="btnrow"><button class="btn ghost small" type="button" id="paySplitToggle">✂️ Split this bill</button></div><div id="paySplitPanel"></div><div class="statusline" id="paySplitStatus"></div>';
+    $('paySplitToggle').addEventListener('click', function () { sp2Ui.open = !sp2Ui.open; renderSplitPanel(); });
+    renderSplitPanel();
+  }
+  function renderSplitPanel() {
+    var panel = $('paySplitPanel');
+    if (!panel || !curBill || curBill.kind !== 'tab') return;
+    if (!sp2Ui.open) { panel.innerHTML = ''; return; }
+    var b = curBill, h = '';
+    h += '<div class="btnrow" style="margin-top:.4rem">' +
+      '<button class="tbtn' + (sp2Ui.mode === 'equal' ? ' on' : '') + '" type="button" data-sp2mode="equal">Split equally</button>' +
+      '<button class="tbtn' + (sp2Ui.mode === 'items' ? ' on' : '') + '" type="button" data-sp2mode="items">Split by item</button>' +
+      '<button class="tbtn' + (sp2Ui.mode === 'person' ? ' on' : '') + '" type="button" data-sp2mode="person">Split by person</button></div>';
+    if (sp2Ui.mode === 'equal') {
+      h += '<label class="flabel" for="paySplitN">How many ways?</label>' +
+        '<input type="text" id="paySplitN" inputmode="numeric" autocomplete="off" value="' + esc(sp2Ui.eqN) + '" style="max-width:6rem">' +
+        '<p class="fineprint">Every part pays an equal share of the whole bill — subtotal, tax and tip alike, figured to the cent.</p>';
+    } else {
+      var K = sp2Ui.partCount, ki, ni;
+      if (sp2Ui.mode === 'person') {
+        for (ki = 0; ki < K; ki++) {
+          h += '<label class="flabel" for="paySplitName' + ki + '">Person ' + (ki + 1) + '</label><input type="text" id="paySplitName' + ki + '" data-sp2name="' + ki + '" maxlength="40" autocomplete="off" placeholder="Their name" value="' + esc(sp2Ui.names[ki] || '') + '" style="max-width:20rem">';
+        }
+      }
+      h += '<div style="margin-top:.6rem">';
+      b.entries.forEach(function (e) {
+        h += '<h3>Order #' + e.o.n + '</h3>';
+        e.o.items.forEach(function (it, li) {
+          var key = e.row.id + '|' + li;
+          var sel = (key in sp2Ui.assign) ? sp2Ui.assign[key] : 0;
+          h += '<div class="iline"><span class="iqty">' + esc(it.qty) + ' ×</span><span class="iname">' + esc(it.name) + '</span><span class="iamt">' + money(sp2LineAmt(it)) + '</span></div>' +
+            '<select data-sp2line="' + esc(key) + '" style="margin:.15rem 0 .5rem">';
+          for (ni = 0; ni < K; ni++) {
+            var nm = trim(sp2Ui.names[ni] || '') || (sp2Ui.mode === 'person' ? ('Person ' + (ni + 1)) : ('Part ' + (ni + 1)));
+            h += '<option value="' + ni + '"' + (sel === ni ? ' selected' : '') + '>' + esc(nm) + '</option>';
+          }
+          h += '</select>';
+        });
+      });
+      h += '</div>';
+      if (K < 6) h += '<div class="btnrow"><button class="btn ghost small" type="button" id="paySplitAdd">+ Add a ' + (sp2Ui.mode === 'person' ? 'person' : 'part') + '</button></div>';
+    }
+    h += '<div class="btnrow"><button class="btn" type="button" id="paySplitGo">✂️ Split the bill</button></div>';
+    panel.innerHTML = h;
+    var modes = panel.querySelectorAll('[data-sp2mode]');
+    for (var i = 0; i < modes.length; i++) modes[i].addEventListener('click', function () { sp2Ui.mode = this.getAttribute('data-sp2mode'); renderSplitPanel(); });
+    var eqn = $('paySplitN');
+    if (eqn) eqn.addEventListener('input', function () { sp2Ui.eqN = eqn.value; });
+    var nameInputs = panel.querySelectorAll('[data-sp2name]');
+    for (var j = 0; j < nameInputs.length; j++) nameInputs[j].addEventListener('input', function () {
+      var idx = Number(this.getAttribute('data-sp2name'));
+      sp2Ui.names[idx] = this.value;
+      var sels = panel.querySelectorAll('[data-sp2line]');
+      for (var s = 0; s < sels.length; s++) { var opt = sels[s].options[idx]; if (opt) opt.textContent = trim(this.value) || ('Person ' + (idx + 1)); }
+    });
+    var lineSels = panel.querySelectorAll('[data-sp2line]');
+    for (var s2 = 0; s2 < lineSels.length; s2++) lineSels[s2].addEventListener('change', function () { sp2Ui.assign[this.getAttribute('data-sp2line')] = Number(this.value); });
+    var add = $('paySplitAdd');
+    if (add) add.addEventListener('click', function () { if (sp2Ui.partCount < 6) { sp2Ui.partCount++; renderSplitPanel(); } });
+    $('paySplitGo').addEventListener('click', sp2WritePlan);
+  }
+  function sp2BuildPlanFromUi(b) {
+    if (sp2Ui.mode === 'equal') {
+      var n = parseInt(sp2Ui.eqN, 10) || 0;
+      if (n < 2 || n > 8) return { error: 'Pick how many ways — 2 to 8.' };
+      var parts = [];
+      for (var i = 0; i < n; i++) parts.push({ id: 'p' + (i + 1), name: 'Part ' + (i + 1) });
+      return { plan: { v: 1, sess: b.sess, table: b.label, mode: 'equal', parts: parts, by: myName, at: new Date().toISOString() } };
+    }
+    var K = sp2Ui.partCount, parts2 = [], used = {};
+    for (var k = 0; k < K; k++) {
+      var nm = trim(sp2Ui.names[k] || '') || (sp2Ui.mode === 'person' ? ('Person ' + (k + 1)) : ('Part ' + (k + 1)));
+      parts2.push({ id: 'p' + (k + 1), name: nm, lines: {} });
+    }
+    var unassigned = 0;
+    b.entries.forEach(function (e) {
+      e.o.items.forEach(function (it, li) {
+        var key = e.row.id + '|' + li;
+        var pi = (key in sp2Ui.assign) ? sp2Ui.assign[key] : null;
+        if (pi == null || pi < 0 || pi >= K) { unassigned++; return; }
+        var L = parts2[pi].lines[e.row.id] || (parts2[pi].lines[e.row.id] = []);
+        L.push(li); used[pi] = true;
+      });
+    });
+    if (unassigned) return { error: unassigned + (unassigned === 1 ? ' line has' : ' lines have') + ' no part yet — give every line a part, or split equally instead.' };
+    if (Object.keys(used).length < 2) return { error: 'That is one bill, not a split — put lines on at least two ' + (sp2Ui.mode === 'person' ? 'people.' : 'parts.') };
+    var finalParts = parts2.filter(function (_, idx) { return used[idx]; });
+    return { plan: { v: 1, sess: b.sess, table: b.label, mode: sp2Ui.mode, parts: finalParts, by: myName, at: new Date().toISOString() } };
+  }
+  function sp2WritePlan() {
+    var b = curBill;
+    if (!b || b.kind !== 'tab' || !b.sess) return;
+    var built = sp2BuildPlanFromUi(b);
+    if (built.error) { setTxt('paySplitStatus', built.error); return; }
+    insertMsg(room(), 'split:' + JSON.stringify(built.plan), function (row) {
+      if (!row) { setTxt('paySplitStatus', 'The split did not land — check the connection and try again.'); return; }
+      closeBill('✂️ ' + b.label + ' is split — each part stands on the list now, ready to pay on its own. The table closes when every part is paid.');
+      loadRoom();
+    });
+  }
+  function sp2UndoSplit() {
+    var b = curBill;
+    if (!b || !b.sess) return;
+    if (b.splitLocked) { setTxt('payBillsStatus', '🔒 The split is locked — a part has been paid.'); return; }
+    insertMsg(room(), 'split:' + JSON.stringify({ v: 1, sess: b.sess, table: b.label, void: 1, by: myName, at: new Date().toISOString() }), function (row) {
+      if (row) { closeBill('↩️ The split is undone — ' + b.label + ' is one bill again.'); loadRoom(); }
+    });
+  }
 
   /* ---------- ✍️ the customer's mark: signature or passcode ---------- */
   var pad = $('paySigPad'), padCtx = null, drawing = false, lastPt = null;
@@ -2027,6 +2527,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     updateGate();
     setTxt('payFinStatus', 'Finishing the bill…');
     var bill = curBill, rm = room(), prog = finProg;
+    if (bill.kind === 'part') { finishPartBill(bill, rm, prog, arm, confirm, sig); return; }   /* ✂️ POW-SPLITBILLS: a part finishes by its own road */
     var steps = [];
     bill.entries.forEach(function (e) {
       steps.push({ label: 'the finish record for Order #' + e.o.n, run: function (done) {
@@ -2070,6 +2571,50 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         next();
       });
     })();
+  }
+  /* ✂️ POW-SPLITBILLS: the customer's-mark finish of ONE part —
+     the part's partpay: words land (the mark rides the part's
+     first one), then the seating's own close follows only when
+     that was the last open part */
+  function finishPartBill(bill, rm, prog, arm, confirm, sig) {
+    if (!prog.ppDone) prog.ppDone = {};
+    var pm = sp2PPMap[bill.sess + '|' + bill.partId] || {};
+    var steps = [], sigUsed = false;
+    bill.entries.forEach(function (e) {
+      steps.push({ label: 'the payment record for Order #' + e.o.n + ' (' + bill.partName + ')', run: function (done) {
+        if (prog.ppDone[e.row.id] || pm[e.row.id]) { prog.ppDone[e.row.id] = true; done(true); return; }
+        var rec = { v: 1, sess: bill.sess, part: bill.partId, oid: e.row.id, amt: round2(Number(e.o.total) || 0), tip: (typeof e.o.tip === 'number' ? e.o.tip : 0), confirm: confirm, tender: arm.tender, by: myName, at: new Date().toISOString() };
+        if (arm.sq) rec.sq = arm.sq;
+        if (sig && !sigUsed) { rec.sig = sig; sigUsed = true; }
+        insertMsg(rm, 'partpay:' + JSON.stringify(rec), function (row) { if (row) prog.ppDone[e.row.id] = true; done(!!row); });
+      } });
+    });
+    var idx = 0;
+    (function next() {
+      if (idx >= steps.length) {
+        sp2CompleteSplit(bill.sess, function (closed, allEntries) { finishPartLanding(closed, allEntries); });
+        return;
+      }
+      var st = steps[idx++];
+      st.run(function (ok) {
+        if (!ok) {
+          finishing = false; updateGate();
+          setTxt('payFinStatus', 'The finish didn\'t fully land (' + st.label + ') — check your connection and tap finish again. What\'s already written stands; the rest will follow.');
+          return;
+        }
+        next();
+      });
+    })();
+  }
+  function finishPartLanding(closed, allEntries) {
+    finishing = false; finishedBill = true;
+    if (closed) queueThanksForBill({ entries: allEntries || curBill.entries });
+    sqClearPending();
+    setTxt('payFinStatus', closed
+      ? '✅ That was the last part — the whole tab is closed. This part\'s receipt is open below.'
+      : '✅ ' + curBill.partName + ' is paid — the tab stays open until every part is paid. This part\'s receipt is open below.');
+    showReceiptLanding();
+    loadRoom();
   }
   function finishComplete() {
     finishing = false; finishedBill = true;
