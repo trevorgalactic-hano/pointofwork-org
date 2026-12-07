@@ -522,6 +522,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <!-- Earnings: every seat's door — deliberately NOT one of the role-gated tiles above; every member has earnings. -->
     <a class="tile" href="/earnings"><div class="ticon">💵</div><div class="tname">Earnings</div><div class="tjob">Your hours, pay and take-home estimate</div></a>
     <a class="tile" href="/pos"><div class="ticon">🧾</div><div class="tname">POS Register</div><div class="tjob">Ring up sales</div></a>
+    <!-- Host: every seat's door — deliberately NOT one of the role-gated tiles; the host works the floor for the whole crew. The seat-tile prefill below carries the workplace into the register's host stand (?view=host), the seat apps' way. -->
+    <a class="tile" id="tile-host" href="/pos?view=host"><div class="ticon">🪑</div><div class="tname">Host</div><div class="tjob">The floor, live — seat parties, take reservations</div></a>
     <!-- Menu: every seat's door — the workplace's own created menu, the
          very menu the POS rings up. The seat-tile prefill below carries
          the workplace to it the menu link law's way (wp + ch the
@@ -1618,6 +1620,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     { id: 'tile-employee', path: '/employee' },
     { id: 'tile-inventory', path: '/inventory' },
     { id: 'tile-board', path: '/board' },
+    { id: 'tile-host', path: '/pos?view=host', host: true },
     { id: 'tile-menu', path: '/menu', menu: true }
   ];
   function activeKit() { var v = viewKits(); return (activeIdx >= 0 && v[activeIdx]) ? v[activeIdx] : null; }
@@ -1626,6 +1629,13 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     var k = activeKit();
     SEAT_TILES.forEach(function (t) {
       var el = $(t.id); if (!el) return;
+      if (t.host) {
+        /* the Host door lands on the register's host stand — the view
+           rides the path, so the workplace pre-fill glues on with &
+           (the register's deep-link params win there, as always) */
+        el.setAttribute('href', k ? (t.path + '&' + prefill(k).slice(1)) : t.path);
+        return;
+      }
       if (t.menu) {
         /* the Menu door opens the active workplace's own created menu —
            no kit on this device, no workplace to door to: the tile hides */
@@ -2736,7 +2746,7 @@ label();
   var DOORS = [
     ['login', '/login'], ['dashboard', '/dashboard'], ['taskdash', '#powTaskDash'],
     ['workspace', '/workspace'], ['badge', '/badge'], ['earnings', '/earnings'],
-    ['pos', '/pos'], ['menu', '/menu'], ['pay', '/pay'], ['screen', '/screen'], ['screens', '/screens'],
+    ['pos', '/pos'], ['host', '/pos?view=host'], ['menu', '/menu'], ['pay', '/pay'], ['screen', '/screen'], ['screens', '/screens'],
     ['board', '/board'], ['control', '/control'], ['controls', '/controls'],
     ['receipts', '/receipts'], ['receipt', '/receipt'], ['owner', '/owner'],
     ['manual', '/manual'], ['membership', '/pricing'], ['manager', '/manager'],
@@ -2814,6 +2824,8 @@ label();
           var h = String(tiles[i].getAttribute('href') || '').split('?')[0];
           if (!byHref[h]) byHref[h] = tiles[i];
         }
+        var hostTile = document.querySelector('#powDesktop a.tile[href^="/pos?view=host"]');
+        if (hostTile) byHref['/pos?view=host'] = hostTile;   /* the Host door's href carries its view in the query — matched whole, not by the ? split */
         DOORS.forEach(function (d) {
           if (s.doors[d[0]] === false) {
             var t = byHref[d[1]];
@@ -2975,7 +2987,7 @@ label();
   var CATALOG = [
     ['login', '/login', 'Login'], ['dashboard', '/dashboard', 'Dashboard'], ['taskdash', '#powTaskDash', 'Task Dashboard'],
     ['workspace', '/workspace', 'Workspace'], ['badge', '/badge', 'Badge'], ['earnings', '/earnings', 'Earnings'],
-    ['pos', '/pos', 'POS Register'], ['menu', '/menu', 'Menu'], ['pay', '/pay', 'Card Payment'], ['screen', '/screen', 'Work Screen'],
+    ['pos', '/pos', 'POS Register'], ['host', '/pos?view=host', 'Host'], ['menu', '/menu', 'Menu'], ['pay', '/pay', 'Card Payment'], ['screen', '/screen', 'Work Screen'],
     ['screens', '/screens', 'Screens'], ['board', '/board', 'Station Board'], ['control', '/control', 'Control'],
     ['controls', '/controls', 'Controls'], ['receipts', '/receipts', 'Receipts'], ['receipt', '/receipt', 'Customer Receipt'],
     ['owner', '/owner', 'Owner'], ['manual', '/manual', 'Setup Manual'], ['membership', '/pricing', 'Membership'],
@@ -2991,7 +3003,7 @@ label();
   CATALOG.forEach(function (d) { BYHREF[d[1]] = d[0]; BYKEY[d[0]] = d; ALLKEYS.push(d[0]); });
   /* Trevor's default employee set — twelve door keys; the thirteenth
      named door, the time clock, rides the Dashboard (see the header). */
-  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager', 'settings'];  /* + Settings (Dec 6, 2026): a member's own account door stands in the default set too */
+  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'host', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager', 'settings'];  /* + Settings (Dec 6, 2026): a member's own account door stands in the default set too */
 
   /* ---------- the session (the login-scoped identity) ---------- */
   var SES = null;
@@ -3143,7 +3155,9 @@ label();
 
   /* ---------- applying the scope ---------- */
   function tileKey(t) {
-    var h = String(t.getAttribute('href') || '').split('?')[0];
+    var raw = String(t.getAttribute('href') || '');
+    if (raw.indexOf('/pos?view=host') === 0) return 'host';   /* the Host door: its view rides the query, so it is matched whole, before the ? split below */
+    var h = raw.split('?')[0];
     return BYHREF[h] || '';
   }
   function liftScope() {
@@ -3172,9 +3186,11 @@ label();
       var set = mine ? sanitize(mine.doors) : EMP_DEFAULT.slice();
       var mi = set.indexOf('manage');       /* the Manage door is a lead seat's — never an employee's, override or not */
       if (mi >= 0) set.splice(mi, 1);
-      if (set.indexOf('pos') >= 0) {
+      /* the Host door opens the register's host stand — the register's
+         presence rule covers it too: no lead on the clock, no register doors */
+      if (set.indexOf('pos') >= 0 || set.indexOf('host') >= 0) {
         managerPresent(function (present) {
-          if (!present) set = set.filter(function (k) { return k !== 'pos'; });
+          if (!present) set = set.filter(function (k) { return k !== 'pos' && k !== 'host'; });
           applyScope(set);
         });
       } else applyScope(set);
@@ -3187,7 +3203,7 @@ label();
     }
   }
   function failSafe() {
-    if (role === 'employee') applyScope(EMP_DEFAULT.filter(function (k) { return k !== 'pos'; }));
+    if (role === 'employee') applyScope(EMP_DEFAULT.filter(function (k) { return k !== 'pos' && k !== 'host'; }));
     else liftScope();
   }
 
