@@ -1145,6 +1145,7 @@ function fetchRoom(room, limit) {
     });
     var eff = round2(post - round2(dsum));
     if (eff < 0) eff = 0;
+    eff = round2(eff + lkStoreSum(oid, roomRows));
     var pay = rcStlPayFor(oid);
     var tip = (pay && typeof pay.tip === 'number' && isFinite(pay.tip)) ? round2(pay.tip) : ((typeof o.tip === 'number' && isFinite(o.tip)) ? round2(o.tip) : 0);
     var total = pay ? round2(((typeof pay.total === 'number' && isFinite(pay.total)) ? pay.total : eff) + tip) : round2(eff + tip);
@@ -1156,6 +1157,11 @@ function fetchRoom(room, limit) {
     L.push('Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' · for ' + o.forName : ''));
     L.push('--------------------------------');
     o.items.forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); });
+    var soAtt = lkStoreOrdersFor(oid, roomRows);
+    if (soAtt.length) {
+      L.push('From the store (on this tab):');
+      soAtt.forEach(function (se) { (se.o.items || []).forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); }); });
+    }
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
@@ -1330,6 +1336,31 @@ function fetchRoom(room, limit) {
     chain.forEach(function (x) { if (String(x.t.at || '') <= String(closeAt || '')) h = x.t.to; });
     return h;
   }
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order can ride a standing
+     tab — tablink:{v:1, oid:<store order id>, tab:<the tab order's room
+     row id>, by, at}. The tab's effective total below carries the
+     attached store orders' totals, matching the register's math, so
+     the send-a-receipt panel and the server report settle the same
+     combined bill. */
+  function lkParseTablink(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function lkStoreOrdersFor(tabOid, rows) {
+    var links = {}, out = [];
+    (rows || []).forEach(function (r) { var lk = lkParseTablink(r.body); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; });
+    (rows || []).forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || o.via !== 'shop' || !o.id) return;
+      var lk = links[String(o.id)];
+      if (lk && String(lk.tab) === String(tabOid)) out.push({ row: r, o: o });
+    });
+    return out;
+  }
+  function lkStoreSum(tabOid, rows) {
+    return round2(lkStoreOrdersFor(tabOid, rows).reduce(function (sum, e) { return sum + (Number(e.o.total) || 0); }, 0));
+  }
   function srEffTotal(o, oid, rows) {
     var removed = 0, discs = [];
     (rows || []).forEach(function (r) {
@@ -1347,7 +1378,8 @@ function fetchRoom(room, limit) {
       else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
     });
     var eff = round2(post - round2(dsum));
-    return eff < 0 ? 0 : eff;
+    if (eff < 0) eff = 0;
+    return round2(eff + lkStoreSum(oid, rows));
   }
   function srBuildReport(rows, day) {
     var payByOid = {}, orders = {};
