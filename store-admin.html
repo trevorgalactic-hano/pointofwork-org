@@ -219,7 +219,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="card">
       <h2>🏢 Your workplace</h2>
       <div id="stNoKit" style="display:none">
-        <p class="empty">No workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
+        <p class="empty">The Store needs your business before it can open — no workplace kit on this device yet. Pick the workplace your owner handed you — the workplace name, its crew channel, and its join code are the key.</p>
         <div class="fld">
           <label for="stWp"><b>Workplace</b> — its name</label>
           <input type="text" id="stWp" maxlength="60" placeholder="e.g. Happy Joe's — Green Bay" autocomplete="off">
@@ -241,6 +241,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <select id="stSelect"></select>
         </div>
         <p class="fineprint" id="stKitMeta" style="margin:.2rem 0 0"></p>
+      </div>
+    </div>
+
+    <div class="card" id="stPosCard" style="display:none">
+      <h2>🧾 Store POS</h2>
+      <p class="fineprint" style="margin-top:0">The merchandise register for this business — ring up the products carried here, in stock and dropship, and settle each sale on the business's own payment link, exactly like a tab. Leads run the register; the crew runs it while a lead is on the clock.</p>
+      <div class="btnrow">
+        <a class="btn small" id="stPosLink" href="/store-pos">🧾 OPEN THE STORE POS</a>
       </div>
     </div>
 
@@ -308,7 +316,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p class="fineprint">Only owners and managers shape the store. The whole crew can see it; the till never lives here — a sale rides the business's own payment link, exactly like a tab. POW never sees a card number and never holds the money.</p>
     </div>
 
-    <div class="card">
+    <div class="card" id="stProdsCard">
       <h2>🛍️ Products</h2>
       <div id="stSummary"><p class="empty">Reading the store…</p></div>
       <h3>📦 In stock — held here, counts tracked</h3>
@@ -317,7 +325,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="stDropList"><p class="empty">Reading…</p></div>
     </div>
 
-    <div class="card">
+    <div class="card" id="stOrdersCard">
       <h2>🧾 Store orders</h2>
       <p class="fineprint" style="margin-top:0">Sales from the public shop land here as they happen. A 🚚 dropship order names its supplier right on the order — that supplier ships it; POW keeps the record straight.</p>
       <div id="stOrders"><p class="empty">Reading…</p></div>
@@ -468,7 +476,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   /* ================= STATE ================= */
-  var rows = [], prods = {}, moves = [], orders = [], myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null;
+  var rows = [], prods = {}, moves = [], orders = [], salesOrders = [], myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null;
   function room() { return ordersRoom(cur); }
   function prodList() {
     return Object.keys(prods).map(function (id) { return prods[id]; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
@@ -492,7 +500,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* Rebuild the product picture from the room rows — newest prod: per id
      wins; a prod-del: retires the id for good (fleet tombstone law). */
   function rebuild() {
-    prods = {}; moves = []; orders = [];
+    prods = {}; moves = []; orders = []; salesOrders = [];
     var del = {}, done = {};
     for (var i = 0; i < rows.length; i++) {
       var b = rows[i];
@@ -504,7 +512,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         continue;
       }
       if (b.indexOf('prod-move:') === 0) { try { var mv = JSON.parse(b.slice(10)); if (mv) moves.push(mv); } catch (e) {} continue; }
-      if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.via === 'shop') orders.push(o); } catch (e) {} continue; }
+      if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.via === 'shop') { orders.push(o); salesOrders.push(o); } else if (o && o.v === 2 && o.via === 'store-pos') { salesOrders.push(o); } } catch (e) {} continue; }
     }
   }
 
@@ -567,7 +575,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       return h + '</div>';
     }).join('');
   }
-  function render() { renderShare(); renderProds(); renderOrders(); renderSales(); }
+  function render() { renderShare(); renderProds(); renderOrders(); renderSales(); renderPosDoor(); }
 
   /* ================= LOAD ================= */
   async function load() {
@@ -678,7 +686,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      2026, 18:58 CST): "Have it so it tracks sales of store tile on
      pointofwork.org." The Sales view reads THIS business's own orders
      room and nothing else — the store orders already standing here
-     (order: via 'shop'), the fleet's pay: / payclaim: words, and the
+     (order: via 'shop' and the register's via 'store-pos'), the fleet's
+     pay: / payclaim: words, and the
      product records. It writes NOTHING: every figure is derived at
      read time, and money is carried in integer cents inside so the
      totals land exact to the cent. PAID follows the fleet's rule
@@ -727,7 +736,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function salesAgg() {
     var maps = salesPayMaps(), tk = chicagoKey(new Date());
     var a = { orders: 0, grossC: 0, paidC: 0, awaitC: 0, claimedC: 0, perProd: {}, opt: {}, stockUnits: 0, stockGrossC: 0, dropUnits: 0, dropGrossC: 0, bySup: {} };
-    orders.forEach(function (o) {
+    salesOrders.forEach(function (o) {
       if (salesScope === 'today' && chicagoKey(orderWhen(o)) !== tk) return;
       var isPaid = !!maps.paid[String(o.id)], totC = centsOf(o.total);
       a.orders++; a.grossC += totC;
@@ -808,8 +817,18 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     saveKits(kits);
     return found;
   }
+  function storeCards(on) {
+    ['stShareCard', 'stProdsCard', 'stOrdersCard'].forEach(function (id) { var n = el(id); if (n) n.style.display = on ? '' : 'none'; });
+  }
+  function renderPosDoor() {
+    var card = el('stPosCard'); if (!card) return;
+    if (!cur || !myRole) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    el('stPosLink').href = '/store-pos?wp=' + encodeURIComponent(slug(cur.est)) + '&ch=' + encodeURIComponent(slug(cur.channel)) + '&code=' + encodeURIComponent(String(cur.code || '').trim());
+  }
   function pickKit(k) {
     cur = k;
+    storeCards(true);
     var sel = el('stSelect');
     sel.innerHTML = kits.map(function (x) { return '<option value="' + esc(x.id) + '"' + (x === k ? ' selected' : '') + '>' + esc(x.est) + ' — ' + esc(x.channel) + '</option>'; }).join('');
     el('stKitMeta').textContent = '🏢 ' + k.est + ' · channel ' + k.channel + ' · the store lives in this workplace\'s own records.';
@@ -824,6 +843,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!k && kits.length) k = kits[0];
     if (k) { pickKit(k); return; }
     el('stNoKit').style.display = ''; el('stKitBox').style.display = 'none';
+    storeCards(false);
   }
 
   /* ================= BOOT ================= */
@@ -869,6 +889,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         if (pr && pr.data && pr.data.hero_name) myName = pr.data.hero_name;
       } catch (e) {}
       el('gateView').style.display = 'none';
+      el('appView').style.display = 'block';
+      el('meChip').style.display = '';
       el('meChip').innerHTML = '<span class="chip blue">👤 ' + esc(myName) + '</span>';
       initKits();
       refreshTimer = setInterval(softRefresh, 30000);
