@@ -1359,7 +1359,15 @@ label();
      wherever they are and the button opens into a speech bubble (who, the words, hold-to-talk, the WT
      on/off switch); pages POP on whatever page they are on with a RECEIVED button. The wire, the rooms,
      the kit and the clock gate are the family's own, mirrored from /walkietalkie, /pager and /dashboard —
-     nothing invented. Black and white, minimal, per POW law. -->
+     nothing invented. Black and white, minimal, per POW law.
+     SPAN v6 (Dec 8, 2026 — Trevor's order, 10:06 CT): "Have it pop
+     up as a page to manager to approve or deny shift change." The
+     Schedule page pages every lead when a shift change ask is filed;
+     the page carries the ask in plain words plus one machine line —
+     chg:{v:1, id, room} — and the pop-up learns to decide it right
+     there: Approve / Deny / Later, writing the Scheduler card's own
+     records (see "shift change pages" in the script). Everything
+     else in the layer stands exactly as v5 left it. -->
 <style id="powcStyle">
 #powcBtn{position:fixed;right:14px;bottom:18px;z-index:2147483000;width:58px;height:58px;border-radius:50%;background:#000;color:#fff;border:2px solid #fff;box-shadow:0 2px 14px rgba(0,0,0,.5);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-family:inherit;padding:0}
 #powcBtn svg{width:22px;height:22px;flex:none}
@@ -1397,6 +1405,12 @@ html.light #powcPop .powcRecv{background:#000;color:#fff;border-color:#000}
 #powcPop img.powcImg{max-width:100%;border-radius:8px;margin-top:6px}
 #powcPop audio{width:100%;margin-top:6px}
 #powcPop .powcMore{font-size:12px;opacity:.75;margin-top:6px}
+#powcPop .powcActRow{display:flex;gap:7px;margin-top:10px}
+#powcPop .powcAct{flex:1;background:none;color:inherit;border:1px solid currentColor;border-radius:10px;padding:11px 4px;font-weight:900;letter-spacing:.08em;font-size:12.5px;cursor:pointer;font-family:inherit}
+#powcPop .powcAct.primary{background:#fff;color:#000;border-color:#fff}
+html.light #powcPop .powcAct.primary{background:#000;color:#fff;border-color:#000}
+#powcPop .powcAct[disabled]{opacity:.45;cursor:default}
+#powcPop .powcActNote{font-size:12px;opacity:.75;margin-top:7px;min-height:14px}
 .powcTasks{margin-top:9px;border-top:1px solid rgba(127,127,127,.5);padding-top:7px}
 .powcTasksHead{display:flex;align-items:center;justify-content:space-between;gap:8px;font-weight:900;letter-spacing:.04em;font-size:13px}
 .powcTkCount{opacity:.7;font-weight:700}
@@ -2421,24 +2435,50 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     var pop = document.createElement('div');
     pop.className = 'powcCard'; pop.id = 'powcPop'; pop.style.display = 'none';
     pop.innerHTML =
-      '<div class="powcHead"><span class="powcChan">📟 PAGE</span><span class="powcWhen" id="powcPopWhen"></span></div>' +
+      '<div class="powcHead"><span class="powcChan" id="powcPopChan">📟 PAGE</span><span class="powcWhen" id="powcPopWhen"></span></div>' +
       '<div><span class="powcWho" id="powcPopFrom"></span></div>' +
       '<div class="powcTxt" id="powcPopBody"></div>' +
       '<div id="powcPopMedia"></div>' +
       '<button type="button" class="powcRecv" id="powcPopRecv">✓ RECEIVED</button>' +
+      '<div class="powcActRow" id="powcPopActs" style="display:none">' +
+      '<button type="button" class="powcAct primary" id="powcPopApprove">APPROVE</button>' +
+      '<button type="button" class="powcAct" id="powcPopDeny">DENY</button>' +
+      '<button type="button" class="powcAct" id="powcPopLater">LATER</button></div>' +
+      '<div class="powcActNote" id="powcPopActNote"></div>' +
       '<div class="powcMore" id="powcPopMore"></div>';
     document.body.appendChild(pop);
     $('powcPopRecv').addEventListener('click', ackPop);
+    $('powcPopApprove').addEventListener('click', function () { scDecide(true); });
+    $('powcPopDeny').addEventListener('click', function () { scDecide(false); });
+    $('powcPopLater').addEventListener('click', scLater);
   }
   function showPop(entry) {
     currentPop = entry;
+    currentSc = null;
     closeBubble();
     var pop = $('powcPop'); if (!pop) return;
     $('powcPopFrom').textContent = 'from ' + entry.from;
     $('powcPopWhen').textContent = fmtTime(new Date(entry.ts).toISOString());
     var bodyEl = $('powcPopBody'), media = $('powcPopMedia');
     bodyEl.textContent = ''; media.innerHTML = '';
+    bodyEl.style.whiteSpace = '';
+    var chanEl = $('powcPopChan'); if (chanEl) chanEl.textContent = '📟 PAGE';
+    var actsEl = $('powcPopActs'); if (actsEl) actsEl.style.display = 'none';
+    var recvEl = $('powcPopRecv'); if (recvEl) recvEl.style.display = '';
+    scNote('');
     var body = String(entry.body || '');
+    var scp = scParse(body);
+    if (scp) {
+      if (chanEl) chanEl.textContent = '🔁 SHIFT CHANGE REQUEST';
+      currentSc = { meta: scp.meta, text: scp.text, req: null, stat: null, stale: false, busy: false, settled: false, role: '' };
+      bodyEl.style.whiteSpace = 'pre-wrap';
+      bodyEl.textContent = scp.text;
+      pop.style.display = '';
+      paintPopMore();
+      scPaintActs();
+      scRefresh();
+      return;
+    }
     var ip = parseImagePage(body);
     if (ip) {
       bodyEl.textContent = ip.caption || '📷 Image page';
@@ -2464,6 +2504,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function ackPop() {
     if (!currentPop) return;
     var id = currentPop.id;
+    currentSc = null;
     var box = loadInbox();
     for (var i = 0; i < box.length; i++) { if (box[i] && box[i].id === id) { box[i].read = true; break; } }
     saveInbox(box);
@@ -2475,6 +2516,265 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     var next = popQueue.shift();
     if (next) showPop(next);
   }
+  /* ================= shift change pages: decide from the pop (span v6, Dec 8, 2026) =================
+     Trevor's order: "Have it pop up as a page to manager to approve
+     or deny shift change." The Schedule page pages every lead when
+     an ask is filed; the page body is the ask in plain words plus
+     one machine line — chg:{v:1, id, room} — the key this module
+     decides by. The decision is the Scheduler card's own, record
+     for record: re-read the orders room and fold the standing word
+     (newest first, first word per id — the pages' own rebuild); a
+     request already decided by anyone reads "Already decided" and
+     offers no writes; a stale ask (its shift re-stood or deleted
+     since the ask) holds Approve, exactly like the card; Approve
+     writes the kind's effects signed by the decider, then
+     shiftchg-status:, then ONE outbox notify: kind 'shift-change'
+     to the requester; Deny writes the status and the notify only.
+     Both surfaces read the same standing records, so a decision in
+     one place settles it everywhere. LATER dismisses the pop only:
+     the page stays unread in the inbox, the ask stays pending.
+     Only a decider's buttons write — owner, manager and it seats,
+     the seats the filing side pages. */
+  var currentSc = null;   /* the decision state of the pop on screen */
+  var scRoleByRoom = {};
+  var SC_DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  var SC_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function scParse(body) {
+    var lines = String(body == null ? '' : body).split(/\r?\n/), meta = null, disp = [];
+    for (var i = 0; i < lines.length; i++) {
+      var ln = lines[i];
+      if (ln.indexOf('chg:') === 0) {
+        try { var o = JSON.parse(ln.slice(4)); if (o && o.id && o.room) meta = { id: String(o.id), room: String(o.room) }; } catch (e) {}
+      } else disp.push(ln);
+    }
+    if (!meta) return null;
+    return { meta: meta, text: disp.join('\n').replace(/\s+$/, '') };
+  }
+  function scPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function scParseDay(s) { var p = String(s || '').split('-'); if (p.length !== 3) return null; var d = new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0, 0); return isNaN(d.getTime()) ? null : d; }
+  function scDayShort(s) { var d = scParseDay(s); return d ? (SC_DOW[d.getDay()] + ' ' + SC_MON[d.getMonth()] + ' ' + d.getDate()) : String(s || ''); }
+  function scHmMins(hm) { var p = String(hm || '').split(':'); if (p.length !== 2) return null; var h = +p[0], m = +p[1]; if (!isFinite(h) || !isFinite(m) || h < 0 || h > 23 || m < 0 || m > 59) return null; return h * 60 + m; }
+  function scFmtHM(hm) { var mins = scHmMins(hm); if (mins == null) return String(hm || ''); var h = Math.floor(mins / 60), m = mins % 60, ap = h >= 12 ? 'PM' : 'AM'; h = h % 12; if (h === 0) h = 12; return h + ':' + scPad2(m) + ' ' + ap; }
+  function scShiftDesc(s) { return s ? (scDayShort(s.day) + ', ' + scFmtHM(s.start) + ' – ' + scFmtHM(s.end)) : 'a shift that no longer stands'; }
+  function scText(f, r) {   /* the Scheduler card's chgText, word for word */
+    var mine = f.shifts[r.shiftId];
+    if (r.kind === 'move' && r.want) return 'Move ' + scShiftDesc(mine) + ' → ' + scDayShort(r.want.day) + ', ' + scFmtHM(r.want.start) + ' – ' + scFmtHM(r.want.end);
+    if (r.kind === 'swap') {
+      var other = f.shifts[r.otherShiftId];
+      return 'Swap with ' + (r.otherHero || 'a teammate') + ' — their ' + (other ? scShiftDesc(other) : 'shift (no longer standing)') + ', for ' + (r.hero || 'the requester') + '\'s ' + scShiftDesc(mine);
+    }
+    if (r.kind === 'drop') return 'Drop ' + scShiftDesc(mine) + ' — post it as open (still ' + (r.hero || 'theirs') + '\'s until grabbed)' + (r.swapOk ? ' · open to a swap instead' : '');
+    return 'Change ' + scShiftDesc(mine);
+  }
+  function scFold(rows) {   /* rows newest-first: the first word per id stands — the pages' own rebuild */
+    var decided = {}, shifts = {}, chg = {}, stat = {};
+    (rows || []).forEach(function (r) {
+      var b = String((r && r.body) || ''), o = null;
+      if (b.indexOf('shift:') === 0) { o = tkJparse(b, 'shift:'); if (o && o.id && !decided[o.id]) { decided[o.id] = 1; if (o.day && o.hero != null) shifts[o.id] = o; } }
+      else if (b.indexOf('shift-del:') === 0) { o = tkJparse(b, 'shift-del:'); if (o && o.id && !decided[o.id]) decided[o.id] = 1; }
+      else if (b.indexOf('shiftchg-status:') === 0) { o = tkJparse(b, 'shiftchg-status:'); if (o && o.id && !stat[o.id]) stat[o.id] = o; }
+      else if (b.indexOf('shiftchg:') === 0) { o = tkJparse(b, 'shiftchg:'); if (o && o.id && !chg[o.id]) chg[o.id] = o; }
+    });
+    return { shifts: shifts, chg: chg, stat: stat };
+  }
+  function scStale(f, r) {   /* the card's chgStale, word for word */
+    var a = f.shifts[r.shiftId];
+    if (!a) return true;
+    if (a.at && r.at && a.at > r.at) return true;
+    if (r.kind === 'swap') {
+      var b = f.shifts[r.otherShiftId];
+      if (!b) return true;
+      if (b.at && r.at && b.at > r.at) return true;
+    }
+    return false;
+  }
+  function scWrite(roomName, body) { return new Promise(function (res) { insertMsg(roomName, body, function (row) { res(row); }); }); }
+  function scParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    var o = null; try { o = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    if (!o || !o.uid) return null;
+    var n = (o.notify && typeof o.notify === 'object') ? o.notify : null;
+    return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''),
+      notify: { byEmail: !n || n.byEmail !== false, byText: !!(n && n.byText === true) }, at: Number(o.at) || 0 };
+  }
+  function scKitForRoom(roomName) {
+    var kits = myKits();
+    for (var i = 0; i < kits.length; i++) { if (ordersRoom(kits[i]) === roomName) return kits[i]; }
+    return null;
+  }
+  function scPickLogin(recs, hero, kit) {   /* the card's pickLogin: the newest record for the hero inside this workplace */
+    var i, rec;
+    if (!kit) { for (i = 0; i < (recs || []).length; i++) { rec = recs[i]; if (String(rec.hero).toLowerCase() === String(hero).toLowerCase()) return rec; } return null; }
+    var wants = [slug(kitEst(kit)), slug(kitChannel(kit))];
+    for (i = 0; i < (recs || []).length; i++) {
+      rec = recs[i];
+      if (String(rec.hero).toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (wants.indexOf(rec.entitySlug) >= 0) return rec;
+    }
+    return null;
+  }
+  function scAlertDest(rec) {   /* the card's alertDest: the one channel the member picked, the other as fallback */
+    var email = trimS(rec && rec.email), phone = trimS(rec && rec.phone);
+    var prefText = !!(rec && rec.notify && rec.notify.byText && !rec.notify.byEmail);
+    if (prefText) {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  function scScheduleLink(kit) {
+    var origin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+    if (!kit) return origin + '/schedule';
+    return origin + '/schedule?wp=' + encodeURIComponent(kitEst(kit)) + '&ch=' + encodeURIComponent(kitChannel(kit)) + '&code=' + encodeURIComponent(trimS(kit.code || ''));
+  }
+  function scNotify(f, r, approved) {   /* the card's chgNotify, record for record */
+    var kit = scKitForRoom(currentSc.meta.room);
+    var text = scText(f, r);
+    return fetchRoom('pow:logins', 800, false).then(function (rows) {
+      var recs = [], seen = {};
+      (rows || []).forEach(function (row) { var L = scParseLogin(row && row.body); if (L && !seen[L.uid]) { seen[L.uid] = 1; recs.push(L); } });
+      var rec = scPickLogin(recs, r.hero, kit), d = rec ? scAlertDest(rec) : null;
+      var body;
+      if (r.kind === 'drop') body = approved
+        ? '✅ Your drop request was approved: ' + text + '. It stays yours until someone grabs it.'
+        : '❌ Your drop request was denied: ' + text + '. The shift stays on your schedule.';
+      else body = (approved ? '✅ Your shift change was approved: ' : '❌ Your shift change was denied: ') + text + '.';
+      var out = { v: 1, kind: 'shift-change', channel: d ? d.channel : 'email', to: d ? d.to : '', hero: r.hero, email: rec ? rec.email : '', phone: rec ? rec.phone : '', via: d ? d.channel : 'email', body: body, link: scScheduleLink(kit), at: Date.now(), by: myName, sent: 0 };
+      if (d && d.fallback) out.fallback = 1;
+      return scWrite(currentSc.meta.room, 'notify:' + JSON.stringify(out));
+    }, function () { return null; });
+  }
+  function scMyRole(roomName) {
+    if (scRoleByRoom[roomName]) return scRoleByRoom[roomName];
+    var kit = scKitForRoom(roomName), wants = kit ? [slug(kitEst(kit)), slug(kitChannel(kit))] : null;
+    scRoleByRoom[roomName] = fetchRoom('pow:logins', 800, false).then(function (rows) {
+      var anyRole = '';
+      for (var i = 0; i < (rows || []).length; i++) {
+        var L = scParseLogin(rows[i] && rows[i].body);
+        if (!L || !me || String(L.uid) !== String(me.id)) continue;
+        if (wants && wants.indexOf(L.entitySlug) >= 0) return L.role;
+        if (!anyRole) anyRole = L.role;
+      }
+      return anyRole || 'employee';
+    }, function () { return 'employee'; });
+    return scRoleByRoom[roomName];
+  }
+  function scIsDecider(role) { return role === 'owner' || role === 'manager' || role === 'it'; }
+  function scNote(t) { var n = $('powcPopActNote'); if (n) n.textContent = t || ''; }
+  function scPaintActs() {
+    var acts = $('powcPopActs'), recv = $('powcPopRecv'), ap = $('powcPopApprove'), dn = $('powcPopDeny'), lt = $('powcPopLater');
+    if (!acts || !currentSc || currentSc.settled) return;
+    if (currentSc.stat) { acts.style.display = 'none'; if (recv) recv.style.display = ''; scNote(''); return; }
+    acts.style.display = '';
+    if (recv) recv.style.display = 'none';
+    var decider = scIsDecider(currentSc.role || '');
+    if (ap) ap.disabled = !!currentSc.busy || !currentSc.req || currentSc.stale || !decider;
+    if (dn) dn.disabled = !!currentSc.busy || !currentSc.req || !decider;
+    if (lt) lt.disabled = !!currentSc.busy;
+    if (!currentSc.req) scNote('Reading the standing request…');
+    else if (!decider) scNote('Only the owner and managers decide change requests.');
+    else if (currentSc.stale) scNote('⚠ Shift changed since this request — approve is off; deny it, or the requester can cancel.');
+    else scNote('');
+  }
+  function scShowDecided(st) {
+    var bodyEl = $('powcPopBody'); if (!bodyEl || !currentSc) return;
+    var word = st.status === 'approved' ? '✅ Approved' : st.status === 'denied' ? '❌ Denied' : 'Cancelled';
+    bodyEl.textContent = currentSc.text + '\n\nAlready decided — ' + word + (st.by ? ' by ' + st.by : '') + '.';
+    scPaintActs();
+  }
+  function scShowSettled(msg) {
+    if (!currentSc) return;
+    currentSc.settled = true;
+    var bodyEl = $('powcPopBody'); if (bodyEl) bodyEl.textContent = currentSc.text + '\n\n' + msg;
+    var acts = $('powcPopActs'); if (acts) acts.style.display = 'none';
+    var recv = $('powcPopRecv'); if (recv) recv.style.display = '';
+    scNote('');
+  }
+  function scRefresh() {
+    if (!currentPop || !currentSc) return;
+    var meta = currentSc.meta;
+    Promise.all([fetchRoom(meta.room, 1500, false), scMyRole(meta.room)]).then(function (res) {
+      if (!currentPop || !currentSc || currentSc.meta !== meta || currentSc.settled) return;
+      var f = scFold(res[0]);
+      currentSc.role = res[1];
+      var r = f.chg[meta.id];
+      if (!r) { scShowSettled('This request no longer stands.'); return; }
+      currentSc.req = r;
+      var st = f.stat[meta.id];
+      if (st) { currentSc.stat = st; scShowDecided(st); return; }
+      currentSc.stale = scStale(f, r);
+      scPaintActs();
+    }, function () { if (currentSc && !currentSc.settled) scNote('The request could not be re-read — check your connection.'); });
+  }
+  function scDecide(approve) {
+    if (!currentPop || !currentSc || currentSc.busy || currentSc.stat || currentSc.settled) return;
+    if (!scIsDecider(currentSc.role || '')) { scNote('Only the owner and managers decide change requests.'); return; }
+    currentSc.busy = true; scPaintActs(); scNote('Writing…');
+    var meta = currentSc.meta;
+    fetchRoom(meta.room, 1500, false).then(function (rows) {
+      if (!currentPop || !currentSc || currentSc.meta !== meta) return null;
+      var f = scFold(rows);
+      var r = f.chg[meta.id];
+      if (!r) { currentSc.busy = false; scShowSettled('This request no longer stands.'); return null; }
+      var st = f.stat[meta.id];
+      if (st) { currentSc.busy = false; currentSc.stat = st; scShowDecided(st); return null; }
+      if (approve && scStale(f, r)) { currentSc.busy = false; currentSc.stale = true; scPaintActs(); return null; }
+      var now = Date.now();
+      var chain = Promise.resolve(true);
+      function step(make) { chain = chain.then(function (ok) { if (!ok) return false; return make().then(function (row) { return !!row; }); }); }
+      if (approve && r.kind === 'move' && r.want) {
+        var cur = f.shifts[r.shiftId];
+        if (!cur) { currentSc.busy = false; scShowSettled('This request no longer stands.'); return null; }
+        var rec = {}; Object.keys(cur).forEach(function (k) { rec[k] = cur[k]; });
+        rec.day = r.want.day; rec.start = r.want.start; rec.end = r.want.end; rec.by = myName; rec.at = now;
+        step(function () { return scWrite(meta.room, 'shift:' + JSON.stringify(rec)); });
+      } else if (approve && r.kind === 'swap') {
+        var a = f.shifts[r.shiftId], b = f.shifts[r.otherShiftId];
+        if (!a || !b) { currentSc.busy = false; scShowSettled('This request no longer stands.'); return null; }
+        var ra = {}, rb = {};
+        Object.keys(a).forEach(function (k) { ra[k] = a[k]; });
+        Object.keys(b).forEach(function (k) { rb[k] = b[k]; });
+        ra.hero = b.hero || r.otherHero; rb.hero = a.hero;
+        if (b.posted) { delete rb.posted; delete rb.postedBy; delete rb.swapOk; }
+        if (a.posted) { delete ra.posted; delete ra.postedBy; delete ra.swapOk; }
+        ra.by = myName; ra.at = now; rb.by = myName; rb.at = now;
+        step(function () { return scWrite(meta.room, 'shift:' + JSON.stringify(ra)); });
+        step(function () { return scWrite(meta.room, 'shift:' + JSON.stringify(rb)); });
+      } else if (approve && r.kind === 'drop') {
+        var cur2 = f.shifts[r.shiftId];
+        if (!cur2) { currentSc.busy = false; scShowSettled('This request no longer stands.'); return null; }
+        var rec2 = {}; Object.keys(cur2).forEach(function (k) { rec2[k] = cur2[k]; });
+        rec2.posted = 1; rec2.postedBy = r.hero;
+        if (r.swapOk) rec2.swapOk = 1; else delete rec2.swapOk;
+        rec2.by = myName; rec2.at = now;
+        step(function () { return scWrite(meta.room, 'shift:' + JSON.stringify(rec2)); });
+      }
+      step(function () { return scWrite(meta.room, 'shiftchg-status:' + JSON.stringify({ v: 1, id: meta.id, status: approve ? 'approved' : 'denied', by: myName, at: Date.now() })); });
+      return chain.then(function (ok) {
+        if (!currentPop || !currentSc || currentSc.meta !== meta) return;
+        currentSc.busy = false;
+        if (!ok) { scPaintActs(); scNote('The decision did not record — check the connection and try once more.'); return; }
+        scNotify(f, r, approve);
+        scShowSettled(approve ? '✅ Approved — ' + r.hero + ' has the word.' : '❌ Denied — ' + r.hero + ' has the word.');
+      });
+    }, function () { if (currentSc) { currentSc.busy = false; scPaintActs(); scNote('The request could not be re-read — check your connection.'); } });
+  }
+  function scLater() {
+    if (!currentPop) return;
+    var id = currentPop.id;
+    var popped = loadPopped();
+    popped.map[id] = 1;
+    savePopped(popped.map);
+    currentPop = null;
+    currentSc = null;
+    var pop = $('powcPop'); if (pop) pop.style.display = 'none';
+    var next = popQueue.shift();
+    if (next) showPop(next);
+  }
+
   function pagerBoot() {
     var popped = loadPopped();
     fetchRoom(myPagerRoom(), 60, false).then(function (rows) {
