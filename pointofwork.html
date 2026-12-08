@@ -138,6 +138,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 })();
 </script>
 
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>Point of Work — POW by INSPIRE</title>
@@ -342,6 +343,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="step"><div class="snum">3</div><div class="stxt"><b>Work the system.</b> Your crew registers at the Employee Door, talks on the crew channel, takes orders at the POS — and earns INSPIRE Points for good work, where the whole crew can see them.<br><a class="btn small ghost" href="/employee" style="margin-top:.45rem">🧑‍💼 Register at /employee</a> <a class="btn small ghost" href="/walkietalkie" style="margin-top:.45rem">📻 Talk at /walkietalkie</a> <a class="btn small ghost" href="/pos" style="margin-top:.45rem">🧾 Orders at /pos</a></div></div>
   </div>
 
+  <div class="card" id="training">
+    <h2>🎓 Training Mode — Magic trains new hands</h2>
+    <p>Turn Training Mode ON and this workplace's registers — the food POS and the Store POS — become a <strong style="color:#fff">practice floor</strong>. They read the real menu and the real shelf, but every tab, charge, and close-out lands in a practice room: <strong style="color:#fff">no real money moves, no real stock counts change, no real tab is touched.</strong> 🪄 <strong style="color:#fff">Magic does the training</strong> — it walks the new hand down the first-shift road (open a tab · add a menu item · ring up a store product · put a store purchase on a tab · take a payment and close out · handle a back-order with shipping info) and checks each skill off as they do it, right on the register. Leads see the progress below. Humans oversee; Magic teaches.</p>
+    <p class="fineprint">Turning it OFF returns the registers to the real room — a register already open picks the change up on its next refresh; reload it to be sure.</p>
+    <div id="powTrainKitWrap" style="display:none">
+      <label class="flabel" for="powTrainKit">Workplace</label>
+      <select id="powTrainKit" aria-label="Pick a workplace"></select>
+    </div>
+    <p class="empty" id="powTrainNoKit">No workplace kit on this device yet — build or open a workplace on this phone first (Deep builds one), and its Training Mode switch will stand here.</p>
+    <div id="powTrainBody" style="display:none">
+      <p style="margin:.4rem 0"><b id="powTrainState">Reading…</b></p>
+      <div class="btnrow" id="powTrainBtnRow" style="display:none">
+        <button class="btn" id="powTrainBtn" type="button">🎓 Turn Training Mode ON</button>
+      </div>
+      <p class="fineprint" id="powTrainCrewNote" style="display:none">Training Mode is set by an owner or manager of this workplace.</p>
+      <div class="statusline" id="powTrainStatus"></div>
+      <div id="powTrainProgWrap" style="display:none">
+        <h3>🪄 Training progress — checked off by doing</h3>
+        <div id="powTrainProg"></div>
+      </div>
+    </div>
+  </div>
+
   <div class="card" id="invite">
     <h2>✉️ Send an invitation</h2>
     <p class="fineprint" style="margin-top:0">Fill in your workplace and who you're inviting. The invitation writes itself below — send it from your own mail or messages app, or copy it and paste it anywhere.</p>
@@ -461,6 +485,185 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   });
 
   refresh();
+})();
+</script>
+
+<script>
+/* 🎓 POW TRAINING MODE — the switch (Trevor's orders, Dec 7, 2026,
+   20:32–20:34 CT: "It should be in the about pow tab — ability to turn
+   on training mode" · "Magic is what trains them"). The switch writes
+   training:1 / training:0 onto the business's settings: record —
+   read-modify-write of the LATEST settings: object, every other field
+   preserved, the fleet's own settings pattern (the register's logo
+   write). Lead = the fleet's lead: resolution in the workplace's crew
+   rooms (owner/manager, not left), with the session's own role at its
+   own business as the fallback. Progress reads the trainprog: records
+   Magic's trainees earn in the crew room. */
+(function () {
+  'use strict';
+  var SUPABASE_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SUPABASE_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var sb = null;
+  try { if (window.supabase && window.supabase.createClient) sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY); } catch (e) {}
+  function $(id) { return document.getElementById(id); }
+  function trimS(s) { return String(s || '').replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function ordersRoom(k) { return 'orders:' + slug(k && k.channel) + ':' + trimS(k && k.code); }
+  function chanRoom(k) { return 'crew:' + slug(k && k.channel); }
+  function estRoom(k) { return 'crew:' + slug(k && k.est); }
+  var SKILLS = [
+    { id: 'tab', label: 'Open a tab' },
+    { id: 'item', label: 'Add a menu item' },
+    { id: 'store', label: 'Ring up a store product' },
+    { id: 'tablink', label: 'Put a store purchase on a tab' },
+    { id: 'pay', label: 'Take a payment and close out' },
+    { id: 'backorder', label: 'Handle a back-order with shipping info' }
+  ];
+
+  var kits = [], cur = null, me = null, myName = '', sessRole = '', sessSlug = '';
+  var state = { on: false, lead: false, settings: null };
+
+  function loadKits() { try { var a = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function saveKits(a) { try { localStorage.setItem('galaWorkplacesV1', JSON.stringify(a)); } catch (e) {} }
+  function standKit(est, channel, code) {
+    est = trimS(est); channel = trimS(channel); code = trimS(code);
+    if (!est || !channel || !code) return null;
+    for (var i = 0; i < kits.length; i++) {
+      if (slug(kits[i].est) === slug(est) && slug(kits[i].channel) === slug(channel)) { kits[i].code = code; saveKits(kits); return kits[i]; }
+    }
+    var k = { id: 'k' + Date.now().toString(36), est: est, channel: channel, code: code, room: channel };
+    kits.push(k); saveKits(kits);
+    return k;
+  }
+  async function fetchBodies(room, limit) {
+    if (!sb) return [];
+    try {
+      var r = await sb.from('chat_messages').select('body,hero_name,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 800);
+      if (r.error) return [];
+      return (r.data || []).map(function (row) { return row.body || ''; });
+    } catch (e) { return []; }
+  }
+  function latestSettings(bodies) {
+    for (var i = 0; i < bodies.length; i++) {
+      if (String(bodies[i]).indexOf('settings:') !== 0) continue;
+      try { var s = JSON.parse(String(bodies[i]).slice(9)); if (s && typeof s === 'object') return s; } catch (e) {}
+      return null;
+    }
+    return null;
+  }
+  async function leadMap(k) {
+    var map = {}, rooms = [chanRoom(k), estRoom(k)];
+    for (var ri = 0; ri < rooms.length; ri++) {
+      var rows = await fetchBodies(rooms[ri], 400);
+      for (var i = 0; i < rows.length; i++) {
+        if (rows[i].indexOf('lead:') !== 0) continue;
+        try { var r = JSON.parse(rows[i].slice(5)); } catch (e) { continue; }
+        if (!r || !r.display) continue;
+        var key = String(r.display).toLowerCase();
+        if (!map[key]) map[key] = { role: r.role || '', left: !!r.left };
+      }
+    }
+    return map;
+  }
+  function render() {
+    var est = cur ? (cur.est || 'this workplace') : 'this workplace';
+    $('powTrainState').textContent = state.on
+      ? '🎓 Training Mode is ON at ' + est + ' — the registers are on the practice floor, and 🪄 Magic is training.'
+      : 'Training Mode is OFF at ' + est + ' — the registers work the real room.';
+    $('powTrainBtnRow').style.display = state.lead ? '' : 'none';
+    $('powTrainCrewNote').style.display = state.lead ? 'none' : '';
+    $('powTrainBtn').textContent = state.on ? '🎓 Turn Training Mode OFF' : '🎓 Turn Training Mode ON';
+    $('powTrainProgWrap').style.display = state.lead ? '' : 'none';
+  }
+  async function renderProg(k) {
+    if (!state.lead) return;
+    var rows = await fetchBodies(chanRoom(k), 600), byHero = {}, order = [];
+    rows.forEach(function (b) {
+      if (String(b).indexOf('trainprog:') !== 0) return;
+      try { var tp = JSON.parse(String(b).slice(10)); } catch (e) { return; }
+      if (!tp || !tp.hero || !tp.skill) return;
+      if (!byHero[tp.hero]) { byHero[tp.hero] = {}; order.push(tp.hero); }
+      byHero[tp.hero][tp.skill] = 1;
+    });
+    var box = $('powTrainProg');
+    if (!order.length) { box.innerHTML = '<p class="fineprint">No training progress yet — when a new hand practices on a register with Training Mode on, Magic checks their skills off here.</p>'; return; }
+    box.innerHTML = order.map(function (hero) {
+      var got = byHero[hero];
+      var line = SKILLS.map(function (sk) { return (got[sk.id] ? '✓ ' : '○ ') + esc(sk.label); }).join(' · ');
+      var n = SKILLS.filter(function (sk) { return got[sk.id]; }).length;
+      return '<div class="lawrow"><b>' + esc(hero) + '</b> — ' + n + ' of ' + SKILLS.length + ' skills<br><span class="fineprint">' + line + '</span></div>';
+    }).join('');
+  }
+  async function pick(k) {
+    cur = k;
+    $('powTrainNoKit').style.display = 'none';
+    $('powTrainBody').style.display = '';
+    $('powTrainState').textContent = 'Reading ' + (k.est || 'the workplace') + '…';
+    var bodies = await fetchBodies(ordersRoom(k), 800);
+    state.settings = latestSettings(bodies);
+    state.on = !!(state.settings && (state.settings.training === 1 || state.settings.training === true));
+    var map = await leadMap(k);
+    var mine = map[String(myName || '').toLowerCase()];
+    state.lead = !!(mine && !mine.left && (mine.role === 'owner' || mine.role === 'manager'));
+    if (!state.lead && sessRole && (sessRole === 'owner' || sessRole === 'manager') && sessSlug && (sessSlug === slug(k.est) || sessSlug === slug(k.channel))) state.lead = true;
+    render();
+    renderProg(k);
+  }
+  async function toggle() {
+    if (!cur || !state.lead) return;
+    var btn = $('powTrainBtn'), st = $('powTrainStatus');
+    btn.disabled = true;
+    st.textContent = 'Writing the switch…';
+    /* Fresh eyes: re-read the room and base the write on the LATEST
+       settings: object, so every other field the owner set survives. */
+    var bodies = await fetchBodies(ordersRoom(cur), 800);
+    var base = latestSettings(bodies) || {};
+    var next = Object.assign({}, base, { training: state.on ? 0 : 1 });
+    var row = { hero_name: myName || 'Lead', body: 'settings:' + JSON.stringify(next), room: ordersRoom(cur) };
+    if (me && me.id) row.user_id = me.id;
+    var ok = false;
+    try { var r = await sb.from('chat_messages').insert(row); ok = !r.error; } catch (e) { ok = false; }
+    btn.disabled = false;
+    if (!ok) { st.textContent = 'The switch did not write — check the connection and try once more.'; return; }
+    state.on = !state.on; state.settings = next;
+    try { localStorage.setItem('powTrainV1:' + ordersRoom(cur), state.on ? '1' : '0'); } catch (e) {}
+    st.textContent = state.on
+      ? '🎓 Training Mode is ON — the registers at ' + (cur.est || 'this workplace') + ' now practice in the practice room. Reload a register that stands open to bring it onto the floor.'
+      : 'Training Mode is OFF — a register already open returns to the real room on its next refresh; reload it to be sure.';
+    render();
+  }
+  async function boot() {
+    if (!sb) { $('powTrainNoKit').textContent = 'The Training Mode card could not reach the POW network from this browser.'; return; }
+    try {
+      var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      if (s && typeof s === 'object') { myName = String(s.hero || ''); sessRole = String(s.role || ''); sessSlug = String(s.entitySlug || ''); }
+    } catch (e) {}
+    try {
+      var res = await sb.auth.getSession();
+      var sess = res && res.data ? res.data.session : null;
+      if (sess && sess.user) {
+        me = sess.user;
+        if (!myName) {
+          try { var pr = await sb.from('profiles').select('hero_name').eq('id', me.id).maybeSingle(); if (pr && pr.data && pr.data.hero_name) myName = pr.data.hero_name; } catch (e) {}
+        }
+      }
+    } catch (e) {}
+    kits = loadKits();
+    var q = new URLSearchParams(location.search);
+    var k = null;
+    if (q.get('wp') && q.get('ch') && q.get('code')) k = standKit(q.get('wp'), q.get('ch'), q.get('code'));
+    if (!k && kits.length) k = kits[0];
+    if (!k) return;   /* the no-kit guidance stands */
+    var wrap = $('powTrainKitWrap'), sel = $('powTrainKit');
+    wrap.style.display = '';
+    sel.innerHTML = kits.map(function (x, i) { return '<option value="' + i + '"' + (x === k ? ' selected' : '') + '>' + esc(x.est || 'Workplace') + ' — ' + esc(x.channel || '') + '</option>'; }).join('');
+    sel.addEventListener('change', function () { var kk = kits[parseInt(sel.value, 10) || 0]; if (kk) pick(kk); });
+    $('powTrainBtn').addEventListener('click', toggle);
+    pick(k);
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
 })();
 </script>
 
