@@ -511,6 +511,25 @@ function fetchRoom(room, limit) {
      coupon line, the tax jurisdiction line, and the POWS stamp at the
      foot. The screen / text / email copy (rich=false) is byte-for-byte
      what this page has always written. ---------- */
+  /* 🛍️ THE STORE rides the receipt (Trevor, Dec 7, 2026, 18:47 CST):
+     when this business's store has a product standing, the receipt
+     carries its store link in the SETTLE YOUR TAB style — on the
+     screen copy and the print copy alike (both ride buildReceiptText).
+     No products standing — no line, never a dead link. */
+  function rcStoreLines() {
+    if (!cur) return [];
+    var del = {}, done = {}, found = false;
+    roomRows.forEach(function (r) {
+      var b = (r && r.body) || '';
+      if (b.indexOf('prod-del:') === 0) { try { var d = JSON.parse(b.slice(9)); if (d && d.id) del[d.id] = 1; } catch (e) {} return; }
+      if (b.indexOf('prod:') !== 0 || found) return;
+      try { var p = JSON.parse(b.slice(5)); } catch (e) { return; }
+      if (!p || !p.id || done[p.id]) return; done[p.id] = 1;
+      if (!del[p.id] && p.active !== 0) found = true;
+    });
+    if (!found) return [];
+    return ['🛍️ Shop ' + cur.est + ' merchandise', 'Shop here: ' + location.origin + '/store?wp=' + slug(cur.est) + '&ch=' + slug(cur.channel) + '&code=' + encodeURIComponent(trim(cur.code))];
+  }
   function buildReceiptText(rich) {
     if (!sel) return '';
     var o = sel.o, L = [];
@@ -546,6 +565,7 @@ function fetchRoom(room, limit) {
     if (o.note) L.push('Note: ' + o.note);
     var srec = statusByOid()[sel.row.id] || null;
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
+    if (!(srec && srec.st === 'VOID')) rcStoreLines().forEach(function (sl) { L.push(sl); });
     L.push('--------------------------------');
     L.push('Thank you from ' + (cur ? cur.est : 'us') + ' — powered by POW, the Point of Work system by Totally New Technologies 🇺🇸');
     L.push('Your receipt lives at ' + location.origin + '/receipt');
