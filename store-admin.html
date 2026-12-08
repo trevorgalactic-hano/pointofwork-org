@@ -174,6 +174,10 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
 .segbtn{flex:1 1 220px;border:2px solid var(--ink);background:var(--card);color:var(--ink);border-radius:10px;padding:.6rem .7rem;font-weight:800;cursor:pointer;font-size:.92rem}
 .segbtn.on{background:var(--ink);color:var(--bg)}
 textarea{width:100%;border:2px solid var(--ink);border-radius:10px;background:var(--card);color:var(--ink);padding:.55rem .7rem;font-size:1rem}
+.proditem{display:flex;gap:.7rem;align-items:flex-start}
+.proditem .itemmain{flex:1;min-width:0}
+.itemthumb{width:64px;height:64px;object-fit:cover;border-radius:10px;background:#fff;flex:0 0 auto;display:block}
+.itemthumbph{display:flex;align-items:center;justify-content:center;font-size:1.7rem;font-weight:900;color:#000;line-height:1}
 </style>
 </head>
 <body>
@@ -491,7 +495,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   /* ================= STATE ================= */
-  var rows = [], prods = {}, moves = [], orders = [], salesOrders = [], myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null;
+  var rows = [], prods = {}, moves = [], orders = [], salesOrders = [], myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null, addMarker = false;
   function room() { return ordersRoom(cur); }
   function prodList() {
     return Object.keys(prods).map(function (id) { return prods[id]; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
@@ -539,7 +543,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function prodCard(p) {
     var st = prodState(p);
-    var h = '<div class="item"><div class="itemtop"><span class="itemname">' + esc(p.name) + '</span><span class="chip ' + st.c + '">' + esc(st.t) + '</span></div>';
+    var h = '<div class="item proditem">';
+    if (p.img) h += '<img class="itemthumb" src="' + esc(p.img) + '" alt="">';
+    else h += '<div class="itemthumb itemthumbph" aria-hidden="true">' + esc(String(p.name || 'P').charAt(0).toUpperCase()) + '</div>';
+    h += '<div class="itemmain"><div class="itemtop"><span class="itemname">' + esc(p.name) + '</span><span class="chip ' + st.c + '">' + esc(st.t) + '</span></div>';
     if (p.desc) h += '<div class="fineprint">' + esc(p.desc) + '</div>';
     if (p.options && typeof p.options === 'object') {
       var og = Object.keys(p.options).filter(function (k) { return Array.isArray(p.options[k]) && p.options[k].length; }).map(function (k) { return esc(k.charAt(0).toUpperCase() + k.slice(1)) + ': ' + p.options[k].map(esc).join(' / '); });
@@ -557,7 +564,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       h += '<button class="btn small ghost" data-act="remove" data-id="' + esc(p.id) + '" type="button">🗑 REMOVE</button>';
       h += '</div>';
     }
-    return h + '</div>';
+    return h + '</div></div>';
   }
   function renderProds() {
     var list = prodList();
@@ -573,12 +580,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var paid = false, closed = false;
     for (var i = 0; i < rows.length; i++) {
       var b = rows[i];
-      if (b.indexOf('pay:') === 0) { try { var pr = JSON.parse(b.slice(4)); if (pr && pr.oid === o.id && +pr.amount > 0) paid = true; } catch (e) {} }
+      if (b.indexOf('pay:') === 0) { try { var pr = JSON.parse(b.slice(4)); if (pr && pr.oid === o.id) paid = true; } catch (e) {} }
       if (b.indexOf('status:') === 0) { try { var sr = JSON.parse(b.slice(7)); if (sr && sr.oid === o.id && (sr.state === 'served' || sr.state === 'closed')) closed = true; } catch (e) {} }
     }
     if (closed) return 'DONE';
     if (paid) return 'PAID';
     return 'OPEN — awaiting payment';
+  }
+  function shipLineOf(o) {
+    var sh = o && o.ship;
+    if (!sh) return '';
+    var cs = (sh.city || '') + (sh.city && sh.state ? ', ' : '') + (sh.state || '') + (sh.zip ? ' ' + sh.zip : '');
+    var line = [sh.name, sh.street, cs].filter(function (x) { return x; }).join(' · ');
+    if (sh.phone) line += ' · ' + sh.phone;
+    return line;
   }
   function renderOrders() {
     var box = el('stOrders');
@@ -587,6 +602,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var h = '<div class="item"><div class="itemtop"><span class="itemname">Order #' + (+o.n || '') + ' — ' + esc(o.forName || 'Guest') + '</span><span class="chip">' + esc(orderState(o)) + '</span></div>';
       h += '<div class="itemmeta">' + (o.items || []).map(function (it) { var ot = it.opts ? Object.keys(it.opts).map(function (k) { return it.opts[k]; }).join(' · ') : ''; return (+it.qty || 1) + ' × ' + esc(it.name) + (ot ? ' (' + esc(ot) + ')' : ''); }).join(' · ') + ' — <b>' + money(o.total) + '</b></div>';
       if (o.dropship) h += '<div class="fineprint">🚚 Dropship — fulfilled by <b>' + esc((supplierOf(o) || {}).name || 'the supplier') + '</b>' + ((supplierOf(o) || {}).note ? ' · ' + esc(supplierOf(o).note) : '') + '</div>';
+      var sl = shipLineOf(o);
+      if (sl) h += '<div class="fineprint">🚚 Ship to: ' + esc(sl) + '</div>';
       return h + '</div>';
     }).join('');
   }
@@ -600,6 +617,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     myRole = await myLeadRole(cur);
     render();
     subscribe();
+    maybeOpenAddForm();
+  }
+  function maybeOpenAddForm() {
+    /* The Store POS door's ＋ ADD PRODUCT link lands here with ?add=1 —
+       a query flag, so it survives the sign-in wall's ?next= ride (which
+       carries pathname + search, never a hash). Once the room stands, a
+       lead who arrived to ADD a product is taken straight to the form:
+       fresh Add state, scrolled into view, the name field focused. The
+       marker is spent on first sight — a later kit switch or refresh
+       never re-jumps — and it opens nothing for view-only crew, whose
+       form card never stands at all. */
+    if (!addMarker) return;
+    addMarker = false;
+    if (!myRole) return;
+    clearForm();
+    el('stAddCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
+    try { el('stName').focus({ preventScroll: true }); } catch (e) { el('stName').focus(); }
   }
   function subscribe() {
     try { if (rtChan) { sb.removeChannel(rtChan); rtChan = null; } } catch (e) {}
@@ -1008,6 +1042,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function initKits() {
     var q = new URLSearchParams(location.search);
     var wp = q.get('wp') || '', ch = q.get('ch') || '', code = q.get('code') || '';
+    addMarker = q.get('add') === '1';
     var k = null;
     if (wp && ch && code) k = standKit(wp, ch, code);
     if (!k && kits.length) k = kits[0];
