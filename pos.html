@@ -629,6 +629,7 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
     <div class="card" id="posHostCard">
       <h2>🪑 HOST — the floor, live</h2>
       <p class="fineprint" style="margin-top:0">The floor from the <a href="/layout">Layout builder</a> — every table and bar seat, drawn the way the house laid it out. Tap a spot to seat a party there; a spot frees itself the moment its ticket is marked DONE, or clear it by hand. Servers pick their spot on the pad below, and the ticket carries it.</p>
+      <div id="posHostFloorPick"></div>
       <div id="posHostFloor"><p class="empty">Reading the floor…</p></div>
       <div id="posHostSeatBox" style="display:none"></div>
       <div class="statusline" id="posHostStatus"></div>
@@ -2907,14 +2908,30 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('layout:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(7));
-      if (!o || !Array.isArray(o.tables)) return null;
+      if (!o || (!Array.isArray(o.tables) && !Array.isArray(o.floors))) return null;
       var labels = {}, byLabel = {};
-      o.tables.forEach(function (t) {
-        if (t && t.label) {
-          labels[trim(t.label).toLowerCase()] = String(t.label);
-          if (t.section) byLabel[trim(t.label).toLowerCase()] = String(t.section);
-        }
-      });
+      function addTables(tables, floorName) {
+        (tables || []).forEach(function (t) {
+          if (t && t.label) {
+            var key = trim(t.label).toLowerCase();
+            if (!(key in labels)) labels[key] = String(t.label);
+            if (t.section && !(key in byLabel)) byLabel[key] = String(t.section);
+            if (floorName) {
+              var q = floorName + ' · ' + String(t.label);
+              labels[q.toLowerCase()] = q;
+              if (t.section) byLabel[q.toLowerCase()] = String(t.section);
+            }
+          }
+        });
+      }
+      if (Array.isArray(o.floors)) {
+        /* several floors (Dec 8, 2026): every floor's tables stand in
+           the map, under their plain labels AND their public
+           "<Floor> · <Label>" names, so an order from any floor
+           resolves its section the way it always did */
+        var multi = o.floors.length > 1;
+        o.floors.forEach(function (f) { if (f) addTables(f.tables, multi ? trim(f.name || '') : ''); });
+      } else addTables(o.tables, '');
       return { labels: labels, byLabel: byLabel };
     } catch (e) {}
     return null;
@@ -6188,8 +6205,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     return kits[0];
   }
-  function menuLink(k, table) {
+  function menuLink(k, table, floor) {
     var u = location.origin + '/menu?wp=' + encodeURIComponent(kitEst(k) || kitChannel(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code));
+    if (table && floor) u += '&floor=' + encodeURIComponent(floor);
     if (table) u += '&table=' + encodeURIComponent(table);
     return u;
   }
@@ -6208,24 +6226,40 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
   var tables = null;      /* null = not read yet; [] = no layout on this workplace */
   var curLink = '';
-  function pickedTable() {
-    if (tables && tables.length) return selEl.value || '';
-    return trim(textEl.value || '');
+  function pickedEntry() {
+    if (tables && tables.length) {
+      var o = selEl.options[selEl.selectedIndex];
+      return { table: selEl.value || '', floor: o ? (o.getAttribute('data-floor') || '') : '' };
+    }
+    return { table: trim(textEl.value || ''), floor: '' };
   }
   function render() {
     var k = currentKit();
     if (!k) { statusEl.textContent = 'No workplace kit on this device yet — set one up and its menu link lands here.'; return; }
     var biz = kitEst(k) || kitChannel(k);
-    var table = pickedTable();
-    curLink = menuLink(k, table);
+    var pick = pickedEntry();
+    var table = pick.table;
+    var dispName = table ? (pick.floor ? (pick.floor + ' · ' + table) : table) : '';
+    curLink = menuLink(k, table, pick.floor);
     bizEl.textContent = biz;
-    nameEl.textContent = table || '🍽️ The whole menu — any table, the counter, to go';
+    nameEl.textContent = dispName || '🍽️ The whole menu — any table, the counter, to go';
     linkEl.textContent = curLink;
     var ok = drawQR(cv, curLink);
     if (!ok) statusEl.textContent = 'That link is too long for one code — the link above still works typed or tapped.';
-    var body = '🍽️ The menu at ' + biz + (table ? ' — ' + table : '') + ':\n' + curLink;
+    var body = '🍽️ The menu at ' + biz + (table ? ' — ' + dispName : '') + ':\n' + curLink;
     emailEl.href = 'mailto:?subject=' + encodeURIComponent('The menu at ' + biz) + '&body=' + encodeURIComponent(body);
     textBtnEl.href = 'sms:?&body=' + encodeURIComponent(body);
+  }
+  /* the floor's tables, from either record shape: a multi-floor
+     record offers every floor's tables, each carrying its floor's
+     name (Dec 8, 2026) so the link it builds names the floor too */
+  function menuFloorTables(L) {
+    var out = [];
+    if (!L || typeof L !== 'object') return out;
+    function add(tables, floorName) { (tables || []).forEach(function (t) { if (t && t.label) out.push({ label: String(t.label), floor: floorName || '' }); }); }
+    if (Array.isArray(L.floors)) { var multi = L.floors.length > 1; L.floors.forEach(function (f) { if (f) add(f.tables, multi ? trim(f.name || '') : ''); }); }
+    else if (Array.isArray(L.tables)) add(L.tables, '');
+    return out;
   }
   function buildPicker() {
     if (tables && tables.length) {
@@ -6234,7 +6268,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var o0 = document.createElement('option'); o0.value = ''; o0.textContent = '🍽️ The whole menu — any table, the counter, to go'; selEl.appendChild(o0);
       tables.forEach(function (t) {
         if (!t || !t.label) return;
-        var o = document.createElement('option'); o.value = t.label; o.textContent = t.label; selEl.appendChild(o);
+        var o = document.createElement('option'); o.value = t.label; o.setAttribute('data-floor', t.floor || ''); o.textContent = t.floor ? (t.floor + ' · ' + t.label) : t.label; selEl.appendChild(o);
       });
       var has = false;
       for (var i = 0; i < selEl.options.length; i++) if (selEl.options[i].value === prev) has = true;
@@ -6257,7 +6291,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         var rows = (r && !r.error && Array.isArray(r.data)) ? r.data : [];
         for (var i = 0; i < rows.length; i++) {
           var b = String(rows[i].body || '');
-          if (b.indexOf('layout:') === 0) { try { var L = JSON.parse(b.slice(7)); if (L && Array.isArray(L.tables)) found = L.tables; } catch (e) {} break; }
+          if (b.indexOf('layout:') === 0) { try { found = menuFloorTables(JSON.parse(b.slice(7))); } catch (e) {} break; }
         }
         tables = found;
         buildPicker();
@@ -8387,7 +8421,11 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
    The floor itself is NOT rebuilt here: /layout owns it. This module
    reads the SAME layout: record the builder writes (orders room,
-   latest wins) — tables AND bar stools are spots in one list; a spot's
+   latest wins) — the record may hold SEVERAL floors (Dec 8, 2026):
+   this stand works one floor at a time, chosen above its map, and a
+   spot's public name carries its floor ("<Floor> · <Label>") whenever
+   more than one floor stands, so floors never mix. Tables AND bar
+   stools are spots in one list; a spot's
    section rides its optional `section` field (the read rule /pos has
    always used in powParseLayoutSecs), and a stool with no section
    named stands in the Bar, because a stool IS a bar seat (the layout
@@ -8524,7 +8562,18 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     return { id: String(t.id), label: String(t.label), x: Math.max(0, Math.floor(Number(t.x) || 0)), y: Math.max(0, Math.floor(Number(t.y) || 0)),
       shape: SHAPES[t.shape] ? t.shape : 'square', seats: Math.max(1, Math.floor(Number(t.seats) || 1)), section: trim(t.section || '') };
   }
-  function parseLayout(body) { var o = jparse(body, 'layout:'); if (!o || !Array.isArray(o.tables)) return null; var out = []; o.tables.forEach(function (t) { var c = cleanSpot(t); if (c) out.push(c); }); return out; }
+  function parseLayout(body) {
+    var o = jparse(body, 'layout:');
+    if (!o) return null;
+    function spotsOf(tables) { var out = []; (tables || []).forEach(function (t) { var c = cleanSpot(t); if (c) out.push(c); }); return out; }
+    if (Array.isArray(o.floors)) {
+      var floors = [];
+      o.floors.forEach(function (f, i) { if (f && typeof f === 'object') floors.push({ id: String(f.id || ('fl' + (i + 1))), name: trim(f.name) || ('Floor ' + (i + 1)), spots: spotsOf(f.tables) }); });
+      return floors;
+    }
+    if (Array.isArray(o.tables)) return [{ id: 'f1', name: 'Floor 1', spots: spotsOf(o.tables) }];
+    return null;
+  }
   function parseOrder(body) { var o = jparse(body, 'order:'); return (o && typeof o.n === 'number' && Array.isArray(o.items)) ? o : null; }
   function parseStatus(body) { var o = jparse(body, 'status:'); return (o && o.oid && o.st) ? o : null; }
   function parseSeat(body) { var o = jparse(body, 'seat:'); return (o && o.table) ? o : null; }
@@ -8538,6 +8587,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
   /* ---------- live state (rebuilt whole from every room read) ---------- */
   var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {}, readyNotified = {};
+  var hostFloors = [], hostFloorId = '';   /* the record's floors + the one this stand works (Dec 8, 2026) */
   var secDef = [], secAssign = {}, secRoster = [], secMyLeadRole = '', secCrewSig = '';
   var selectedLabel = '', curRoom = '', sig = '', spotsSig = '';
 
@@ -8575,7 +8625,17 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       var rv = parseResv(b); if (rv && !resvs[rv.id]) resvs[rv.id] = rv;
       var rs = parseResvState(b); if (rs && !(rs.id in resvStates)) resvStates[rs.id] = rs.st;
     });
-    spots = layout || [];
+    hostFloors = layout || [];
+    if (!hostFloors.some(function (f) { return f.id === hostFloorId; })) hostFloorId = hostFloors.length ? hostFloors[0].id : '';
+    var hostFloor = null;
+    hostFloors.forEach(function (f) { if (f.id === hostFloorId) hostFloor = f; });
+    var hostMulti = hostFloors.length > 1;
+    spots = hostFloor ? hostFloor.spots.map(function (t) {
+      /* a spot's label IS its public name here: with several floors it
+         carries its floor, so seat words, reservations, the pad pick
+         and order stamps all name the floor too — floors never mix */
+      return { id: t.id, label: (hostMulti ? hostFloor.name + ' · ' + t.label : t.label), x: t.x, y: t.y, shape: t.shape, seats: t.seats, section: t.section };
+    }) : [];
     secDef = secsRec ? cleanSections(secsRec.sections) : []; secAssign = assignsToday;
     seatState = {};
     Object.keys(seatWord).forEach(function (k) {
@@ -8604,7 +8664,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     });
   }
   function signature() {
-    return JSON.stringify([curRoom, spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }),
+    return JSON.stringify([curRoom, hostFloorId, spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }),
       Object.keys(seatState).map(function (k) { var s = seatState[k]; return k + '=' + (s.active ? '1' : '0') + (s.cleared ? 'C' : '') + ':' + (s.active ? (s.rec.party || '') : ''); }),
       Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); }), Object.keys(readyNotified).sort(), JSON.stringify(secDef), JSON.stringify(secAssign)]);
   }
@@ -9132,7 +9192,17 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   });
 
   /* ---------- render + refresh ---------- */
-  function renderAll() { renderFloor(); renderSeatBox(true); renderResvList(); renderPicker(); renderSections(); }
+  function renderHostFloorPick() {
+    var el = $('posHostFloorPick');
+    if (!el) return;
+    if (hostFloors.length < 2) { el.innerHTML = ''; return; }
+    var h = '<div class="fld" style="margin:0 0 .6rem"><label for="posHostFloorSel"><b>Floor</b> — the floor this stand is working</label><select id="posHostFloorSel">';
+    hostFloors.forEach(function (f) { h += '<option value="' + esc(f.id) + '"' + (f.id === hostFloorId ? ' selected' : '') + '>' + esc(f.name) + '</option>'; });
+    h += '</select></div>';
+    el.innerHTML = h;
+    $('posHostFloorSel').addEventListener('change', function () { hostFloorId = this.value; refresh(); });
+  }
+  function renderAll() { renderHostFloorPick(); renderFloor(); renderSeatBox(true); renderResvList(); renderPicker(); renderSections(); }
   function refresh() {
     var k = currentKit();
     if (!k || !wireReady()) return;
