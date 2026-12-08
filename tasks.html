@@ -443,25 +443,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function parseCrew(body, heroName) {
     if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
-    var out = { hero: heroName || '', display: '', left: false };
+    var out = { hero: '', display: '', left: false };
     body = String(body == null ? '' : body);
-    var j = null;
-    try { j = JSON.parse(body); } catch (e) {}
-    if (j && typeof j === 'object') {
-      out.hero = j.hero || j.hero_name || out.hero;
-      out.display = j.display || j.display_name || j.name || '';
-      out.left = !!j.left;
-      return out;
-    }
     if (body.indexOf('crew:') === 0) {
       var parts = body.split(':');
-      out.hero = parts[1] || out.hero;
+      out.hero = parts[1] || heroName || '';
       try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
       out.display = parts[2] || '';
       try { out.display = decodeURIComponent(out.display); } catch (e) {}
       return out;
     }
-    out.display = body;
+    if (body.charAt(0) === '{') {
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      if (j && typeof j === 'object' && (j.display || j.display_name || j.name || j.workplace)) {
+        out.hero = j.hero || j.hero_name || heroName || '';
+        out.display = j.display || j.display_name || j.name || '';
+        out.left = !!j.left;
+      }
+      return out;
+    }
+    /* any other crew-room record — photo:, trainprog:, a plain
+       chat line — is a record, not a person (Dec 8, 2026 fix):
+       it never joins the roster, and its body is never a name */
     return out;
   }
 
@@ -609,11 +613,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function collectLogins(rows) {
     var es = cur ? slug(kitChannel(cur)) : '', ee = cur ? slug(kitEst(cur)) : '';
-    var out = [];
+    var seen = {}, out = [];
     (rows || []).forEach(function (r) {
       var o = parsePowLogin(r.body);
       if (!o) return;
-      if (!o.entitySlug || o.entitySlug === es || o.entitySlug === ee || (me && o.uid === me.id)) out.push(o);
+      if (!(!o.entitySlug || o.entitySlug === es || o.entitySlug === ee || (me && o.uid === me.id))) return;
+      var k = String(o.email || o.hero).toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(o);
     });
     loginRows = out;
   }
@@ -682,7 +690,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
 
   function collect(ordersRows, crewRows) {
     /* orders room: newest first — the first word per id is the truth */
-    var decided = {}, dones = {}, signs = {}, empHeroes = {}, doneAts = {}, starts = {};
+    var decided = {}, dones = {}, signs = {}, doneAts = {}, starts = {};
     ordersRows.forEach(function (r) {
       var d = parseTaskDel(r.body);
       if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
@@ -694,8 +702,6 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       if (ts) { if (!(ts.id in signs)) signs[ts.id] = ts; return; }
       var st = parseTaskStart(r.body);
       if (st) { (starts[st.id] = starts[st.id] || []).push(tms(st.at)); return; }
-      var en = parseEmpno(r.body);
-      if (en) empHeroes[String(en.hero)] = 1;
     });
     tasksById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
@@ -733,11 +739,43 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       if (crewByName[k].left || names[k]) return;
       names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
     });
-    Object.keys(empHeroes).forEach(function (n) {
-      var k = n.toLowerCase();
-      if (names[k]) return;
-      names[k] = 1; list.push({ name: n, role: '' });
+    /* this workplace's own member records join the roster (the OS
+       desk's read, ported Dec 8, 2026): the crew who live in
+       pow:logins only — most of a real roster — stand here with
+       their record's role and EMP tag, under their canonical hero.
+       A member the crew room says has left stays off the list. */
+    var leftNames = {};
+    Object.keys(crewByName).forEach(function (k) { if (crewByName[k].left) leftNames[k] = 1; });
+    loginRows.forEach(function (o) {
+      var nm = String(o.hero), k = nm.toLowerCase();
+      if (names[k] || leftNames[k]) return;
+      names[k] = 1;
+      list.push({ name: nm, role: (o.role === 'owner' || o.role === 'manager') ? o.role : '', tag: o.tag ? String(o.tag) : '' });
     });
+    /* EMP tags for the names the crew records carried: their own record's tag */
+    list.forEach(function (r) {
+      if (r.tag) return;
+      for (var i = 0; i < loginRows.length; i++) {
+        if (sameName(loginRows[i].hero, r.name)) { if (loginRows[i].tag) r.tag = String(loginRows[i].tag); break; }
+      }
+    });
+    /* one entry per PERSON (Dec 8, 2026 fix): the same human can
+       stand on this list under two keys — an alias here, their
+       canonical hero there — and the roster holds people, not
+       keys. Entries resolving to the same canonical hero collapse
+       into one, keeping the hero’s own name, the strongest role
+       and any EMP tag either entry carried. */
+    var byPerson = {}, people = [];
+    list.forEach(function (r) {
+      var hero = canonOf(r.name) || r.name;
+      var k = String(hero).toLowerCase();
+      var ex = byPerson[k];
+      if (!ex) { byPerson[k] = r; people.push(r); return; }
+      if (ex.name !== hero && r.name === hero) ex.name = r.name;
+      if (!ex.role && r.role) ex.role = r.role;
+      if (!ex.tag && r.tag) ex.tag = r.tag;
+    });
+    list = people;
     list.sort(function (a, b) {
       var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
       var rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
@@ -757,14 +795,14 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     }
   }
 
-  function loadAll() {
-    if (!cur || !me) { render(); return; }
+  function loadAll(after) {
+    if (!cur || !me) { render(); if (after) after(false); return; }
     var room = ordersRoom(cur);
     var jobs = [fetchRoom(room, 800)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
     jobs.push(fetchRoom('pow:logins', 400)); /* the identity map rides last */
     Promise.all(jobs).then(function (lists) {
-      if (!cur || ordersRoom(cur) !== room) return;
+      if (!cur || ordersRoom(cur) !== room) { if (after) after(false); return; }
       var crewRows = [];
       for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
@@ -772,6 +810,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       collect(lists[0], crewRows);
       loaded = true;
       render();
+      if (after) after(true);
     });
   }
   var loadTimer = null;
@@ -1110,11 +1149,10 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
   function assignTargets() {
     if (tkMode() === 'all') {
-      /* the whole roster but the assigner — a crew-wide task never
-         lands on the lead who wrote it */
-      return roster.filter(function (r) {
-        return !sameName(r.name, myName) && !(myEmail && sameName(r.name, myEmail));
-      }).map(function (r) { return r.name; });
+      /* the whole roster — the assigner included (Dec 8, 2026 fix):
+         a crew-wide task lands on the lead's own list too, exactly
+         as on the OS desk */
+      return roster.map(function (r) { return r.name; });
     }
     var out = [];
     var box = $('tkEmpList');
@@ -1132,19 +1170,34 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (sn) sn.addEventListener('click', function () { setAllChecks(false); });
   })();
   $('tkAdd').addEventListener('click', function () {
+    if (tkAdding) return;
+    setTkAdding(true);
     if (cur) { doAdd(); return; }
     var st0 = $('tkEditStatus');
     st0.textContent = 'Finding your workplace…';
     ensureWorkplace(function (ok) {
-      if (!ok || !cur) { st0.textContent = 'Pick a workplace first.'; return; }
+      if (!ok || !cur) { setTkAdding(false); st0.textContent = 'Pick a workplace first.'; return; }
       render(); subscribe(); loadAll();
-      afterLoad(function () { if (cur) doAdd(); });
+      afterLoad(function () { if (cur) doAdd(); else setTkAdding(false); });
     });
   });
+  /* one write at a time (Dec 8, 2026 fix): the flag is set the
+     moment a write button is tapped, before any async hop, so a
+     double-tap can never write the same task twice */
+  var tkAdding = false;
+  function setTkAdding(v) { tkAdding = v; var b = $('tkAdd'); if (b) b.disabled = !!v; var c = $('tkCopy'); if (c) c.disabled = !!v; }
   function doAdd() {
     var st = $('tkEditStatus');
-    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
-    if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
+    if (!cur) { setTkAdding(false); st.textContent = 'Pick a workplace first.'; return; }
+    /* the roster is re-read fresh at write time (Dec 8, 2026 fix) —
+       the write never rides a stale render, exactly as the OS desk */
+    st.textContent = 'Reading this workplace\'s roster…';
+    loadAll(function () { doAddNow(); });
+  }
+  function doAddNow() {
+    var st = $('tkEditStatus');
+    if (!cur) { setTkAdding(false); st.textContent = 'Pick a workplace first.'; return; }
+    if (!myLeadRole) { setTkAdding(false); st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
     var all = tkMode() === 'all';
     var targets = assignTargets();
     var day = trim($('tkDate').value);
@@ -1152,13 +1205,30 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     var station = trim($('tkStation').value);
     var notes = trim($('tkNotes').value);
     if (!targets.length) {
+      setTkAdding(false);
       st.textContent = all
-        ? 'There is nobody else on the roster yet — crew land here as they join this workplace.'
+        ? 'The roster is empty — crew land here as they join this workplace.'
         : 'Tick at least one employee first — or switch to 👥 All employees.';
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { st.textContent = 'Pick the shift\'s day first.'; return; }
-    if (!text) { st.textContent = 'Write the task first — plain words, the way you\'d say it.'; $('tkText').focus(); return; }
+    /* every target is validated against the freshly read roster
+       (Dec 8, 2026 fix): a name that is not standing on this
+       workplace's roster is never written, and two targets that
+       resolve to the same person write ONE task */
+    var allowed = {};
+    roster.forEach(function (r) { allowed[String(r.name).toLowerCase()] = 1; allowed[String(canonOf(r.name) || r.name).toLowerCase()] = 1; });
+    var seenT = {}, cleanT = [];
+    for (var ti = 0; ti < targets.length; ti++) {
+      var th = canonOf(targets[ti]) || targets[ti];
+      if (!allowed[String(targets[ti]).toLowerCase()] && !allowed[String(th).toLowerCase()]) { setTkAdding(false); st.textContent = 'The roster changed — pick again.'; return; }
+      if (seenT[String(th).toLowerCase()]) continue;
+      seenT[String(th).toLowerCase()] = 1;
+      cleanT.push(targets[ti]);
+    }
+    targets = cleanT;
+    if (!targets.length) { setTkAdding(false); st.textContent = 'The roster changed — pick again.'; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { setTkAdding(false); st.textContent = 'Pick the shift\'s day first.'; return; }
+    if (!text) { setTkAdding(false); st.textContent = 'Write the task first — plain words, the way you\'d say it.'; $('tkText').focus(); return; }
     st.textContent = 'Saving — and sending…';
     var solo = targets.length === 1;
     var pending = targets.length, failed = 0, landed = [];
@@ -1172,7 +1242,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         else landed.push(hero);
         pending--;
         if (pending) return;
-        if (!landed.length) { st.textContent = 'It could not be written — check your connection and try again.'; return; }
+        if (!landed.length) { setTkAdding(false); st.textContent = 'It could not be written — check your connection and try again.'; return; }
         landed.forEach(function (h) { pageTasksReady(h, day, tasksFor(h, day).length + 1); });
         if (failed) {
           st.textContent = 'Some tasks could not be written (' + failed + ' of ' + targets.length + ') — check your connection and try again.';
@@ -1184,42 +1254,50 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
           else if (landed.length <= 3) st.textContent = '✅ Assigned to ' + landed.join(', ');
           else st.textContent = '✅ Assigned to ' + landed.length + ' people';
         }
+        setTkAdding(false);
         viewDay = day;
         loadAll();
       });
     });
   }
   $('tkCopy').addEventListener('click', function () {
+    if (tkAdding) return;
+    setTkAdding(true);
     if (cur) { doCopy(); return; }
     var st0 = $('tkEditStatus');
     st0.textContent = 'Finding your workplace…';
     ensureWorkplace(function (ok) {
-      if (!ok || !cur) { st0.textContent = 'Pick a workplace first.'; return; }
+      if (!ok || !cur) { setTkAdding(false); st0.textContent = 'Pick a workplace first.'; return; }
       render(); subscribe(); loadAll();
-      afterLoad(function () { if (cur) doCopy(); });
+      afterLoad(function () { if (cur) doCopy(); else setTkAdding(false); });
     });
   });
   function doCopy() {
     var st = $('tkEditStatus');
-    if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
-    if (!myLeadRole) { st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
+    if (!cur) { setTkAdding(false); st.textContent = 'Pick a workplace first.'; return; }
+    if (!myLeadRole) { setTkAdding(false); st.textContent = 'Shift lists are written by the owner and managers of this workplace.'; return; }
     var targets = assignTargets();
     var day = trim($('tkDate').value);
     if (!targets.length) {
+      setTkAdding(false);
       st.textContent = tkMode() === 'all'
-        ? 'There is nobody else on the roster yet — crew land here as they join this workplace.'
+        ? 'The roster is empty — crew land here as they join this workplace.'
         : 'Tick the employee first — their yesterday becomes their today.';
       return;
     }
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { st.textContent = 'Pick the shift\'s day first.'; return; }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { setTkAdding(false); st.textContent = 'Pick the shift\'s day first.'; return; }
     var yday = shiftKey(day, -1);
     var jobs = [];
+    var seenJ = {};
     targets.forEach(function (name) {
       var hero = canonOf(name) || name; /* the copied list lands under the same canonical hero */
+      if (seenJ[String(hero).toLowerCase()]) return; /* one copy per person (Dec 8, 2026 fix) */
+      seenJ[String(hero).toLowerCase()] = 1;
       var src = tasksFor(hero, yday);
       if (src.length) jobs.push({ hero: hero, src: src });
     });
     if (!jobs.length) {
+      setTkAdding(false);
       st.textContent = targets.length === 1
         ? (canonOf(targets[0]) || targets[0]) + ' had no list yesterday (' + yday + ') — nothing to copy.'
         : 'Nobody picked had a list yesterday (' + yday + ') — nothing to copy.';
@@ -1246,6 +1324,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
             jobs.forEach(function (jj) { pageTasksReady(jj.hero, day, tasksFor(jj.hero, day).length + jj.src.length); });
             st.textContent = '⧉ Copied — yesterday\'s lists are today\'s lists for ' + jobs.length + ' people, and they were paged: "✅ TASKS — your shift list is ready on /login."';
           }
+          setTkAdding(false);
           viewDay = day;
           loadAll();
         });
@@ -1482,25 +1561,29 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
   function parseCrew(body, heroName) {
     if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
-    var out = { hero: heroName || '', display: '', left: false };
+    var out = { hero: '', display: '', left: false };
     body = String(body == null ? '' : body);
-    var j = null;
-    try { j = JSON.parse(body); } catch (e) {}
-    if (j && typeof j === 'object') {
-      out.hero = j.hero || j.hero_name || out.hero;
-      out.display = j.display || j.display_name || j.name || '';
-      out.left = !!j.left;
-      return out;
-    }
     if (body.indexOf('crew:') === 0) {
       var parts = body.split(':');
-      out.hero = parts[1] || out.hero;
+      out.hero = parts[1] || heroName || '';
       try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
       out.display = parts[2] || '';
       try { out.display = decodeURIComponent(out.display); } catch (e) {}
       return out;
     }
-    out.display = body;
+    if (body.charAt(0) === '{') {
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      if (j && typeof j === 'object' && (j.display || j.display_name || j.name || j.workplace)) {
+        out.hero = j.hero || j.hero_name || heroName || '';
+        out.display = j.display || j.display_name || j.name || '';
+        out.left = !!j.left;
+      }
+      return out;
+    }
+    /* any other crew-room record — photo:, trainprog:, a plain
+       chat line — is a record, not a person (Dec 8, 2026 fix):
+       it never joins the roster, and its body is never a name */
     return out;
   }
   function parseEmpno(body) { var o = jparse(body, 'empno:'); return (o && o.hero) ? o : null; }
@@ -1567,12 +1650,6 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
 
   function collectRoles(ordersRows, crewRows) {
-    /* empno heroes ride the orders room, as on the task card */
-    var empHeroes = {};
-    ordersRows.forEach(function (r) {
-      var en = parseEmpno(r.body);
-      if (en) empHeroes[String(en.hero)] = 1;
-    });
     /* the roster + the leadership seats — /tasks collect()'s own read */
     leadByName = {};
     var leadSeen = {}, crewByName = {};
@@ -1594,11 +1671,6 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     Object.keys(crewByName).forEach(function (k) {
       if (crewByName[k].left || names[k]) return;
       names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
-    });
-    Object.keys(empHeroes).forEach(function (n) {
-      var k = n.toLowerCase();
-      if (names[k]) return;
-      names[k] = 1; list.push({ name: n, role: '' });
     });
     list.sort(function (a, b) {
       var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
