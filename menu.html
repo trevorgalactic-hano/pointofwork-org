@@ -1061,6 +1061,28 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   var myOrders = sesLoad();
   var statusByOid = {};   /* oid -> latest st, rebuilt from every room read */
   var paidOids = {};      /* oid -> true once a crew pay: record stands */
+  var storeByTab = {};    /* 🧾 POW-TABLINK: tab oid -> [store orders riding it] */
+
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order can ride a standing
+     tab — tablink:{v:1, oid:<store order id>, tab:<the tab order's room
+     row id>, by, at} stands in the orders room. A guest's tab here
+     carries its attached store orders: the panel shows them and the
+     amount to pay carries their totals, so everything settles together
+     at the end of service. */
+  function parseTablinkRec(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function parseShopOrderRec(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.via === 'shop' && o.id) return o; } catch (e) {}
+    return null;
+  }
+  function storeSumFor(e) {
+    var att = storeByTab[String(e.oid)] || [];
+    return round2(att.reduce(function (sum, so) { return sum + (Number(so.total) || 0); }, 0));
+  }
   var pollTimer = null;
 
   function parseStatusRec(body) {
@@ -1092,7 +1114,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (e.tipCustom != null) return round2(Math.max(0, e.tipCustom));
     return round2((e.subtotal || 0) * (e.tipPct || 0) / 100);
   }
-  function payTotalFor(e) { return round2(e.total + panelTip(e)); }
+  function payTotalFor(e) { return round2(e.total + storeSumFor(e) + panelTip(e)); }
 
   /* the business's own payment route, /pay's precedence in guest form:
      the hosted link first (it opens anywhere), then the Square app
@@ -1169,6 +1191,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       '</div>' +
       '<div style="display:' + (e.tipCustom != null ? 'block' : 'none') + ';margin-top:.45rem"><input type="number" data-ptipcustom="' + e.oid + '" min="0" step="0.01" placeholder="Tip amount, e.g. 3.50" inputmode="decimal" value="' + (e.tipCustom != null ? esc(String(e.tipCustom)) : '') + '"></div></div>';
     h += '<div class="totrow" style="margin-top:.4rem"><span>Order total</span><span>' + money(e.total) + '</span></div>';
+    var sSum = storeSumFor(e);
+    if (sSum > 0) h += '<div class="totrow"><span>🛍️ From the store — on this tab</span><span>' + money(sSum) + '</span></div>';
     h += '<div class="totrow" data-ptiprow="' + e.oid + '" style="display:' + (tip > 0 ? 'flex' : 'none') + '"><span>Tip</span><span data-ptipamt="' + e.oid + '">' + money(tip) + '</span></div>';
     h += '<a class="btn big" data-paybtn="' + e.oid + '" href="' + esc(route.href) + '"' + (route.kind === 'link' ? ' target="_blank" rel="noopener"' : '') + ' style="display:block;text-align:center;text-decoration:none">💳 PAY <span data-payamt="' + e.oid + '">' + money(payTotalFor(e)) + '</span></a>';
     h += '<p class="fineprint">That button opens ' + esc(bizName) + '\'s own payment page — their payment system, their money; POW never touches it. Your total is <b style="color:var(--ink)" data-payamt2="' + e.oid + '">' + money(payTotalFor(e)) + '</b> — enter it on the payment page if it asks.</p>';
@@ -1194,6 +1218,14 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       wrap.appendChild(head);
       var items = document.createElement('div'); items.innerHTML = confItemsHtml(e);
       wrap.appendChild(items);
+      var att = storeByTab[String(e.oid)] || [];
+      if (att.length) {
+        var sd = document.createElement('div');
+        sd.innerHTML = att.map(function (so) {
+          return '<div class="fineprint" style="margin-top:.35rem">🛍️ <b>From the store</b> — ' + (so.items || []).map(function (it) { return (+it.qty || 1) + ' × ' + esc(it.name); }).join(' · ') + ' — <b>' + money(so.total) + '</b> · rides this tab, paid with it at the end of your service</div>';
+        }).join('');
+        wrap.appendChild(sd);
+      }
       if (!e.payFirst && st !== 'VOID' && st !== 'PAID') wrap.appendChild(payBlockFor(e));
       if (e.payFirst && st === 'PAYFIRST') { var pf = document.createElement('div'); pf.innerHTML = payNowHtml(); wrap.appendChild(pf); }
       box.appendChild(wrap);
@@ -1202,7 +1234,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 
   function refreshStatuses() {
     if (!myOrders.length || !sb) { managePoll(); return; }
-    fetchRoom(300).then(function (rows) {
+    fetchRoom(1500).then(function (rows) {
       if (rows) {
         var ns = {}, np = {};
         rows.forEach(function (r) {
@@ -1211,10 +1243,22 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           var p = parsePayRec(r.body);
           if (p && p.oid != null) np[String(p.oid)] = true;
         });
+        var links = {}, shops = {};
+        rows.forEach(function (r) {
+          var lk = parseTablinkRec(r.body);
+          if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk;
+          var so = parseShopOrderRec(r.body);
+          if (so) shops[String(so.id)] = so;
+        });
+        var nbt = {};
+        Object.keys(shops).forEach(function (sid) {
+          var lk2 = links[sid];
+          if (lk2) (nbt[String(lk2.tab)] = nbt[String(lk2.tab)] || []).push(shops[sid]);
+        });
         syncRewardsFromRows(rows);
-        var before = JSON.stringify([statusByOid, paidOids]);
-        statusByOid = ns; paidOids = np;
-        if (JSON.stringify([statusByOid, paidOids]) !== before) renderOrders();
+        var before = JSON.stringify([statusByOid, paidOids, storeByTab]);
+        statusByOid = ns; paidOids = np; storeByTab = nbt;
+        if (JSON.stringify([statusByOid, paidOids, storeByTab]) !== before) renderOrders();
       }
       managePoll();
     });
