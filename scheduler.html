@@ -194,6 +194,12 @@ body.train-on{padding-top:2.6rem}
 .scshift[data-edit]{cursor:pointer}
 .scadd{background:transparent;border:1px dashed var(--line);color:var(--dim);border-radius:8px;padding:.18rem .5rem;cursor:pointer;font:inherit;font-size:.85rem;margin-top:.15rem}
 #scEmailPre{white-space:pre-wrap;word-break:break-word;background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:.8rem .9rem;font-size:.88rem;line-height:1.5;overflow-x:auto}
+.scarea{margin:1.15rem 0 .5rem;font-size:1.05rem}
+.scarea:first-child{margin-top:.1rem}
+.scarea .scareasum{color:var(--dim);font-weight:400;font-size:.86rem}
+.scsecrow{padding:.5rem 0;border-bottom:1px dashed var(--line);display:flex;gap:.5rem;align-items:center;flex-wrap:wrap}
+.scsecrow .scsecn{color:var(--dim);font-size:.86rem}
+.scsecrow input{flex:1 1 180px;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:.45rem .6rem;font:inherit}
 </style>
 </head>
 <body>
@@ -292,13 +298,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="fld"><label for="scEdDay"><b>Day</b></label><input type="date" id="scEdDay"></div>
       <div class="fld"><label for="scEdStart"><b>Start</b></label><input type="time" id="scEdStart"></div>
       <div class="fld"><label for="scEdEnd"><b>End</b></label><input type="time" id="scEdEnd"></div>
-      <div class="fld"><label for="scEdStation">Station (optional)</label><input type="text" id="scEdStation" maxlength="40" placeholder="e.g. Kitchen, Host stand, Delivery" autocomplete="off"></div>
+      <div class="fld"><label for="scEdStation"><b>Section</b> — the position this shift works</label><select id="scEdStation"></select><input type="text" id="scEdStationCustom" maxlength="40" placeholder="Name the one-off section" autocomplete="off" style="display:none;margin-top:.45rem"></div>
       <div class="btnrow">
         <button class="btn" id="scEdSave" type="button">💾 SAVE THE SHIFT</button>
         <button class="btn small ghost" id="scEdNew" type="button">＋ New shift</button>
         <button class="btn small ghost" id="scEdDelete" type="button" style="display:none">🗑 Delete this shift</button>
       </div>
       <div class="statusline" id="scEdStatus"></div>
+    </div>
+
+    <div class="card" id="scSectionsCard">
+      <h2>🗂️ Sections — this business's own areas</h2>
+      <p class="fineprint" style="margin-top:0">The schedule stands in sections — the areas and positions of THIS business. Add your own, rename one (its shifts move with the name), or remove one (its shifts keep their old section name in the record until a lead edits them — removing a section never deletes a shift). The order here is the order the week stands in, on this page and on the 🗓️ Schedule page.</p>
+      <div id="scSecList"><p class="empty">Reading…</p></div>
+      <div class="fld" style="margin-top:.7rem"><label for="scSecNew"><b>Add a section</b></label><input type="text" id="scSecNew" maxlength="40" placeholder="e.g. Patio, Drive-thru, Warehouse" autocomplete="off"></div>
+      <div class="btnrow"><button class="btn small" id="scSecAdd" type="button">＋ ADD SECTION</button></div>
+      <div class="statusline" id="scSecStatus"></div>
     </div>
 
     <div class="card" id="scPublishCard" style="display:none">
@@ -563,6 +578,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= STATE ================= */
   var leads = {}, logins = [], roster = [], myRole = '', isLead = false;
   var shiftsById = {}, pubsByWeek = {}, sessions = [];
+  var schedSecs = null;   /* the business's own section list (schedsec:) — null until one stands */
   var weekStart = mondayOf(chicagoKey(new Date()) || dayStr(Date.now()));
   var editId = null;
 
@@ -574,7 +590,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   function rebuild(rowsIn) {
-    shiftsById = {}; pubsByWeek = {}; sessions = [];
+    shiftsById = {}; pubsByWeek = {}; sessions = []; schedSecs = null;
     var decided = {}, sessSeen = {};
     (rowsIn || []).forEach(function (r) {   /* rows arrive newest-first: the first word per key stands */
       var b = r.body || '';
@@ -584,6 +600,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         try { var d = JSON.parse(b.slice(10)); if (d && d.id && !decided[d.id]) decided[d.id] = 1; } catch (e) {}
       } else if (b.indexOf('schedpub:') === 0) {
         try { var p = JSON.parse(b.slice(9)); if (p && p.week && !pubsByWeek[p.week]) pubsByWeek[p.week] = p; } catch (e) {}
+      } else if (b.indexOf('schedsec:') === 0) {
+        try { var ssx = JSON.parse(b.slice(9)); if (ssx && Array.isArray(ssx.sections) && !schedSecs) schedSecs = ssx.sections.filter(function (x) { return x && trim(x.name); }).map(function (x) { return { name: trim(x.name) }; }); } catch (e) {}
       } else if (b.indexOf('clock:') === 0) {
         try {
           var c = JSON.parse(b.slice(6));
@@ -618,6 +636,75 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     Object.keys(shiftsById).forEach(function (id) { var s = shiftsById[id]; if (s.hero === hero && (!day || s.day === day)) out.push(s); });
     out.sort(function (a, b) { return (a.day + a.start).localeCompare(b.day + b.start); });
     return out;
+  }
+  function inWeek(day) { return day >= weekStart && day <= addDays(weekStart, 6); }
+  /* ================= AREAS — the week stands by area (Dec 8, 2026) =================
+     A shift's station IS its area. The week renders as a stack of area
+     sections — the fixed order first (a qualified name like
+     "Floor — owner" stands with its area), other areas alphabetically,
+     General (no station) last — each section with its own grid and its
+     own subtotal. A person with shifts in two areas stands in both
+     sections; their totals still count every area at once. A day's
+     clock word and flags live in the section of that day's first area. */
+  var AREA_ORDER = ['Manager', 'Host stand', 'Server', 'Kitchen', 'Bar', 'Delivery', 'Floor', 'Warehouse'];
+  function sectionNames() {   /* the business's own list when one stands (schedsec:), else the fleet starter set */
+    return schedSecs ? schedSecs.map(function (x) { return x.name; }) : AREA_ORDER.slice();
+  }
+  function areaOf(s) { var a = trim(s && s.station); return a || 'General'; }
+  function areaRank(a) {
+    if (a === 'General') return 9000;
+    var names = sectionNames();
+    for (var i = 0; i < names.length; i++) {
+      if (a === names[i]) return i * 10;
+      if (a.indexOf(names[i]) === 0 && !/[A-Za-z0-9]/.test(a.charAt(names[i].length))) return i * 10 + 1;
+    }
+    return 5000;
+  }
+
+  function areasInWeek() {
+    var seen = {}, out = [];
+    Object.keys(shiftsById).forEach(function (id) {
+      var s = shiftsById[id];
+      if (!inWeek(s.day)) return;
+      var a = areaOf(s);
+      if (!seen[a]) { seen[a] = 1; out.push(a); }
+    });
+    out.sort(function (x, y) { return areaRank(x) - areaRank(y) || x.localeCompare(y); });
+    return out;
+  }
+  function shiftsInArea(hero, day, area) {
+    return shiftsFor(hero, day).filter(function (s) { return areaOf(s) === area; });
+  }
+  function areaHours(area) {
+    var t = 0;
+    Object.keys(shiftsById).forEach(function (id) { var s = shiftsById[id]; if (inWeek(s.day) && areaOf(s) === area) t += shiftHours(s); });
+    return t;
+  }
+  function areaPlannedHours(hero, area) {
+    return shiftsFor(hero).reduce(function (t, s) { return inWeek(s.day) && areaOf(s) === area ? t + shiftHours(s) : t; }, 0);
+  }
+  function orphansInWeek(ppl) {   /* clocked in this week, scheduled nowhere — their clock word still needs a home */
+    return (ppl || people()).filter(function (p) {
+      if (shiftsFor(p.hero).some(function (s) { return inWeek(s.day); })) return false;
+      return sessionsFor(p.hero).some(function (c) { return inWeek(c.day); });
+    });
+  }
+  function weekAreas(ppl) {
+    var areas = areasInWeek();
+    if (orphansInWeek(ppl).length && areas.indexOf('General') < 0) areas.push('General');
+    return areas;
+  }
+  function areaPeople(area, ppl) {
+    var orph = orphansInWeek(ppl);
+    return (ppl || people()).filter(function (p) {
+      if (shiftsFor(p.hero).some(function (s) { return inWeek(s.day) && areaOf(s) === area; })) return true;
+      return area === 'General' && orph.indexOf(p) >= 0;
+    });
+  }
+  function dayHomeArea(hero, day) {   /* the day's first area; a day with no shift borrows the week's first */
+    if (day) { var sh = shiftsFor(hero, day); if (sh.length) return areaOf(sh[0]); }
+    var wk = shiftsFor(hero).filter(function (s) { return inWeek(s.day); });
+    return wk.length ? areaOf(wk[0]) : 'General';
   }
   function sessionsFor(hero, day) {
     return sessions.filter(function (c) { return String(c.hero).toLowerCase() === String(hero).toLowerCase() && (!day || c.day === day); })
@@ -659,33 +746,74 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var pub = pubsByWeek[weekStart];
     el('scPubInfo').textContent = pub ? ('✓ Published ' + new Date(timeOf(pub.at)).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' by ' + (pub.by || 'a lead') + ' — the team has this week.') : 'Not published yet — the team sees it in this room; publishing sends it out.';
     if (!ppl.length) { box.innerHTML = '<p class="empty">No crew on this workplace\'s roster yet — when the crew stands, their rows stand here.</p>'; el('scSumLine').textContent = ''; renderEmail(); return; }
-    var h = '<div class="scscroll"><table class="scgrid"><thead><tr><th class="scwho">Crew</th>';
-    days.forEach(function (d) { h += '<th' + (d === today ? ' class="sctoday"' : '') + '>' + dayShort(d) + '</th>'; });
-    h += '<th class="schrs">Hours</th></tr></thead><tbody>';
+    var areas = weekAreas(ppl);
     var flagCount = 0, totPlan = 0, totAct = 0;
     ppl.forEach(function (p) {
-      var mine = myName && p.hero.toLowerCase() === String(myName).toLowerCase();
-      h += '<tr' + (mine ? ' class="scmine"' : '') + '><td class="scwho"><b>' + esc(p.hero) + '</b>' + (mine ? ' <span class="scyou">← you</span>' : '') + (p.role ? '<div class="scrole">' + esc(p.role) + '</div>' : '') + '</td>';
-      days.forEach(function (d) {
-        var sh = shiftsFor(p.hero, d), se = sessionsFor(p.hero, d), fl = dayFlags(p.hero, d);
-        flagCount += fl.length;
-        h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
-        sh.forEach(function (s) {
-          h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + (s.station ? '<div class="scst">' + esc(s.station) + '</div>' : '') + '</div>';
-        });
-        se.forEach(function (c) {
-          h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
-        });
-        fl.forEach(function (f) { h += '<div class="scflag">' + esc(f.t) + '</div>'; });
-        if (!sh.length && !se.length) h += '<div class="scoff">—</div>';
-        if (isLead) h += '<button class="scadd" data-add="' + esc(p.hero) + '|' + d + '" type="button">＋ add</button>';
-        h += '</td>';
-      });
-      var ph = plannedHours(p.hero), ah = actualHours(p.hero);
-      totPlan += ph; totAct += ah;
-      h += '<td class="schrs"><b>' + hrsTxt(ph) + '</b> planned' + (ah > 0 ? '<br>' + hrsTxt(ah) + ' clocked' : '') + '</td></tr>';
+      days.forEach(function (d) { flagCount += dayFlags(p.hero, d).length; });
+      totPlan += plannedHours(p.hero); totAct += actualHours(p.hero);
     });
-    h += '</tbody></table></div>';
+    function headRow() {
+      var r = '<div class="scscroll"><table class="scgrid"><thead><tr><th class="scwho">Crew</th>';
+      days.forEach(function (d) { r += '<th' + (d === today ? ' class="sctoday"' : '') + '>' + dayShort(d) + '</th>'; });
+      return r + '<th class="schrs">Hours</th></tr></thead><tbody>';
+    }
+    var seenFirst = {}, h = '';
+    areas.forEach(function (area) {
+      var rows = areaPeople(area, ppl);
+      if (!rows.length) return;
+      h += '<h3 class="scarea">' + esc(area) + ' <span class="scareasum">' + hrsTxt(areaHours(area)) + ' scheduled this week</span></h3>';
+      h += headRow();
+      rows.forEach(function (p) {
+        var key = p.hero.toLowerCase(), mine = myName && key === String(myName).toLowerCase();
+        h += '<tr' + (mine ? ' class="scmine"' : '') + '><td class="scwho"><b>' + esc(p.hero) + '</b>' + (mine ? ' <span class="scyou">← you</span>' : '') + (p.role ? '<div class="scrole">' + esc(p.role) + '</div>' : '') + '</td>';
+        days.forEach(function (d) {
+          var sh = shiftsInArea(p.hero, d, area);
+          var isHome = dayHomeArea(p.hero, d) === area;
+          var se = isHome ? sessionsFor(p.hero, d) : [], fl = isHome ? dayFlags(p.hero, d) : [];
+          h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
+          sh.forEach(function (s) {
+            h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + '</div>';
+          });
+          se.forEach(function (c) {
+            h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
+          });
+          fl.forEach(function (f) { h += '<div class="scflag">' + esc(f.t) + '</div>'; });
+          if (!sh.length && !se.length && !fl.length) h += '<div class="scoff">—</div>';
+          if (isLead) h += '<button class="scadd" data-add="' + esc(p.hero) + '|' + d + '" data-add-area="' + esc(area) + '" type="button">＋ add</button>';
+          h += '</td>';
+        });
+        var areaPh = areaPlannedHours(p.hero, area), ph = plannedHours(p.hero), ah = actualHours(p.hero);
+        h += '<td class="schrs"><b>' + hrsTxt(areaPh) + '</b> planned';
+        if (!seenFirst[key]) {
+          seenFirst[key] = 1;
+          if (ph !== areaPh) h += '<br>' + hrsTxt(ph) + ' all areas';
+          if (ah > 0) h += '<br>' + hrsTxt(ah) + ' clocked';
+        }
+        h += '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    });
+    if (isLead) {   /* the pen still reaches everyone: crew with no shift this week stand here, ready for a first tap */
+      var orph = orphansInWeek(ppl);
+      var unsched = ppl.filter(function (p) {
+        if (shiftsFor(p.hero).some(function (s) { return inWeek(s.day); })) return false;
+        return orph.indexOf(p) < 0;
+      });
+      if (unsched.length) {
+        h += '<h3 class="scarea">🗓️ Not on this week yet <span class="scareasum">no shifts — tap ＋ to give them one</span></h3>';
+        h += headRow();
+        unsched.forEach(function (p) {
+          var mine = myName && p.hero.toLowerCase() === String(myName).toLowerCase();
+          h += '<tr' + (mine ? ' class="scmine"' : '') + '><td class="scwho"><b>' + esc(p.hero) + '</b>' + (mine ? ' <span class="scyou">← you</span>' : '') + (p.role ? '<div class="scrole">' + esc(p.role) + '</div>' : '') + '</td>';
+          days.forEach(function (d) {
+            h += '<td' + (d === today ? ' class="sctoday"' : '') + '><div class="scoff">—</div><button class="scadd" data-add="' + esc(p.hero) + '|' + d + '" type="button">＋ add</button></td>';
+          });
+          h += '<td class="schrs">—</td></tr>';
+        });
+        h += '</tbody></table></div>';
+      }
+    }
+    if (!h) h = '<p class="empty">No shifts stand this week yet — give the crew their first shifts with the editor below.</p>';
     box.innerHTML = h;
     el('scSumLine').textContent = 'Team: ' + hrsTxt(totPlan) + ' planned' + (totAct > 0 ? ' · ' + hrsTxt(totAct) + ' clocked' : '') + (flagCount ? ' · ⚠ ' + flagCount + ' to look at (late in, early out, no-show, unscheduled)' : '') + '. Clocked hours count closed clock records; an open clock-in counts when it closes.';
     renderEmail();
@@ -708,21 +836,27 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var nameW = Math.max.apply(null, ppl.map(function (p) { return p.hero.length; }).concat([4])) + 2;
     function pad(s, w) { s = String(s); while (s.length < w) s += ' '; return s; }
     var lines = ['Hi team — the ' + kitEst(cur) + ' schedule for the week of ' + dayLong(weekStart) + ' is set.', ''];
-    var head = pad('Crew', nameW) + days.map(function (d) { return pad(dayShort(d), 16); }).join('');
-    lines.push(head);
-    ppl.forEach(function (p) {
-      var row = pad(p.hero, nameW);
-      days.forEach(function (d) {
-        var sh = shiftsFor(p.hero, d);
-        row += pad(sh.length ? sh.map(function (s) { return rangeTxt(s, true); }).join(' + ') : '—', 16);
+    areasInWeek().forEach(function (area) {
+      var rows = areaPeople(area, ppl);
+      if (!rows.length) return;
+      lines.push(String(area).toUpperCase() + ' — ' + hrsTxt(areaHours(area)) + ' scheduled');
+      lines.push(pad('Crew', nameW) + days.map(function (d) { return pad(dayShort(d), 16); }).join(''));
+      rows.forEach(function (p) {
+        var row = pad(p.hero, nameW);
+        days.forEach(function (d) {
+          var sh = shiftsInArea(p.hero, d, area);
+          row += pad(sh.length ? sh.map(function (s) { return rangeTxt(s, true); }).join(' + ') : '—', 16);
+        });
+        lines.push(row);
       });
-      lines.push(row);
+      lines.push('');
     });
-    lines.push('', 'Hours:');
+    lines.push('Hours:');
     ppl.forEach(function (p) { lines.push('· ' + p.hero + ' — ' + hrsTxt(plannedHours(p.hero)) + ' scheduled'); });
     lines.push('', 'See it live, and clock in from your doors: ' + scheduleLink(), '— ' + kitEst(cur) + ' · Point of Work');
     return lines.join('\n');
   }
+
   function renderEmail() {
     var pre = el('scEmailPre'); if (!pre || !cur) return;
     pre.textContent = 'Subject: ' + emailSubject() + '\n\n' + emailBody();
@@ -731,7 +865,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= WRITES — leads only, and the functions refuse too ================= */
   async function saveShift() {
     if (!isLead) { say('scEdStatus', 'Only the owner and managers write the schedule — your row is yours to read.'); return false; }
-    var hero = el('scEdHero').value, day = el('scEdDay').value, start = el('scEdStart').value, end = el('scEdEnd').value, station = trim(el('scEdStation').value);
+    var hero = el('scEdHero').value, day = el('scEdDay').value, start = el('scEdStart').value, end = el('scEdEnd').value, station = stationFieldValue();
     if (!hero || !parseDay(day) || hmMins(start) == null || hmMins(end) == null) { say('scEdStatus', 'A shift needs its person, day, start and end.'); return false; }
     if (hmMins(end) === hmMins(start)) { say('scEdStatus', 'Start and end are the same — a shift needs a stretch between them.'); return false; }
     var rec = { v: 1, id: editId || newId(), hero: hero, day: day, start: start, end: end, by: myName, at: Date.now() };
@@ -773,13 +907,117 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return true;
   }
 
+  /* ================= SECTIONS — the business's own areas (schedsec:) =================
+     The list is the business's: a standing schedsec: record carries it,
+     and until one stands, the fleet starter set (AREA_ORDER) is the
+     working list. Leads shape it here; the shift editor's Section
+     picker offers it; both schedule pages group in its order. */
+  function fillSectionPicker() {
+    var sel = el('scEdStation'); if (!sel) return;
+    var names = sectionNames(), sig = names.join('|'), cur = sel.value;
+    if (sel.getAttribute('data-sig') === sig) return;
+    sel.setAttribute('data-sig', sig);
+    var h = '<option value="">— No section —</option>';
+    names.forEach(function (n) { h += '<option value="' + esc(n) + '">' + esc(n) + '</option>'; });
+    h += '<option value="__custom__">✎ One-off section…</option>';
+    sel.innerHTML = h;
+    if (cur) sel.value = cur;
+    syncStationCustom();
+  }
+  function syncStationCustom() {
+    var c = el('scEdStationCustom'), sel = el('scEdStation');
+    if (c && sel) c.style.display = sel.value === '__custom__' ? '' : 'none';
+  }
+  function stationFieldValue() {
+    var sel = el('scEdStation'); if (!sel) return '';
+    return sel.value === '__custom__' ? trim(el('scEdStationCustom').value) : trim(sel.value);
+  }
+  function setStationField(val) {
+    var sel = el('scEdStation'); if (!sel) return;
+    fillSectionPicker();
+    val = trim(val);
+    if (val && sectionNames().indexOf(val) < 0) { sel.value = '__custom__'; el('scEdStationCustom').value = val; }
+    else { sel.value = val; el('scEdStationCustom').value = ''; }
+    syncStationCustom();
+  }
+  function secWeekCount(name) {
+    return Object.keys(shiftsById).reduce(function (t, id) { var s = shiftsById[id]; return inWeek(s.day) && trim(s.station) === name ? t + 1 : t; }, 0);
+  }
+  var secRenameFor = '';
+  function renderSections() {
+    var box = el('scSecList'); if (!box) return;
+    var names = sectionNames();
+    if (!names.length) { box.innerHTML = '<p class="empty">No sections yet — add the first one below; shifts without a section stand under General.</p>'; return; }
+    box.innerHTML = names.map(function (n) {
+      var cnt = secWeekCount(n);
+      if (secRenameFor === n) {
+        return '<div class="scsecrow"><input type="text" id="scSecRenameInput" maxlength="40" value="' + esc(n) + '"> <button class="btn small" data-sec-renamesave="' + esc(n) + '" type="button">Save name</button> <button class="btn small ghost" data-sec-renamecancel="1" type="button">Cancel</button></div>';
+      }
+      return '<div class="scsecrow"><b>' + esc(n) + '</b> <span class="scsecn">' + (cnt ? cnt + (cnt === 1 ? ' shift' : ' shifts') + ' this week' : 'no shifts this week') + '</span> <button class="btn small ghost" data-sec-rename="' + esc(n) + '" type="button">Rename</button> <button class="btn small ghost" data-sec-remove="' + esc(n) + '" type="button">Remove</button></div>';
+    }).join('');
+  }
+  async function saveSections(names, msg) {
+    if (!isLead) { say('scSecStatus', 'Only the owner and managers shape the sections.'); return false; }
+    var rec = { v: 1, sections: names.map(function (n) { return { name: n }; }), by: myName, at: Date.now() };
+    var row = await writeRec(orderRoom(), 'schedsec:', rec);
+    if (!row) { say('scSecStatus', 'The sections did not record — check the connection and try once more.'); return false; }
+    secRenameFor = '';
+    await load();
+    say('scSecStatus', msg, true);
+    return true;
+  }
+  function validSectionName(n, except) {
+    if (!n) return 'A section needs a name.';
+    if (n.length > 40) return 'That name is long — 40 characters is the limit.';
+    if (n.toLowerCase() === 'general') return '"General" is already the home of shifts with no section — pick another name.';
+    var dup = sectionNames().some(function (x) { return x.toLowerCase() === n.toLowerCase() && x !== except; });
+    if (dup) return '"' + n + '" already stands in the list.';
+    return '';
+  }
+  async function addSection() {
+    if (!isLead) { say('scSecStatus', 'Only the owner and managers shape the sections.'); return false; }
+    var n = trim(el('scSecNew').value), err = validSectionName(n, '');
+    if (err) { say('scSecStatus', err); return false; }
+    var ok = await saveSections(sectionNames().concat([n]), '✓ "' + n + '" stands in the sections — the picker offers it now.');
+    if (ok) el('scSecNew').value = '';
+    return ok;
+  }
+  async function removeSection(name) {
+    if (!isLead) { say('scSecStatus', 'Only the owner and managers shape the sections.'); return false; }
+    var cnt = secWeekCount(name);
+    if (cnt > 0) {
+      var go = false;
+      try { go = window.confirm('"' + name + '" still has ' + cnt + (cnt === 1 ? ' shift' : ' shifts') + ' this week. Remove it from the list anyway? The shifts themselves are NOT deleted — they keep the "' + name + '" name in the record and still stand on the week under it, until a lead edits them.'); } catch (e) {}
+      if (!go) { say('scSecStatus', '"' + name + '" stays — nothing was removed.'); return false; }
+    }
+    return saveSections(sectionNames().filter(function (x) { return x !== name; }), '✓ "' + name + '" is off the list.' + (cnt ? ' Its shifts stand on under the old name until a lead edits them.' : ''));
+  }
+  async function renameSection(oldName, newName) {
+    if (!isLead) { say('scSecStatus', 'Only the owner and managers shape the sections.'); return false; }
+    newName = trim(newName);
+    var err = validSectionName(newName, oldName);
+    if (err) { say('scSecStatus', err); return false; }
+    if (newName === oldName) { secRenameFor = ''; renderSections(); return true; }
+    /* the shifts move with the name: every standing shift carrying the
+       old name is re-stood under the new one — same id, newest word. */
+    var targets = Object.keys(shiftsById).map(function (id) { return shiftsById[id]; }).filter(function (s) { return trim(s.station) === oldName; });
+    for (var i = 0; i < targets.length; i++) {
+      var s = targets[i], rec = {};
+      Object.keys(s).forEach(function (k) { rec[k] = s[k]; });
+      rec.station = newName; rec.by = myName; rec.at = Date.now();
+      var row = await writeRec(orderRoom(), 'shift:', rec);
+      if (!row) { say('scSecStatus', 'The rename stopped partway — check the connection and try once more.'); return false; }
+    }
+    return saveSections(sectionNames().map(function (x) { return x === oldName ? newName : x; }), '✓ "' + oldName + '" is "' + newName + '" now' + (targets.length ? ' — ' + targets.length + (targets.length === 1 ? ' shift' : ' shifts') + ' moved with the name.' : '.'));
+  }
+
   /* ================= THE EDITOR ================= */
   function fillHeroSelect() {
     var sel = el('scEdHero'); if (!sel) return;
     var ppl = people();
     sel.innerHTML = ppl.map(function (p) { return '<option value="' + esc(p.hero) + '">' + esc(p.hero) + '</option>'; }).join('');
   }
-  function openEditor(hero, day, shift) {
+  function openEditor(hero, day, shift, area) {
     if (!isLead) return;
     el('scEditorCard').style.display = '';
     fillHeroSelect();
@@ -787,7 +1025,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       editId = shift.id;
       el('scEdHero').value = shift.hero; el('scEdDay').value = shift.day;
       el('scEdStart').value = shift.start; el('scEdEnd').value = shift.end;
-      el('scEdStation').value = shift.station || '';
+      setStationField(shift.station || '');
       el('scEdTitle').textContent = '✏️ Edit shift — ' + shift.hero;
       el('scEdDelete').style.display = '';
     } else {
@@ -796,7 +1034,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       el('scEdDay').value = day || weekStart;
       if (!el('scEdStart').value) el('scEdStart').value = '09:00';
       if (!el('scEdEnd').value) el('scEdEnd').value = '17:00';
-      el('scEdStation').value = '';
+      setStationField((area && area !== 'General') ? area : '');
       el('scEdTitle').textContent = '✏️ New shift';
       el('scEdDelete').style.display = 'none';
     }
@@ -806,7 +1044,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     editId = null;
     el('scEdTitle').textContent = '✏️ New shift';
     el('scEdDelete').style.display = 'none';
-    el('scEdStation').value = '';
+    setStationField('');
   }
 
   function renderAll() {
@@ -814,7 +1052,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (rib) rib.style.display = trainingOn ? 'block' : 'none';
     document.body.classList.toggle('train-on', !!trainingOn);
     renderGrid();
-    if (isLead) fillHeroSelect();
+    if (isLead) { fillHeroSelect(); fillSectionPicker(); renderSections(); }
   }
 
   /* ================= LOAD ================= */
@@ -873,6 +1111,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       el('scWeekCard').style.display = 'none';
       el('scPublishCard').style.display = 'none';
       el('scEmailCard').style.display = 'none';
+      el('scSectionsCard').style.display = 'none';
       return;
     }
     el('scLeadWall').style.display = 'none';
@@ -907,6 +1146,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('scEdDelete').addEventListener('click', deleteShift);
     el('scEdNew').addEventListener('click', function () { clearEditor(); say('scEdStatus', ''); });
     el('scPublish').addEventListener('click', publishWeek);
+    el('scSecAdd').addEventListener('click', addSection);
+    el('scEdStation').addEventListener('change', syncStationCustom);
     el('scPrint').addEventListener('click', function () { try { window.print(); } catch (e) {} });
     document.addEventListener('click', function (ev) {
       var t = ev.target && ev.target.closest ? ev.target.closest('[data-edit],[data-add]') : null;
@@ -916,8 +1157,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         if (s) openEditor(s.hero, s.day, s);
       } else if (t.getAttribute('data-add')) {
         var parts = String(t.getAttribute('data-add')).split('|');
-        openEditor(parts[0], parts[1], null);
+        openEditor(parts[0], parts[1], null, t.getAttribute('data-add-area') || '');
       }
+    });
+    document.addEventListener('click', function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest('[data-sec-rename],[data-sec-remove],[data-sec-renamesave],[data-sec-renamecancel]') : null;
+      if (!t || !isLead) return;
+      if (t.getAttribute('data-sec-renamesave')) { renameSection(t.getAttribute('data-sec-renamesave'), el('scSecRenameInput').value); }
+      else if (t.getAttribute('data-sec-renamecancel')) { secRenameFor = ''; renderSections(); }
+      else if (t.getAttribute('data-sec-remove')) { removeSection(t.getAttribute('data-sec-remove')); }
+      else if (t.getAttribute('data-sec-rename')) { secRenameFor = t.getAttribute('data-sec-rename'); renderSections(); var inp = el('scSecRenameInput'); if (inp) { try { inp.focus(); inp.select(); } catch (e) {} } }
     });
     if (!sb) { say('scJoinStatus', 'The schedule room could not reach the POW network from this browser.'); return; }
     sb.auth.getSession().then(async function (res) {
@@ -943,8 +1192,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= TEST HOOK ================= */
   window.__powScheduler = {
     state: function () { return { isLead: isLead, myName: myName, myRole: myRole, trainingOn: trainingOn, weekStart: weekStart, roster: roster.map(function (r) { return r.hero; }) }; },
-    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, emailSubject: emailSubject, emailBody: emailBody, personText: personText, people: people },
-    actions: { saveShift: saveShift, deleteShift: deleteShift, publishWeek: publishWeek, openEditor: openEditor, load: load,
+    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, emailSubject: emailSubject, emailBody: emailBody, personText: personText, people: people, areasInWeek: areasInWeek, areaHours: areaHours, areaOf: areaOf, shiftsInArea: shiftsInArea, areaPlannedHours: areaPlannedHours, sectionNames: sectionNames },
+    actions: { saveShift: saveShift, deleteShift: deleteShift, publishWeek: publishWeek, addSection: addSection, removeSection: removeSection, renameSection: renameSection, openEditor: openEditor, load: load,
       setWeek: function (monday) { weekStart = mondayOf(monday); renderAll(); } }
   };
 })();
