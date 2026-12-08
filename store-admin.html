@@ -202,7 +202,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </header>
   <header class="top">
     <h1>🛍️ Store</h1>
-    <p class="purpose" id="stPurpose">🛍️ THE STORE — the merchandise your business sells, in stock and by dropship.</p>
+    <p class="purpose" id="stPurpose">🛍️ THE STORE — the products your business sells, in stock and by dropship.</p>
     <p class="byline">A room of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
     <div id="meChip"></div>
   </header>
@@ -278,8 +278,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <textarea id="stDesc" rows="2" maxlength="300" placeholder="Soft cotton tee with the house logo."></textarea>
       </div>
       <div class="fld">
-        <label for="stImg">Picture — an image link (https://…), optional</label>
-        <input type="text" id="stImg" maxlength="900" placeholder="https://… (leave empty for no picture)" autocomplete="off">
+        <label for="stImg">Picture — add one from this device, or paste an image link (https://…), optional</label>
+        <div id="stImgPrevWrap" style="display:none;margin:.3rem 0">
+          <img id="stImgPrev" alt="The product picture, as buyers will see it" style="display:block;max-width:180px;max-height:180px;border-radius:10px;border:2px solid var(--ink)">
+          <div class="fineprint" id="stImgPrevNote"></div>
+        </div>
+        <div class="btnrow" style="margin-top:.35rem">
+          <button class="btn small" id="stImgPick" type="button">📷 ADD / CHANGE IMAGE</button>
+          <button class="btn small ghost" id="stImgRemove" type="button" style="display:none">✕ REMOVE IMAGE</button>
+        </div>
+        <input type="file" id="stImgFile" accept="image/*" style="display:none">
+        <input type="file" id="stOptFile" accept="image/*" style="display:none">
+        <input type="text" id="stImg" maxlength="900" placeholder="https://… (leave empty for no picture)" autocomplete="off" style="margin-top:.5rem">
+        <div class="statusline" id="stImgStatus"></div>
+      </div>
+      <div class="fld" id="stOptImgsWrap" style="display:none">
+        <label><b>Option pictures</b> — a picture for a buyer choice, shown on the shop when the buyer picks it</label>
+        <div id="stOptImgs"></div>
       </div>
       <div class="fld">
         <label><b>Fulfillment</b> — how this product reaches the customer</label>
@@ -616,23 +631,174 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('stQty').value = ''; el('stLow').value = ''; el('stSupName').value = ''; el('stSupNote').value = '';
     el('stCancelEdit').style.display = 'none';
     setMode('stock');
+    formImgData = ''; say('stImgStatus', ''); refreshImgUi(); seedOptImgs(null);
     say('stFormStatus', '');
   }
+  /* ================= PRODUCT PICTURES — POW-STOREIMG (Trevor's order,
+     Dec 7, 2026, 19:46 CT): "Make it so they can add images of
+     merchandise or products available for sale at store." A lead can
+     now ADD a picture from this device, not only paste a link. The
+     picture is shrunk right here in the page — long edge at most
+     640px, JPEG at quality ~0.82, or PNG when the picture carries
+     transparency so a logo keeps its clear background — and stepped
+     down until the data: link stands under ~180 KB. It then rides
+     prod.img through the very same save path a pasted https:// link
+     takes; the shop and the Store POS print whatever img carries.
+     A filled link field wins at save time; a fresh pick clears the
+     field, so the pick wins after picking. ONE helper
+     (imgPickToDataUrl) serves the product picture and every option
+     picture below. */
+  var IMG_EDGE = 640, IMG_CAP = 180 * 1024;
+  var formImgData = '', formOptProd = null, formOptImgs = {}, optImgsArmed = false, optPickTarget = null;
+  function imgPickToDataUrl(file) {
+    return new Promise(function (resolve, reject) {
+      var rd = new FileReader();
+      rd.onerror = function () { reject(new Error('read')); };
+      rd.onload = function () {
+        var pic = new Image();
+        pic.onerror = function () { reject(new Error('picture')); };
+        pic.onload = function () { try { resolve(imgEncode(pic)); } catch (e) { reject(e); } };
+        pic.src = rd.result;
+      };
+      rd.readAsDataURL(file);
+    });
+  }
+  function imgHasAlpha(pic) {
+    try {
+      var w = Math.min(160, pic.naturalWidth || pic.width || 0), h = Math.min(160, pic.naturalHeight || pic.height || 0);
+      if (!w || !h) return false;
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      var x = c.getContext('2d'); if (!x) return false;
+      x.drawImage(pic, 0, 0, w, h);
+      var d = x.getImageData(0, 0, w, h).data;
+      for (var i = 3; i < d.length; i += 4) if (d[i] < 255) return true;
+      return false;
+    } catch (e) { return false; }
+  }
+  function imgEncode(pic) {
+    var sw = pic.naturalWidth || pic.width || 0, sh = pic.naturalHeight || pic.height || 0;
+    if (!sw || !sh) throw new Error('size');
+    var alpha = imgHasAlpha(pic);
+    var edge = IMG_EDGE, q = 0.82, url = '';
+    for (var step = 0; step < 16; step++) {
+      var scale = Math.min(1, edge / Math.max(sw, sh));
+      var w = Math.max(1, Math.round(sw * scale)), h = Math.max(1, Math.round(sh * scale));
+      var c = document.createElement('canvas'); c.width = w; c.height = h;
+      c.getContext('2d').drawImage(pic, 0, 0, w, h);
+      url = alpha ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', q);
+      if (!url) throw new Error('encode');
+      if (url.length <= IMG_CAP) break;
+      if (!alpha && q > 0.42) { q = Math.max(0.42, q - 0.13); continue; }
+      edge = Math.round(edge * 0.75);
+      if (edge < 32) break;
+    }
+    return url;
+  }
+  function refreshImgUi() {
+    var urlImg = el('stImg').value.trim();
+    var cur = urlImg || formImgData;
+    el('stImgPrevWrap').style.display = cur ? '' : 'none';
+    if (cur) el('stImgPrev').src = cur;
+    el('stImgPrevNote').textContent = !cur ? '' : (urlImg ? 'From the link below.' : 'Added from this device — it saves with the product.');
+    el('stImgRemove').style.display = cur ? '' : 'none';
+  }
+  function onImgFilePicked() {
+    var inp = el('stImgFile');
+    var f = inp.files && inp.files[0];
+    inp.value = '';
+    if (!f) return;
+    say('stImgStatus', 'Shrinking the picture to fit…');
+    imgPickToDataUrl(f).then(function (url) {
+      formImgData = url;
+      el('stImg').value = '';
+      say('stImgStatus', 'Picture ready — SAVE PRODUCT keeps it.', true);
+      refreshImgUi();
+    }, function () { say('stImgStatus', 'That picture could not be read — try another one.'); });
+  }
+  /* Option pictures: the choices themselves stay record-defined in
+     v1 (carried through untouched at save), but each standing choice
+     can carry a picture, shaped right here through the same helper.
+     formOptImgs is the form's pending copy of optionImgs. */
+  function seedOptImgs(p) {
+    formOptProd = p || null; formOptImgs = {}; optImgsArmed = false;
+    if (p && p.optionImgs && typeof p.optionImgs === 'object') {
+      Object.keys(p.optionImgs).forEach(function (g) {
+        var m = p.optionImgs[g];
+        if (m && typeof m === 'object') { formOptImgs[g] = {}; Object.keys(m).forEach(function (c) { formOptImgs[g][c] = m[c]; }); }
+      });
+    }
+    if (p && p.options && typeof p.options === 'object' && Object.keys(p.options).some(function (k) { return Array.isArray(p.options[k]) && p.options[k].length; })) optImgsArmed = true;
+    drawOptImgs();
+  }
+  function drawOptImgs() {
+    var wrap = el('stOptImgsWrap'), box = el('stOptImgs'), p = formOptProd;
+    var groups = [];
+    if (p && p.options && typeof p.options === 'object') groups = Object.keys(p.options).filter(function (k) { return Array.isArray(p.options[k]) && p.options[k].length; });
+    if (!p || !groups.length) { wrap.style.display = 'none'; box.innerHTML = ''; return; }
+    var h = '';
+    groups.forEach(function (g) {
+      p.options[g].forEach(function (choice) {
+        var cur = (formOptImgs[g] && formOptImgs[g][choice]) || '';
+        h += '<div style="display:flex;align-items:center;gap:.55rem;margin:.35rem 0">'
+          + (cur ? '<img src="' + esc(cur) + '" alt="" style="width:44px;height:44px;object-fit:cover;border-radius:8px;border:1px solid var(--ink);flex:0 0 auto">' : '<span style="width:44px;height:44px;border-radius:8px;border:1px dashed var(--dim);display:inline-block;flex:0 0 auto"></span>')
+          + '<span style="flex:1">' + esc(g.charAt(0).toUpperCase() + g.slice(1)) + ' — <b>' + esc(choice) + '</b></span>'
+          + '<button class="btn small ghost" type="button" data-optpick="' + esc(g) + '" data-choice="' + esc(choice) + '">📷 ' + (cur ? 'CHANGE' : 'ADD') + '</button>'
+          + (cur ? '<button class="btn small ghost" type="button" data-optrm="' + esc(g) + '" data-choice="' + esc(choice) + '">✕</button>' : '')
+          + '</div>';
+      });
+    });
+    box.innerHTML = h;
+    wrap.style.display = '';
+  }
+  function onOptImgsClick(ev) {
+    var b = ev.target && ev.target.closest ? ev.target.closest('[data-optpick],[data-optrm]') : null;
+    if (!b || !formOptProd) return;
+    var g = b.getAttribute('data-optpick') || b.getAttribute('data-optrm'), choice = b.getAttribute('data-choice');
+    if (b.hasAttribute('data-optrm')) {
+      if (formOptImgs[g]) formOptImgs[g][choice] = '';
+      drawOptImgs();
+      return;
+    }
+    optPickTarget = { g: g, choice: choice };
+    el('stOptFile').click();
+  }
+  function onOptFilePicked() {
+    var inp = el('stOptFile');
+    var f = inp.files && inp.files[0];
+    inp.value = '';
+    if (!f || !optPickTarget) return;
+    var t = optPickTarget; optPickTarget = null;
+    say('stImgStatus', 'Shrinking the picture to fit…');
+    imgPickToDataUrl(f).then(function (url) {
+      formOptImgs[t.g] = formOptImgs[t.g] || {};
+      formOptImgs[t.g][t.choice] = url;
+      say('stImgStatus', 'Option picture ready — SAVE PRODUCT keeps it.', true);
+      drawOptImgs();
+    }, function () { say('stImgStatus', 'That picture could not be read — try another one.'); });
+  }
+
   async function saveProduct() {
     if (!myRole) { say('stFormStatus', 'Owners and managers shape the store.'); return; }
     var name = el('stName').value.trim();
     var price = Math.round((parseFloat(el('stPrice').value) || 0) * 100) / 100;
     if (!name) { say('stFormStatus', 'Give the product a name first.'); return; }
     if (!(price > 0)) { say('stFormStatus', 'Give the product a price above $0.'); return; }
-    var img = el('stImg').value.trim();
-    if (img && !/^https:\/\//i.test(img)) { say('stFormStatus', 'The picture must be an https:// image link — or leave it empty.'); return; }
+    var urlImg = el('stImg').value.trim();
+    if (urlImg && !/^https:\/\//i.test(urlImg)) { say('stFormStatus', 'The picture link must be an https:// image link — or add a picture from this device, or leave it empty.'); return; }
+    var img = urlImg || formImgData;
     var old = editingId ? prods[editingId] : null;
     var rec = { v: 1, id: editingId || newId(), name: name, price: price, desc: el('stDesc').value.trim(), mode: formMode, active: old ? (old.active === 0 ? 0 : 1) : 1, by: myName, at: Date.now() };
     if (img) rec.img = img;
     /* Buyer options (options / optionImgs) are record-defined in v1 —
-       an edit carries them through untouched, never wipes them. */
+       an edit carries them through untouched, never wipes them. The
+       option PICTURES shaped in the form ride over that carried set. */
     if (old && old.options) rec.options = old.options;
     if (old && old.optionImgs) rec.optionImgs = old.optionImgs;
+    if (optImgsArmed && old && old.options) {
+      var mergedImgs = {};
+      Object.keys(formOptImgs).forEach(function (g) { Object.keys(formOptImgs[g]).forEach(function (c) { if (formOptImgs[g][c]) { mergedImgs[g] = mergedImgs[g] || {}; mergedImgs[g][c] = formOptImgs[g][c]; } }); });
+      if (Object.keys(mergedImgs).length) rec.optionImgs = mergedImgs; else delete rec.optionImgs;
+    }
     if (formMode === 'stock') {
       rec.qty = Math.max(0, Math.floor(+el('stQty').value) || 0);
       var low = el('stLow').value === '' ? 3 : Math.max(0, Math.floor(+el('stLow').value) || 0);
@@ -674,7 +840,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     editingId = p.id;
     el('stFormTitle').textContent = '✏️ Edit — ' + p.name;
     el('stName').value = p.name || ''; el('stPrice').value = p.price != null ? p.price : '';
-    el('stDesc').value = p.desc || ''; el('stImg').value = p.img || '';
+    el('stDesc').value = p.desc || '';
+    var pim = p.img || '';
+    if (pim.indexOf('data:') === 0) { formImgData = pim; el('stImg').value = ''; }
+    else { formImgData = ''; el('stImg').value = pim; }
+    say('stImgStatus', ''); refreshImgUi(); seedOptImgs(p);
     setMode(p.mode === 'dropship' ? 'dropship' : 'stock');
     if (p.mode === 'dropship') { var s = supplierOf(p) || { name: '', note: '' }; el('stSupName').value = s.name; el('stSupNote').value = s.note; }
     else { el('stQty').value = +p.qty || 0; el('stLow').value = p.lowAt == null ? '' : p.lowAt; }
@@ -851,6 +1021,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('stModeStock').addEventListener('click', function () { setMode('stock'); });
     el('stModeDrop').addEventListener('click', function () { setMode('dropship'); });
     el('stSave').addEventListener('click', saveProduct);
+    el('stImgPick').addEventListener('click', function () { el('stImgFile').click(); });
+    el('stImgFile').addEventListener('change', onImgFilePicked);
+    el('stImgRemove').addEventListener('click', function () { formImgData = ''; el('stImg').value = ''; say('stImgStatus', ''); refreshImgUi(); });
+    el('stImg').addEventListener('input', refreshImgUi);
+    el('stOptFile').addEventListener('change', onOptFilePicked);
+    el('stOptImgs').addEventListener('click', onOptImgsClick);
     el('stCancelEdit').addEventListener('click', clearForm);
     el('stJoin').addEventListener('click', function () {
       var k = standKit(el('stWp').value, el('stChan').value, el('stCode').value);
