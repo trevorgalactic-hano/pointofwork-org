@@ -530,6 +530,28 @@ function fetchRoom(room, limit) {
     if (!found) return [];
     return ['🛍️ Shop ' + cur.est + ' merchandise', 'Shop here: ' + location.origin + '/store?wp=' + slug(cur.est) + '&ch=' + slug(cur.channel) + '&code=' + encodeURIComponent(trim(cur.code))];
   }
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order can ride a standing
+     tab — tablink:{v:1, oid:<store order id>, tab:<the tab order's room
+     row id>, by, at}. This receipt, printed for the tab, carries the
+     attached store orders' lines and their money, so the paper matches
+     the bill that settled everything together. A receipt with no
+     attached store orders prints exactly as before. */
+  function lkParseTablink(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function lkStoreOrdersFor(tabRowId) {
+    var links = {}, out = [];
+    roomRows.forEach(function (r) { var lk = lkParseTablink(r.body); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; });
+    roomRows.forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || o.via !== 'shop' || !o.id) return;
+      var lk = links[String(o.id)];
+      if (lk && String(lk.tab) === String(tabRowId)) out.push({ row: r, o: o });
+    });
+    return out;
+  }
   function buildReceiptText(rich) {
     if (!sel) return '';
     var o = sel.o, L = [];
@@ -548,15 +570,27 @@ function fetchRoom(room, limit) {
         (i.mods.added || []).forEach(function (m) { L.push('   + ' + m.name + (typeof m.price === 'number' ? ' (' + money(m.price) + ')' : '')); });
       }
     });
+    var att = lkStoreOrdersFor(sel.row.id);
+    var storeSum = 0, storeSub = 0, storeTax = 0;
+    if (att.length) {
+      L.push('From the store (on this tab):');
+      att.forEach(function (se) {
+        storeSum = round2(storeSum + (Number(se.o.total) || 0));
+        storeSub = round2(storeSub + ((typeof se.o.subtotal === 'number') ? se.o.subtotal : (Number(se.o.total) || 0)));
+        storeTax = round2(storeTax + ((typeof se.o.tax === 'number') ? se.o.tax : 0));
+        (se.o.items || []).forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty)); });
+      });
+    }
     L.push('--------------------------------');
-    var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
+    var sub = ((typeof o.subtotal === 'number') ? o.subtotal : o.total) + storeSub;
     L.push('Subtotal: ' + money(sub));
     if (rich && o.coupon && o.coupon.code) L.push('Coupon ' + o.coupon.code + (typeof o.coupon.off === 'number' ? ': −' + money(o.coupon.off) : ' applied'));
-    if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
+    if (att.length && storeTax > 0 && typeof o.tax === 'number') L.push('Tax: ' + money(round2(o.tax + storeTax)));
+    else if (typeof o.tax === 'number' && o.tax > 0) L.push('Tax (' + String(round2(o.taxRate || 0)) + '%): ' + money(o.tax));
     else if (typeof o.tax === 'number') L.push('Tax: ' + money(0));
     if (rich) { var jl = taxJurLine(o); if (jl) L.push(jl); }
     if (typeof o.tip === 'number' && o.tip > 0) L.push('Tip: ' + money(o.tip));
-    L.push('TOTAL: ' + money(o.total));
+    L.push('TOTAL: ' + money(round2((Number(o.total) || 0) + storeSum)));
     if (o.tender) {
       L.push('Paid by: ' + o.tender);
       if (typeof o.tendered === 'number') L.push('Tendered: ' + money(o.tendered));
