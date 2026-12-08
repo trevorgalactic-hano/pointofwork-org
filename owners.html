@@ -195,6 +195,13 @@ function fetchRoom(room, limit) {
    behalf. The registry's own reads are gated a second time on the live
    session. Hero names are never the gate — a name can be copied; the
    Auth session cannot.
+   POW MASTER (Dec 8, 2026): the desk ALSO opens for a POW master —
+   an account standing in the masters registry (pow:masters) — under
+   the registry's own rule (newest word per email stands, off:1
+   revokes), read live in bootRegistry exactly as the Power OS
+   support gate reads it; the head gate arms a master on the
+   registry cache (powMastersCacheV1), and the live read is the
+   verdict. The Lead IT's own admission is unchanged.
    THE BOOK (read live on every load, nothing copied anywhere):
      pow:entities  entity:   {v:1, name, slug, ownerHero, ownerUid, at}
      pow:members   member:   {v:1, entity, entitySlug, ownerHero,
@@ -217,6 +224,9 @@ function fetchRoom(room, limit) {
   var OWNER_EMAIL = 'trevormagicimagine@icloud.com';
   var WM_KEY = 'powOwnersSeenV1';
   var ENT_ROOM = 'pow:entities', MEM_ROOM = 'pow:members', LOGIN_ROOM = 'pow:logins';
+  var MASTERS_ROOM = 'pow:masters';
+  var MASTER_CACHE_KEY = 'powMastersCacheV1';
+  var MASTER_CACHE_MAX = 24 * 60 * 60 * 1000; /* a day — the live read below is the verdict */
   var TIER_NAMES = { starter: 'Starter', business: 'Business', enterprise: 'Enterprise' };
   var registry = [];
 
@@ -224,6 +234,48 @@ function fetchRoom(room, limit) {
     if (!u) return false;
     if (String(u.id || '') === OWNER_UID) return true;
     return String(u.email || '').toLowerCase() === OWNER_EMAIL;
+  }
+  /* POW MASTER (Dec 8, 2026): the registry desk also opens for a POW
+     master — an account standing in the masters registry (room
+     pow:masters), the Power OS support gate's own rule, read the same
+     way here: master: rows, the newest word per email standing, an
+     off:1 word revoking; a row matches by email, or by uid when the
+     row carries one. The synchronous head gate arms on the registry
+     cache alone (powMastersCacheV1: {email, uid, at}, a day's stamp,
+     the cached identity being this very user); the live read in
+     bootRegistry is the verdict, and a verified visit re-stamps the
+     cache. Lead IT admission above is unchanged. */
+  function cachedMaster(u) {
+    if (!u) return false;
+    var c = null;
+    try { c = JSON.parse(localStorage.getItem(MASTER_CACHE_KEY) || 'null'); } catch (e) {}
+    if (!c || typeof c !== 'object') return false;
+    if (!c.at || (Date.now() - Number(c.at)) > MASTER_CACHE_MAX) return false;
+    if (c.uid && u.id && String(c.uid) === String(u.id)) return true;
+    return !!c.email && String(c.email).toLowerCase() === String(u.email || '').toLowerCase();
+  }
+  function matchMaster(rows, u) {
+    if (!u) return null;
+    var email = String(u.email || '').toLowerCase();
+    var uid = String(u.id || '');
+    var decided = {};
+    var list = (rows || []).slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    for (var i = 0; i < list.length; i++) {
+      var b = String(list[i].body || '');
+      if (b.indexOf('master:') !== 0) continue;
+      var o = null;
+      try { o = JSON.parse(b.slice(7)); } catch (e) {}
+      if (!o || typeof o !== 'object') continue;
+      var oe = String(o.email || '').toLowerCase();
+      if (!oe || decided[oe]) continue;
+      decided[oe] = 1;   /* rows arrive newest first — the first word per email is the truth */
+      var hit = (oe === email) || (!!o.uid && !!uid && String(o.uid) === uid);
+      if (hit) return o.off ? null : o;
+    }
+    return null;
+  }
+  function stampMasterCache(u) {
+    try { localStorage.setItem(MASTER_CACHE_KEY, JSON.stringify({ email: String(u.email || ''), uid: String(u.id || ''), at: Date.now() })); } catch (e) {}
   }
   function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
   function tierName(k) { return TIER_NAMES[String(k || '').toLowerCase()] || ''; }
@@ -451,9 +503,19 @@ function fetchRoom(room, limit) {
     if (!sb) sb = window.supabase.createClient(SB_URL, SB_KEY);
     sb.auth.getSession().then(function (r) {
       var sess = r && r.data ? r.data.session : null;
-      if (!isOwnerUser(sess && sess.user)) { deny(); return; }
-      me = sess.user;
-      loadRegistry();
+      if (isOwnerUser(sess && sess.user)) { me = sess.user; loadRegistry(); return; }
+      /* POW MASTER (Dec 8, 2026): not the Lead IT — the desk stands
+         only if the live session stands in the masters registry
+         (pow:masters), read live here. The head gate's cache only
+         ever armed the visit; this read is the verdict. */
+      if (!sess || !sess.user) { deny(); return; }
+      sb.from('chat_messages').select('id,body,created_at').eq('room', MASTERS_ROOM).order('created_at', { ascending: false }).limit(200).then(function (mr) {
+        var m = matchMaster((mr && mr.data) || [], sess.user);
+        if (!m) { deny(); return; }
+        me = sess.user;
+        stampMasterCache(sess.user);
+        loadRegistry();
+      }, function () { deny(); });
     }, function () { deny(); });
   }
   window.__powOwners = { book: function () { return registry; } };
@@ -461,12 +523,15 @@ function fetchRoom(room, limit) {
   document.addEventListener('DOMContentLoaded', function (ev) {
     /* Trevor's client is made first, while the real library stands. */
     if (window.supabase && window.supabase.createClient && !sb) { try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) {} }
-    /* THE GATE RUNS FIRST: if the stored session is not Trevor's own,
-       the comms layer's boot listener — registered after this one —
-       never runs on this page, and any client asked for later is a
-       dark one. No entities, members or logins record is ever
-       requested for a visitor. */
-    if (!isOwnerUser(storedUser())) {
+    /* THE GATE RUNS FIRST: if the stored session is neither Trevor's
+       own nor a cached POW master's, the comms layer's boot listener
+       — registered after this one — never runs on this page, and any
+       client asked for later is a dark one. No entities, members or
+       logins record is ever requested for a visitor. (A master's
+       first visit arms on the live read in bootRegistry and stamps
+       the cache for the next one.) */
+    var storedU = storedUser();
+    if (!isOwnerUser(storedU) && !cachedMaster(storedU)) {
       if (ev && ev.stopImmediatePropagation) ev.stopImmediatePropagation();
       if (window.supabase) window.supabase.createClient = function () { return darkClient(); };
     }
@@ -2029,7 +2094,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     }, function () { return 'employee'; });
     return scRoleByRoom[roomName];
   }
-  function scIsDecider(role) { return role === 'owner' || role === 'manager' || role === 'it'; }
+  function scIsDecider(role) { return role === 'owner' || role === 'manager'; }
   function scNote(t) { var n = $('powcPopActNote'); if (n) n.textContent = t || ''; }
   function scPaintActs() {
     var acts = $('powcPopActs'), recv = $('powcPopRecv'), ap = $('powcPopApprove'), dn = $('powcPopDeny'), lt = $('powcPopLater');
