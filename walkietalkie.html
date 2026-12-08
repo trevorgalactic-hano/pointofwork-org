@@ -1039,11 +1039,45 @@ function insertMsg(room, body, after) {
 }
 
 (function () {
-  var HOUSE = [
-    { room: 'wt:home', label: 'Home', tag: 'CH 1', house: true },
-    { room: 'wt:work', label: 'Work', tag: 'CH 2', house: true },
-    { room: 'wt:crew', label: 'Crew', tag: 'CH 3', house: true }
+  /* ----- HOUSE CHANNELS, SEALED PER BUSINESS (Dec 8, 2026 — Trevor's
+     separation ruling, the QA sweep's breaks-work finding): Home / Work /
+     Crew are NOT a POW-wide commons. This page's own channel engine
+     resolves them exactly the way the comms layer's resolver in this
+     same file does — each business's house channels are its own rooms
+     ('wt:home:<slug>', 'wt:work:<slug>', 'wt:crew:<slug>'), resolved
+     through the signed-in member's OWN businesses: the session's
+     business first (powSessionV1, stamped from the member's own login
+     record at sign-in), then the session-filtered workplace kits
+     (galaWorkplacesV1). A session that can name no business of its own
+     gets NO house channel at all — the bare 'wt:home' / 'wt:work' /
+     'wt:crew' rooms are never booted, fetched or sent on again. ----- */
+  var HOUSE_DEFS = [
+    { key: 'home', label: 'Home' },
+    { key: 'work', label: 'Work' },
+    { key: 'crew', label: 'Crew' }
   ];
+  var SES_KEY = 'powSessionV1';
+  function isLegacyHouseRoom(room) { return room === 'wt:home' || room === 'wt:work' || room === 'wt:crew'; }
+  function isHouseHomeRoom(room) { return room === 'wt:home' || String(room || '').indexOf('wt:home:') === 0; }
+  function nativeHouseBiz() {
+    var out = [], seen = {};
+    function add(s, n) { s = slug(s); if (!s || seen[s]) return; seen[s] = 1; out.push({ slug: s, name: n || s }); }
+    var want = '';
+    try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) { want = f.entitySlug || (f.entity ? slug(f.entity) : ''); add(want, f.entity || ''); } } catch (e) {}
+    var kits = loadWpKits();
+    if (want) kits = kits.filter(function (k) { return slug(wpEst(k)) === want || slug(wpChanName(k)) === want; });
+    kits.forEach(function (k) { add(wpChanName(k), wpEst(k)); add(wpEst(k), wpEst(k)); });
+    return out;
+  }
+  function nativeHouseChannels() {
+    var out = [];
+    nativeHouseBiz().forEach(function (b) {
+      HOUSE_DEFS.forEach(function (h) {
+        out.push({ room: 'wt:' + h.key + ':' + b.slug, label: h.label, tag: 'CH ' + (out.length + 1), house: true, wp: b.name });
+      });
+    });
+    return out;
+  }
   var created = [], joined = [], channels = [], curIdx = 0;
   var msgCh = null, presCh = null, pollTimer = null, seenIds = {}, chanMembers = {}, ownerOf = {}, kickedFrom = {}, ordDel = {};
   var liveRender = false; /* true only while rendering a just-arrived / just-sent message (not history) */
@@ -1052,9 +1086,9 @@ function insertMsg(room, body, after) {
   function customRoom(name, code) { return 'wt:u:' + slug(name) + ':' + String(code || '').replace(/^\s+|\s+$/g, ''); }
   function cur() { return channels[curIdx]; }
   function rebuildChannels() {
-    channels = HOUSE.slice();
-    created.forEach(function (c) { channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
-    joined.forEach(function (c) { if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: false }); });
+    channels = nativeHouseChannels();
+    created.forEach(function (c) { if (isLegacyHouseRoom(c.room)) return; channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: true }); });
+    joined.forEach(function (c) { if (isLegacyHouseRoom(c.room)) return; if (!channels.some(function (x) { return x.room === c.room; })) channels.push({ room: c.room, label: c.label, tag: 'CH ' + (channels.length + 1), mine: false }); });
     if (curIdx >= channels.length) curIdx = 0;
   }
   function saveMyChannels() {
@@ -1339,7 +1373,7 @@ function insertMsg(room, body, after) {
     renderChanList(); renderMembers(); renderWpChans();
     if (!ch.house && !ch.mine) discoverOwner(ch.room);
     if (ch.mine) ownerOf[ch.room] = myName;
-    checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && ch.room !== 'wt:home') leaveForKick(); });
+    checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && !isHouseHomeRoom(ch.room)) leaveForKick(); });
     loadMsgs();
     wtSweepRoom(ch.room);
     try {
@@ -1347,7 +1381,7 @@ function insertMsg(room, body, after) {
     } catch (e) {}
     pollTimer = setInterval(function () {
       loadMsgs();
-      checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && ch.room !== 'wt:home') leaveForKick(); });
+      checkKick(ch.room, function (kicked) { if (kicked && cur() && cur().room === ch.room && !isHouseHomeRoom(ch.room)) leaveForKick(); });
     }, 12000);
     try {
       presCh = sb.channel('wt-presence-' + ch.room, { config: { presence: { key: myName.toLowerCase() } } });
@@ -3866,7 +3900,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     }, function () { return 'employee'; });
     return scRoleByRoom[roomName];
   }
-  function scIsDecider(role) { return role === 'owner' || role === 'manager' || role === 'it'; }
+  function scIsDecider(role) { return role === 'owner' || role === 'manager'; }
   function scNote(t) { var n = $('powcPopActNote'); if (n) n.textContent = t || ''; }
   function scPaintActs() {
     var acts = $('powcPopActs'), recv = $('powcPopRecv'), ap = $('powcPopApprove'), dn = $('powcPopDeny'), lt = $('powcPopLater');
