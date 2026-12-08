@@ -295,6 +295,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2 id="scEdTitle">✏️ New shift</h2>
       <p class="fineprint" style="margin-top:0">Leads only — the owner and managers write the week. Tap a shift on the grid to edit it; an edit stands as the newest word, and the old word stays in the record, like a clock edit.</p>
       <div class="fld"><label for="scEdHero"><b>Crew member</b></label><select id="scEdHero"></select></div>
+      <div class="fld"><label><input type="checkbox" id="scEdOpen"> <b>Leave open</b> — no one assigned yet; the crew can grab it from the 🎁 Open shifts list on their Schedule page</label></div>
       <div class="fld"><label for="scEdDay"><b>Day</b></label><input type="date" id="scEdDay"></div>
       <div class="fld"><label for="scEdStart"><b>Start</b></label><input type="time" id="scEdStart"></div>
       <div class="fld"><label for="scEdEnd"><b>End</b></label><input type="time" id="scEdEnd"></div>
@@ -314,6 +315,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="fld" style="margin-top:.7rem"><label for="scSecNew"><b>Add a section</b></label><input type="text" id="scSecNew" maxlength="40" placeholder="e.g. Patio, Drive-thru, Warehouse" autocomplete="off"></div>
       <div class="btnrow"><button class="btn small" id="scSecAdd" type="button">＋ ADD SECTION</button></div>
       <div class="statusline" id="scSecStatus"></div>
+    </div>
+
+    <div class="card" id="scChgCard">
+      <h2>🔁 Shift change requests</h2>
+      <p class="fineprint" style="margin-top:0">The crew asks from their 🗓️ Schedule page — a move, a swap, or a request to drop a shift. Approving a move or swap writes the new standing shifts at once; approving a drop posts the shift as open — it stays the poster's, counted in their week, until someone grabs it or swaps for it. Every decision sends the requester the word through the outbox.</p>
+      <div id="scChgList"><p class="empty">Reading…</p></div>
+      <div class="statusline" id="scChgStatus"></div>
     </div>
 
     <div class="card" id="scPublishCard" style="display:none">
@@ -386,6 +394,28 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
      The outbox is POW's email/text leg; the exact team email also
      renders on this page, printable, so the words are visible even
      before any sending leg runs.
+   · shiftchg: {v:1, id, hero, shiftId, kind:'move'|'swap'|'drop',
+     want? · otherHero+otherShiftId · swapOk?, note?, by, at} — a
+     crew member's ask, filed from the Schedule page against their
+     OWN shift; shiftchg-status: {v:1, id, status, by, at} is the
+     decision (newest per request stands; the requester may cancel
+     their own pending ask). The leads decide on THIS page, and
+     approving writes the effect at once, signed by the approver:
+     a move re-stands the shift on its new day/times; a swap
+     exchanges the two shifts' heroes (ids, days, times, stations
+     stay with the shift); an approved DROP posts the shift — a
+     fresh shift: with the hero UNCHANGED plus posted:1/postedBy
+     (and swapOk when the requester welcomed swaps) — so it stands
+     in the poster's own week AND in the 🎁 Open shifts list until
+     a grab (hero = the grabber, flags cleared, no approval) or an
+     approved swap takes it; if nobody takes it, it stays theirs.
+     Every decision queues ONE notify: {kind:'shift-change'} to
+     the requester — 'shift-change' is a NEW outbox kind, riding
+     the same email/text leg and clock-gated pager rules as
+     'shift-reminder'. An OPEN shift is a standing shift: with
+     hero:'' — the editor's "Leave open" writes one, and the grid
+     shows it as an OPEN row in its section. All shift-change
+     records live in the REAL room, training or not.
    · The clock comparison reads the standing clock: records (latest
      per hero|sid, the fleet's rule) and never writes one.
    PERMISSIONS: viewing is every seat's (the crew reads the whole
@@ -578,6 +608,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= STATE ================= */
   var leads = {}, logins = [], roster = [], myRole = '', isLead = false;
   var shiftsById = {}, pubsByWeek = {}, sessions = [];
+  var chgById = {}, chgStatus = {};   /* shiftchg: asks + the standing word on each */
   var schedSecs = null;   /* the business's own section list (schedsec:) — null until one stands */
   var weekStart = mondayOf(chicagoKey(new Date()) || dayStr(Date.now()));
   var editId = null;
@@ -590,18 +621,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   function rebuild(rowsIn) {
-    shiftsById = {}; pubsByWeek = {}; sessions = []; schedSecs = null;
+    shiftsById = {}; pubsByWeek = {}; sessions = []; schedSecs = null; chgById = {}; chgStatus = {};
     var decided = {}, sessSeen = {};
     (rowsIn || []).forEach(function (r) {   /* rows arrive newest-first: the first word per key stands */
       var b = r.body || '';
       if (b.indexOf('shift:') === 0) {
-        try { var s = JSON.parse(b.slice(6)); if (s && s.id && !decided[s.id]) { decided[s.id] = 1; if (s.hero && s.day) shiftsById[s.id] = s; } } catch (e) {}
+        try { var s = JSON.parse(b.slice(6)); if (s && s.id && !decided[s.id]) { decided[s.id] = 1; if (s.day && s.hero != null) shiftsById[s.id] = s;   /* hero:'' stands too — an open shift */ } } catch (e) {}
       } else if (b.indexOf('shift-del:') === 0) {
         try { var d = JSON.parse(b.slice(10)); if (d && d.id && !decided[d.id]) decided[d.id] = 1; } catch (e) {}
       } else if (b.indexOf('schedpub:') === 0) {
         try { var p = JSON.parse(b.slice(9)); if (p && p.week && !pubsByWeek[p.week]) pubsByWeek[p.week] = p; } catch (e) {}
       } else if (b.indexOf('schedsec:') === 0) {
         try { var ssx = JSON.parse(b.slice(9)); if (ssx && Array.isArray(ssx.sections) && !schedSecs) schedSecs = ssx.sections.filter(function (x) { return x && trim(x.name); }).map(function (x) { return { name: trim(x.name) }; }); } catch (e) {}
+      } else if (b.indexOf('shiftchg-status:') === 0) {
+        try { var cs = JSON.parse(b.slice(16)); if (cs && cs.id && !chgStatus[cs.id]) chgStatus[cs.id] = cs; } catch (e) {}
+      } else if (b.indexOf('shiftchg:') === 0) {
+        try { var cq = JSON.parse(b.slice(9)); if (cq && cq.id && !chgById[cq.id]) chgById[cq.id] = cq; } catch (e) {}
       } else if (b.indexOf('clock:') === 0) {
         try {
           var c = JSON.parse(b.slice(6));
@@ -624,6 +659,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     roster.forEach(function (r) { var k = r.hero.toLowerCase(); if (!map[k]) { map[k] = 1; out.push({ hero: r.hero, role: r.role || '' }); } });
     Object.keys(shiftsById).forEach(function (id) {
       var s = shiftsById[id];
+      if (!s.hero) return;
       if (s.day < weekStart || s.day > addDays(weekStart, 6)) return;
       var k = String(s.hero).toLowerCase();
       if (!map[k]) { map[k] = 1; out.push({ hero: s.hero, role: '' }); }
@@ -760,7 +796,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var seenFirst = {}, h = '';
     areas.forEach(function (area) {
       var rows = areaPeople(area, ppl);
-      if (!rows.length) return;
+      var openHere = Object.keys(shiftsById).map(function (id) { return shiftsById[id]; })
+        .filter(function (s) { return !s.hero && inWeek(s.day) && areaOf(s) === area; })
+        .sort(function (a, b) { return (a.day + a.start).localeCompare(b.day + b.start); });
+      if (!rows.length && !openHere.length) return;
       h += '<h3 class="scarea">' + esc(area) + ' <span class="scareasum">' + hrsTxt(areaHours(area)) + ' scheduled this week</span></h3>';
       h += headRow();
       rows.forEach(function (p) {
@@ -772,7 +811,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           var se = isHome ? sessionsFor(p.hero, d) : [], fl = isHome ? dayFlags(p.hero, d) : [];
           h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
           sh.forEach(function (s) {
-            h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + '</div>';
+            h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + (s.posted ? ' 🎁' : '') + '</div>';
           });
           se.forEach(function (c) {
             h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
@@ -791,6 +830,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         }
         h += '</td></tr>';
       });
+      if (openHere.length) {
+        h += '<tr><td class="scwho"><b>🟢 OPEN</b><div class="scrole">needs someone</div></td>';
+        days.forEach(function (d) {
+          var sh = openHere.filter(function (s) { return s.day === d; });
+          h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
+          sh.forEach(function (s) { h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + '</div>'; });
+          if (!sh.length) h += '<div class="scoff">—</div>';
+          if (isLead) h += '<button class="scadd" data-add="|' + d + '" data-add-area="' + esc(area) + '" type="button">＋ add</button>';
+          h += '</td>';
+        });
+        var oh = openHere.reduce(function (t, s) { return t + shiftHours(s); }, 0);
+        h += '<td class="schrs"><b>' + hrsTxt(oh) + '</b> open</td></tr>';
+      }
       h += '</tbody></table></div>';
     });
     if (isLead) {   /* the pen still reaches everyone: crew with no shift this week stand here, ready for a first tap */
@@ -865,8 +917,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= WRITES — leads only, and the functions refuse too ================= */
   async function saveShift() {
     if (!isLead) { say('scEdStatus', 'Only the owner and managers write the schedule — your row is yours to read.'); return false; }
-    var hero = el('scEdHero').value, day = el('scEdDay').value, start = el('scEdStart').value, end = el('scEdEnd').value, station = stationFieldValue();
-    if (!hero || !parseDay(day) || hmMins(start) == null || hmMins(end) == null) { say('scEdStatus', 'A shift needs its person, day, start and end.'); return false; }
+    var openShift = !!el('scEdOpen').checked;
+    var hero = openShift ? '' : el('scEdHero').value, day = el('scEdDay').value, start = el('scEdStart').value, end = el('scEdEnd').value, station = stationFieldValue();
+    if ((!openShift && !hero) || !parseDay(day) || hmMins(start) == null || hmMins(end) == null) { say('scEdStatus', openShift ? 'An open shift still needs its day, start and end.' : 'A shift needs its person, day, start and end.'); return false; }
     if (hmMins(end) === hmMins(start)) { say('scEdStatus', 'Start and end are the same — a shift needs a stretch between them.'); return false; }
     var rec = { v: 1, id: editId || newId(), hero: hero, day: day, start: start, end: end, by: myName, at: Date.now() };
     if (station) rec.station = station;
@@ -874,7 +927,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!row) { say('scEdStatus', 'The shift did not record — check the connection and try once more.'); return false; }
     editId = rec.id;
     await load();
-    say('scEdStatus', '✓ ' + hero + ' — ' + dayShort(day) + ', ' + rangeTxt(rec, false) + ' stands on the week.', true);
+    say('scEdStatus', '✓ ' + (hero || 'Open shift') + ' — ' + dayShort(day) + ', ' + rangeTxt(rec, false) + ' stands on the week.', true);
     return true;
   }
   async function deleteShift() {
@@ -1011,6 +1064,134 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return saveSections(sectionNames().map(function (x) { return x === oldName ? newName : x; }), '✓ "' + oldName + '" is "' + newName + '" now' + (targets.length ? ' — ' + targets.length + (targets.length === 1 ? ' shift' : ' shifts') + ' moved with the name.' : '.'));
   }
 
+  /* ================= 🔁 SHIFT CHANGE REQUESTS — the leads decide =================
+     The asks stand in the same room (shiftchg: / shiftchg-status:,
+     see the header). Pending first; a request whose shift no longer
+     stands as it was — deleted, or re-stood after the ask — is
+     flagged and its Approve is off: the lead denies it, or the
+     requester cancels. Every decision writes its effect, its
+     status, and ONE outbox notify: kind 'shift-change' to the
+     requester, on the same destination rules as publish. All of
+     it writes the REAL room (room()), never the practice floor. */
+  function chgStatusOf(req) { var st = chgStatus[req.id]; return st ? String(st.status || '') : ''; }
+  function reqPending(req) { return !chgStatusOf(req); }
+  function shiftDesc(s) { return s ? (dayShort(s.day) + ', ' + rangeTxt(s, false)) : 'a shift that no longer stands'; }
+  function chgText(r) {
+    var mine = shiftsById[r.shiftId];
+    if (r.kind === 'move' && r.want) return 'Move ' + shiftDesc(mine) + ' → ' + dayShort(r.want.day) + ', ' + fmtHM(r.want.start, false) + ' – ' + fmtHM(r.want.end, false);
+    if (r.kind === 'swap') {
+      var other = shiftsById[r.otherShiftId];
+      return 'Swap with ' + (r.otherHero || 'a teammate') + ' — their ' + (other ? shiftDesc(other) : 'shift (no longer standing)') + ', for ' + (r.hero || 'the requester') + '\'s ' + shiftDesc(mine);
+    }
+    if (r.kind === 'drop') return 'Drop ' + shiftDesc(mine) + ' — post it as open (still ' + (r.hero || 'theirs') + '\'s until grabbed)' + (r.swapOk ? ' · open to a swap instead' : '');
+    return 'Change ' + shiftDesc(mine);
+  }
+  function chgShort(r) {
+    if (r.kind === 'move' && r.want) return 'Move → ' + dayShort(r.want.day) + ', ' + fmtHM(r.want.start, false) + ' – ' + fmtHM(r.want.end, false);
+    if (r.kind === 'swap') return 'Swap with ' + (r.otherHero || 'a teammate');
+    if (r.kind === 'drop') return 'Drop ' + shiftDesc(shiftsById[r.shiftId]);
+    return 'Change ' + shiftDesc(shiftsById[r.shiftId]);
+  }
+  function chgStale(r) {
+    var a = shiftsById[r.shiftId];
+    if (!a) return true;
+    if (a.at && r.at && a.at > r.at) return true;
+    if (r.kind === 'swap') {
+      var b = shiftsById[r.otherShiftId];
+      if (!b) return true;
+      if (b.at && r.at && b.at > r.at) return true;
+    }
+    return false;
+  }
+  function allRequests() {
+    return Object.keys(chgById).map(function (id) { return chgById[id]; })
+      .sort(function (a, b) { return (a.at || 0) - (b.at || 0); });
+  }
+  function renderChg() {
+    var box = el('scChgList'); if (!box) return;
+    var reqs = allRequests();
+    if (!reqs.length) { box.innerHTML = '<p class="empty">No change requests yet — when a crew member asks from their 🗓️ Schedule page, the ask stands here for a lead\'s word.</p>'; return; }
+    var pend = reqs.filter(function (r) { return reqPending(r); });
+    var done = reqs.filter(function (r) { return !reqPending(r); }).reverse();
+    var h = '';
+    pend.forEach(function (r) {
+      var stale = chgStale(r);
+      h += '<div class="scsecrow"><b>' + esc(r.hero) + '</b> — ' + esc(chgText(r))
+        + (r.note ? '<div class="scrole">“' + esc(r.note) + '”</div>' : '')
+        + (stale ? '<div class="scflag">⚠ Shift changed since this request — approve is off; deny it, or the requester can cancel.</div>' : '')
+        + '<div style="margin-top:.35rem"><button class="btn small" data-chgapprove="' + esc(r.id) + '" type="button"' + (stale ? ' disabled' : '') + '>Approve</button> '
+        + '<button class="btn small ghost" data-chgdeny="' + esc(r.id) + '" type="button">Deny</button></div></div>';
+    });
+    done.forEach(function (r) {
+      var st = chgStatus[r.id];
+      var word = st.status === 'approved' ? '✅ Approved' : st.status === 'denied' ? '❌ Denied' : 'Cancelled';
+      h += '<div class="scsecrow"><b>' + esc(r.hero) + '</b> — ' + esc(chgShort(r)) + '<div class="scrole">' + word + (st.by ? ' · by ' + esc(st.by) : '') + '</div></div>';
+    });
+    box.innerHTML = h;
+  }
+  async function chgNotify(r, approved, text) {
+    var rec = pickLogin(logins, r.hero), d = rec ? alertDest(rec) : null;
+    var body;
+    if (r.kind === 'drop') body = approved
+      ? '✅ Your drop request was approved: ' + text + '. It stays yours until someone grabs it.'
+      : '❌ Your drop request was denied: ' + text + '. The shift stays on your schedule.';
+    else body = (approved ? '✅ Your shift change was approved: ' : '❌ Your shift change was denied: ') + text + '.';
+    var out = { v: 1, kind: 'shift-change', channel: d ? d.channel : 'email', to: d ? d.to : '', hero: r.hero, email: rec ? rec.email : '', phone: rec ? rec.phone : '', via: d ? d.channel : 'email', body: body, link: scheduleLink(), at: Date.now(), by: myName, sent: 0 };
+    if (d && d.fallback) out.fallback = 1;
+    return writeRec(room(), 'notify:', out);
+  }
+  async function approveChange(reqId) {
+    if (!isLead) { say('scChgStatus', 'Only the owner and managers decide change requests.'); return false; }
+    var r = chgById[reqId];
+    if (!r || !reqPending(r)) return false;
+    if (chgStale(r)) { say('scChgStatus', 'That shift changed since the request — approve is off. Deny it, or the requester can cancel.'); return false; }
+    var text = chgText(r), now = Date.now(), ok = true;
+    if (r.kind === 'move' && r.want) {
+      var cur = shiftsById[r.shiftId], rec = {};
+      Object.keys(cur).forEach(function (k) { rec[k] = cur[k]; });
+      rec.day = r.want.day; rec.start = r.want.start; rec.end = r.want.end; rec.by = myName; rec.at = now;
+      ok = !!(await writeRec(room(), 'shift:', rec));
+    } else if (r.kind === 'swap') {
+      var a = shiftsById[r.shiftId], b = shiftsById[r.otherShiftId];
+      if (!a || !b) return false;
+      var ra = {}, rb = {};
+      Object.keys(a).forEach(function (k) { ra[k] = a[k]; });
+      Object.keys(b).forEach(function (k) { rb[k] = b[k]; });
+      ra.hero = b.hero || r.otherHero; rb.hero = a.hero;
+      if (b.posted) { delete rb.posted; delete rb.postedBy; delete rb.swapOk; }
+      if (a.posted) { delete ra.posted; delete ra.postedBy; delete ra.swapOk; }
+      ra.by = myName; ra.at = now; rb.by = myName; rb.at = now;
+      ok = !!(await writeRec(room(), 'shift:', ra));
+      if (ok) ok = !!(await writeRec(room(), 'shift:', rb));
+    } else if (r.kind === 'drop') {
+      var cur2 = shiftsById[r.shiftId], rec2 = {};
+      Object.keys(cur2).forEach(function (k) { rec2[k] = cur2[k]; });
+      rec2.posted = 1; rec2.postedBy = r.hero;
+      if (r.swapOk) rec2.swapOk = 1; else delete rec2.swapOk;
+      rec2.by = myName; rec2.at = now;
+      ok = !!(await writeRec(room(), 'shift:', rec2));
+    }
+    if (!ok) { say('scChgStatus', 'The approval stopped partway — check the connection and try once more.'); return false; }
+    var srow = await writeRec(room(), 'shiftchg-status:', { v: 1, id: reqId, status: 'approved', by: myName, at: Date.now() });
+    if (!srow) { say('scChgStatus', 'The decision did not record — check the connection and try once more.'); return false; }
+    await chgNotify(r, true, text);
+    await load();
+    say('scChgStatus', '✓ Approved — ' + r.hero + ' has the word.', true);
+    return true;
+  }
+  async function denyChange(reqId) {
+    if (!isLead) { say('scChgStatus', 'Only the owner and managers decide change requests.'); return false; }
+    var r = chgById[reqId];
+    if (!r || !reqPending(r)) return false;
+    var text = chgText(r);
+    var srow = await writeRec(room(), 'shiftchg-status:', { v: 1, id: reqId, status: 'denied', by: myName, at: Date.now() });
+    if (!srow) { say('scChgStatus', 'The decision did not record — check the connection and try once more.'); return false; }
+    await chgNotify(r, false, text);
+    await load();
+    say('scChgStatus', '✓ Denied — ' + r.hero + ' has the word.', true);
+    return true;
+  }
+
   /* ================= THE EDITOR ================= */
   function fillHeroSelect() {
     var sel = el('scEdHero'); if (!sel) return;
@@ -1023,6 +1204,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     fillHeroSelect();
     if (shift) {
       editId = shift.id;
+      el('scEdOpen').checked = !shift.hero;
+      el('scEdHero').disabled = !shift.hero;
       el('scEdHero').value = shift.hero; el('scEdDay').value = shift.day;
       el('scEdStart').value = shift.start; el('scEdEnd').value = shift.end;
       setStationField(shift.station || '');
@@ -1030,6 +1213,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       el('scEdDelete').style.display = '';
     } else {
       editId = null;
+      el('scEdOpen').checked = false;
+      el('scEdHero').disabled = false;
       if (hero) el('scEdHero').value = hero;
       el('scEdDay').value = day || weekStart;
       if (!el('scEdStart').value) el('scEdStart').value = '09:00';
@@ -1042,6 +1227,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function clearEditor() {
     editId = null;
+    el('scEdOpen').checked = false;
+    el('scEdHero').disabled = false;
     el('scEdTitle').textContent = '✏️ New shift';
     el('scEdDelete').style.display = 'none';
     setStationField('');
@@ -1052,6 +1239,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (rib) rib.style.display = trainingOn ? 'block' : 'none';
     document.body.classList.toggle('train-on', !!trainingOn);
     renderGrid();
+    renderChg();
     if (isLead) { fillHeroSelect(); fillSectionPicker(); renderSections(); }
   }
 
@@ -1112,10 +1300,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       el('scPublishCard').style.display = 'none';
       el('scEmailCard').style.display = 'none';
       el('scSectionsCard').style.display = 'none';
+      el('scChgCard').style.display = 'none';
       return;
     }
     el('scLeadWall').style.display = 'none';
     el('scPublishCard').style.display = '';
+    el('scChgCard').style.display = '';
     await load();
     openEditor(null, weekStart, null);
   }
@@ -1146,6 +1336,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('scEdDelete').addEventListener('click', deleteShift);
     el('scEdNew').addEventListener('click', function () { clearEditor(); say('scEdStatus', ''); });
     el('scPublish').addEventListener('click', publishWeek);
+    el('scEdOpen').addEventListener('change', function () { el('scEdHero').disabled = !!el('scEdOpen').checked; });
+    document.addEventListener('click', function (ev) {
+      var t = ev.target && ev.target.closest ? ev.target.closest('[data-chgapprove],[data-chgdeny]') : null;
+      if (!t || !isLead) return;
+      if (t.getAttribute('data-chgapprove')) approveChange(t.getAttribute('data-chgapprove'));
+      else if (t.getAttribute('data-chgdeny')) denyChange(t.getAttribute('data-chgdeny'));
+    });
     el('scSecAdd').addEventListener('click', addSection);
     el('scEdStation').addEventListener('change', syncStationCustom);
     el('scPrint').addEventListener('click', function () { try { window.print(); } catch (e) {} });
@@ -1192,8 +1389,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= TEST HOOK ================= */
   window.__powScheduler = {
     state: function () { return { isLead: isLead, myName: myName, myRole: myRole, trainingOn: trainingOn, weekStart: weekStart, roster: roster.map(function (r) { return r.hero; }) }; },
-    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, emailSubject: emailSubject, emailBody: emailBody, personText: personText, people: people, areasInWeek: areasInWeek, areaHours: areaHours, areaOf: areaOf, shiftsInArea: shiftsInArea, areaPlannedHours: areaPlannedHours, sectionNames: sectionNames },
-    actions: { saveShift: saveShift, deleteShift: deleteShift, publishWeek: publishWeek, addSection: addSection, removeSection: removeSection, renameSection: renameSection, openEditor: openEditor, load: load,
+    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, emailSubject: emailSubject, emailBody: emailBody, personText: personText, people: people, areasInWeek: areasInWeek, areaHours: areaHours, areaOf: areaOf, shiftsInArea: shiftsInArea, areaPlannedHours: areaPlannedHours, sectionNames: sectionNames,
+      requests: function () { return allRequests().map(function (r) { return { req: r, status: chgStatusOf(r), stale: chgStale(r) }; }); } },
+    actions: { saveShift: saveShift, deleteShift: deleteShift, publishWeek: publishWeek, addSection: addSection, removeSection: removeSection, renameSection: renameSection, openEditor: openEditor, approveChange: approveChange, denyChange: denyChange, load: load,
       setWeek: function (monday) { weekStart = mondayOf(monday); renderAll(); } }
   };
 })();
