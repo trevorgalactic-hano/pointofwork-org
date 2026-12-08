@@ -2260,6 +2260,7 @@ function fetchRoom(room, limit) {
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
       var html = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' + orderModsHtml(o) +
+        (lkStoreOrdersFor(e.row.id, roomRows).length ? '<div class="onote">' + lkStoreHtml(e.row.id, roomRows) + '</div>' : '') +
         (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
         '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
@@ -3211,6 +3212,17 @@ function fetchRoom(room, limit) {
   function spZoneFor(e, payMap, claimMap, sentMap) {
     var o = e.o, oid = e.row.id;
     if (payMap[oid]) return null;                        /* already paid — the board stands as it was */
+    if (o.via === 'shop' && o.id) {                       /* 🧾 POW-TABLINK: an ON TAB store order takes no payment of its own */
+      var lkZ = lkLinkFor(o.id, roomRows);
+      if (lkZ) {
+        if (payMap[String(lkZ.tab)]) return null;       /* settled through its tab */
+        var zoneT = document.createElement('div'); zoneT.className = 'spzone';
+        var noteT = document.createElement('div'); noteT.className = 'onote';
+        noteT.textContent = '🧾 This store order is on a standing tab — it closes when that tab is paid.';
+        zoneT.appendChild(noteT);
+        return zoneT;
+      }
+    }
     var sent = sentMap[oid] || null, claim = claimMap[oid] || null;
     var link = spTabLink(oid);   /* POW-TABFLOW: the tab window always stands — the zone shows on it, provider link or none */
     var zone = document.createElement('div'); zone.className = 'spzone';
@@ -3298,6 +3310,47 @@ function fetchRoom(room, limit) {
     });
     return q;
   }
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order can ride a standing
+     tab — tablink:{v:1, oid:<store order id>, tab:<the tab order's room
+     row id>, by, at} stands in the same room, append-only, the latest
+     word per store order standing; the placed order is never rewritten.
+     The tab's bill gains the attached store orders' totals below, so
+     every surface reading this math — the board, the settle zone, the
+     Tab Manager, the guest receipts — settles everything together with
+     one pay: on the tab. Store items are never manager-adjusted here
+     (they are separate orders) and never split across parts: they stay
+     with the tab's bill as a whole. */
+  function lkParseTablink(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function lkLinkFor(storeOid, rows) {
+    var found = null;
+    (rows || []).forEach(function (r) { if (found) return; var lk = lkParseTablink(r.body); if (lk && String(lk.oid) === String(storeOid)) found = lk; });
+    return found;
+  }
+  function lkStoreOrdersFor(tabOid, rows) {
+    var links = {}, out = [];
+    (rows || []).forEach(function (r) { var lk = lkParseTablink(r.body); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; });
+    (rows || []).forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || o.via !== 'shop' || !o.id) return;
+      var lk = links[String(o.id)];
+      if (lk && String(lk.tab) === String(tabOid)) out.push({ row: r, o: o });
+    });
+    return out;
+  }
+  function lkStoreSum(tabOid, rows) {
+    return round2(lkStoreOrdersFor(tabOid, rows).reduce(function (sum, e) { return sum + (Number(e.o.total) || 0); }, 0));
+  }
+  function lkStoreHtml(tabOid, rows) {
+    var so = lkStoreOrdersFor(tabOid, rows);
+    if (!so.length) return '';
+    var parts = [];
+    so.forEach(function (se) { (se.o.items || []).forEach(function (it) { parts.push((+it.qty || 1) + ' × ' + esc(it.name)); }); });
+    return '🛍️ From the store: ' + parts.join(' · ') + ' — <b>' + money(lkStoreSum(tabOid, rows)) + '</b> rides this tab';
+  }
   function spAdjustMath(o, oid, rows) {
     var removed = 0, discs = [];
     spAdjustmentsFor(oid, rows).forEach(function (a) {
@@ -3315,7 +3368,10 @@ function fetchRoom(room, limit) {
     dsum = round2(dsum);
     var eff = round2(post - dsum);
     if (eff < 0) eff = 0;
-    return { removed: removed, post: post, discounts: dsum, eff: eff };
+    var storeOrders = lkStoreOrdersFor(oid, rows);
+    var storeSum = round2(storeOrders.reduce(function (sum, e) { return sum + (Number(e.o.total) || 0); }, 0));
+    eff = round2(eff + storeSum);
+    return { removed: removed, post: post, discounts: dsum, eff: eff, store: storeSum, storeOrders: storeOrders };
   }
   function spEffTotal(o, oid, rows) { return spAdjustMath(o, oid, rows).eff; }
   function spParseGift(body) {
@@ -3510,6 +3566,11 @@ function fetchRoom(room, limit) {
       tot.innerHTML = 'Adjusted total: <b>' + money(math.eff) + '</b>' + (math.eff !== round2(Number(o.total) || 0) ? ' (was ' + money(o.total) + ')' : '');
       list.appendChild(tot);
       zone.appendChild(list);
+    }
+    if (math.storeOrders && math.storeOrders.length) {
+      var stNote = document.createElement('div'); stNote.className = 'onote'; stNote.style.marginTop = '.45rem';
+      stNote.innerHTML = lkStoreHtml(oid, roomRows) + ' — store items are separate orders; they settle with this tab and take no manager fix here.';
+      zone.appendChild(stNote);
     }
     o.items.forEach(function (it) {
       var row = document.createElement('div');
@@ -4425,6 +4486,11 @@ function fetchRoom(room, limit) {
     L.push('Order #' + o.n + (o.forName && o.forName !== 'the counter' ? ' · for ' + o.forName : ''));
     L.push('--------------------------------');
     o.items.forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); });
+    var soAtt = lkStoreOrdersFor(oid, roomRows);
+    if (soAtt.length) {
+      L.push('From the store (on this tab):');
+      soAtt.forEach(function (se) { (se.o.items || []).forEach(function (it) { L.push(it.qty + ' × ' + it.name + ' — ' + money(round2((Number(it.price) || 0) * it.qty))); }); });
+    }
     L.push('--------------------------------');
     var sub = (typeof o.subtotal === 'number') ? o.subtotal : o.total;
     L.push('Subtotal: ' + money(sub));
@@ -4901,7 +4967,12 @@ function fetchRoom(room, limit) {
     var m = tmMaps(rows);
     return m.orders.filter(function (e) {
       var s = m.statusByOid[e.row.id];
-      return !m.payByOid[e.row.id] && !(s && s.st === 'VOID');
+      if (m.payByOid[e.row.id] || (s && s.st === 'VOID')) return false;
+      if (e.o.via === 'shop' && e.o.id) {   /* 🧾 POW-TABLINK: an attached store order rides its tab's card, never its own */
+        var lkT = lkLinkFor(e.o.id, rows);
+        if (lkT && m.orders.some(function (x) { return String(x.row.id) === String(lkT.tab); })) return false;
+      }
+      return true;
     }).map(function (e) {
       var s = m.statusByOid[e.row.id];
       return { e: e, st: s ? s.st : 'NEW', claim: m.claimByOid[e.row.id] || null, closereq: m.closeReqByOid[e.row.id] || null, guestTip: spGuestTipFor(e.row.id, rows), total: spEffTotal(e.o, e.row.id, rows) };
@@ -4987,6 +5058,7 @@ function fetchRoom(room, limit) {
       var holder = ttHolder(e, roomRows);
       div.innerHTML = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' + orderModsHtml(o) +
+        (lkStoreOrdersFor(e.row.id, roomRows).length ? '<div class="onote">' + lkStoreHtml(e.row.id, roomRows) + '</div>' : '') +
         '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
         (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '') +
         (t.guestTip ? '<div class="onote">💚 Guest tip picked: ' + money(t.guestTip.amt) + '</div>' : '');
