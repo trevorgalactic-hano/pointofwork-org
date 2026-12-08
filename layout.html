@@ -237,9 +237,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card">
       <h2>🗺️ The floor</h2>
+      <div id="layFloorPickRow"></div>
       <p class="glance" id="layGlance"></p>
       <div id="layFloorBox"><p class="empty">Reading the floor…</p></div>
-      <p class="fineprint" style="margin:.7rem 0 0">Tap any table to see its tab. The floor is one grid of 12 × 8 — one floor per workplace.</p>
+      <p class="fineprint" style="margin:.7rem 0 0">Tap any table to see its tab. Each floor is one grid of 12 × 8 — a larger business can lay out several floors, and everyone picks the floor they're on above.</p>
     </div>
 
     <div id="layEditWrap"></div>
@@ -295,11 +296,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
    Records ride the workplace's ORDERS room (orders:<slug>:<code>) — no
    new rooms:
-     layout:    {v:1, tables:[{id, label, x, y, shape, seats}], by, at}
-                — ONE record, latest wins. Every save re-writes the whole
-                floor (it is one floor, one record). The grid is 12 × 8
-                cells; x/y are grid cells; a booth spans 2 cells wide.
-                shape: "square" | "round" | "booth" | "stool".
+     layout:    {v:2, floors:[{id, name, tables:[{id, label, x, y,
+                shape, seats}]}], by, at} — ONE record, latest wins, and
+                every save re-writes it whole. SEVERAL FLOORS ride the
+                one record (Trevor's order, Dec 8, 2026: "build multiple
+                floors for layout and they can choose what floor they
+                are on"); each floor is its own 12 × 8 grid — x/y are
+                grid cells, a booth spans 2 cells wide, shape is
+                "square" | "round" | "booth" | "stool". A standing
+                single-floor record ({v:1, tables:[...]}) still reads —
+                as that one floor, named Floor 1 — with no rewrite; the
+                first save under this build writes the v2 shape. In a
+                business with more than one floor, a table's public
+                name — its guest link, its orders' For, its tab, its
+                kitchen ticket — is "<Floor> · <Label>", so two floors
+                can each stand a Table 5 and never mix; with one floor
+                the public name is the label alone, exactly as before.
      tab:       {v:1, table:<label>, by, at} — a tab opened ahead of its
                 first order, from the table's view on this page.
      tab-close: {v:1, table:<label>, by, at} — the tab is settled and
@@ -399,12 +411,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var seats = Math.max(1, Math.min(20, Math.floor(Number(t.seats) || 1)));
     return { id: String(t.id), label: String(t.label == null ? '' : t.label), x: x, y: y, shape: shape, seats: seats };
   }
+  function cleanFloor(f, i) {
+    if (!f || typeof f !== 'object') return null;
+    var tables = [];
+    (Array.isArray(f.tables) ? f.tables : []).forEach(function (t) { var c = cleanTable(t); if (c) tables.push(c); });
+    return { id: String(f.id || ('fl' + (i + 1))), name: trim(f.name) || ('Floor ' + (i + 1)), tables: tables };
+  }
   function parseLayout(body) {
     var o = jparse(body, 'layout:');
-    if (!o || !Array.isArray(o.tables)) return null;
-    var tables = [];
-    o.tables.forEach(function (t) { var c = cleanTable(t); if (c) tables.push(c); });
-    return { v: 1, tables: tables, by: o.by || '', at: o.at || 0 };
+    if (!o) return null;
+    if (Array.isArray(o.floors)) {
+      /* the multi-floor shape: {v:2, floors:[{id, name, tables}], by, at} */
+      var floors = [], seenIds = {};
+      o.floors.forEach(function (f, i) { var c = cleanFloor(f, i); if (c && !seenIds[c.id]) { seenIds[c.id] = 1; floors.push(c); } });
+      return { v: 2, floors: floors, by: o.by || '', at: o.at || 0 };
+    }
+    if (Array.isArray(o.tables)) {
+      /* a standing single-floor record reads as that one floor, named
+         Floor 1 — zero data rewrite; the first save writes v2 */
+      var tables = [];
+      o.tables.forEach(function (t) { var c = cleanTable(t); if (c) tables.push(c); });
+      return { v: 2, floors: [{ id: 'f1', name: 'Floor 1', tables: tables }], by: o.by || '', at: o.at || 0 };
+    }
+    return null;
   }
   function parseTab(body) { var o = jparse(body, 'tab:'); return (o && o.table) ? o : null; }
   function parseTabClose(body) { var o = jparse(body, 'tab-close:'); return (o && o.table) ? o : null; }
@@ -474,6 +503,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var roomRows = [];          /* the orders room, newest first */
   var layoutRec = null;       /* the latest layout: record, or null */
   var floorTables = [];       /* the working copy the floor renders */
+  var floorList = [];         /* every floor of the standing record: [{id, name, tables}] */
+  var curFloorId = '';        /* the floor this page stands on */
+  var renamingFloor = false;  /* the inline floor rename stands open */
+  var delFloorId = '';        /* a floor delete waiting on its confirm tap */
   var tabWords = {};          /* labelKey -> {kind:'open'|'close', rec} — newest word per label */
   var myLeadRole = '';
   var selectedId = null;      /* the table standing in the builder */
@@ -510,9 +543,17 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     layoutRec = lay;
     tabWords = words;
     if (!dirty) {
-      floorTables = lay ? lay.tables.map(function (t) { return { id: t.id, label: t.label, x: t.x, y: t.y, shape: t.shape, seats: t.seats }; }) : [];
+      floorList = lay ? lay.floors.map(function (f) {
+        return { id: f.id, name: f.name, tables: f.tables.map(function (t) { return { id: t.id, label: t.label, x: t.x, y: t.y, shape: t.shape, seats: t.seats }; }) };
+      }) : [];
+      if (!floorList.some(function (f) { return f.id === curFloorId; })) {
+        curFloorId = storedFloorId() || (floorList.length ? floorList[0].id : '');
+      }
+      var cfNow = curFloor();
+      floorTables = cfNow ? cfNow.tables.map(function (t) { return { id: t.id, label: t.label, x: t.x, y: t.y, shape: t.shape, seats: t.seats }; }) : [];
       if (selectedId && !floorTables.some(function (t) { return t.id === selectedId; })) selectedId = null;
       if (openTabId && !floorTables.some(function (t) { return t.id === openTabId; })) openTabId = null;
+      publishFloorSel();
     }
     /* my own seat at THIS workplace: my standing powlogin: seat for
        (my uid, this workplace), folded with seat-off: — the seat
@@ -596,15 +637,71 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return { live: live, settled: settled, items: items, total: total, tookMine: tookMine };
   }
   function tabState(table) {
-    var d = ordersForLabel(table.label);
+    var d = ordersForLabel(pubName(table.label));
     if (d.live.length) return { state: 'open', working: true, d: d, rec: null };
-    var w = tabWords[labelKey(table.label)];
+    var w = tabWords[labelKey(pubName(table.label))];
     if (w && w.kind === 'open') return { state: 'open', working: false, d: d, rec: w.rec };
     return { state: 'clear', working: false, d: d, rec: null };
   }
   function tableById(id) {
     for (var i = 0; i < floorTables.length; i++) if (floorTables[i].id === id) return floorTables[i];
     return null;
+  }
+
+  /* ---------- floors: one record, several grids ----------
+     The switcher is for EVERY seat — viewing is never gated. The
+     builder actions that change floors (add / rename / delete) ride
+     the same write path as Save, and that path checks the seat
+     itself. The selection is published on window.__powFloorSel (and
+     kept per workplace on this device) so the QR cards below deal
+     the floor the page stands on. */
+  function curFloor() {
+    for (var i = 0; i < floorList.length; i++) if (floorList[i].id === curFloorId) return floorList[i];
+    return null;
+  }
+  function multiFloor() { return floorList.length > 1; }
+  function pubName(label) {
+    var f = curFloor();
+    return (multiFloor() && f) ? (f.name + ' · ' + label) : label;
+  }
+  function copyTables(ts) { return ts.map(function (t) { return { id: t.id, label: t.label, x: t.x, y: t.y, shape: t.shape, seats: t.seats }; }); }
+  function syncWorking() {
+    /* fold the working copy back into its floor before any floor
+       move or save, so nothing built is ever left behind */
+    var f = curFloor();
+    if (!f) {
+      /* no floor stands yet: the working copy IS the first floor,
+         exactly as the single-floor page behaved */
+      floorList = [{ id: 'f1', name: 'Floor 1', tables: copyTables(floorTables) }];
+      curFloorId = 'f1';
+      return;
+    }
+    f.tables = copyTables(floorTables);
+  }
+  function storedFloorId() {
+    try {
+      var st = JSON.parse(localStorage.getItem('powLayoutFloorV1') || 'null');
+      if (st && cur && st.room === ordersRoom(cur) && st.id && floorList.some(function (f) { return f.id === st.id; })) return st.id;
+    } catch (e) {}
+    return '';
+  }
+  function publishFloorSel() {
+    var f = curFloor();
+    var sel = { id: f ? f.id : '', name: f ? f.name : '', count: floorList.length, room: cur ? ordersRoom(cur) : '' };
+    window.__powFloorSel = sel;
+    try { localStorage.setItem('powLayoutFloorV1', JSON.stringify(sel)); } catch (e) {}
+    try { window.dispatchEvent(new window.CustomEvent('powfloorchange', { detail: sel })); } catch (e) {}
+  }
+  function selectFloor(id) {
+    if (!id || id === curFloorId) return;
+    syncWorking();
+    curFloorId = id;
+    var f = curFloor();
+    floorTables = f ? copyTables(f.tables) : [];
+    selectedId = null; openTabId = null;
+    renamingFloor = false; delFloorId = '';
+    publishFloorSel();
+    render();
   }
   /* ---------- the workplace picker ---------- */
   function renderPicker() {
@@ -627,6 +724,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function pickWorkplace(k) {
     cur = k;
     loaded = false; dirty = false; selectedId = null; openTabId = null; layoutRec = null; floorTables = []; tabWords = {};
+    floorList = []; curFloorId = ''; renamingFloor = false; delFloorId = '';
     render(); subscribe(); loadAll();
   }
   $('laySelect').addEventListener('change', function () {
@@ -669,15 +767,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace and its floor stands here.</p>'; glance.textContent = ''; return; }
     if (!loaded) { box.innerHTML = '<p class="empty">Reading the floor…</p>'; glance.textContent = ''; return; }
     if (!floorTables.length) {
+      var noneStanding = !floorList.length;
       box.innerHTML = '<div class="floorempty">' + (myLeadRole
-        ? 'The floor is empty — add the first table below and drag it into place.'
-        : 'No floor laid out yet — the owner or a manager builds it here.') + '</div>';
-      glance.textContent = '';
+        ? (noneStanding ? 'The floor is empty — add the first table below and drag it into place.' : 'This floor is empty — add its first table below and drag it into place.')
+        : (noneStanding ? 'No floor laid out yet — the owner or a manager builds it here.' : 'No tables on this floor yet — the owner or a manager builds it here.')) + '</div>';
+      glance.textContent = (multiFloor() && curFloor()) ? '🏢 ' + curFloor().name : '';
       return;
     }
     var working = 0;
     floorTables.forEach(function (t) { if (tabState(t).state === 'open') working++; });
-    glance.textContent = '🍽️ ' + working + ' of ' + floorTables.length + (floorTables.length === 1 ? ' table' : ' tables') + ' working right now' + (dirty ? ' · unsaved changes on this device' : '');
+    glance.textContent = ((multiFloor() && curFloor()) ? '🏢 ' + curFloor().name + ' · ' : '') + '🍽️ ' + working + ' of ' + floorTables.length + (floorTables.length === 1 ? ' table' : ' tables') + ' working right now' + (dirty ? ' · unsaved changes on this device' : '');
     box.innerHTML = '<div class="floor" id="layFloor">' + floorTables.map(tileHTML).join('') + '</div>';
     bindFloor();
   }
@@ -740,6 +839,62 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (openTab) { var c = $('layTabCard'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); }
   }
 
+  /* ---------- the floor switcher — every seat picks the floor
+     they're on; leads also name, add and delete floors here. The
+     name/delete actions write through writeFloors, which checks
+     the seat in the write path itself. ---------- */
+  function renderFloorPick() {
+    var row = $('layFloorPickRow');
+    if (!row) return;
+    if (!cur || !loaded || !floorList.length) { row.innerHTML = ''; return; }
+    var f = curFloor();
+    if (!f) { row.innerHTML = ''; return; }
+    if (renamingFloor && myLeadRole) {
+      row.innerHTML = '<div class="fld" style="margin:0 0 .6rem"><label for="layFloorName"><b>Floor name</b> — in your own words</label>' +
+        '<input type="text" id="layFloorName" maxlength="40" value="' + esc(f.name) + '" autocomplete="off"></div>' +
+        '<div class="btnrow" style="margin:0 0 .6rem"><button class="btn small" id="layFloorNameSave" type="button">💾 Save the name</button>' +
+        '<button class="btn small ghost" id="layFloorNameCancel" type="button">Cancel</button></div>';
+      var inp = $('layFloorName');
+      $('layFloorNameSave').addEventListener('click', function () {
+        var nm = trim(inp.value);
+        if (!nm) { try { inp.focus(); } catch (e) {} return; }
+        renameFloorTo(nm);
+      });
+      $('layFloorNameCancel').addEventListener('click', function () { renamingFloor = false; renderFloorPick(); });
+      try { inp.focus(); inp.select(); } catch (e) {}
+      return;
+    }
+    if (delFloorId === f.id && myLeadRole) {
+      row.innerHTML = '<p class="fineprint" style="margin:0 0 .4rem">🗑️ Delete <b>' + esc(f.name) + '</b> and every table on it? ' + (floorList.length === 1 ? 'It is the only floor — the page goes back to no floor laid out.' : 'The other floors stand untouched.') + '</p>' +
+        '<div class="btnrow" style="margin:0 0 .6rem"><button class="btn small" id="layFloorDelYes" type="button">Yes — delete ' + esc(f.name) + '</button>' +
+        '<button class="btn small ghost" id="layFloorDelNo" type="button">Keep it</button></div>';
+      $('layFloorDelYes').addEventListener('click', function () { deleteFloor(f.id); });
+      $('layFloorDelNo').addEventListener('click', function () { delFloorId = ''; renderFloorPick(); });
+      return;
+    }
+    var h = '<div class="btnrow" style="margin:0 0 .6rem;align-items:center">';
+    if (floorList.length > 1) {
+      h += '<span class="fld" style="margin:0"><label for="layFloorPick" style="display:block"><b>Floor</b> — the floor you\'re on</label>' +
+        '<select id="layFloorPick">' + floorList.map(function (fl) { return '<option value="' + esc(fl.id) + '"' + (fl.id === f.id ? ' selected' : '') + '>' + esc(fl.name) + '</option>'; }).join('') + '</select></span>';
+    } else {
+      h += '<span class="fineprint" style="margin:0">🏢 Floor: <b>' + esc(f.name) + '</b></span>';
+    }
+    if (myLeadRole) {
+      h += '<button class="btn small ghost" id="layFloorRename" type="button">✏️ Edit name</button>' +
+        '<button class="btn small ghost" id="layFloorAdd" type="button">➕ Add a floor</button>' +
+        '<button class="btn small ghost" id="layFloorDel" type="button">🗑️ Delete this floor</button>';
+    }
+    h += '</div>';
+    row.innerHTML = h;
+    var pick = $('layFloorPick');
+    if (pick) pick.addEventListener('change', function () { selectFloor(this.value); });
+    if (myLeadRole) {
+      $('layFloorRename').addEventListener('click', function () { renamingFloor = true; delFloorId = ''; renderFloorPick(); });
+      $('layFloorAdd').addEventListener('click', addFloor);
+      $('layFloorDel').addEventListener('click', function () { delFloorId = f.id; renderFloorPick(); });
+    }
+  }
+
   /* ---------- the builder (lead seats only — never in anyone else's DOM) ---------- */
   function renderEditor() {
     var wrap = $('layEditWrap');
@@ -751,8 +906,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       return;
     }
     var sel = selectedId ? tableById(selectedId) : null;
-    var h = '<div class="card"><h2>🏗️ Build the floor</h2>' +
-      '<p class="fineprint" style="margin-top:0">👑 You hold the <b>' + esc(myLeadRole) + '</b> seat at ' + esc(kitEst(cur)) + ' — you lay out this workplace\'s floor. Drag a table to move it; tap it to name it. One floor, one record: every save writes the whole floor.</p>' +
+    var h = '<div class="card"><h2>🏗️ Build the floor' + ((multiFloor() && curFloor()) ? ' — ' + esc(curFloor().name) : '') + '</h2>' +
+      '<p class="fineprint" style="margin-top:0">👑 You hold the <b>' + esc(myLeadRole) + '</b> seat at ' + esc(kitEst(cur)) + ' — you lay out this workplace\'s ' + (multiFloor() ? 'floors' : 'floor') + '. Drag a table to move it; tap it to name it. One record holds ' + (multiFloor() ? 'every floor' : 'the whole floor') + ': every save writes it all.</p>' +
       '<div class="btnrow" style="margin-top:0"><button class="btn small" id="layAdd" type="button">➕ Add a table</button></div>';
     if (sel) {
       h += '<div class="grid2">' +
@@ -819,28 +974,74 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     dirty = true;
     render();
   }
-  function saveFloor() {
+  function snapshotFloors() {
+    return floorList.map(function (f) {
+      return { id: f.id, name: trim(f.name) || 'Floor', tables: f.tables.map(function (t) {
+        return { id: t.id, label: trim(t.label) || 'Table', x: t.x, y: t.y, shape: t.shape, seats: t.seats };
+      }) };
+    });
+  }
+  /* THE write path for the floor record — Save, add-a-floor, rename
+     and delete all land here, and it checks the seat itself, not
+     just the render: a forced write from a non-lead writes nothing
+     and says so in plain words. */
+  function writeFloors(doneMsg) {
     if (!cur) return;
     if (!myLeadRole) {
-      /* the write path checks the seat itself, not just the render —
-         a forced save from a non-lead writes nothing and says so */
-      editStatus = 'Only the owner or a manager of this workplace lays out its floor — your seat here doesn\'t carry the builder, so nothing was saved.';
+      editStatus = 'Only the owner or a manager of this workplace lays out its floors — your seat here doesn\'t carry the builder, so nothing was saved.';
       renderEditor();
       return;
     }
-    var tables = floorTables.map(function (t) {
-      return { id: t.id, label: trim(t.label) || 'Table', x: t.x, y: t.y, shape: t.shape, seats: t.seats };
-    });
-    editStatus = 'Saving the floor…';
+    var floors = snapshotFloors();
+    var total = 0;
+    floors.forEach(function (f) { total += f.tables.length; });
+    editStatus = 'Saving…';
     renderEditor();
-    writeRec('layout:', { v: 1, tables: tables, by: myName, at: Date.now() }, function (row) {
+    writeRec('layout:', { v: 2, floors: floors, by: myName, at: Date.now() }, function (row) {
       if (!row) { editStatus = 'It could not be saved — check your connection and try again.'; renderEditor(); return; }
       dirty = false;
-      floorTables = tables;
-      editStatus = '💾 Saved — the whole floor, ' + tables.length + (tables.length === 1 ? ' table' : ' tables') + ', in one record.';
-      renderEditor();
+      floorList = floors;
+      editStatus = doneMsg || (floors.length === 1
+        ? '💾 Saved — the whole floor, ' + total + (total === 1 ? ' table' : ' tables') + ', in one record.'
+        : '💾 Saved — ' + floors.length + ' floors, ' + total + (total === 1 ? ' table' : ' tables') + ' in all, in one record.');
+      publishFloorSel();
+      render();
       loadAll();
     });
+  }
+  function saveFloor() { syncWorking(); writeFloors(null); }
+  function addFloor() {
+    syncWorking();
+    var n = floorList.length + 1, name = 'Floor ' + n, seen = {};
+    floorList.forEach(function (f) { seen[labelKey(f.name)] = 1; });
+    while (seen[labelKey(name)]) { n++; name = 'Floor ' + n; }
+    var f = { id: newId('fl'), name: name, tables: [] };
+    floorList.push(f);
+    curFloorId = f.id;
+    floorTables = [];
+    selectedId = null; openTabId = null;
+    writeFloors('🏢 ' + name + ' added — it stands empty; build its floor, then Save.');
+  }
+  function renameFloorTo(name) {
+    syncWorking();
+    var f = curFloor();
+    renamingFloor = false;
+    if (!f) { renderFloorPick(); return; }
+    f.name = name;
+    writeFloors('✏️ This floor is now called ' + name + '.');
+  }
+  function deleteFloor(id) {
+    syncWorking();
+    var gone = null;
+    floorList = floorList.filter(function (f) { if (f.id === id) { gone = f; return false; } return true; });
+    if (curFloorId === id) {
+      curFloorId = floorList.length ? floorList[0].id : '';
+      var f = curFloor();
+      floorTables = f ? copyTables(f.tables) : [];
+      selectedId = null; openTabId = null;
+    }
+    delFloorId = '';
+    writeFloors(gone ? ('🗑️ ' + gone.name + ' is deleted.') : null);
   }
 
   /* ---------- the tab view ---------- */
@@ -892,7 +1093,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (openBtn) openBtn.addEventListener('click', function () {
       var s2 = $('layTabStatus');
       s2.textContent = 'Opening the tab…';
-      writeRec('tab:', { v: 1, table: t.label, by: myName, at: Date.now() }, function (row) {
+      writeRec('tab:', { v: 1, table: pubName(t.label), by: myName, at: Date.now() }, function (row) {
         if (!row) { s2.textContent = 'It could not be written — check your connection and try again.'; return; }
         loadAll();
       });
@@ -900,7 +1101,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (closeBtn) closeBtn.addEventListener('click', function () {
       var s2 = $('layTabStatus');
       s2.textContent = 'Closing the tab…';
-      writeRec('tab-close:', { v: 1, table: t.label, by: myName, at: Date.now() }, function (row) {
+      writeRec('tab-close:', { v: 1, table: pubName(t.label), by: myName, at: Date.now() }, function (row) {
         if (!row) { s2.textContent = 'It could not be written — check your connection and try again.'; return; }
         loadAll();
       });
@@ -912,6 +1113,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function render() {
     renderPicker();
     if (cur) $('layPurpose').textContent = '🗺️ LAYOUT — the floor at ' + kitEst(cur) + ', and every table\'s tab.';
+    renderFloorPick();
     renderFloor();
     renderEditor();
     renderTab();
@@ -1283,7 +1485,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
    plus &table=<label> on a table's own card. Dining tables carry one
    card each; bar seating — an element shaped as a bar stool — carries
    one card PER SEAT, &table=<the bar's label>&seat=<n>, because a bar
-   has a QR at each seat (Trevor, Dec 8, 2026). The QR is drawn on-device
+   has a QR at each seat (Trevor, Dec 8, 2026). When the workplace
+   stands SEVERAL floors, the cards follow the floor the page stands
+   on (the switcher above, published as window.__powFloorSel) and a
+   table's link also carries &floor=<the floor's name>, so the
+   order's For reads "<Floor> · <Table>" and two floors' Table 5s
+   never mix; with one floor the links are exactly as they were.
+   The QR is drawn on-device
    by the vendored GALAQR renderer — no CDN, no outside service, and the
    link it encodes is printed under the code so a human can check it.
    The block is self-contained (its own reader of the orders room), so
@@ -1317,8 +1525,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     return kits[0];
   }
-  function menuLink(k, table, seat) {
+  function menuLink(k, table, seat, floor) {
     var u = location.origin + '/menu?wp=' + encodeURIComponent(kitEst(k) || kitChannel(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code));
+    if (table && floor) u += '&floor=' + encodeURIComponent(floor);
     if (table) u += '&table=' + encodeURIComponent(table);
     if (seat) u += '&seat=' + encodeURIComponent(seat);
     return u;
@@ -1349,13 +1558,33 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     setTimeout(function () { try { w.print(); } catch (e) {} }, 400);
   }
   var lastCards = [];
-  function render(k, tables, settings) {
+  function parseFloors(L) {
+    if (!L || typeof L !== 'object') return [];
+    if (Array.isArray(L.floors)) {
+      return L.floors.map(function (f, i) {
+        if (!f || typeof f !== 'object') return null;
+        return { id: String(f.id || ('fl' + (i + 1))), name: trim(f.name) || ('Floor ' + (i + 1)), tables: Array.isArray(f.tables) ? f.tables : [] };
+      }).filter(function (f) { return !!f; });
+    }
+    if (Array.isArray(L.tables)) return [{ id: 'f1', name: 'Floor 1', tables: L.tables }];
+    return [];
+  }
+  function render(k, floors, settings) {
     var biz = kitEst(k) || kitChannel(k);
     gridEl.innerHTML = '';
     lastCards = [];
+    floors = floors || [];
+    var sel = null;
+    try { sel = window.__powFloorSel || null; } catch (e) {}
+    var chosen = null;
+    if (sel && sel.id) for (var ci = 0; ci < floors.length; ci++) if (floors[ci].id === sel.id) chosen = floors[ci];
+    if (!chosen) chosen = floors[0] || null;
+    var tables = chosen ? (chosen.tables || []) : [];
+    var floorName = (floors.length > 1 && chosen) ? chosen.name : '';
     function addCard(tableLabel, seat) {
-      var link = menuLink(k, tableLabel, seat);
+      var link = menuLink(k, tableLabel, seat, floorName);
       var title = seat ? (tableLabel + ' · Seat ' + seat) : tableLabel;
+      if (floorName && tableLabel) title = floorName + ' · ' + title;
       var card = document.createElement('div'); card.className = 'powqr-card';
       var b = document.createElement('div'); b.className = 'pq-biz'; b.textContent = biz;
       var t = document.createElement('div'); t.className = 'pq-table'; t.textContent = title || '🍽️ The whole menu — any table, the counter, to go';
@@ -1399,19 +1628,20 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var room = ordersRoom(k);
     sb.from('chat_messages').select('id,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(300)
       .then(function (r) {
-        var tables = [], settings = null;
+        var floors = [], settings = null, laySeen = false;
         var rows = (r && !r.error && Array.isArray(r.data)) ? r.data : [];
         for (var i = 0; i < rows.length; i++) {
           var b = String(rows[i].body || '');
-          if (!tables.length && b.indexOf('layout:') === 0) { try { var L = JSON.parse(b.slice(7)); if (L && Array.isArray(L.tables)) tables = L.tables; } catch (e) {} }
+          if (!laySeen && b.indexOf('layout:') === 0) { laySeen = true; try { floors = parseFloors(JSON.parse(b.slice(7))); } catch (e) {} }
           if (!settings && b.indexOf('settings:') === 0) { try { var S = JSON.parse(b.slice(9)); if (S && typeof S === 'object') settings = S; } catch (e) {} }
-          if (tables.length && settings) break;
+          if (laySeen && settings) break;
         }
-        render(k, tables, settings);
+        render(k, floors, settings);
       }, function () { render(k, [], null); });
   }
   var sel = $('laySelect');
   if (sel) sel.addEventListener('change', function () { setTimeout(refresh, 60); });
+  window.addEventListener('powfloorchange', function () { refresh(); });
   var printAll = $('layPrintAll');
   if (printAll) printAll.addEventListener('click', function () { if (lastCards.length) printCards(lastCards); });
   setTimeout(refresh, 400);
