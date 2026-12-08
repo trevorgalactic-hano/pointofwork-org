@@ -190,6 +190,17 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         <label for="shNote">A note for the business (optional)</label>
         <input type="text" id="shNote" maxlength="200" placeholder="Size, color, pickup time — anything that helps" autocomplete="off">
       </div>
+      <div id="shShip" style="display:none">
+        <h3 style="margin:.9rem 0 .2rem">📦 Shipping information</h3>
+        <p class="fineprint" id="shShipWhy" style="margin:.1rem 0 .5rem"></p>
+        <div class="fld"><label for="shShipName"><b>Ship-to name</b></label><input type="text" id="shShipName" maxlength="60" autocomplete="shipping name"></div>
+        <div class="fld"><label for="shShipStreet"><b>Street address</b></label><input type="text" id="shShipStreet" maxlength="120" autocomplete="shipping street-address"></div>
+        <div class="fld"><label for="shShipCity"><b>City</b></label><input type="text" id="shShipCity" maxlength="60" autocomplete="shipping address-level2"></div>
+        <div class="fld"><label for="shShipState"><b>State</b></label><input type="text" id="shShipState" maxlength="40" autocomplete="shipping address-level1"></div>
+        <div class="fld"><label for="shShipZip"><b>ZIP code</b></label><input type="text" id="shShipZip" maxlength="10" inputmode="numeric" autocomplete="shipping postal-code"></div>
+        <div class="fld"><label for="shShipPhone">Phone (optional)</label><input type="text" id="shShipPhone" maxlength="30" autocomplete="shipping tel"></div>
+      </div>
+      <p class="fineprint" id="shTodayNote" style="display:none;margin:.6rem 0 0"></p>
       <button class="btn" id="shPlace" type="button" style="width:100%">🛍️ PLACE THE ORDER</button>
       <div class="statusline" id="shStatus"></div>
       <p class="fineprint">You pay the business directly through its own payment link — exactly like settling a tab. POW never sees your card number and never holds your money.</p>
@@ -342,9 +353,18 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function stateOf(p) {
     if (p.mode === 'dropship') return { t: '🚚 Ships from supplier', c: 'blue', can: true };
     var n = +p.qty || 0, low = (p.lowAt == null ? 3 : +p.lowAt);
-    if (n <= 0) return { t: 'SOLD OUT', c: 'bad', can: false };
+    if (n <= 0) return { t: 'OUT OF STOCK', c: 'warn', can: true };
     if (n <= low) return { t: 'LOW — ONLY ' + n + ' LEFT', c: 'warn', can: true };
     return { t: 'IN STOCK', c: 'good', can: true };
+  }
+
+  /* Trevor's plain split (Dec 7, 2026, 20:01 CT): in stock means we
+     can get it for you today; anything not in hand is ordered and
+     shipped to you. */
+  function promiseOf(p) {
+    if (p.mode === 'dropship') return 'Needs to be ordered — we ship it to you';
+    if ((+p.qty || 0) <= 0) return 'Out of stock — order it and we ship it to you';
+    return 'In stock — we can get it for you today';
   }
 
   /* ================= RENDER ================= */
@@ -368,6 +388,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (p.mode === 'dropship') { var s = supplierOf(p); h += ' <span class="fineprint">Ships from the supplier' + (s && s.name ? ' — ' + esc(s.name) : '') + '. The business hands them your order; they send it to you.</span>'; }
       else h += ' <span class="fineprint">In stock at ' + esc(estName) + ' — held here for you.</span>';
       h += '</div>';
+      h += '<div class="fineprint" style="margin-top:.3rem"><b>' + esc(promiseOf(p)) + '</b></div>';
       optGroups(p).forEach(function (g) {
         h += '<div class="fld" style="margin:.45rem 0 0"><label>' + esc(g.label) + '</label><select data-optsel="' + esc(p.id) + '" data-group="' + esc(g.key) + '">' + g.values.map(function (v) { return '<option value="' + esc(v) + '">' + esc(v) + '</option>'; }).join('') + '</select></div>';
       });
@@ -396,15 +417,56 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var tax = Math.round(sub * S.taxRate * 100) / 100;
     return { sub: Math.round(sub * 100) / 100, tax: tax, total: Math.round((sub + tax) * 100) / 100 };
   }
+  function cartShipNeed() {
+    var need = false, inHand = false, any = false;
+    cartLines().forEach(function (l) {
+      any = true;
+      var onHand = l.p.mode === 'dropship' ? 0 : Math.min(l.qty, +l.p.qty || 0);
+      if (l.p.mode === 'dropship' || l.qty - onHand > 0) need = true;
+      if (onHand > 0) inHand = true;
+    });
+    return { need: need, inHand: inHand, any: any };
+  }
+  function renderShip() {
+    var sec = el('shShip'), note = el('shTodayNote');
+    if (!sec || !note) return;
+    var info = cartShipNeed();
+    if (info.need) {
+      sec.style.display = '';
+      el('shShipWhy').textContent = info.inHand ? 'Some of your order is in stock and ready for you today — the rest is ordered for you and ships to this address.' : 'These items are ordered for you — they ship to this address.';
+      note.style.display = 'none';
+    } else {
+      sec.style.display = 'none';
+      if (info.any) { note.textContent = 'In stock — we can get it for you today.'; note.style.display = ''; }
+      else note.style.display = 'none';
+    }
+  }
+  function shipCollect() {
+    var g = function (id) { var n = el(id); return n ? n.value.trim() : ''; };
+    return { name: g('shShipName'), street: g('shShipStreet'), city: g('shShipCity'), state: g('shShipState'), zip: g('shShipZip'), phone: g('shShipPhone') };
+  }
+  function shipProblem(s) {
+    if (!s.name) return ['ship-to name', 'shShipName'];
+    if (!s.street) return ['street address', 'shShipStreet'];
+    if (!s.city) return ['city', 'shShipCity'];
+    if (!s.state) return ['state', 'shShipState'];
+    if (!s.zip) return ['ZIP code', 'shShipZip'];
+    if (!/^\d{5}(-\d{4})?$/.test(s.zip)) return ['a ZIP code that looks like 12345 or 12345-6789', 'shShipZip'];
+    return null;
+  }
   function renderTicket() {
     var lines = cartLines(), box = el('shTicket');
-    if (!lines.length) { box.innerHTML = '<p class="empty">Your order is empty — tap ADD on anything you like.</p>'; return; }
+    if (!lines.length) { box.innerHTML = '<p class="empty">Your order is empty — tap ADD on anything you like.</p>'; renderShip(); return; }
     var t = cartTotal();
     box.innerHTML = lines.map(function (l) {
       var ot = optsText(l.opts);
-      return '<div class="trow"><span>' + l.qty + ' × ' + esc(l.p.name) + (l.p.mode === 'dropship' ? ' 🚚' : '') + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '</span><span>' + money((+l.p.price || 0) * l.qty) + '</span><span><button class="btn small ghost" data-dec="' + esc(l.key) + '" type="button">−</button> <button class="btn small ghost" data-inc="' + esc(l.key) + '" type="button">+</button></span></div>';
+      var bo = l.p.mode === 'dropship' ? 0 : Math.max(0, l.qty - (+l.p.qty || 0));
+      var note = l.p.mode === 'dropship' ? 'Needs to be ordered — we ship it to you'
+        : (bo > 0 ? ((l.qty - bo > 0 ? (l.qty - bo) + ' for you today · ' : '') + bo + ' back-ordered — we ship ' + (bo === 1 ? 'it' : 'them') + ' to you') : 'In stock — we can get it for you today');
+      return '<div class="trow"><span>' + l.qty + ' × ' + esc(l.p.name) + (l.p.mode === 'dropship' ? ' 🚚' : '') + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + esc(note) + '</span></span><span>' + money((+l.p.price || 0) * l.qty) + '</span><span><button class="btn small ghost" data-dec="' + esc(l.key) + '" type="button">−</button> <button class="btn small ghost" data-inc="' + esc(l.key) + '" type="button">+</button></span></div>';
     }).join('') + '<div class="trow tot"><span>Total</span><span>' + money(t.total) + '</span><span></span></div>'
       + (t.tax > 0 ? '<div class="fineprint">Includes ' + money(t.tax) + ' tax.</div>' : '');
+    renderShip();
   }
   function render() { renderHead(); renderList(); renderTicket(); }
 
@@ -432,6 +494,12 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (!lines.length) { el('shStatus').textContent = 'Your order is empty — add something first.'; return; }
     var name = el('shName').value.trim();
     if (!name) { el('shStatus').textContent = 'Add your name so the business knows whose order it is.'; el('shName').focus(); return; }
+    var ship = null;
+    if (cartShipNeed().need) {
+      ship = shipCollect();
+      var prob = shipProblem(ship);
+      if (prob) { el('shStatus').textContent = 'One thing first — we need your shipping information (' + prob[0] + ') so the ordered items can reach you.'; var sf = el(prob[1]); if (sf) sf.focus(); return; }
+    }
     el('shStatus').textContent = 'Sending your order…';
     /* Fresh eyes before money: re-read the shelf so a stock count is
        never promised twice. */
@@ -441,17 +509,17 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     for (var i = 0; i < lines.length; i++) {
       var fp = fresh[lines[i].p.id];
       if (!fp || fp.active === 0) { el('shStatus').textContent = '"' + lines[i].p.name + '" just left the shelf — take it out of the order and try again.'; prods = fresh; render(); return; }
-      if (fp.mode !== 'dropship' && perPid[fp.id] > (+fp.qty || 0)) { el('shStatus').textContent = 'Only ' + (+fp.qty || 0) + ' of "' + fp.name + '" left — lower the count and try again.'; prods = fresh; render(); return; }
       lines[i].p = fp;
     }
     var t = cartTotal();
-    var items = lines.map(function (l) { var it = { name: l.p.name, price: +l.p.price || 0, qty: l.qty, prodId: l.p.id, mode: l.p.mode === 'dropship' ? 'dropship' : 'stock' }; if (l.opts && Object.keys(l.opts).length) it.opts = l.opts; return it; });
+    var items = lines.map(function (l) { var it = { name: l.p.name, price: +l.p.price || 0, qty: l.qty, prodId: l.p.id, mode: l.p.mode === 'dropship' ? 'dropship' : 'stock' }; if (l.opts && Object.keys(l.opts).length) it.opts = l.opts; if (it.mode === 'stock') { var bo = l.qty - Math.min(l.qty, +l.p.qty || 0); if (bo > 0) it.backorder = bo; } return it; });
     var dropLines = lines.filter(function (l) { return l.p.mode === 'dropship'; });
     var oid = 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     var dayRows = await fetchRoom(1500);
     var nToday = 0, tk = todayKey();
     dayRows.forEach(function (b) { if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.at && todayKey(new Date(o.at)) === tk) nToday++; } catch (e) {} } });
     var rec = { v: 2, id: oid, n: nToday + 1, items: items, subtotal: t.sub, taxRate: S.taxRate, tax: t.tax, total: t.total, forName: name, note: el('shNote').value.trim(), by: name + ' (store)', at: Date.now(), via: 'shop' };
+    if (ship) rec.ship = ship;
     if (dropLines.length) {
       rec.dropship = 1;
       var sups = [];
@@ -460,7 +528,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (first) rec.supplier = { name: first.name || '', note: first.note || '' };
       if (sups.length) rec.supplierNames = sups;
     }
-    var landed = await insertVerified({ user_id: 'guest', hero_name: name + ' (store guest)', body: 'order:' + JSON.stringify(rec), room: ROOM });
+    var landed = await insertVerified({ hero_name: name + ' (store guest)', body: 'order:' + JSON.stringify(rec), room: ROOM });
     if (!landed) {
       el('shCodeBig').textContent = orderCode();
       el('shCodeDetail').textContent = items.map(function (it) { return it.qty + ' × ' + it.name; }).join(' · ') + ' — ' + money(t.total) + ' for ' + name;
@@ -476,8 +544,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (!lp || lp.mode === 'dropship') continue;
       var after = Math.max(0, (+lp.qty || 0) - perPid[pid]);
       var updated = Object.assign({}, lp, { qty: after, at: Date.now() });
-      await insertRow({ user_id: 'guest', hero_name: name + ' (store guest)', body: 'prod-move:' + JSON.stringify({ v: 1, id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), prodId: lp.id, kind: 'sale', delta: -perPid[pid], qtyAfter: after, oid: oid, by: name + ' (store)', at: Date.now() }), room: ROOM });
-      await insertRow({ user_id: 'guest', hero_name: name + ' (store guest)', body: 'prod:' + JSON.stringify(updated), room: ROOM });
+      await insertRow({ hero_name: name + ' (store guest)', body: 'prod-move:' + JSON.stringify({ v: 1, id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), prodId: lp.id, kind: 'sale', delta: -perPid[pid], qtyAfter: after, oid: oid, by: name + ' (store)', at: Date.now() }), room: ROOM });
+      await insertRow({ hero_name: name + ' (store guest)', body: 'prod:' + JSON.stringify(updated), room: ROOM });
     }
     placedOid = oid;
     cart = {};
@@ -504,7 +572,6 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       if (!b) return;
       var p = prods[b.getAttribute('data-add')];
       if (!p) return;
-      if (p.mode !== 'dropship' && pidTotal(p.id) + 1 > (+p.qty || 0)) { el('shStatus').textContent = 'That is every "' + p.name + '" on the shelf.'; return; }
       var picks = picksFor(p), key = lineKey(p.id, picks);
       if (cart[key]) cart[key].qty += 1;
       else cart[key] = { pid: p.id, qty: 1, opts: picks };
@@ -524,14 +591,14 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       var inc = b.getAttribute('data-inc'), dec = b.getAttribute('data-dec'), key = inc || dec, line = cart[key];
       if (!line) return;
       var p = prods[line.pid];
-      if (inc) { if (p && p.mode !== 'dropship' && pidTotal(line.pid) + 1 > (+p.qty || 0)) { el('shStatus').textContent = 'That is every "' + p.name + '" on the shelf.'; return; } line.qty += 1; }
+      if (inc) { line.qty += 1; }
       else { line.qty -= 1; if (line.qty <= 0) delete cart[key]; }
       renderTicket();
     });
     el('shPlace').addEventListener('click', placeOrder);
     el('shPaid').addEventListener('click', async function () {
       if (!placedOid) return;
-      var ok = await insertRow({ user_id: 'guest', hero_name: (el('shName').value.trim() || 'Store guest') + ' (store guest)', body: 'payclaim:' + JSON.stringify({ v: 1, oid: placedOid, at: Date.now() }), room: ROOM });
+      var ok = await insertRow({ hero_name: (el('shName').value.trim() || 'Store guest') + ' (store guest)', body: 'payclaim:' + JSON.stringify({ v: 1, oid: placedOid, at: Date.now() }), room: ROOM });
       el('shPayStatus').textContent = ok ? 'Marked paid — ' + estName + ' will confirm it on their side. Thank you!' : 'The note could not travel — tell ' + estName + ' you paid order-wise and they will confirm it.';
       el('shPaid').disabled = true;
     });
