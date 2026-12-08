@@ -1234,10 +1234,73 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       if (x.openSlices.length > 0) complete = false;
     });
     out.complete = complete && anySlice && out.locked;
+    /* 🧾 POW-TABLINK: store orders riding this seating's tab stand as
+       one more part — the 'store' part, never split. The seating is
+       not complete while it stands unpaid; a standing store partpay
+       locks the plan like any other part's. */
+    var lkM = lkLinksByOid(rows);
+    var entryIds = {};
+    out.allEntries.forEach(function (e) { entryIds[String(e.row.id)] = 1; });
+    var storeOids = [];
+    rows.forEach(function (r) {
+      var oo = parseOrder(r.body);
+      if (!oo || oo.via !== 'shop' || !oo.id) return;
+      var lk2 = lkM[String(oo.id)];
+      if (lk2 && entryIds[String(lk2.tab)]) storeOids.push(String(r.id));
+    });
+    if (storeOids.length) {
+      var spm = ppMap[sess + '|store'] || {};
+      var storePaid = out.allPaid || storeOids.every(function (id) { return !!spm[id]; });
+      out.partsPaid.store = storePaid;
+      if (!storePaid) out.complete = false;
+      if (Object.keys(spm).length) out.locked = true;
+    }
     return out;
   }
   /* POW-SPLITBILLS-END (the write roads stand with the screen below) */
 
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order can ride a standing
+     tab — tablink:{v:1, oid:<store order id>, tab:<the tab order's room
+     row id>, by, at} stands in the orders room, append-only, the latest
+     word per store order standing; the placed order is never rewritten.
+     Here the attached store orders join their tab's bill: the bill's
+     total carries them, its face shows a "From the store" section, and
+     closing the tab closes them with it — by derivation only, nothing
+     is ever written onto the store order itself. Split law: attached
+     store orders ride the tab's single bill as a whole — under a split
+     plan they stand as ONE extra part (partId 'store'), never split
+     across parts. */
+  function lkParseTablink(body) {
+    var o = jparse(body, 'tablink:');
+    return (o && o.oid && o.tab) ? o : null;
+  }
+  function lkLinksByOid(rows) {
+    var m = {};
+    (rows || []).forEach(function (r) { var lk = lkParseTablink(r.body); if (lk && !m[String(lk.oid)]) m[String(lk.oid)] = lk; });
+    return m;
+  }
+  function lkShipLineOf(o) {
+    var sh = o && o.ship;
+    if (!sh) return '';
+    var cs = (sh.city || '') + (sh.city && sh.state ? ', ' : '') + (sh.state || '') + (sh.zip ? ' ' + sh.zip : '');
+    var line = [sh.name, sh.street, cs].filter(function (x) { return x; }).join(' · ');
+    if (sh.phone) line += ' · ' + sh.phone;
+    return line;
+  }
+  function lkStoreItemLine(i) {
+    var ot = i.opts ? Object.keys(i.opts).map(function (k) { return i.opts[k]; }).join(' · ') : '';
+    var bo = Math.floor(+i.backorder) || 0;
+    return '<div class="iline"><span class="iqty">' + esc(i.qty) + ' ×</span><span class="iname">' + esc(i.name) + (ot ? ' (' + esc(ot) + ')' : '') + (bo > 0 ? ' · BACK-ORDER' + (bo < (+i.qty || 0) ? ' ×' + bo : '') : '') + '</span><span class="iamt">' + money((+i.price || 0) * (+i.qty || 0)) + '</span></div>';
+  }
+  function lkStoreReceiptLines(se) {
+    var so = se.o, L = [];
+    L.push('Store order #' + (+so.n || '') + (so.forName ? ' · for ' + so.forName : ''));
+    (so.items || []).forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money((+i.price || 0) * (+i.qty || 0))); });
+    var sl = lkShipLineOf(so);
+    if (sl) L.push('Ship to: ' + sl);
+    L.push('Store total: ' + money(so.total));
+    return L.join('\n');
+  }
   function buildBills(rows) {
     var stMap = statusByOid(rows);
     var payMap = payByOid(rows);   /* POW-ORDERTAB: a standing pay: is the only close */
@@ -1257,6 +1320,26 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       open.push({ row: r, o: o, st: st, held: !!(s && s.hold) });
     });
     open.sort(function (a, b) { return String(a.row.created_at).localeCompare(String(b.row.created_at)); }); /* oldest first — longest waiting */
+    /* 🧾 POW-TABLINK: store orders riding a standing tab leave the
+       standalone flow and join their tab's bill below. A store order
+       whose tab already carries a pay: is settled — it never stands as
+       a bill at all. A link whose tab is gone or voided falls back to
+       the order's own bill, exactly as before. */
+    var lkMap = lkLinksByOid(rows);
+    var orderByRowId = {};
+    rows.forEach(function (r) { var oo = parseOrder(r.body); if (oo) orderByRowId[String(r.id)] = oo; });
+    var attach = {};
+    open = open.filter(function (e) {
+      var o = e.o;
+      if (o.via !== 'shop' || !o.id) return true;
+      var lk = lkMap[String(o.id)];
+      if (!lk) return true;
+      if (payMap[String(lk.tab)]) return false;   /* settled through its tab */
+      var tgt = orderByRowId[String(lk.tab)];
+      var ts = stMap[String(lk.tab)] || null;
+      if (tgt && !(ts && ts.st === 'VOID')) { (attach[String(lk.tab)] = attach[String(lk.tab)] || []).push(e); return false; }
+      return true;
+    });
     var bills = [], tabByKey = {};
     open.forEach(function (e) {
       var sk = attr[e.row.id] || '';
@@ -1271,6 +1354,18 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         bills.push({ kind: 'order', key: 'o:' + e.row.id, entries: [e], total: round2(Number(e.o.total) || 0), items: cnt });
       }
     });
+    /* 🧾 POW-TABLINK: the attached store orders join their tab's bill —
+       the total carries them, the face shows them, the close closes
+       them (by derivation). */
+    bills.forEach(function (b) {
+      var ses = [];
+      b.entries.forEach(function (e) { var a = attach[String(e.row.id)]; if (a) a.forEach(function (se) { ses.push(se); }); });
+      if (!ses.length) return;
+      b.storeEntries = ses;
+      b.storeTotal = round2(ses.reduce(function (sum, se) { return sum + (Number(se.o.total) || 0); }, 0));
+      b.total = round2(b.total + b.storeTotal);
+      ses.forEach(function (se) { se.o.items.forEach(function (it) { b.items += Number(it.qty) || 0; }); });
+    });
     /* ✂️ POW-SPLITBILLS: a tab whose seating carries a live split
        plan stands as its parts — one payable bill per part */
     var splitMap = sp2SplitBySess(rows);
@@ -1280,7 +1375,24 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     bills.forEach(function (b) {
       var plan = (b.kind === 'tab' && b.sess) ? splitMap[b.sess] : null;
       if (!plan || plan.void) { expanded.push(b); return; }
-      sp2ExpandTab(b, plan, ppMap, ptMap).forEach(function (pb) { expanded.push(pb); });
+      var parts = sp2ExpandTab(b, plan, ppMap, ptMap);
+      parts.forEach(function (pb) { expanded.push(pb); });
+      /* 🧾 POW-TABLINK split law: the store orders ride as ONE extra
+         part — the 'store' part — never split across parts. It stands
+         only while some of its slices are unpaid; a paid slice locks
+         the split like any other. */
+      if (b.storeEntries && b.storeEntries.length) {
+        var pm = ppMap[b.sess + '|store'] || {};
+        var slices = b.storeEntries.map(function (se) { return { row: se.row, o: se.o, st: se.st, held: se.held, oid: se.row.id, partId: 'store' }; });
+        var anyPaidSlice = slices.some(function (sl2) { return !!pm[sl2.oid]; });
+        if (anyPaidSlice) parts.forEach(function (pb) { pb.splitLocked = true; });
+        var openSlices = slices.filter(function (sl2) { return !pm[sl2.oid]; });
+        if (openSlices.length) {
+          var stot = 0, sit = 0;
+          openSlices.forEach(function (sl2) { stot = round2(stot + (Number(sl2.o.total) || 0)); sl2.o.items.forEach(function (it) { sit += Number(it.qty) || 0; }); });
+          expanded.push({ kind: 'part', key: 's:' + b.sess + ':store', label: b.label, sess: b.sess, partId: 'store', partName: 'From the store', splitMode: plan.mode, splitLocked: anyPaidSlice, entries: openSlices, allSlices: slices, total: stot, items: sit });
+        }
+      }
     });
     bills = expanded;
     bills.sort(function (a, b) { return String(a.entries[0].row.created_at).localeCompare(String(b.entries[0].row.created_at)); });
@@ -1370,6 +1482,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function combinedReceiptText(bill, est, confirm) {
     var parts = bill.entries.map(function (e) { return receiptTextFor(e, est); });
     var txt = parts.join('\n\n');
+    if (bill.storeEntries && bill.storeEntries.length) {
+      txt += '\n\n--------------------------------\nFrom the store — on this tab:';
+      bill.storeEntries.forEach(function (se) { txt += '\n' + lkStoreReceiptLines(se); });
+    }
     if (bill.kind === 'tab') txt += '\n\n--------------------------------\nTab total paid: ' + money(bill.total);
     if (bill.kind === 'part') txt += '\n\n--------------------------------\n' + bill.partName + ' — one part of the ' + bill.label + ' tab · this part paid: ' + money(bill.total);
     if (confirm === 'signature') txt += '\nSigned on this phone ✓ — the signature is kept with this bill.';
@@ -1566,7 +1682,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var when = '';
       try { when = new Date(e0.row.created_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) {}
       var chip = e0.held ? '⏸ HELD' : e0.st;
-      var meta = b.items + (b.items === 1 ? ' item' : ' items') + ' · since ' + when + ' · ' + chip + (b.kind === 'tab' ? ' · ' + b.entries.length + (b.entries.length === 1 ? ' order' : ' orders') : '') + (b.kind === 'part' ? ' · one part of the tab — split ' + (b.splitMode === 'equal' ? 'equally' : b.splitMode === 'person' ? 'by person' : 'by item') : '') + (e0.o.by ? ' · taken by ' + e0.o.by : '');
+      var meta = b.items + (b.items === 1 ? ' item' : ' items') + ' · since ' + when + ' · ' + chip + (b.kind === 'tab' ? ' · ' + b.entries.length + (b.entries.length === 1 ? ' order' : ' orders') : '') + (b.kind === 'part' && b.partId === 'store' ? ' · the store\u2019s part of the tab — never split' : (b.kind === 'part' ? ' · one part of the tab — split ' + (b.splitMode === 'equal' ? 'equally' : b.splitMode === 'person' ? 'by person' : 'by item') : '')) + (e0.o.by ? ' · taken by ' + e0.o.by : '');
       btn.innerHTML = '<span class="bname">' + esc(billTitle(b)) + '<span class="bmeta">' + esc(meta) + '</span></span><span class="bdue">' + money(b.total) + '</span>';
       box.appendChild(btn);
       var spz = spBillZone(b);
@@ -1621,6 +1737,26 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function renderBillBody() {
     if (!curBill) return;
     var b = curBill;
+    if (b.partId === 'store') {   /* 🧾 POW-TABLINK: the store part renders store-style */
+      $('payBillHead').textContent = billTitle(b) + ' — THE BILL';
+      var hs = '<h3>🛍️ From the store — rides this tab as a whole</h3>';
+      var sSub = 0, sTax = 0;
+      b.entries.forEach(function (e) {
+        var so = e.o;
+        hs += '<h3>Store order #' + (+so.n || '') + ' · for ' + esc(so.forName || 'Guest') + '</h3>';
+        so.items.forEach(function (i) { hs += lkStoreItemLine(i); });
+        var sl2 = lkShipLineOf(so); if (sl2) hs += '<div class="imod">🚚 Ship to: ' + esc(sl2) + '</div>';
+        if (so.note) hs += '<p class="fineprint" style="margin:.3rem 0 0">📝 ' + esc(so.note) + '</p>';
+        sSub = round2(sSub + ((typeof so.subtotal === 'number') ? so.subtotal : so.total));
+        sTax = round2(sTax + ((typeof so.tax === 'number') ? so.tax : 0));
+      });
+      hs += '<div style="margin-top:.6rem"><div class="totrow"><span>Subtotal</span><span>' + money(sSub) + '</span></div>';
+      if (sTax > 0) hs += '<div class="totrow"><span>Tax</span><span>' + money(sTax) + '</span></div>';
+      hs += '<div class="totrow grand"><span>TOTAL DUE</span><span>' + money(b.total) + '</span></div></div>';
+      $('payBillBody').innerHTML = hs;
+      renderSplitZone();
+      return;
+    }
     $('payBillHead').textContent = billTitle(b).replace(/^🧾 |^🍽️ /, function (m) { return m; }) + ' — THE BILL';
     var h = '';
     var subT = 0, taxT = 0, tipT = 0, taxST = 0, taxFT = 0, splitT = 0;   /* 🧾 POW-TAXLINES: the split sums ride beside taxT */
@@ -1641,6 +1777,17 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       tipT = round2(tipT + ((typeof o.tip === 'number' && o.tip > 0) ? o.tip : 0));
       if (b.kind !== 'order') h += '<div class="totrow"><span>Order #' + o.n + (b.kind === 'part' ? ' — this part' : ' total') + '</span><span>' + money(o.total) + '</span></div>';
     });
+    if (b.storeEntries && b.storeEntries.length) {   /* 🧾 POW-TABLINK: the store section on the tab's face */
+      h += '<h3>🛍️ From the store — rides this tab</h3>';
+      b.storeEntries.forEach(function (se) {
+        var so = se.o;
+        h += '<div class="iline"><span class="iname" style="font-weight:700">Store order #' + (+so.n || '') + ' · ' + esc(so.forName || 'Guest') + '</span><span class="iamt">' + money(so.total) + '</span></div>';
+        so.items.forEach(function (i) { h += lkStoreItemLine(i); });
+        var sl3 = lkShipLineOf(so); if (sl3) h += '<div class="imod">🚚 Ship to: ' + esc(sl3) + '</div>';
+        subT = round2(subT + ((typeof so.subtotal === 'number') ? so.subtotal : so.total));
+        taxT = round2(taxT + ((typeof so.tax === 'number') ? so.tax : 0));
+      });
+    }
     h += '<div style="margin-top:.6rem"><div class="totrow"><span>Subtotal</span><span>' + money(subT) + '</span></div>';
     if (taxT > 0 && splitT === taxT) {   /* 🧾 POW-TAXLINES: every taxed order on this bill carries the split — show its two lines */
       if (taxST > 0 || (taxST === 0 && taxFT === 0)) h += '<div class="totrow"><span>State tax</span><span>' + money(taxST) + '</span></div>';
@@ -2657,6 +2804,12 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var a = document.createElement('a');
       a.className = 'btn'; a.href = printHref(e, kit);
       a.textContent = curBill.entries.length > 1 ? ('🖨️ Print — Order #' + e.o.n) : '🖨️ Print';
+      pw.appendChild(a);
+    });
+    (curBill.storeEntries || []).forEach(function (e) {
+      var a = document.createElement('a');
+      a.className = 'btn'; a.href = printHref(e, kit);
+      a.textContent = '🖨️ Print — Store order #' + e.o.n;
       pw.appendChild(a);
     });
     setTxt('payRcStatus', '');
