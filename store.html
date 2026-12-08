@@ -12,7 +12,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>🛍️ Store — Point of Work</title>
-<meta name="description" content="A business's own POW store — merchandise in stock and by dropship. You pay the business directly through its own payment link, exactly like settling a tab. POW never sees your card and never holds your money.">
+<meta name="description" content="A business's own POW store — the merchandise this business has in stock and can reorder. You pay the business directly through its own payment link, exactly like settling a tab. POW never sees your card and never holds your money.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
 /* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
@@ -164,7 +164,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   <header class="top">
     <img class="bizlogo" id="shLogo" alt="" style="display:none">
     <h1>🛍️ Store</h1>
-    <p class="purpose" id="shPurpose">🛍️ THE STORE — merchandise from this business, in stock and by dropship.</p>
+    <p class="purpose" id="shPurpose">🛍️ THE STORE — merchandise from this business, in stock here and ready to reorder.</p>
     <p class="byline" id="shBiz">A store of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
   </header>
 
@@ -214,7 +214,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         <button class="btn" id="shPaid" type="button">✅ I PAID</button>
         <button class="btn ghost small" id="shPayLater" type="button">I'll pay at pickup</button>
       </div>
-      <div class="statusline" id="shPayStatus"></div>
+      <div id="shTabZone" style="margin-top:.7rem"></div>
+    <div class="statusline" id="shPayStatus"></div>
     </div>
 
     <div class="card" id="shCodeCard" style="display:none">
@@ -260,8 +261,10 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
    and the guest pays through the business's OWN payment link, exactly
    like settling a tab. POW never sees a card number, never holds money.
    Stock sales decrement through prod-move: + a fresh prod: (Inventory's
-   pattern). Dropship sales carry the supplier on the order itself and
-   decrement nothing — the supplier ships it. */
+   pattern) for the on-hand share only. Every product is a stock product
+   (Trevor's ruling, Dec 7, 2026, 20:18 CT — dropship is gone end to
+   end): what is not in hand rides the order as a back-order and the
+   business ships it to the buyer. */
 (function () {
   'use strict';
 
@@ -284,7 +287,6 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function money(n) { return '$' + (Math.round((+n || 0) * 100) / 100).toFixed(2); }
   function el(id) { return document.getElementById(id); }
   function todayKey(d) { d = d || new Date(); return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0'); }
-  function supplierOf(p) { var s = p && p.supplier; if (!s) return null; if (typeof s === 'string') return { name: s, note: '' }; return { name: String(s.name || ''), note: String(s.note || '') }; }
   function humanize(s) { return String(s || '').replace(/-/g, ' ').replace(/\b\w/g, function (c) { return c.toUpperCase(); }); }
 
   var S = { sqLink: '', sqApp: '', sqLoc: '', taxRate: 0, logo: '' };
@@ -351,7 +353,6 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   }
   function optsText(opts) { var ks = Object.keys(opts || {}); return ks.length ? ks.map(function (k) { return opts[k]; }).join(' · ') : ''; }
   function stateOf(p) {
-    if (p.mode === 'dropship') return { t: '🚚 Ships from supplier', c: 'blue', can: true };
     var n = +p.qty || 0, low = (p.lowAt == null ? 3 : +p.lowAt);
     if (n <= 0) return { t: 'OUT OF STOCK', c: 'warn', can: true };
     if (n <= low) return { t: 'LOW — ONLY ' + n + ' LEFT', c: 'warn', can: true };
@@ -362,7 +363,6 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
      can get it for you today; anything not in hand is ordered and
      shipped to you. */
   function promiseOf(p) {
-    if (p.mode === 'dropship') return 'Needs to be ordered — we ship it to you';
     if ((+p.qty || 0) <= 0) return 'Out of stock — order it and we ship it to you';
     return 'In stock — we can get it for you today';
   }
@@ -370,7 +370,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   /* ================= RENDER ================= */
   function renderHead() {
     if (!estName) estName = humanize(wp || slugSrc);
-    el('shPurpose').textContent = '🛍️ THE STORE — ' + estName + ' merchandise, in stock and by dropship.';
+    el('shPurpose').textContent = '🛍️ THE STORE — ' + estName + ' merchandise, in stock here and ready to reorder.';
     el('shBiz').innerHTML = 'The store of <b>' + esc(estName) + '</b> · a store of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b>';
     if (S.logo) { var im = el('shLogo'); im.src = S.logo; im.style.display = ''; }
   }
@@ -385,8 +385,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       else if (p.img && p.img.charAt(0) === '/') h += '<img class="prodimg" data-prodimg="' + esc(p.id) + '" src="' + esc(p.img) + '" alt="">';
       if (p.desc) h += '<div class="fineprint">' + esc(p.desc) + '</div>';
       h += '<div class="itemmeta"><span class="chip ' + st.c + '">' + esc(st.t) + '</span>';
-      if (p.mode === 'dropship') { var s = supplierOf(p); h += ' <span class="fineprint">Ships from the supplier' + (s && s.name ? ' — ' + esc(s.name) : '') + '. The business hands them your order; they send it to you.</span>'; }
-      else h += ' <span class="fineprint">In stock at ' + esc(estName) + ' — held here for you.</span>';
+      if ((+p.qty || 0) > 0) h += ' <span class="fineprint">In stock at ' + esc(estName) + ' — held here for you.</span>';
+      else h += ' <span class="fineprint">Out of stock — order it and ' + esc(estName) + ' ships it to you.</span>';
       h += '</div>';
       h += '<div class="fineprint" style="margin-top:.3rem"><b>' + esc(promiseOf(p)) + '</b></div>';
       optGroups(p).forEach(function (g) {
@@ -421,8 +421,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var need = false, inHand = false, any = false;
     cartLines().forEach(function (l) {
       any = true;
-      var onHand = l.p.mode === 'dropship' ? 0 : Math.min(l.qty, +l.p.qty || 0);
-      if (l.p.mode === 'dropship' || l.qty - onHand > 0) need = true;
+      var onHand = Math.min(l.qty, +l.p.qty || 0);
+      if (l.qty - onHand > 0) need = true;
       if (onHand > 0) inHand = true;
     });
     return { need: need, inHand: inHand, any: any };
@@ -460,10 +460,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var t = cartTotal();
     box.innerHTML = lines.map(function (l) {
       var ot = optsText(l.opts);
-      var bo = l.p.mode === 'dropship' ? 0 : Math.max(0, l.qty - (+l.p.qty || 0));
-      var note = l.p.mode === 'dropship' ? 'Needs to be ordered — we ship it to you'
-        : (bo > 0 ? ((l.qty - bo > 0 ? (l.qty - bo) + ' for you today · ' : '') + bo + ' back-ordered — we ship ' + (bo === 1 ? 'it' : 'them') + ' to you') : 'In stock — we can get it for you today');
-      return '<div class="trow"><span>' + l.qty + ' × ' + esc(l.p.name) + (l.p.mode === 'dropship' ? ' 🚚' : '') + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + esc(note) + '</span></span><span>' + money((+l.p.price || 0) * l.qty) + '</span><span><button class="btn small ghost" data-dec="' + esc(l.key) + '" type="button">−</button> <button class="btn small ghost" data-inc="' + esc(l.key) + '" type="button">+</button></span></div>';
+      var bo = Math.max(0, l.qty - (+l.p.qty || 0));
+      var note = bo > 0 ? ((l.qty - bo > 0 ? (l.qty - bo) + ' for you today · ' : '') + bo + ' back-ordered — we ship ' + (bo === 1 ? 'it' : 'them') + ' to you') : 'In stock — we can get it for you today';
+      return '<div class="trow"><span>' + l.qty + ' × ' + esc(l.p.name) + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + esc(note) + '</span></span><span>' + money((+l.p.price || 0) * l.qty) + '</span><span><button class="btn small ghost" data-dec="' + esc(l.key) + '" type="button">−</button> <button class="btn small ghost" data-inc="' + esc(l.key) + '" type="button">+</button></span></div>';
     }).join('') + '<div class="trow tot"><span>Total</span><span>' + money(t.total) + '</span><span></span></div>'
       + (t.tax > 0 ? '<div class="fineprint">Includes ' + money(t.tax) + ' tax.</div>' : '');
     renderShip();
@@ -512,22 +511,13 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       lines[i].p = fp;
     }
     var t = cartTotal();
-    var items = lines.map(function (l) { var it = { name: l.p.name, price: +l.p.price || 0, qty: l.qty, prodId: l.p.id, mode: l.p.mode === 'dropship' ? 'dropship' : 'stock' }; if (l.opts && Object.keys(l.opts).length) it.opts = l.opts; if (it.mode === 'stock') { var bo = l.qty - Math.min(l.qty, +l.p.qty || 0); if (bo > 0) it.backorder = bo; } return it; });
-    var dropLines = lines.filter(function (l) { return l.p.mode === 'dropship'; });
+    var items = lines.map(function (l) { var it = { name: l.p.name, price: +l.p.price || 0, qty: l.qty, prodId: l.p.id, mode: 'stock' }; if (l.opts && Object.keys(l.opts).length) it.opts = l.opts; { var bo = l.qty - Math.min(l.qty, +l.p.qty || 0); if (bo > 0) it.backorder = bo; } return it; });
     var oid = 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
     var dayRows = await fetchRoom(1500);
     var nToday = 0, tk = todayKey();
     dayRows.forEach(function (b) { if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.at && todayKey(new Date(o.at)) === tk) nToday++; } catch (e) {} } });
     var rec = { v: 2, id: oid, n: nToday + 1, items: items, subtotal: t.sub, taxRate: S.taxRate, tax: t.tax, total: t.total, forName: name, note: el('shNote').value.trim(), by: name + ' (store)', at: Date.now(), via: 'shop' };
     if (ship) rec.ship = ship;
-    if (dropLines.length) {
-      rec.dropship = 1;
-      var sups = [];
-      dropLines.forEach(function (l) { var s = supplierOf(l.p); if (s && s.name && sups.indexOf(s.name) < 0) sups.push(s.name); });
-      var first = supplierOf(dropLines[0].p);
-      if (first) rec.supplier = { name: first.name || '', note: first.note || '' };
-      if (sups.length) rec.supplierNames = sups;
-    }
     var landed = await insertVerified({ hero_name: name + ' (store guest)', body: 'order:' + JSON.stringify(rec), room: ROOM });
     if (!landed) {
       el('shCodeBig').textContent = orderCode();
@@ -541,9 +531,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
        (one move per product, its lines' quantities summed). */
     for (var pid in perPid) {
       var lp = fresh[pid];
-      if (!lp || lp.mode === 'dropship') continue;
+      if (!lp) continue;
       var after = Math.max(0, (+lp.qty || 0) - perPid[pid]);
-      var updated = Object.assign({}, lp, { qty: after, at: Date.now() });
+      var updated = Object.assign({}, lp, { qty: after, at: Date.now() }); delete updated.mode; delete updated.supplier;
       await insertRow({ hero_name: name + ' (store guest)', body: 'prod-move:' + JSON.stringify({ v: 1, id: 'm' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), prodId: lp.id, kind: 'sale', delta: -perPid[pid], qtyAfter: after, oid: oid, by: name + ' (store)', at: Date.now() }), room: ROOM });
       await insertRow({ hero_name: name + ' (store guest)', body: 'prod:' + JSON.stringify(updated), room: ROOM });
     }
@@ -554,7 +544,95 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     showPay(rec);
     el('shStatus').textContent = 'Order #' + rec.n + ' is with ' + estName + ' — thank you!';
   }
+  /* ================= 🧾 POW-TABLINK — RIDE A STANDING TAB (Dec 7, 2026) =================
+     Trevor: "make it so they can add products from store purchases to
+     standing tab to pay for all at end of service." A placed store
+     order can ride a standing tab of the same business: the guest picks
+     their open tab here and a tablink:{v:1, oid:<this store order id>,
+     tab:<the tab order's room row id>, by, at} stands in the orders
+     room — append-only, the latest word per store order standing. The
+     placed order itself is never rewritten. An ON TAB order is not
+     awaiting its own payment: it reads PAID everywhere when the tab's
+     own pay: stands, and the tab's bill carries its items and total. */
+  async function fetchRowsFull(limit) {
+    if (!sb) return [];
+    try {
+      var r = await sb.from('chat_messages').select('id,body,hero_name,created_at').eq('room', ROOM).order('created_at', { ascending: false }).limit(limit || 1500);
+      if (r.error) return [];
+      return r.data || [];
+    } catch (e) { return []; }
+  }
+  function lkParseTablink(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function tabSummary(rows) {
+    var pays = {}, voids = {}, orders = {}, links = {}, rawTab = {};
+    (rows || []).forEach(function (r) {
+      var b = r.body || '';
+      if (b.indexOf('pay:') === 0) { try { var p = JSON.parse(b.slice(4)); if (p && p.oid) pays[String(p.oid)] = 1; } catch (e) {} return; }
+      if (b.indexOf('status:') === 0) { try { var st = JSON.parse(b.slice(7)); if (st && st.oid && st.st === 'VOID') voids[String(st.oid)] = 1; } catch (e) {} return; }
+      if (b.indexOf('tablink:') === 0) { var lk = lkParseTablink(b); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; return; }
+      if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.v === 2) { orders[String(r.id)] = o; rawTab[String(r.id)] = r.id; } } catch (e) {} }
+    });
+    return { pays: pays, voids: voids, orders: orders, links: links, rawTab: rawTab };
+  }
+  function openTabsOf(sum) {
+    return Object.keys(sum.orders).filter(function (rid) {
+      var o = sum.orders[rid];
+      return o.via !== 'shop' && !sum.pays[rid] && !sum.voids[rid];
+    }).map(function (rid) { return { rid: rid, raw: sum.rawTab[rid], o: sum.orders[rid] }; });
+  }
+  function tabLabelOf(t) {
+    var o = t.o;
+    var s = (o.forName || 'Guest') + (o.table ? ' · Table ' + o.table : '') + ' — tab total ' + money(o.total);
+    return s;
+  }
+  async function renderTabZone() {
+    var zone = el('shTabZone');
+    if (!zone || !placedOid) return;
+    var sum = tabSummary(await fetchRowsFull(1500));
+    var lk = sum.links[String(placedOid)];
+    if (lk) {
+      var t = sum.orders[String(lk.tab)];
+      zone.innerHTML = '<div class="houserule">🧾 <b>On your tab</b> — this order rides ' + (t ? 'the tab of <b>' + esc(t.forName || 'the counter') + '</b>' + (t.table ? ' (Table ' + esc(t.table) + ')' : '') : 'your standing tab') + '.<br>On your tab — pay for everything together at the end of your service.</div>';
+      var pb = el('shPaid'); if (pb) pb.style.display = 'none';
+      var pl = el('shPayLater'); if (pl) pl.style.display = 'none';
+      var bd = el('shPayBody'); if (bd) bd.style.display = 'none';
+      return;
+    }
+    var tabs = openTabsOf(sum);
+    if (!tabs.length) {
+      zone.innerHTML = '<p class="fineprint">🧾 No standing tab is open at ' + esc(estName) + ' right now — a store purchase can ride a tab only while one stands open. The payment choices above stand as they are.</p>';
+      return;
+    }
+    zone.innerHTML = '<button class="btn ghost" id="shTabBtn" type="button" style="width:100%">🧾 Add to my standing tab</button>'
+      + '<div id="shTabPick" style="display:none;margin-top:.55rem"></div>'
+      + '<div class="statusline" id="shTabStatus"></div>';
+    el('shTabBtn').addEventListener('click', function () {
+      var pick = el('shTabPick');
+      pick.innerHTML = '<p class="fineprint" style="margin:0 0 .4rem">Pick your standing tab — this order rides it and everything settles together:</p>'
+        + tabs.map(function (t) { return '<button class="btn ghost" type="button" data-tabpick="' + esc(t.rid) + '" style="width:100%;margin-bottom:.35rem">🧾 ' + esc(tabLabelOf(t)) + '</button>'; }).join('');
+      pick.style.display = '';
+      pick.querySelectorAll('[data-tabpick]').forEach(function (btn) {
+        btn.addEventListener('click', function () { attachToTab(btn.getAttribute('data-tabpick'), tabs); });
+      });
+    });
+  }
+  async function attachToTab(rid, tabs) {
+    var t = null;
+    (tabs || []).forEach(function (x) { if (String(x.rid) === String(rid)) t = x; });
+    var rec = { v: 1, oid: placedOid, tab: t ? t.raw : rid, by: placedName, at: Date.now() };
+    var ok = await insertRow({ hero_name: placedName, body: 'tablink:' + JSON.stringify(rec), room: ROOM });
+    var st = el('shTabStatus');
+    if (!ok) { if (st) st.textContent = 'The link did not record — check the connection and try once more.'; return; }
+    renderTabZone();
+  }
+
+  var placedName = '';
   function showPay(rec) {
+    placedName = (rec && rec.forName) || placedName;
     el('shPayBiz').textContent = estName;
     var body = el('shPayBody'), payUrl = '';
     if (S.sqLink) payUrl = S.sqLink;
@@ -562,6 +640,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     if (payUrl) body.innerHTML = '<a class="btn" style="width:100%" href="' + esc(payUrl) + '" target="_blank" rel="noopener">💳 PAY ' + money(rec.total) + ' TO ' + esc(estName.toUpperCase()) + '</a><p class="fineprint">The payment runs on ' + esc(estName) + '\'s own payment page — POW never touches the money.</p>';
     else body.innerHTML = '<p class="empty">' + esc(estName) + ' takes payment at pickup for store orders — your order stands; just bring this order number: <b>#' + rec.n + '</b>.</p>';
     el('shPayCard').style.display = '';
+    renderTabZone();
     el('shPayCard').scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
