@@ -1058,25 +1058,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     }
     function parseCrew(body, heroName) {
       if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
-      var out = { hero: heroName || '', display: '', left: false };
+      var out = { hero: '', display: '', left: false };
       body = String(body == null ? '' : body);
-      var j = null;
-      try { j = JSON.parse(body); } catch (e) {}
-      if (j && typeof j === 'object') {
-        out.hero = j.hero || j.hero_name || out.hero;
-        out.display = j.display || j.display_name || j.name || '';
-        out.left = !!j.left;
-        return out;
-      }
       if (body.indexOf('crew:') === 0) {
         var parts = body.split(':');
-        out.hero = parts[1] || out.hero;
+        out.hero = parts[1] || heroName || '';
         try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
         out.display = parts[2] || '';
         try { out.display = decodeURIComponent(out.display); } catch (e) {}
         return out;
       }
-      out.display = body;
+      if (body.charAt(0) === '{') {
+        var j = null;
+        try { j = JSON.parse(body); } catch (e) {}
+        if (j && typeof j === 'object' && (j.display || j.display_name || j.name || j.workplace)) {
+          out.hero = j.hero || j.hero_name || heroName || '';
+          out.display = j.display || j.display_name || j.name || '';
+          out.left = !!j.left;
+        }
+        return out;
+      }
+      /* any other crew-room record — photo:, trainprog:, a plain
+         chat line — is a record, not a person (Dec 8, 2026 fix):
+         it never joins the roster, and its body is never a name */
       return out;
     }
 
@@ -1165,14 +1169,12 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
 
     function collect(ordersRows, crewRows) {
       /* orders room: newest first — the first word per id is the truth */
-      var decided = {}, empHeroes = {};
+      var decided = {};
       ordersRows.forEach(function (r) {
         var d = parseTaskDel(r.body);
         if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
         var t = parseTask(r.body);
         if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
-        var en = parseEmpno(r.body);
-        if (en) empHeroes[String(en.hero)] = 1;
       });
       tasksById = {};
       Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
@@ -1205,11 +1207,6 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         if (crewByName[k].left || names[k]) return;
         names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
       });
-      Object.keys(empHeroes).forEach(function (n) {
-        var k = n.toLowerCase();
-        if (names[k]) return;
-        names[k] = 1; list.push({ name: n, role: '' });
-      });
       /* this workplace's own member records join the roster (Dec 6, 2026
          repair): the crew who live in pow:logins only — most of a real
          roster — stand here with their record's role and EMP tag, under
@@ -1230,6 +1227,23 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
           if (sameName(loginRows[i].hero, r.name)) { if (loginRows[i].tag) r.tag = String(loginRows[i].tag); break; }
         }
       });
+      /* one entry per PERSON (Dec 8, 2026 fix): the same human can
+         stand on this list under two keys — an alias here, their
+         canonical hero there — and the roster holds people, not
+         keys. Entries resolving to the same canonical hero collapse
+         into one, keeping the hero’s own name, the strongest role
+         and any EMP tag either entry carried. */
+      var byPerson = {}, people = [];
+      list.forEach(function (r) {
+        var hero = canonOf(r.name) || r.name;
+        var k = String(hero).toLowerCase();
+        var ex = byPerson[k];
+        if (!ex) { byPerson[k] = r; people.push(r); return; }
+        if (ex.name !== hero && r.name === hero) ex.name = r.name;
+        if (!ex.role && r.role) ex.role = r.role;
+        if (!ex.tag && r.tag) ex.tag = r.tag;
+      });
+      list = people;
       list.sort(function (a, b) {
         var ra = a.role === 'owner' ? 0 : (a.role === 'manager' ? 1 : 2);
         var rb = b.role === 'owner' ? 0 : (b.role === 'manager' ? 1 : 2);
@@ -1427,57 +1441,79 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
 
     /* ---------- the act — /tasks' own write, from this desk ---------- */
     var assigning = false;
+    function setAssigning(v) { assigning = v; var b = $('powAssignBtn'); if (b) b.disabled = !!v; }
     function doAssign() {
       if (assigning) return;
-      if (!sb || !me) { setStatus('Sign in first — assigning rides your own seat.'); return; }
+      /* the in-flight flag is set NOW, before any async hop (Dec 8,
+         2026 fix): a double-tap can never slip two assigns past it */
+      setAssigning(true);
+      if (!sb || !me) { setAssigning(false); setStatus('Sign in first — assigning rides your own seat.'); return; }
       setStatus('Finding your workplace…');
       ensureWorkplace(function (ok) {
-        if (!ok || !cur) { setStatus('No workplace on this device yet — the roster lands here once your workplace is set up.'); return; }
+        if (!ok || !cur) { setAssigning(false); setStatus('No workplace on this device yet — the roster lands here once your workplace is set up.'); return; }
         doAssignNow();
       });
     }
     function doAssignNow() {
-      if (assigning) return;
       var sel = $('powAssignWho'), dayEl = $('powAssignDay'), textEl = $('powAssignText');
       var notesEl = $('powAssignNotes');
       var notes = notesEl ? trim(notesEl.value) : '';
       var who = sel ? sel.value : '__crew__';
       var day = dayEl ? trim(dayEl.value) : '';
       var text = textEl ? trim(textEl.value) : '';
-      assigning = true;
+      setAssigning(true);
       setStatus('Reading this workplace\u2019s roster\u2026');
       /* the seat, the roster and the day's lists are re-read fresh at
          write time — the write never rides a stale render */
       loadAll(function () {
-        if (!myLeadRole) { assigning = false; setStatus('Shift lists are written by the owner and managers of this workplace.'); return; }
+        if (!myLeadRole) { setAssigning(false); setStatus('Shift lists are written by the owner and managers of this workplace.'); return; }
         var targets = [];
         if (who === '__crew__') {
-          if (!roster.length) { assigning = false; setStatus('The roster is empty — crew land here as they join this workplace.'); return; }
-          targets = roster.filter(function (r) { return !isMe(r.name); });
-          if (!targets.length) { assigning = false; setStatus('You are the only one on this roster — a whole-crew task would land on your own list.'); return; }
+          if (!roster.length) { setAssigning(false); setStatus('The roster is empty — crew land here as they join this workplace.'); return; }
+          /* the whole crew means the WHOLE crew (Dec 8, 2026 fix):
+             the assigner stands on the roster like anyone else, so a
+             crew-wide task lands on their own list too — that is how
+             it reaches their My Tasks */
+          targets = roster.slice();
         } else {
           var found = null;
           roster.forEach(function (r) { if (r.name === who) found = r; });
-          if (!found) { assigning = false; renderAssign(); setStatus('The roster changed — pick again.'); return; }
+          if (!found) { setAssigning(false); renderAssign(); setStatus('The roster changed — pick again.'); return; }
           targets = [found];
         }
-        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { assigning = false; setStatus('Pick the shift\'s day first.'); return; }
-        if (!text) { assigning = false; setStatus('Write the task first — plain words, the way you\'d say it.'); if (textEl) textEl.focus(); return; }
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { setAssigning(false); setStatus('Pick the shift\'s day first.'); return; }
+        if (!text) { setAssigning(false); setStatus('Write the task first — plain words, the way you\'d say it.'); if (textEl) textEl.focus(); return; }
         writeAssign(targets, day, text, who === '__crew__', notes);
       });
     }
     function writeAssign(targets, day, text, wholeCrew, notes) {
+      /* every hero is validated against the standing roster before a
+         single record is written (Dec 8, 2026 fix): a name that is not
+         on this workplace's roster is never written, and two targets
+         resolving to the same person write ONE task */
+      var allowed = {};
+      roster.forEach(function (r) { allowed[String(canonOf(r.name) || r.name).toLowerCase()] = 1; });
+      var seenHero = {}, clean = [];
+      for (var ci = 0; ci < targets.length; ci++) {
+        var ch = canonOf(targets[ci].name) || targets[ci].name;
+        if (!allowed[String(ch).toLowerCase()]) { setAssigning(false); setStatus('The roster changed — pick again.'); return; }
+        if (seenHero[String(ch).toLowerCase()]) continue;
+        seenHero[String(ch).toLowerCase()] = 1;
+        clean.push({ name: targets[ci].name, hero: ch });
+      }
+      targets = clean;
+      if (!targets.length) { setAssigning(false); setStatus('The roster changed — pick again.'); return; }
       setStatus('Saving — and sending\u2026');
       var pending = targets.length, failed = 0, written = [];
       targets.forEach(function (r, i) {
-        var hero = canonOf(r.name) || r.name;
+        var hero = r.hero;
         var rec = { v: 1, id: newId('tk'), hero: hero, text: text, day: day, by: myName, at: Date.now() + i };
         if (notes) rec.instructions = notes;
         writeRec('task:', rec, function (row) {
           if (!row) failed++; else written.push(hero);
           pending--;
           if (pending) return;
-          assigning = false;
+          setAssigning(false);
           if (failed) {
             setStatus('Some tasks could not be written (' + failed + ' of ' + targets.length + ') — check your connection and try again.');
           } else {
@@ -2145,25 +2181,29 @@ label();
   }
   function parseCrew(body, heroName) {
     if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
-    var out = { hero: heroName || '', display: '', left: false };
+    var out = { hero: '', display: '', left: false };
     body = String(body == null ? '' : body);
-    var j = null;
-    try { j = JSON.parse(body); } catch (e) {}
-    if (j && typeof j === 'object') {
-      out.hero = j.hero || j.hero_name || out.hero;
-      out.display = j.display || j.display_name || j.name || '';
-      out.left = !!j.left;
-      return out;
-    }
     if (body.indexOf('crew:') === 0) {
       var parts = body.split(':');
-      out.hero = parts[1] || out.hero;
+      out.hero = parts[1] || heroName || '';
       try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
       out.display = parts[2] || '';
       try { out.display = decodeURIComponent(out.display); } catch (e) {}
       return out;
     }
-    out.display = body;
+    if (body.charAt(0) === '{') {
+      var j = null;
+      try { j = JSON.parse(body); } catch (e) {}
+      if (j && typeof j === 'object' && (j.display || j.display_name || j.name || j.workplace)) {
+        out.hero = j.hero || j.hero_name || heroName || '';
+        out.display = j.display || j.display_name || j.name || '';
+        out.left = !!j.left;
+      }
+      return out;
+    }
+    /* any other crew-room record — photo:, trainprog:, a plain
+       chat line — is a record, not a person (Dec 8, 2026 fix):
+       it never joins the roster, and its body is never a name */
     return out;
   }
 
@@ -2254,7 +2294,7 @@ label();
 
   function collect(ordersRows, crewRows) {
     /* orders room: newest first — the first word per id is the truth */
-    var decided = {}, dones = {}, signs = {}, empHeroes = {}, doneAts = {}, starts = {};
+    var decided = {}, dones = {}, signs = {}, doneAts = {}, starts = {};
     ordersRows.forEach(function (r) {
       var d = parseTaskDel(r.body);
       if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
@@ -2266,8 +2306,6 @@ label();
       if (ts) { if (!(ts.id in signs)) signs[ts.id] = { by: String(ts.by), at: ts.at || 0 }; return; }
       var st = parseTaskStart(r.body);
       if (st) { (starts[st.id] = starts[st.id] || []).push(tms(st.at)); return; }
-      var en = parseEmpno(r.body);
-      if (en) empHeroes[String(en.hero)] = 1;
     });
     tasksById = {};
     Object.keys(decided).forEach(function (id) { if (decided[id]) tasksById[id] = decided[id]; });
@@ -2305,11 +2343,23 @@ label();
       if (crewByName[k].left || names[k]) return;
       names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
     });
-    Object.keys(empHeroes).forEach(function (n) {
-      var k = n.toLowerCase();
-      if (names[k]) return;
-      names[k] = 1; list.push({ name: n, role: '' });
+    /* one entry per PERSON (Dec 8, 2026 fix): the same human can
+       stand on this list under two keys — an alias here, their
+       canonical hero there — and the roster holds people, not
+       keys. Entries resolving to the same canonical hero collapse
+       into one, keeping the hero’s own name, the strongest role
+       and any EMP tag either entry carried. */
+    var byPerson = {}, people = [];
+    list.forEach(function (r) {
+      var hero = canonOf(r.name) || r.name;
+      var k = String(hero).toLowerCase();
+      var ex = byPerson[k];
+      if (!ex) { byPerson[k] = r; people.push(r); return; }
+      if (ex.name !== hero && r.name === hero) ex.name = r.name;
+      if (!ex.role && r.role) ex.role = r.role;
+      if (!ex.tag && r.tag) ex.tag = r.tag;
     });
+    list = people;
     list.sort(function (a, b) {
       var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2;
       var rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
