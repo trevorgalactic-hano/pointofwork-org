@@ -412,7 +412,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
       <div class="card" id="earnRatesCard" style="display:none">
         <h2>🏷️ Pay rates</h2>
-        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. The owner and managers set the established rate of pay: the owner for anyone, a manager for employees — and a member never sets their own. A member with no rate set sees their hours and a note that their owner or a manager sets it here.</p>
+        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. The owner sets the established rate of pay for anyone; a manager may set employees' rates only when the owner has picked them to edit pay rates — and a member never sets their own. A member with no rate set sees their hours and a note that their owner sets it here.</p>
         <div id="earnRates"></div>
         <p class="sentnote" id="earnRateNote"></p>
         <div id="earnPayset"></div>
@@ -495,10 +495,11 @@ function fetchRoom(room, limit) {
    {v:1, hero, kind:"hourly"|"salary", rate, by, at} — latest per hero
    wins; hourly pays hours × rate, salary pays annual ÷ 52 for the week
    view and annual ÷ 12 for the month view, with hours kept for the
-   record. The owner and manager seats set rates (Trevor, Dec 6, 2026:
-   "Let managers set rates too") — the owner for anyone on the roster,
-   a manager for employees only, mirroring the password-reset rule —
-   and ONLY the owner seat sets the workplace income-tax estimate
+   record. The owner seat sets rates for anyone on the roster; a
+   manager seat sets employees' rates ONLY when the owner's standing
+   rateedit: pick names them (Trevor, Dec 8, 2026: "Only owners and
+   selected managers have the ability to edit rate of pay") — and
+   ONLY the owner seat sets the workplace income-tax estimate
    percentage (Trevor: "owner can set the established rate of pay").
    A member never sets their own rate: a manager's own row carries no
    rate controls. (The owner's own row keeps its controls, as it always
@@ -741,9 +742,56 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || ''), email: String(o.email || '') };
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), firstName: String(o.firstName || ''), lastName: String(o.lastName || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || ''), email: String(o.email || '') };
     } catch (e) {}
     return null;
+  }
+  /* seat-off: {v:1, uid, entitySlug, by, at} — the tombstone that
+     retires a seat (Multi-seat, Dec 8, 2026). */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* rateedit: {v:1, hero, ok:1|0, by, at} — the owner's standing pick
+     of which managers may edit pay rates (Trevor, Dec 8, 2026). */
+  function parseRateEdit(body) {
+    if (String(body || '').indexOf('rateedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.hero) return { hero: String(o.hero), ok: (o.ok === 1 || o.ok === true) };
+    } catch (e) {}
+    return null;
+  }
+  /* The standing seats at THIS workplace. pow:logins rows arrive
+     newest-first; for each account, the first record that names this
+     workplace (by entitySlug, or the slug of its entity name) decides
+     the pair: a powlogin: stands the seat with its role, a seat-off:
+     retires it (stored as false). Records for other businesses, and
+     records naming no business at all, never speak here — a seat at
+     another business confers nothing at this one. */
+  function buildSeatMap(rows, k) {
+    var slugs = {};
+    [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    rows.forEach(function (r) {
+      var so = parseSeatOff(r.body);
+      if (so) {
+        if ((so.uid in byUid) || !slugs[so.entitySlug]) return;
+        byUid[so.uid] = false;
+        return;
+      }
+      var o = parsePowLogin(r.body);
+      if (!o || (o.uid in byUid)) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) return;
+      var nm = trim((o.firstName || '') + ' ' + (o.lastName || ''));
+      byUid[o.uid] = { uid: o.uid, hero: o.hero, role: o.role || 'employee', name: nm || o.hero, email: o.email, tag: o.tag };
+    });
+    return byUid;
   }
   function buildTagMap(rows, k) {
     var slugs = {};
@@ -794,9 +842,12 @@ function fetchRoom(room, limit) {
   /* ---------- state ---------- */
   var roomRows = [], crewRowsAll = [], loginRows = [];
   var mySeat = null;               /* 'owner' | 'manager' | null (crew) */
+  var seatByUid = {}, seatByKey = {};   /* standing powlogin seats at this workplace, seat-off folded */
   var view = 'week';               /* 'week' | 'month' */
   var people = [], peopleByKey = {};
   var rateByKey = {};              /* hero key -> {kind, rate, eseBonus, eseCadence} */
+  var rateEditByKey = {};          /* hero key -> true while the owner's rateedit: pick stands */
+  var editingIdx = -1;             /* people idx whose rate editor stands open; -1 = none */
   var tagByKey = {};
   var emailByKey = {};             /* hero key -> email (powlogin, this workplace) */
   var paysetPct = 12, paysetFound = false;
@@ -887,8 +938,22 @@ function fetchRoom(room, limit) {
       if (hk && !leadByKey[hk]) leadByKey[hk] = L;
       if (dk && !leadByDisplay[dk]) leadByDisplay[dk] = L;
     });
+    /* my seat at THIS business: my standing powlogin: seat for (my
+       uid, this workplace), folded with seat-off:. The seat decides —
+       an owner seat at another business confers nothing here. Only
+       when no seat record stands for me at all does the crew-room
+       lead: marker speak, exactly as it did before seats were kept. */
+    seatByUid = cur ? buildSeatMap(loginRows, cur) : {};
+    seatByKey = {};
+    Object.keys(seatByUid).forEach(function (uid) { var S = seatByUid[uid]; if (S && S.hero) { var k = S.hero.toLowerCase(); if (!seatByKey[k]) seatByKey[k] = S; } });
     mySeat = null;
-    if (myName) {
+    var seatStood = false;
+    if (me && (String(me.id) in seatByUid)) {
+      seatStood = true;
+      var mySeatRec = seatByUid[String(me.id)];
+      if (mySeatRec && (mySeatRec.role === 'owner' || mySeatRec.role === 'manager')) mySeat = mySeatRec.role;
+    }
+    if (!seatStood && myName) {
       var mk = myName.toLowerCase();
       var mine = leadByKey[mk] || leadByDisplay[mk];
       if (mine && !mine.left) mySeat = mine.role;
@@ -908,6 +973,14 @@ function fetchRoom(room, limit) {
       if (!pr) return;
       var k = pr.hero.toLowerCase();
       if (!rateByKey[k]) rateByKey[k] = { kind: pr.kind, rate: pr.rate, eseBonus: pr.eseBonus || 0, eseCadence: pr.eseCadence || 'week' };
+    });
+    /* the owner's rate-edit picks: newest rateedit: per hero stands */
+    rateEditByKey = {};
+    roomRows.forEach(function (r) {
+      var re = parseRateEdit(r.body);
+      if (!re) return;
+      var k = re.hero.toLowerCase();
+      if (!(k in rateEditByKey)) rateEditByKey[k] = re.ok;
     });
     /* the owner's income-tax estimate %: newest payset: wins, default 12 */
     paysetPct = 12; paysetFound = false;
@@ -934,10 +1007,11 @@ function fetchRoom(room, limit) {
     }
     Object.keys(rosterByKey).forEach(function (k) { if (!rosterByKey[k].left) ensureP(rosterByKey[k].hero, rosterByKey[k].display); });
     Object.keys(leadByKey).forEach(function (k) { var L = leadByKey[k]; if (!L.left) { var p = ensureP(L.hero, L.display); if (p) p.role = L.role; } });
+    Object.keys(seatByKey).forEach(function (k) { var S = seatByKey[k]; var p = ensureP(S.hero, S.name); if (p) { if (S.role === 'owner' || S.role === 'manager') p.role = S.role; if (S.name && S.name !== S.hero) p.display = S.name; } });
     sessionsAll.forEach(function (s) { ensureP(s.hero, ''); });
     Object.keys(rateByKey).forEach(function (k) { ensureP(k, ''); });
     Object.keys(ppl).forEach(function (k) {
-      if (rosterByKey[k] && rosterByKey[k].left && !(leadByKey[k] && !leadByKey[k].left)) delete ppl[k];
+      if (rosterByKey[k] && rosterByKey[k].left && !(leadByKey[k] && !leadByKey[k].left) && !seatByKey[k]) delete ppl[k];
     });
     people = Object.keys(ppl).map(function (k) { return ppl[k]; });
     var rank = { owner: 0, manager: 1, crew: 2 };
@@ -1099,19 +1173,47 @@ function fetchRoom(room, limit) {
   }
 
   /* who may set a rate for whom (Trevor, Dec 6, 2026 — "Let managers
-     set rates too"): the owner for anyone on the roster; a manager for
-     employees only, and never their own row. The ESE bonus fields ride
-     the same permission, since they ride the same form and record. The
-     income-tax estimate % below stays the owner's alone. */
+     set rates too"; narrowed Dec 8, 2026 — "Only owners and selected
+     managers have the ability to edit rate of pay"): the owner for
+     anyone on the roster; a manager ONLY while the owner's standing
+     rateedit: pick names them, and then for employees only — never
+     the owner's rate, never another manager's, never their own row.
+     The ESE bonus fields ride the same permission, since they ride
+     the same form and record. The income-tax estimate % below stays
+     the owner's alone. The check runs in the write path itself
+     (saveRate / saveRateGrant), not just in what the card renders. */
   function isMyRow(p) {
     var mk = myName ? String(myName).toLowerCase() : '';
     if (!mk) return false;
     return p.key === mk || (!!p.display && String(p.display).toLowerCase() === mk);
   }
+  function myHeroKey() { return myName ? String(myName).toLowerCase() : ''; }
+  function rateGrantMine() { return rateEditByKey[myHeroKey()] === true; }
   function canSetRate(p) {
+    if (!cur || !p) return false;
     if (mySeat === 'owner') return true;
-    if (mySeat === 'manager') return p.role === 'crew' && !isMyRow(p);
+    if (mySeat === 'manager') return p.role === 'crew' && !isMyRow(p) && rateGrantMine();
     return false;
+  }
+  function rateRefusal(p) {
+    if (mySeat === 'manager' && !rateGrantMine()) return 'Pay rates here are set by the owner, or by a manager the owner has picked to edit pay rates — you don\'t have that pick standing, so nothing was saved.';
+    if (mySeat === 'manager') return 'With the owner\'s pick, a manager sets employees\' rates — ' + personName(p) + '\'s rate is the owner\'s to set, so nothing was saved.';
+    return 'Pay rates here are set by the owner, or by a manager the owner has picked to edit pay rates — nothing was saved.';
+  }
+  /* the owner's pick itself: rateedit: {v:1, hero, ok, by, at} in this
+     room, newest per hero stands — and only the owner writes it. */
+  function saveRateGrant(idx, ok) {
+    var p = people[idx];
+    var note = $('earnRateNote');
+    if (!p || !cur) return;
+    if (mySeat !== 'owner') { note.textContent = 'Only the owner can pick which managers may edit pay rates — nothing was saved.'; return; }
+    if (p.role !== 'manager') { note.textContent = 'That pick is for managers — ' + personName(p) + ' is not standing as a manager here, so nothing was saved.'; return; }
+    var body = 'rateedit:' + JSON.stringify({ v: 1, hero: p.hero, ok: ok ? 1 : 0, by: myName, at: Date.now() });
+    note.textContent = 'Saving…';
+    insertMsg(ordersRoom(cur), body, function (row) {
+      if (!row) { note.textContent = 'The save did not land — check the connection and try again.'; return; }
+      afterWrite(row, body, note, ok ? '✓ ' + personName(p) + ' can now edit employees\' pay rates.' : '✓ ' + personName(p) + ' can no longer edit pay rates.');
+    });
   }
 
   function renderRates() {
@@ -1121,12 +1223,25 @@ function fetchRoom(room, limit) {
     var h = '';
     people.forEach(function (p) {
       var rt = rateByKey[p.key];
-      h += '<div class="feedrow"><span>' + esc(personName(p)) + (p.tag ? ' <span class="fw">' + esc(p.tag) + '</span>' : '') + '</span>';
-      h += '<span class="fw">' + (rt ? (rt.kind === 'salary' ? money(rt.rate) + ' / year (salary)' : money(rt.rate) + ' / hour') : 'No rate set') + '</span></div>';
-      if (canSetRate(p)) {
+      var rateTxt = rt ? (rt.kind === 'salary' ? money(rt.rate) + ' / yr' : money(rt.rate) + ' / hr') : 'Not set';
+      var name = esc(personName(p)) + (p.tag ? ' <span class="fw">' + esc(p.tag) + '</span>' : '') + (p.role !== 'crew' ? ' <span class="fw">' + esc(p.role) + '</span>' : '');
+      var editing = (editingIdx === p.idx) && canSetRate(p);
+      h += '<div class="feedrow"><span>' + name + '</span>';
+      if (editing) h += '<span class="fw">' + esc(rateTxt) + '</span>';
+      else if (canSetRate(p)) h += '<span><button class="btn small ghost" type="button" data-earn-edit="' + p.idx + '" title="Tap to edit this rate">' + esc(rateTxt) + ' ✎</button></span>';
+      else h += '<span class="fw">' + esc(rateTxt) + '</span>';
+      h += '</div>';
+      /* the owner's pick: on a manager's row, the owner alone sees the
+         toggle that stands or retires their rateedit: grant. */
+      if (mySeat === 'owner' && p.role === 'manager' && !isMyRow(p)) {
+        var g = rateEditByKey[p.key] === true;
+        h += '<div class="addrow" style="margin:.35rem 0 .8rem"><span class="fw">Can edit pay rates</span><button class="btn small' + (g ? '' : ' ghost') + '" type="button" data-earn-grant="' + p.idx + '" data-ok="' + (g ? '0' : '1') + '">' + (g ? '✓ Yes — tap to take it back' : 'Not yet — tap to allow') + '</button></div>';
+      }
+      if (editing) {
       h += '<div class="addrow" style="margin:.35rem 0 .8rem"><select id="earnKind-' + p.idx + '" class="f-price"><option value="hourly"' + (rt && rt.kind === 'hourly' ? ' selected' : '') + '>Hourly — $ / hour</option><option value="salary"' + (rt && rt.kind === 'salary' ? ' selected' : '') + '>Salary — $ / year</option></select>';
       h += '<input type="number" id="earnRateInp-' + p.idx + '" class="f-price" min="0" step="0.01" placeholder="' + (rt && rt.kind === 'salary' ? 'Yearly salary $' : 'Rate $ / hour') + '" value="' + (rt ? String(rt.rate) : '') + '">';
-      h += '<button class="btn small" type="button" data-earn-save="' + p.idx + '">💾 Set rate</button></div>';
+      h += '<button class="btn small" type="button" data-earn-save="' + p.idx + '">💾 Save rate</button>';
+      h += '<button class="btn small ghost" type="button" data-earn-cancel="1">Cancel</button></div>';
       h += '<div class="addrow" style="margin:.35rem 0 .8rem"><input type="number" id="earnEseInp-' + p.idx + '" class="f-price" min="0" step="0.001" placeholder="🪙 ESE bonus (optional)" value="' + (rt && rt.eseBonus > 0 ? String(rt.eseBonus) : '') + '">';
       h += '<select id="earnEseCad-' + p.idx + '" class="f-price"><option value="week"' + (rt && rt.eseCadence === 'week' ? ' selected' : '') + '>🪙 ESE per week</option><option value="shift"' + (rt && rt.eseCadence === 'shift' ? ' selected' : '') + '>🪙 ESE per shift</option></select></div>';
       }
@@ -1165,7 +1280,8 @@ function fetchRoom(room, limit) {
   function saveRate(idx) {
     var p = people[idx];
     var note = $('earnRateNote');
-    if (!p || !cur || !canSetRate(p)) return;
+    if (!p || !cur) return;
+    if (!canSetRate(p)) { note.textContent = rateRefusal(p); return; }
     var kindEl = $('earnKind-' + idx), inp = $('earnRateInp-' + idx);
     var kind = kindEl && kindEl.value === 'salary' ? 'salary' : 'hourly';
     var val = inp ? Number(inp.value) : NaN;
@@ -1185,6 +1301,7 @@ function fetchRoom(room, limit) {
     note.textContent = 'Saving…';
     insertMsg(ordersRoom(cur), body, function (row) {
       if (!row) { note.textContent = 'The save did not land — check the connection and try again.'; return; }
+      editingIdx = -1;
       afterWrite(row, body, note, '✓ Rate set: ' + personName(p) + ' — ' + (kind === 'salary' ? money(val) + ' / year (salary)' : money(val) + ' / hour') + (eseVal > 0 ? ' · 🪙 ESE bonus +' + fmtEse(eseVal) + ' ESE ' + (eseCadence === 'shift' ? 'per shift' : 'per week') + ' on top.' : '.'));
     });
   }
@@ -1349,6 +1466,11 @@ function fetchRoom(room, limit) {
   $('earnRatesCard').addEventListener('click', function (ev) {
     var t = ev && ev.target;
     if (!t || !t.getAttribute) return;
+    var ed = t.getAttribute('data-earn-edit');
+    if (ed !== null && ed !== undefined && ed !== '') { editingIdx = Number(ed); renderRates(); var inp = $('earnRateInp-' + editingIdx); if (inp) { try { inp.focus(); inp.select(); } catch (e) {} } return; }
+    if (t.getAttribute('data-earn-cancel')) { editingIdx = -1; renderRates(); return; }
+    var gr = t.getAttribute('data-earn-grant');
+    if (gr !== null && gr !== undefined && gr !== '') { saveRateGrant(Number(gr), t.getAttribute('data-ok') === '1'); return; }
     var sv = t.getAttribute('data-earn-save');
     if (sv !== null && sv !== undefined && sv !== '') { saveRate(Number(sv)); return; }
     if (t.getAttribute('data-earn-payset')) { savePayset(); return; }
