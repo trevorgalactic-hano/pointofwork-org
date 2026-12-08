@@ -386,9 +386,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
 
     <div class="card" id="phHome">
-      <h2>📇 Directory — the Supers</h2>
+      <h2>📇 Directory</h2>
       <p class="mynum">Your POW Phone number: <b id="phMyNum">…</b></p>
-      <div id="phDir"><p class="empty">Opening the directory…</p></div>
       <h3>🦸 Your friends</h3>
       <div id="phDirFriends"><p class="empty">Your messenger friends appear here with their numbers.</p></div>
       <h3>👥 Workplace Crew — <span id="phCrewWp"></span></h3>
@@ -626,10 +625,9 @@ function insertMsg(room, body, after) {
 }
 
 (function () {
-  var team = [], numByName = {}, nameByNum = {};
+  var numByName = {}, nameByNum = {};
   var crewNames = []; /* workplace crew hero names — they take directory numbers too */
   function hashStr(s) { var h = 5381; for (var i = 0; i < s.length; i++) { h = ((h << 5) + h + s.charCodeAt(i)) | 0; } return Math.abs(h); }
-  function isSuper(name) { return team.some(function (s) { return s.name.toLowerCase() === String(name).toLowerCase(); }); }
   function buildNumbers() {
     numByName = {}; nameByNum = {};
     var used = {};
@@ -639,7 +637,6 @@ function insertMsg(room, body, after) {
       while (used[ext] && tries < 800) { ext = 200 + ((ext - 200 + 1) % 800); tries++; }
       used[ext] = name; numByName[key] = String(ext); nameByNum[String(ext)] = name;
     }
-    team.forEach(function (s) { assign(s.name); });
     if (myName) assign(myName);
     friends.map(function (f) { return f.name; }).sort().forEach(assign);
     crewNames.slice().sort().forEach(assign);
@@ -648,10 +645,10 @@ function insertMsg(room, body, after) {
   function inboxRoom(name) { return 'phone:' + encodeURIComponent(name); }
 
   /* ---------- directory & dial ---------- */
-  function dirRow(name, sub, house) {
-    var on = !house && !!online[name.toLowerCase()];
+  function dirRow(name, sub) {
+    var on = !!online[name.toLowerCase()];
     var row = document.createElement('div'); row.className = 'dirrow';
-    row.innerHTML = '<span class="avatar" style="width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">' + esc(initials(name)) + '</span><span class="who"><span class="nm">' + esc(name) + '</span><br><span class="al">' + esc(sub || '') + '</span></span>' + (house ? '<span class="al">House Super</span>' : '<span class="dot' + (on ? ' on' : '') + '"></span>') + '<span class="num">' + esc(numOf(name)) + '</span>';
+    row.innerHTML = '<span class="avatar" style="width:36px;height:36px;border-radius:50%;background:#1c1c1c;border:1px solid var(--line2);color:#f5f5f5;display:flex;align-items:center;justify-content:center;font-weight:700;font-size:.85rem">' + esc(initials(name)) + '</span><span class="who"><span class="nm">' + esc(name) + '</span><br><span class="al">' + esc(sub || '') + '</span></span>' + '<span class="dot' + (on ? ' on' : '') + '"></span>' + '<span class="num">' + esc(numOf(name)) + '</span>';
     var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📞';
     b.addEventListener('click', function () { openCall(name); });
     row.appendChild(b);
@@ -659,12 +656,9 @@ function insertMsg(room, body, after) {
   }
   function renderDirectory() {
     $('phMyNum').textContent = myName ? numOf(myName) : '…';
-    var d = $('phDir'); d.innerHTML = '';
-    if (!team.length) d.innerHTML = '<p class="empty">The directory is still opening…</p>';
-    team.forEach(function (s) { d.appendChild(dirRow(s.name, (s.alias && s.alias !== s.name) ? s.alias : 'GALA Super', true)); });
     var f = $('phDirFriends'); f.innerHTML = '';
     if (!friends.length) f.innerHTML = '<p class="empty">No friends yet — add them by hero name in Fairy IM or Genie IM; the same list rides here, numbers included.</p>';
-    friends.forEach(function (fr) { f.appendChild(dirRow(fr.name, online[fr.name.toLowerCase()] ? 'Online now' : 'Offline', false)); });
+    friends.forEach(function (fr) { f.appendChild(dirRow(fr.name, online[fr.name.toLowerCase()] ? 'Online now' : 'Offline')); });
   }
   var dialStr = '';
   function renderDial() { $('phDialDisplay').textContent = dialStr; }
@@ -681,7 +675,7 @@ function insertMsg(room, body, after) {
     var st = $('phDialStatus');
     var name = nameByNum[dialStr];
     if (!dialStr) { st.textContent = 'Dial a number from the directory first.'; return; }
-    if (!name) { st.textContent = 'That number is not in the POW Phone directory yet — dial a Super or a friend.'; return; }
+    if (!name) { st.textContent = 'That number is not in the POW Phone directory yet — dial a friend or a crew member.'; return; }
     if (name.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own number, hero. 📞'; return; }
     st.textContent = ''; openCall(name);
   }
@@ -748,8 +742,8 @@ function insertMsg(room, body, after) {
     var on = !!online[callTarget.toLowerCase()];
     $('phCallDot').className = 'dot' + (on ? ' on' : '');
     $('phLiveSec').style.display = on ? 'block' : 'none';
-    if (!isSuper(callTarget)) $('phCallState').textContent = on ? callTarget + ' is online — Live Voice and Video are open.' : callTarget + ' is not online right now — leave a message below and it will wait in their inbox.';
-    if (!isSuper(callTarget)) { if (on) cancelCallFallback(); else scheduleCallFallback(); }
+    $('phCallState').textContent = on ? callTarget + ' is online — Live Voice and Video are open.' : callTarget + ' is not online right now — leave a message below and it will wait in their inbox.';
+    if (on) cancelCallFallback(); else scheduleCallFallback();
   }
   function openCall(name) {
     if (vc.mode !== 'idle') vcHangup(true);
@@ -761,13 +755,6 @@ function insertMsg(room, body, after) {
     $('phCallNum').textContent = '· ☎ ' + numOf(name);
     $('phBursts').innerHTML = '';
     $('phAddPanel').style.display = 'none';
-    if (isSuper(name)) {
-      $('phLiveSec').style.display = 'none';
-      $('phCallDot').className = 'dot';
-      $('phCallState').textContent = name + ' is a House Super on the GALA Team. The Supers answer in Fairy IM and Genie IM — for a live call here, dial a friend: friends are real people on this network.';
-      $('phMemoSec').style.display = 'none';
-      return;
-    }
     $('phMemoSec').style.display = 'block';
     refreshCallPresence();
     loadBursts();
@@ -843,7 +830,7 @@ function insertMsg(room, body, after) {
     return t;
   }
   function queueCallFallback() {
-    if (!callTarget || isSuper(callTarget)) return;
+    if (!callTarget) return;
     var key = callTarget.toLowerCase();
     if (notifyLatch === key) return;   /* once per call screen per person */
     notifyLatch = key;
@@ -879,7 +866,7 @@ function insertMsg(room, body, after) {
     cancelCallFallback();
     notifyTimer = setTimeout(function () {
       notifyTimer = null;
-      if (callTarget && !isSuper(callTarget) && !online[callTarget.toLowerCase()]) queueCallFallback();
+      if (callTarget && !online[callTarget.toLowerCase()]) queueCallFallback();
     }, 2500);
   }
   function cancelCallFallback() {
@@ -953,7 +940,7 @@ function insertMsg(room, body, after) {
       });
       row.appendChild(b); panel.appendChild(row);
     });
-    if (callTarget && !isSuper(callTarget)) {
+    if (callTarget) {
       var row2 = document.createElement('div'); row2.className = 'addrow2';
       row2.innerHTML = '<span class="who">' + esc(callTarget) + ' (you are talking now)</span>';
       var b2 = document.createElement('button'); b2.type = 'button'; b2.className = 'btn small'; b2.textContent = '➕ Add';
@@ -1032,7 +1019,7 @@ function insertMsg(room, body, after) {
     }).then(function (ans) { return pc.setLocalDescription(ans); }).then(function () { vcSend('answer', { sdp: pc.localDescription }); }, function () { vcFallback("📹 Video couldn't connect — try Live Voice."); });
   }
   function startVideo() {
-    if (!callTarget || isSuper(callTarget)) return;
+    if (!callTarget) return;
     if (vc.mode !== 'idle') return;
     if (!online[callTarget.toLowerCase()]) { $('phCallState').textContent = callTarget + ' is not online — video needs you both here. Leave a message instead.'; return; }
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia || !window.RTCPeerConnection) { $('phCallState').textContent = 'This browser cannot do video calls — Live Voice still works.'; return; }
@@ -1446,7 +1433,6 @@ function insertMsg(room, body, after) {
     var w = cTrim(want).toLowerCase(), hit = '';
     crewMembers.forEach(function (m) { if (!hit && (m.name.toLowerCase() === w || (m.display && m.display.toLowerCase() === w))) hit = m.name; });
     if (!hit) friends.forEach(function (f) { if (!hit && f.name.toLowerCase() === w) hit = f.name; });
-    if (!hit) team.forEach(function (s) { if (!hit && s.name.toLowerCase() === w) hit = s.name; });
     preselectDone = true;
     if (hit) { openCall(hit); return; }
     var note = $('phCrewNote'); if (note) note.textContent = "That person is not in this workplace's crew.";
@@ -1484,9 +1470,7 @@ function insertMsg(room, body, after) {
   holdToTalk($('phGrpTalk'), 30000, function (body) { insertMsg(grpRoom, body, function (row) { if (row) renderGrpMsg(row); }); }, $('phGrpLabel'));
 
   bootCore(function () {
-    fetch('/fairy-team.json').then(function (r) { return r.json(); }).then(function (j) { team = (j && j.supers) || []; }, function () { team = []; }).then(function () {
-      buildNumbers(); renderDirectory(); subscribeInbox(); startSig(); initCrew();
-    });
+    buildNumbers(); renderDirectory(); subscribeInbox(); startSig(); initCrew();
   });
 })();
 
