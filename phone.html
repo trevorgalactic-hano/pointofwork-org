@@ -1784,6 +1784,16 @@ function insertMsg(room, body, after) {
         .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
     });
   }
+  /* POW-MENUFIX (Dec 8, 2026): the newest menu: record in the room, asked
+     for directly by its body prefix — a busy room buries the standing menu
+     under hundreds of newer rows and a newest-N scan never reaches it. */
+  function phoFetchMenuRec(room) {
+    return new Promise(function (res) {
+      if (!sb) { res(null); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).like('body', 'menu:%').order('created_at', { ascending: false }).limit(1)
+        .then(function (r) { var rows = (r && r.data) || []; res(rows.length ? phoParseMenuRec(rows[0].body) : null); }, function () { res(null); });
+    });
+  }
 
   var phoKits = [], phoKit = null, phoMenuItems = [], phoTaxRate = 0, phoPad = [], phoSending = false, phoInited = false;
 
@@ -1858,12 +1868,19 @@ function insertMsg(room, body, after) {
     $('phoWpName').textContent = phoKEst(phoKit);
     var cached = phoCachedMenu(room);
     if (cached) { phoMenuItems = cached.items; phoTaxRate = cached.tax; phoRenderMenu(); phoRenderPad(); }
-    phoFetchRoom(room, 300).then(function (rows) {
-      for (var i = 0; i < rows.length; i++) {
-        var m = phoParseMenuRec(rows[i].body);
-        if (m) { phoMenuItems = m.items; phoTaxRate = m.tax; phoCacheMenu(room, m.items, m.tax); break; }
-      }
-      phoRenderMenu(); phoRenderPad();
+    /* POW-MENUFIX (Dec 8, 2026): ask the room for its menu directly first —
+       at GSC the standing menu sat ~370 rows below the newest-300 window
+       floor, so the scan found nothing and the panel read "No menu yet".
+       The window scan stays as the fallback if the direct ask is empty. */
+    phoFetchMenuRec(room).then(function (m) {
+      if (m) { phoMenuItems = m.items; phoTaxRate = m.tax; phoCacheMenu(room, m.items, m.tax); phoRenderMenu(); phoRenderPad(); return; }
+      phoFetchRoom(room, 300).then(function (rows) {
+        for (var i = 0; i < rows.length; i++) {
+          var m2 = phoParseMenuRec(rows[i].body);
+          if (m2) { phoMenuItems = m2.items; phoTaxRate = m2.tax; phoCacheMenu(room, m2.items, m2.tax); break; }
+        }
+        phoRenderMenu(); phoRenderPad();
+      });
     });
   }
 
