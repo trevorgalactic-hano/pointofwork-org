@@ -1587,7 +1587,42 @@ function insertMsg(room, body, after) {
       if (after) after();
     });
   }
+  /* 🔒 Seat tiers in the WRITE path (Trevor, Dec 8, 2026, 16:06 CT):
+     "The owner should have all the settings and managers and
+     employees should have manager and employee settings." The render
+     already shows each seat only its own tier; this guard makes the
+     WRITE itself refuse a save aimed outside the writer's tier — a
+     refusal writes nothing, calls no callback, and says why in plain
+     words on the status line, so the refusal stays in view. The seat
+     is stg.mySeat, the value stgLoad already computes under the role
+     lock; this guard only reads it, never recomputes it (seat
+     resolution itself is untouched). Owner: every field. Manager:
+     only themeDefault / radioStyle, and only the key the owner has
+     approved in managerMay — a patch mixing an approved key with an
+     owner-only one refuses whole. Anyone else (crew, or no seat
+     standing): no workplace-settings writes at all — an employee's
+     own settings are personal (their device choice, their account),
+     never this record. */
+  function stgSeatMayWrite(patch) {
+    var seat = stg ? stg.mySeat : null;
+    if (seat === 'owner') return true;
+    if (seat !== 'manager') return false;
+    var keys = Object.keys(patch || {});
+    if (!keys.length) return false;
+    for (var i = 0; i < keys.length; i++) {
+      if (keys[i] === 'themeDefault' && stg.settings.managerMay.theme) continue;
+      if (keys[i] === 'radioStyle' && stg.settings.managerMay.radio) continue;
+      return false;
+    }
+    return true;
+  }
   function stgWriteSettings(patch, after) {
+    if (!stgSeatMayWrite(patch)) {
+      stgStatus(stg && stg.mySeat === 'manager'
+        ? 'Only the owner can change that setting — nothing was saved. Managers can request a change instead.'
+        : 'Only the owner can change the workplace settings — nothing was saved.');
+      return;
+    }
     var s = stg ? stg.settings : stgDefaults();
     /* Clone-whole (the bizIcon writer's discipline): start from the
        freshest standing record's full JSON, so fields this desk does
@@ -1638,6 +1673,10 @@ function insertMsg(room, body, after) {
     });
   }
   function stgWriteResolution(req, approved, after) {
+    /* 🔒 Owner-only (Trevor, Dec 8, 2026, 16:06 CT): settling a
+       manager's request is the owner's word — a forced write from
+       any other seat refuses and writes nothing. */
+    if (!stg || stg.mySeat !== 'owner') { stgStatus('Only the owner can settle a manager’s request — nothing was written.'); return; }
     insertMsg(stgOrdersRoom(), 'setreq-done:' + JSON.stringify({ v: 1, reqBy: req.by, reqAt: req.at, key: req.key, value: req.value, approved: !!approved, by: myName, at: Date.now() }), after);
   }
   function stgStatus(t) { var el = $('powstStatus'); if (el) el.textContent = t || ''; }
@@ -1962,6 +2001,9 @@ function insertMsg(room, body, after) {
       sec.appendChild(row);
     });
     body.appendChild(sec);
+    /* The tiers nest (Trevor, Dec 8, 2026, 16:06 CT): the owner's
+       "all settings" includes the personal section every seat gets. */
+    stgThemePersonal(body);
   }
   function stgResolve(req, approved) {
     stgStatus(approved ? 'Approving…' : 'Declining…');
@@ -2026,6 +2068,10 @@ function insertMsg(room, body, after) {
       sec2.appendChild(row);
     });
     body.appendChild(sec2);
+    /* The tiers nest (Trevor, Dec 8, 2026, 16:06 CT): a manager's
+       settings are the manager settings above plus the employee
+       (personal) settings — the same personal section crew sees. */
+    stgThemePersonal(body);
   }
   function stgRenderCrew(body) {
     body.appendChild(stgEl('p', 'powst-note', 'You do not hold the owner seat at this workplace — the workplace settings belong to the owner, and managers change only what the owner approves. Your own seat’s setting is the one personal choice below:'));
@@ -2060,6 +2106,20 @@ function insertMsg(room, body, after) {
     if (p) p.hidden = true;
     stgOpenFlag = false;
   }
+  /* Deep link (Dec 8, 2026): the Power OS Settings tile doors to
+     /owner#powSettings, so the tap lands with Settings open. When this
+     desk loads with that hash AND a seat session stands — the same
+     sb + me + cur the quiet load below waits for — the hook opens the
+     one settings modal (stgOpen, the gear's own road), exactly once.
+     A signed-out visitor arriving with the hash never reaches the
+     hook: no session, no open, no error — the normal page. */
+  var stgHashOpened = false;
+  function stgHashHook() {
+    if (stgHashOpened) return;
+    if (!window.location || window.location.hash !== '#powSettings') return;
+    stgHashOpened = true;
+    stgOpen();
+  }
   function stgInit() {
     var g = $('powstGear');
     if (!g) return;
@@ -2075,7 +2135,7 @@ function insertMsg(room, body, after) {
       tries++;
       if ((typeof sb !== 'undefined' && sb && me && cur) || tries > 50) {
         clearInterval(iv);
-        if (typeof sb !== 'undefined' && sb && me && cur) stgLoad(function () {});
+        if (typeof sb !== 'undefined' && sb && me && cur) stgLoad(function () { stgHashHook(); });
       }
     }, 1200);
   }
