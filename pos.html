@@ -417,6 +417,7 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
       <h3>📅 Reservations — the host's book</h3>
       <div id="posHostResvList"><p class="empty">Reading the book…</p></div>
       <div id="posHostResvForm"></div>
+      <div id="posHostSections"></div>
     </div>
 
     <div class="card" id="posMagicCard">
@@ -7617,7 +7618,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
   var floorEl = $('posHostFloor'), seatBox = $('posHostSeatBox'), statusEl = $('posHostStatus'),
       resvListEl = $('posHostResvList'), resvFormEl = $('posHostResvForm'),
-      pickEl = $('posHostPick'), pickNote = $('posHostPickNote');
+      pickEl = $('posHostPick'), pickNote = $('posHostPickNote'), secEl = $('posHostSections');
   if (!floorEl || !pickEl) return;   /* the anchors are gone — the stand stays dark */
 
   window.__powHostPick = { table: '' };
@@ -7675,9 +7676,12 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function parseResvState(body) { var o = jparse(body, 'resv-state:'); return (o && o.id && o.st) ? o : null; }
   function parsePay(body) { var o = jparse(body, 'pay:'); return (o && o.oid) ? o : null; }
   function parseNotifyReady(body) { var o = jparse(body, 'notify:'); return (o && o.kind === 'table-ready' && o.resv) ? o : null; }
+  function parseSections(body) { var o = jparse(body, 'sections:'); return (o && Array.isArray(o.sections)) ? o : null; }
+  function parseSecAssign(body) { var o = jparse(body, 'section-assign:'); return (o && typeof o.section === 'string' && o.section && typeof o.day === 'string') ? o : null; }
 
   /* ---------- live state (rebuilt whole from every room read) ---------- */
   var spots = [], seatState = {}, resvMap = {}, resvTodayBySpot = {}, readyNotified = {};
+  var secDef = [], secAssign = {}, secRoster = [], secMyLeadRole = '', secCrewSig = '';
   var selectedLabel = '', curRoom = '', sig = '', spotsSig = '';
 
   /* 🪑 POW-SESSBILL: an order's table identity for session membership —
@@ -7698,7 +7702,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     return (Date.parse(o.at) || Date.parse(e.row.created_at) || 0) >= seatAtMs - 1000;
   }
   function collect(rows) {
-    var layout = null, seatWord = {}, orderList = [], statusByOid = {}, payByOid = {}, resvs = {}, resvStates = {}, notified = {};
+    var layout = null, seatWord = {}, orderList = [], statusByOid = {}, payByOid = {}, resvs = {}, resvStates = {}, notified = {}, secsRec = null, assignsToday = {};
     rows.forEach(function (r) {
       var b = String(r.body || '');
       if (!layout) { var L = parseLayout(b); if (L) layout = L; }
@@ -7709,10 +7713,13 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       if (word) { var k = labelKey(word.rec.table); if (!(k in seatWord)) { word.rec._t = Date.parse(r.created_at) || Date.parse(word.rec.at) || 0; seatWord[k] = word; } }
       var py = parsePay(b); if (py && !payByOid[py.oid]) payByOid[py.oid] = py;
       var nt = parseNotifyReady(b); if (nt && !notified[nt.resv]) notified[nt.resv] = nt;
+      var sd = parseSections(b); if (sd && !secsRec) secsRec = sd;
+      var sa = parseSecAssign(b); if (sa && sa.day === secTodayKey() && !(sa.section in assignsToday)) assignsToday[sa.section] = sa.hero ? String(sa.hero) : '';
       var rv = parseResv(b); if (rv && !resvs[rv.id]) resvs[rv.id] = rv;
       var rs = parseResvState(b); if (rs && !(rs.id in resvStates)) resvStates[rs.id] = rs.st;
     });
     spots = layout || [];
+    secDef = secsRec ? cleanSections(secsRec.sections) : []; secAssign = assignsToday;
     seatState = {};
     Object.keys(seatWord).forEach(function (k) {
       var w = seatWord[k];
@@ -7742,7 +7749,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function signature() {
     return JSON.stringify([curRoom, spots.map(function (t) { return t.id + '|' + t.label + '|' + t.section; }),
       Object.keys(seatState).map(function (k) { var s = seatState[k]; return k + '=' + (s.active ? '1' : '0') + (s.cleared ? 'C' : '') + ':' + (s.active ? (s.rec.party || '') : ''); }),
-      Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); }), Object.keys(readyNotified).sort()]);
+      Object.keys(resvMap).map(function (id) { var e = resvMap[id]; return id + '=' + e.state + ':' + (e.rec.when || 0) + ':' + (e.rec.spot || ''); }), Object.keys(readyNotified).sort(), JSON.stringify(secDef), JSON.stringify(secAssign)]);
   }
   function spotByLabel(label) { for (var i = 0; i < spots.length; i++) if (spots[i].label === label) return spots[i]; return null; }
   function sectionOf(t) { return t.section || (t.shape === 'stool' ? 'Bar' : 'Floor'); }
@@ -7807,6 +7814,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function writeSeat(label, party, size, resvId) {
     writeRec('seat:', { v: 1, table: label, party: party, size: size || 0, by: myNameNow(), at: new Date().toISOString() }, function (row) {
       statusEl.textContent = row ? '🪑 ' + party + ' seated at ' + label + ' — the crew sees it on the floor.' : 'The seating did not land — check the connection and try again.';
+      if (row) secNotifySeated(label, party, size, row);   /* 🪑 POW-SECTIONS: page the section's server */
       if (row && resvId) writeResvState(resvId, 'seated');
     });
   }
@@ -7924,6 +7932,309 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     });
   }
 
+  /* ---------- 🪑 POW-SECTIONS — table sections + seating pages (Dec 7, 2026) ----------
+     Trevor's order (20:49 CT): "Make it so they can assign employees
+     sections of tables and the employee serving the sections gets a
+     notification each time a table is seated and what table it was."
+     Records, all in the workplace's orders room, the family's
+     latest-wins way:
+       sections:       {v:1, sections:[{id, name, tables:[labels]}],
+                        by, at} — the standing groups of the floor's
+                        tables; the newest word stands. A table stands
+                        in at most one section (cleanSections enforces
+                        it on every read and every write).
+       section-assign: {v:1, section:<section id>, hero, day, by, at}
+                        — who serves a section TODAY (day = the local
+                        YYYY-MM-DD, the fleet's today key); the newest
+                        word per section+day stands, and an empty hero
+                        stands the section open. (The shape parses with
+                        the fleet's standing section-assign: readers;
+                        their layout-area resolution is untouched.)
+     THE CARD stands in the host stand above: leads shape the sections
+     and name the servers; crew see the day's sections read-only. The
+     roster + my lead seat come from the crew rooms, read the OS's own
+     way (lead: seats first-seen per display, crew: entries merged).
+     THE PAGE: writeSeat is the stand's one seating door — walk-in and
+     reservation alike land there — and its success path calls
+     secNotifySeated: table -> its section -> today's server -> the
+     page, in the fleet's own page shape (the POW-DRINKSPAGE pattern,
+     mirrored): the words land at once as plain text in the server's
+     pager room (pager:<hero>) and in pager:<email> when their
+     powlogin: record carries one, and the family's alert leg queues
+     the notify: {v:1, kind:'page', ...} outbox record in this room,
+     clock-gated exactly as the pager's gate runs (off the clock, or a
+     clock state that cannot be proven, the copy waits with held:1;
+     the in-POW page itself always lands at once). Nobody is paged for
+     a table in no section, a section with no server today, or a
+     seating they made themselves. Seating itself is untouched: the
+     seat: word is written exactly as it always was, first. */
+  function secTodayKey() { var d = new Date(); function p(x) { return (x < 10 ? '0' : '') + x; } return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+  function cleanSections(list) {
+    var out = [], seenTab = {};
+    (Array.isArray(list) ? list : []).forEach(function (s) {
+      if (!s || !s.id) return;
+      var tabs = [];
+      (Array.isArray(s.tables) ? s.tables : []).forEach(function (t) {
+        var lab = String(t == null ? '' : t); if (!lab) return;
+        var k = labelKey(lab); if (seenTab[k]) return; seenTab[k] = 1; tabs.push(lab);
+      });
+      out.push({ id: String(s.id), name: String(s.name || 'Section'), tables: tabs });
+    });
+    return out;
+  }
+  function sectionForLabel(label) {
+    var k = labelKey(label);
+    for (var i = 0; i < secDef.length; i++) { for (var j = 0; j < secDef[i].tables.length; j++) if (labelKey(secDef[i].tables[j]) === k) return secDef[i]; }
+    return null;
+  }
+  function writeSections(list) {
+    var clean = cleanSections(list);
+    writeRec('sections:', { v: 1, sections: clean, by: myNameNow(), at: new Date().toISOString() }, function (row) {
+      if (row) { secDef = clean; renderSections(); var st = $('posSecStatus'); if (st) st.textContent = '🪑 Sections saved — every host stand in the room sees them.'; }
+    });
+  }
+  function writeAssign(sectionId, hero) {
+    writeRec('section-assign:', { v: 1, section: sectionId, hero: hero || '', day: secTodayKey(), by: myNameNow(), at: new Date().toISOString() }, function (row) {
+      if (row) secAssign[sectionId] = hero || '';
+      var st = $('posSecStatus');
+      if (st) st.textContent = row ? (hero ? '👤 ' + hero + ' has the section today — they are paged as its tables seat.' : 'The section stands open today — no server named.') : 'The assignment did not land — check the connection and try again.';
+    });
+  }
+
+  /* ---------- the roster + my lead seat (the crew rooms, the OS's read) ---------- */
+  function crewRooms(k) {
+    var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+    return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+  }
+  function parseSecLead(body) { var o = jparse(body, 'lead:'); return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null; }
+  function parseSecCrew(body, heroName) {
+    if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', left: false };
+    var out = { hero: heroName || '', display: '', left: false };
+    body = String(body == null ? '' : body);
+    var j = null;
+    try { j = JSON.parse(body); } catch (e) {}
+    if (j && typeof j === 'object') { out.hero = j.hero || j.hero_name || out.hero; out.display = j.display || j.display_name || j.name || ''; out.left = !!j.left; return out; }
+    if (body.indexOf('crew:') === 0) {
+      var parts = body.split(':');
+      out.hero = parts[1] || out.hero;
+      try { out.hero = decodeURIComponent(out.hero); } catch (e) {}
+      out.display = parts[2] || '';
+      try { out.display = decodeURIComponent(out.display); } catch (e) {}
+      return out;
+    }
+    out.display = body;
+    return out;
+  }
+  function buildSecRoster(rows) {
+    var leadByName = {}, leadSeen = {}, crewByName = {};
+    rows.forEach(function (r) {
+      var ld = parseSecLead(r.body);
+      if (ld) {
+        var lk = String(ld.display).toLowerCase();
+        if (!leadSeen[lk]) { leadSeen[lk] = 1; if (!ld.left) leadByName[lk] = { name: String(ld.display), role: ld.role }; }
+        return;
+      }
+      var c = parseSecCrew(r.body, r.hero_name);
+      var name = c.display || c.hero;
+      if (!name) return;
+      var ck = String(name).toLowerCase();
+      if (!(ck in crewByName)) crewByName[ck] = { name: String(name), left: !!c.left };
+    });
+    var names = {}, list = [];
+    Object.keys(leadByName).forEach(function (k) { names[k] = 1; list.push({ name: leadByName[k].name, role: leadByName[k].role }); });
+    Object.keys(crewByName).forEach(function (k) {
+      if (crewByName[k].left || names[k]) return;
+      names[k] = 1; list.push({ name: crewByName[k].name, role: '' });
+    });
+    list.sort(function (a, b) {
+      var ra = a.role === 'owner' ? 0 : a.role === 'manager' ? 1 : 2, rb = b.role === 'owner' ? 0 : b.role === 'manager' ? 1 : 2;
+      if (ra !== rb) return ra - rb;
+      return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
+    });
+    secRoster = list;
+    secMyLeadRole = secLeadRoleIn(rows, myNameNow());
+  }
+  function secLeadRoleIn(rows, name) {
+    if (!name) return '';
+    for (var i = 0; i < rows.length; i++) {
+      var ld = parseSecLead(rows[i].body);
+      if (!ld) continue;
+      if (String(ld.display).toLowerCase() !== String(name).toLowerCase()) continue;
+      return ld.left ? '' : ld.role;
+    }
+    return '';
+  }
+  function refreshCrew() {
+    var k = currentKit();
+    if (!k || !wireReady()) return;
+    Promise.all(crewRooms(k).map(function (r) { return fetchRoom(r, 400); })).then(function (lists) {
+      var rows = [];
+      lists.forEach(function (l) { if (Array.isArray(l)) rows = rows.concat(l); });
+      buildSecRoster(rows);
+      var s = JSON.stringify([secRoster, secMyLeadRole]);
+      if (s !== secCrewSig) { secCrewSig = s; renderSections(); }
+    });
+  }
+
+  /* ---------- the sections card ---------- */
+  function renderSections() {
+    if (!secEl) return;
+    if (!curRoom) { secEl.innerHTML = ''; return; }
+    /* keep typing: a lead mid-edit in this card is never clobbered by a poll */
+    try { var ae = document.activeElement; if (ae && secEl.contains && secEl.contains(ae) && /INPUT|SELECT/.test(ae.tagName || '')) return; } catch (e) {}
+    var head = '<h3>🪑 Table sections — who serves what</h3>' +
+      '<p class="fineprint" style="margin-top:0">Group the floor\'s tables into sections and name today\'s server for each one. The moment a table in a section is seated — at the floor or from the book — that server is paged with the table.</p>';
+    if (!secDef.length && !spots.length) { secEl.innerHTML = head + '<p class="empty">No floor yet — sections stand here once the layout is built.</p>'; return; }
+    if (!secMyLeadRole) {
+      secEl.innerHTML = head + (secDef.length ? secDef.map(function (s) {
+        var hero = secAssign[s.id] || '';
+        return '<div class="resvrow"><div class="resvmain"><b>' + esc(s.name) + '</b> — ' + (s.tables.length ? esc(s.tables.join(', ')) : 'no tables yet') + '</div><span class="chip">' + (hero ? '👤 ' + esc(hero) : 'no server today') + '</span></div>';
+      }).join('') : '<p class="empty">No sections yet — a lead sets them up here.</p>');
+      return;
+    }
+    var html = head;
+    secDef.forEach(function (s) {
+      var hero = secAssign[s.id] || '';
+      html += '<div style="border:1px solid var(--line);border-radius:12px;padding:.6rem .7rem;margin-top:.6rem">' +
+        '<div style="display:flex;gap:.5rem;flex-wrap:wrap;align-items:center">' +
+          '<input type="text" data-sec-name="' + esc(s.id) + '" value="' + esc(s.name) + '" maxlength="30" style="flex:1;min-width:8rem;font-weight:700" aria-label="Section name">' +
+          '<button type="button" class="btn small ghost" data-sec-del="' + esc(s.id) + '">✕ Delete</button></div>' +
+        '<div style="display:flex;gap:.35rem;flex-wrap:wrap;margin:.5rem 0">' + spots.map(function (t) {
+          var mine = s.tables.indexOf(t.label) >= 0;
+          var holder = sectionForLabel(t.label);
+          var other = !mine && holder && holder.id !== s.id;
+          return '<button type="button" class="btn small' + (mine ? '' : ' ghost') + '" data-sec-table="' + esc(s.id) + '" data-table="' + esc(t.label) + '"' + (other ? ' title="In ' + esc(holder.name) + ' — tap to move it here"' : '') + '>' + esc(t.label) + (other ? ' · ' + esc(holder.name) : '') + '</button>';
+        }).join('') + '</div>' +
+        '<div class="fld" style="margin:0"><label>👤 Server today — paged the moment one of these tables is seated</label>' +
+        '<select data-sec-assign="' + esc(s.id) + '"><option value="">— nobody yet —</option>' + secRoster.map(function (m) {
+          return '<option value="' + esc(m.name) + '"' + (hero === m.name ? ' selected' : '') + '>' + esc(m.name) + (m.role ? ' · ' + esc(m.role) : '') + '</option>';
+        }).join('') + (hero && !secRoster.some(function (m) { return m.name === hero; }) ? '<option value="' + esc(hero) + '" selected>' + esc(hero) + '</option>' : '') + '</select></div></div>';
+    });
+    html += '<div style="display:flex;gap:.5rem;flex-wrap:wrap;margin-top:.7rem"><input type="text" id="posSecNewName" maxlength="30" placeholder="New section — e.g. Patio" style="flex:1;min-width:10rem"><button type="button" class="btn small" id="posSecAdd">➕ ADD SECTION</button></div>' +
+      '<div class="statusline" id="posSecStatus"></div>';
+    secEl.innerHTML = html;
+    var nameEls = secEl.querySelectorAll('[data-sec-name]');
+    for (var i = 0; i < nameEls.length; i++) nameEls[i].addEventListener('change', function () {
+      var id = this.getAttribute('data-sec-name'), nm = trim(this.value);
+      if (!nm) { renderSections(); return; }
+      writeSections(secDef.map(function (s) { return s.id === id ? { id: s.id, name: nm, tables: s.tables.slice() } : s; }));
+    });
+    var delEls = secEl.querySelectorAll('[data-sec-del]');
+    for (var j = 0; j < delEls.length; j++) delEls[j].addEventListener('click', function () {
+      var id = this.getAttribute('data-sec-del');
+      writeSections(secDef.filter(function (s) { return s.id !== id; }));
+    });
+    var chipEls = secEl.querySelectorAll('[data-sec-table]');
+    for (var c = 0; c < chipEls.length; c++) chipEls[c].addEventListener('click', function () {
+      var id = this.getAttribute('data-sec-table'), label = this.getAttribute('data-table');
+      writeSections(secDef.map(function (s) {
+        var tabs = s.tables.filter(function (t) { return t !== label; });
+        if (s.id === id && s.tables.indexOf(label) < 0) tabs.push(label);
+        return { id: s.id, name: s.name, tables: tabs };
+      }));
+    });
+    var selEls = secEl.querySelectorAll('[data-sec-assign]');
+    for (var q = 0; q < selEls.length; q++) selEls[q].addEventListener('change', function () {
+      writeAssign(this.getAttribute('data-sec-assign'), this.value || '');
+    });
+    var addBtn = $('posSecAdd');
+    if (addBtn) addBtn.addEventListener('click', function () {
+      var inp = $('posSecNewName'), nm = inp ? trim(inp.value) : '';
+      if (!nm) { var st = $('posSecStatus'); if (st) st.textContent = 'Name the new section first.'; return; }
+      writeSections(secDef.concat([{ id: newId('sec'), name: nm, tables: [] }]));
+    });
+  }
+
+  /* ---------- the seating page (the POW-DRINKSPAGE pattern, mirrored) ---------- */
+  function parseSecLogin(body) {
+    var o = jparse(body, 'powlogin:');
+    if (!o || !o.uid) return null;
+    var n = (o.notify && typeof o.notify === 'object') ? o.notify : null;
+    return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''),
+      notify: { byEmail: !n || n.byEmail !== false, byText: !!(n && n.byText === true) }, at: Number(o.at) || 0 };
+  }
+  function secPickLogin(recs, hero) {
+    var k = currentKit(); if (!k) return null;
+    var wants = [slug(kitEst(k)), slug(kitChannel(k))];
+    for (var i = 0; i < recs.length; i++) {
+      var rec = recs[i];
+      if (String(rec.hero).toLowerCase() !== String(hero).toLowerCase()) continue;
+      if (wants.indexOf(rec.entitySlug) >= 0) return rec;
+    }
+    return null;
+  }
+  function secPrefChannel(rec) {
+    var n = rec && rec.notify ? rec.notify : null;
+    return (n && n.byText && !n.byEmail) ? 'text' : 'email';
+  }
+  function secAlertDest(rec) {
+    var email = trim(rec && rec.email), phone = trim(rec && rec.phone);
+    if (secPrefChannel(rec) === 'text') {
+      if (phone) return { channel: 'text', to: phone, fallback: 0 };
+      if (email) return { channel: 'email', to: email, fallback: 1 };
+      return null;
+    }
+    if (email) return { channel: 'email', to: email, fallback: 0 };
+    if (phone) return { channel: 'text', to: phone, fallback: 1 };
+    return null;
+  }
+  function parseSecClock(body) {
+    var o = jparse(body, 'clock:');
+    if (!o || !o.hero || typeof o.in !== 'number' || !o.day) return null;
+    if (typeof o.sid !== 'number') o.sid = o.in;
+    if (o.out != null && typeof o.out !== 'number') o.out = null;
+    return o;
+  }
+  function secOnClock(rows, hero) {
+    var today = secTodayKey(), latest = {};
+    (rows || []).forEach(function (r) {
+      var c = parseSecClock(r.body);
+      if (!c || c.day !== today) return;
+      if (String(c.hero).toLowerCase() !== String(hero).toLowerCase()) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c;   /* newest first: the first seen is the latest word */
+    });
+    for (var k in latest) { if (latest[k].out == null) return true; }
+    return false;
+  }
+  function secHostLink() {
+    var k = currentKit();
+    var origin = (typeof location !== 'undefined' && location.origin) ? location.origin : '';
+    if (!k) return origin + '/pos?view=host';
+    return origin + '/pos?view=host&wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code));
+  }
+  function secQueueAlert(hero, rec, msg, oid) {
+    var d = secAlertDest(rec);
+    if (!d) return;
+    var out = { v: 1, kind: 'page', channel: d.channel, to: d.to, hero: hero, email: rec.email || '', phone: rec.phone || '', via: d.channel, body: msg, link: secHostLink(), at: Date.now(), by: 'POW', sent: 0, oid: oid };
+    if (d.fallback) out.fallback = 1;
+    var k = currentKit();
+    if (!k) return;
+    fetchRoom(ordersRoom(k), 400).then(function (rows) {
+      if (!secOnClock(rows, hero)) out.held = 1;
+      writeRec('notify:', out, function () {});
+    }, function () { out.held = 1; writeRec('notify:', out, function () {}); });
+  }
+  function secNotifySeated(label, party, size, seatRow) {
+    var sec = sectionForLabel(label);
+    if (!sec) return;                                   /* no section — no page, seating already landed */
+    var hero = secAssign[sec.id] || '';
+    if (!hero) return;                                  /* nobody named today — no page */
+    var meNow = myNameNow();
+    if (meNow && hero.toLowerCase() === meNow.toLowerCase()) return;   /* never page yourself */
+    var msg = '🪑 Table ' + label + ' seated — ' + sec.name + (size ? ' — party of ' + size : '') + (party ? ' (' + party + ')' : '');
+    insertMsg('pager:' + encodeURIComponent(hero), msg, function () {});
+    if (!wireReady()) return;
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var recs = [];
+      (rows || []).forEach(function (r) { var L = parseSecLogin(r.body); if (L && L.hero) recs.push(L); });
+      var rec = secPickLogin(recs, hero);
+      if (!rec) return;
+      if (rec.email) insertMsg('pager:' + encodeURIComponent(rec.email), msg, function () {});
+      secQueueAlert(hero, rec, msg, seatRow && seatRow.id != null ? seatRow.id : '');
+    }, function () {});
+  }
+
   /* ---------- the server's table pick (the pad) ---------- */
   function renderPicker() {
     var curPick = window.__powHostPick.table || '';
@@ -7964,7 +8275,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   });
 
   /* ---------- render + refresh ---------- */
-  function renderAll() { renderFloor(); renderSeatBox(true); renderResvList(); renderPicker(); }
+  function renderAll() { renderFloor(); renderSeatBox(true); renderResvList(); renderPicker(); renderSections(); }
   function refresh() {
     var k = currentKit();
     if (!k || !wireReady()) return;
@@ -7980,7 +8291,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   }
   var selWatch = $('posSelect');
   if (selWatch) selWatch.addEventListener('change', function () { setTimeout(refresh, 80); });
-  var bootWait = setInterval(function () { if (wireReady()) { clearInterval(bootWait); refresh(); setInterval(refresh, 6000); } }, 400);
+  var bootWait = setInterval(function () { if (wireReady()) { clearInterval(bootWait); refresh(); refreshCrew(); setInterval(function () { refresh(); refreshCrew(); }, 6000); } }, 400);
   setTimeout(function () { clearInterval(bootWait); }, 30000);
 
   /* the fixture + console surface, in the family's __powX style */
@@ -7995,6 +8306,11 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     seatResv: seatResv,
     notifyReady: notifyTableReady,
     resvState: writeResvState,
+    sectionsState: function () { return { defs: secDef, assigns: secAssign, roster: secRoster, lead: secMyLeadRole, room: curRoom }; },
+    saveSections: writeSections,
+    assignSection: writeAssign,
+    notifySeated: secNotifySeated,
+    renderSections: renderSections,
     collect: collect
   };
 })();
