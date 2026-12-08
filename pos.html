@@ -373,6 +373,19 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
 .tskill .tname{flex:1;min-width:0}
 .tskill.done .tname{color:var(--dim)}
 </style>
+  <style id="pow-delivery-style">
+/* 🛵 POW DELIVERY (Dec 8, 2026) — the register's delivery button + form
+   and the delivery chip on the board and the tab list. Pure black &
+   white, like the rest of POW. */
+#posDlvBtn{width:100%;min-height:3.1rem;font-size:1.05rem}
+#posDlvBtn.on{border:2px solid var(--ink);font-weight:800}
+#posTypeRow{display:flex;gap:.6rem;margin:.2rem 0 .1rem}
+#posTypeRow .typebtn{flex:1;min-height:3.4rem;font-size:1.15rem;font-weight:700;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:10px;padding:.6rem .5rem;cursor:pointer;font-family:inherit}
+#posTypeRow .typebtn.on{border:2px solid var(--ink);font-weight:800;background:rgba(127,127,127,.16)}
+#posDlvForm .fld{margin-top:.55rem}
+#posDlvForm input{min-height:2.9rem;font-size:1.02rem}
+.chip.dlvchip{border-color:var(--ink);color:var(--ink);font-weight:800}
+</style>
   <div id="posTrainRibbon" role="status">🎓 TRAINING MODE — practice floor: nothing here touches real money, real stock, or real tabs · 🪄 Magic is your trainer</div>
   <div id="appView">
     <div class="card">
@@ -509,6 +522,11 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
 
     <div class="card" id="posPadCard">
       <h2>🧾 Take an order</h2>
+      <div id="posTypeRow" role="group" aria-label="Order type — table or delivery">
+        <button type="button" class="typebtn on" id="posTypeTable" aria-pressed="true">🪑 TABLE</button>
+        <button type="button" class="typebtn" id="posTypeDelivery" aria-pressed="false">🛵 DELIVERY</button>
+      </div>
+      <p class="fineprint" style="margin:.35rem 0 .6rem">Pick how this order leaves the kitchen — a table in the house, or out the door with a driver.</p>
       <div id="posPadLines"><p class="empty">The pad is empty — tap menu items above and they land here.</p></div>
       <div class="padsum"><span>Subtotal</span><span class="amt" id="posPadSub">$0.00</span></div>
       <div class="padsum"><span>Tax <span id="posPadTaxRate"></span></span><span class="amt" id="posPadTax">$0.00</span></div>
@@ -522,6 +540,43 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
         <label for="posHostPick"><b>Table</b> — the spot this ticket is for</label>
         <select id="posHostPick"></select>
         <p class="fineprint" id="posHostPickNote" style="margin:.3rem 0 0"></p>
+      </div>
+      <div class="fld" id="posDlvFld">
+        <label><b>🛵 Delivery</b> — this order goes out the door, not to a table</label>
+        <button type="button" class="btn ghost" id="posDlvBtn" aria-pressed="false">🛵 DELIVERY — tap if this order is a delivery</button>
+        <div id="posDlvForm" style="display:none">
+          <div class="fld">
+            <label for="posDlvName"><b>Guest name</b> — who the delivery is for</label>
+            <input type="text" id="posDlvName" maxlength="60" placeholder="Their name" autocomplete="off">
+          </div>
+          <div class="fld">
+            <label for="posDlvStreet"><b>Street address</b></label>
+            <input type="text" id="posDlvStreet" maxlength="120" placeholder="e.g. 1265 Lombardi Ave" autocomplete="off">
+          </div>
+          <div class="fld">
+            <label for="posDlvCity"><b>City</b></label>
+            <input type="text" id="posDlvCity" maxlength="60" placeholder="City" autocomplete="off">
+          </div>
+          <div class="fld">
+            <label for="posDlvState"><b>State</b></label>
+            <input type="text" id="posDlvState" maxlength="40" placeholder="e.g. WI" autocomplete="off">
+          </div>
+          <div class="fld">
+            <label for="posDlvZip"><b>ZIP</b></label>
+            <input type="text" id="posDlvZip" maxlength="12" placeholder="ZIP code" autocomplete="off" inputmode="numeric">
+          </div>
+          <div class="fld">
+            <label for="posDlvPhone"><b>Phone number</b> — so the driver can reach them</label>
+            <input type="tel" id="posDlvPhone" maxlength="24" placeholder="e.g. 920-555-0100" autocomplete="off">
+          </div>
+          <div class="fld">
+            <label for="posDlvEmail"><b>Email</b> — for their receipt and payment link</label>
+            <input type="email" id="posDlvEmail" maxlength="80" placeholder="e.g. guest@example.com" autocomplete="off">
+          </div>
+          <div class="statusline" id="posDlvNote" style="color:var(--red)"></div>
+          <p style="margin:.5rem 0 0"><button type="button" class="btn small ghost" id="posDlvClear">Not a delivery — clear</button></p>
+          <p class="fineprint" style="margin:.4rem 0 0">A delivery ticket carries no table — the moment it is sent it lands on the 🛵 Delivery board, ready for a driver.</p>
+        </div>
       </div>
       <div class="fld">
         <label for="posNote">Note — anything the crew should know</label>
@@ -1327,7 +1382,7 @@ function fetchRoom(room, limit) {
      With training off (or no flag), every path below is the register's
      original behavior, byte for byte. */
   var trainOn = false, trainProg = {}, trainProgSent = {}, trainProgLoadedFor = '', ordCh2 = null;
-  var TRAIN_OW = { 'order:': 1, 'status:': 1, 'pay:': 1, 'payclaim:': 1, 'tip:': 1, 'pickup:': 1, 'tablink:': 1, 'closereq:': 1, 'adjust:': 1, 'transfer:': 1, 'gift:': 1, 'drinkspage:': 1, 'notify:': 1, 'shift:': 1, 'paged:': 1, 'cust:': 1, 'tabapprove:': 1 };
+  var TRAIN_OW = { 'order:': 1, 'status:': 1, 'pay:': 1, 'payclaim:': 1, 'tip:': 1, 'pickup:': 1, 'tablink:': 1, 'closereq:': 1, 'adjust:': 1, 'transfer:': 1, 'gift:': 1, 'drinkspage:': 1, 'notify:': 1, 'shift:': 1, 'paged:': 1, 'cust:': 1, 'tabapprove:': 1, 'delivery:': 1 };   /* 🛵 POW-DELIVERY (Dec 8, 2026): a practice delivery routes to the practice room beside its practice order — the Delivery tile's own router carries the same word */
   function trainIsOW(body) { var b = String(body || ''); for (var p in TRAIN_OW) if (b.indexOf(p) === 0) return true; return false; }
   function trainPublish() {
     window.__powTrain = { on: !!trainOn, real: cur ? ordersRoom(cur) : '' };
@@ -1462,6 +1517,152 @@ function fetchRoom(room, limit) {
     if (ask && cur) ask.href = '/magic?wp=' + encodeURIComponent(slug(cur.est)) + '&ch=' + encodeURIComponent(slug(cur.channel)) + '&code=' + encodeURIComponent(trim(cur.code || ''));
   }
   /* ================= 🎓 POW-TRAINING-END ================= */
+
+  /* ================= 🛵 POW-DELIVERY-START =================
+     THE DELIVERY BUTTON (Trevor's order, Dec 8, 2026, 07:28 CT):
+     "if they're taking an order for pos and it's for delivery there
+     is a button to click for deliver and it ask for address phone
+     number and email." One tap on 🛵 DELIVERY in the pad card —
+     standing right under the Table pick — marks the open ticket as a
+     delivery and opens the form: guest name, street address, city,
+     state, ZIP, phone number, email. Tapping it again unmarks the
+     ticket; the form's "Not a delivery — clear" unmarks and empties
+     it. The values live in dlvAddr (register state, not the DOM), so
+     they survive every re-render of the pad, and dlvFillForm puts
+     them back whenever the ticket is reopened — the Square
+     handoff's restore road included.
+     THE FRONT DOOR (Trevor's refinement, Dec 8, 2026, 07:33 CT):
+     the choice stands at the FRONT of taking an order — two big
+     buttons at the head of the pad card, 🪑 TABLE and 🛵 DELIVERY,
+     one clear either/or tap at ticket start. TABLE is the register
+     exactly as it stands today (the table pick, the session law,
+     untouched); DELIVERY opens the form and steps the table pick
+     aside while it stands. The 🛵 DELIVERY button under the table
+     pick stays as the mid-ticket correction route, and both
+     controls always paint the same state.
+     THE GATE: name, street, city, state, ZIP and phone must stand
+     before a delivery ticket can be charged, on every charge road
+     (SEND ORDER, the Square app handoff, the link closes); the
+     missing ones are named in the open, on the ticket. Email is
+     asked — Trevor asked the form to ask for it — and never a gate.
+     ON THE ORDER WRITE (both of the register's writers): a delivery
+     ticket's order: v:2 carries via:'delivery', addr:{name, street,
+     city, state, zip, phone, email} and cust:{name, phone, email?}
+     — the Delivery tile's own door's shape, field for field — and
+     NO table and NO session: a delivery is not a seating and never
+     joins the session bill. Tax follows the room's settings exactly
+     as every other order; the tip stays on the food subtotal. At
+     the same moment exactly ONE delivery: record {v:1, oid:<the
+     order's room row id>, n, name, addr, driver:'', status:'queued',
+     by, at} lands in the same room, so the Dispatch board picks the
+     run up with zero extra steps — the tile reads the latest word
+     per oid, so the record updates, never duplicates. (A send that
+     lands in the offline outbox carries via:'delivery' + addr on
+     the order itself, which the board already reads as a queued
+     run; the standing delivery: record is written on connected
+     sends, where the order's row id is known.)
+     TRAINING: 'delivery:' rides TRAIN_OW above, so a practice
+     delivery routes to the practice room beside its practice order
+     through the register's own router — no second path.
+     THE OLD SHAPE STANDS: the Dec 7 sims' convention (forName
+     "DELIVERY — …", the address in the note) still reads as a
+     delivery wherever tickets are listed — dlvIsDelivery keeps all
+     three shapes, and nothing about it was rewritten.
+     THE ASSIGNMENT READS AT A GLANCE (Trevor, Dec 8, 2026,
+     07:36 CT): the crew assigns ONE of two things to an order — a
+     table number or a delivery with an address — and every ticket
+     surface says which, plainly: the fleet's own 🍽️ table chip on
+     a house ticket (untouched), and "🛵 Delivery — <street>" on a
+     delivery, with the full address and phone on the line under
+     it, on the board card and the open-tabs card alike. */
+  var dlvOn = false;
+  var dlvAddr = { name: '', street: '', city: '', state: '', zip: '', phone: '', email: '' };
+  var DLV_FIELDS = [['posDlvName', 'name'], ['posDlvStreet', 'street'], ['posDlvCity', 'city'], ['posDlvState', 'state'], ['posDlvZip', 'zip'], ['posDlvPhone', 'phone'], ['posDlvEmail', 'email']];
+  function dlvReadForm() {
+    DLV_FIELDS.forEach(function (p) { var n = $(p[0]); if (n) dlvAddr[p[1]] = trim(n.value); });
+    return dlvAddr;
+  }
+  function dlvFillForm() {
+    DLV_FIELDS.forEach(function (p) { var n = $(p[0]); if (n) n.value = dlvAddr[p[1]] || ''; });
+    dlvPaint();
+  }
+  function dlvPaint() {
+    var btn = $('posDlvBtn'), form = $('posDlvForm');
+    if (btn) { btn.className = 'btn' + (dlvOn ? ' on' : ' ghost'); btn.setAttribute('aria-pressed', dlvOn ? 'true' : 'false'); btn.textContent = dlvOn ? '🛵 DELIVERY — ON · tap to turn off' : '🛵 DELIVERY — tap if this order is a delivery'; }
+    if (form) form.style.display = dlvOn ? 'block' : 'none';
+    var tT = $('posTypeTable'), tD = $('posTypeDelivery');
+    if (tT) { tT.className = 'typebtn' + (dlvOn ? '' : ' on'); tT.setAttribute('aria-pressed', dlvOn ? 'false' : 'true'); }
+    if (tD) { tD.className = 'typebtn' + (dlvOn ? ' on' : ''); tD.setAttribute('aria-pressed', dlvOn ? 'true' : 'false'); }
+    var hf = $('posHostPickFld'); if (hf) hf.style.display = dlvOn ? 'none' : '';   /* a delivery has no table — the pick steps aside while DELIVERY stands, and returns with TABLE */
+  }
+  function dlvTurnOn() {
+    if (dlvOn) { dlvPaint(); return; }
+    dlvOn = true;
+    dlvReadForm();
+    if (!dlvAddr.name) { var fn = trim(($('posFor') || {}).value || ''); if (fn && fn !== 'the counter') { dlvAddr.name = fn; var nn = $('posDlvName'); if (nn) nn.value = fn; } }
+    dlvPaint();
+    var f = $('posDlvStreet'); if (f && !dlvAddr.street) try { f.focus(); } catch (e) {}
+  }
+  function dlvSet(addr) {
+    dlvAddr = { name: '', street: '', city: '', state: '', zip: '', phone: '', email: '' };
+    if (addr) for (var k in dlvAddr) if (typeof addr[k] === 'string') dlvAddr[k] = addr[k];
+    dlvOn = !!addr;
+    dlvFillForm();
+  }
+  function dlvReset() { dlvSet(null); var nt = $('posDlvNote'); if (nt) nt.textContent = ''; }
+  function dlvMissing() {
+    dlvReadForm();
+    var miss = [];
+    if (!dlvAddr.name) miss.push('the guest name');
+    if (!dlvAddr.street) miss.push('the street address');
+    if (!dlvAddr.city) miss.push('the city');
+    if (!dlvAddr.state) miss.push('the state');
+    if (!dlvAddr.zip) miss.push('the ZIP');
+    if (!dlvAddr.phone) miss.push('the phone number');
+    return miss;
+  }
+  function dlvGate(st) {   /* true = the charge may run; false = blocked, with the missing fields named in the open */
+    if (!dlvOn) return true;
+    var miss = dlvMissing();
+    var nt = $('posDlvNote');
+    if (!miss.length) { if (nt) nt.textContent = ''; return true; }
+    var msg = '🛵 A delivery needs ' + miss.join(', ') + ' — they stand in the Delivery form on this ticket.';
+    if (nt) nt.textContent = msg;
+    if (st) st.textContent = msg;
+    var form = $('posDlvForm'); if (form) try { form.scrollIntoView({ block: 'nearest' }); } catch (e) {}
+    return false;
+  }
+  function dlvAddrCopy() { dlvReadForm(); return { name: dlvAddr.name, street: dlvAddr.street, city: dlvAddr.city, state: dlvAddr.state, zip: dlvAddr.zip, phone: dlvAddr.phone, email: dlvAddr.email }; }
+  function dlvCustOf(a) { var c = { name: a.name || '', phone: a.phone || '' }; if (a.email) c.email = a.email; return c; }
+  function dlvStampRec(rec, addr) { rec.via = 'delivery'; rec.addr = addr; rec.cust = dlvCustOf(addr); if (addr.name) rec.forName = addr.name; return rec; }
+  function dlvWriteRecord(room, row, n, addr) {
+    if (!row || row.id == null || !addr) return;
+    var rec = { v: 1, oid: String(row.id), n: n, name: addr.name || '', addr: addr, driver: '', status: 'queued', by: myName, at: Date.now() };
+    insertMsg(room, 'delivery:' + JSON.stringify(rec), function () {});
+  }
+  function dlvIsDelivery(o) { return !!(o && (o.via === 'delivery' || (o.addr && typeof o.addr === 'object' && o.addr.street) || /^DELIVERY\b/i.test(String(o.forName || '')))); }
+  function dlvAddrLine(a) {
+    if (!a) return '';
+    var cs = (a.city || '') + (a.city && a.state ? ', ' : '') + (a.state || '') + (a.zip ? ' ' + a.zip : '');
+    return [a.street, cs].filter(function (x) { return x; }).join(' · ');
+  }
+  function dlvChipHtml(o) { if (!dlvIsDelivery(o)) return ''; var st = (o.addr && o.addr.street) ? ' — ' + esc(o.addr.street) : ''; return '<span class="chip dlvchip">🛵 Delivery' + st + '</span>'; }   /* the assignment reads at a glance, Trevor's words (Dec 8, 07:36 CT): "Table 7" or "🛵 Delivery — <street>" */
+  function dlvLineHtml(o) { return (dlvIsDelivery(o) && o.addr) ? '<div class="onote">🛵 ' + esc(dlvAddrLine(o.addr)) + (o.addr.phone ? ' · ☎ ' + esc(o.addr.phone) : '') + '</div>' : ''; }
+  (function dlvWire() {
+    var btn = $('posDlvBtn'); if (!btn) return;
+    btn.addEventListener('click', function () {
+      if (dlvOn) { dlvOn = false; dlvPaint(); return; }
+      dlvTurnOn();
+    });
+    var tT = $('posTypeTable'), tD = $('posTypeDelivery');
+    if (tD) tD.addEventListener('click', dlvTurnOn);
+    if (tT) tT.addEventListener('click', function () { dlvOn = false; dlvPaint(); });
+    DLV_FIELDS.forEach(function (p) { var n = $(p[0]); if (n) n.addEventListener('input', function () { dlvAddr[p[1]] = trim(n.value); }); });
+    var clr = $('posDlvClear');
+    if (clr) clr.addEventListener('click', function () { dlvReset(); });
+    dlvPaint();
+  })();
+  /* ================= 🛵 POW-DELIVERY-END ================= */
 
   /* ---------- the room: load, realtime, poll ---------- */
   function loadRoom() {
@@ -2066,6 +2267,7 @@ function fetchRoom(room, limit) {
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (sending) return;
     if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    if (!dlvGate(st)) return;   /* 🛵 POW-DELIVERY: a delivery ticket charges only with its address standing */
     var tInfo = tenderInfo();
     if (tInfo.short) { st.textContent = 'The amount tendered is short of the total — fix the tender first.'; return; }
     if (tender === 'SQUARE') { squareSend(st); return; }
@@ -2092,16 +2294,20 @@ function fetchRoom(room, limit) {
       var note = trim($('posNote').value);
       var rec = { v: 2, n: n, items: items, subtotal: subtotal, taxRate: effTaxRate(), tax: taxAmt, total: total, forName: forName, note: note, by: myName, at: new Date().toISOString(), tender: tender, tendered: tInfo.tendered, change: tInfo.change };
       if (tipAmt > 0) rec.tip = tipAmt;
-      var hpSend = window.__powHostPick; if (hpSend && hpSend.table) { rec.table = hpSend.table; var ssSend = powSessFor(hpSend.table); if (ssSend) rec.sess = ssSend; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill */
+      var dlvA = dlvOn ? dlvAddrCopy() : null;
+      if (dlvA) dlvStampRec(rec, dlvA);   /* 🛵 POW-DELIVERY: via + addr + cust ride the order, and the delivery name stands on it */
+      var hpSend = window.__powHostPick; if (hpSend && hpSend.table && !dlvA) { rec.table = hpSend.table; var ssSend = powSessFor(hpSend.table); if (ssSend) rec.sess = ssSend; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill · 🛵 POW-DELIVERY: a delivery carries no table and no session — it is not a seating */
       if (taxSplitOn()) { rec.taxStateAmt = padTaxStateAmt(); rec.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
-        var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + forName;
+        if (dlvA) dlvWriteRecord(room, row, n, dlvA);   /* 🛵 POW-DELIVERY: the run lands on the Delivery board the same moment */
+        var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + rec.forName + (dlvA ? ' — 🛵 DELIVERY' : '');
         sideSend(cur.room, burst, function () {
           st.textContent = '✅ Order #' + n + ' transmitted — the crew has it.';
           pad = [];
           resetTip();
           $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
+          dlvReset();   /* 🛵 POW-DELIVERY: the next ticket starts clean */
           renderPad(); renderMenu();
           sending = false; $('posSend').disabled = false;
           loadRoom();
@@ -2176,6 +2382,7 @@ function fetchRoom(room, limit) {
   function sqSnapshot() {
     var snap = { items: pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; return o; }), subtotal: padSubtotal(), taxRate: effTaxRate(), tax: padTax(), tip: padTip(), total: padTotal(), count: padCount(), forName: trim($('posFor').value) || 'the counter', note: trim($('posNote').value) };
     if (taxSplitOn()) { snap.taxStateAmt = padTaxStateAmt(); snap.taxFedAmt = padTaxFedAmt(); }   /* 🧾 POW-TAXLINES */
+    if (dlvOn) snap.dlv = { addr: dlvAddrCopy() };   /* 🛵 POW-DELIVERY: the delivery rides the snapshot through the Square handoff and the link closes */
     return snap;
   }
   function renderSquare() {
@@ -2272,9 +2479,11 @@ function fetchRoom(room, limit) {
     var rec = { v: 2, n: f.n, items: f.items, subtotal: f.subtotal, taxRate: f.taxRate, tax: f.tax, total: f.total, forName: f.forName, note: f.note, by: myName, at: new Date().toISOString(), tender: tName, tendered: null, change: null, sq: sqVal };
     if (typeof f.tip === 'number' && f.tip > 0) rec.tip = f.tip;
     if (typeof f.taxStateAmt === 'number' && typeof f.taxFedAmt === 'number') { rec.taxStateAmt = f.taxStateAmt; rec.taxFedAmt = f.taxFedAmt; }   /* 🧾 POW-TAXLINES */
-    var hpSq = window.__powHostPick; if (hpSq && hpSq.table) { rec.table = hpSq.table; var ssSq = powSessFor(hpSq.table); if (ssSq) rec.sess = ssSq; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill */
+    if (f.dlv && f.dlv.addr) dlvStampRec(rec, f.dlv.addr);   /* 🛵 POW-DELIVERY: via + addr + cust ride the order */
+    var hpSq = window.__powHostPick; if (hpSq && hpSq.table && !(f.dlv && f.dlv.addr)) { rec.table = hpSq.table; var ssSq = powSessFor(hpSq.table); if (ssSq) rec.sess = ssSq; }   /* 🪑 POWHOST + POW-SESSBILL: the ticket carries its table — and the open seating's key, so it lands on that seating's one bill · 🛵 POW-DELIVERY: a delivery carries no table and no session */
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
+      if (f.dlv && f.dlv.addr) dlvWriteRecord(f.room, row, f.n, f.dlv.addr);   /* 🛵 POW-DELIVERY: the run lands on the Delivery board the same moment */
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
       sideSend(f.wt, burst, function () { done(true); });
     });
@@ -2283,6 +2492,7 @@ function fetchRoom(room, limit) {
     pad = [];
     resetTip();
     $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
+    dlvReset();   /* 🛵 POW-DELIVERY: the next ticket starts clean */
     renderPad(); renderMenu();
   }
   function squareSend(st) {
@@ -2301,7 +2511,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Handing this sale to Square…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, tipPct: tipPct, tipCustom: tipCustom, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, cents: Math.round(snap.total * 100), at: new Date().toISOString() };
+      var pend = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, tipPct: tipPct, tipCustom: tipCustom, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, dlv: snap.dlv || null, cents: Math.round(snap.total * 100), at: new Date().toISOString() };   /* 🛵 POW-DELIVERY: dlv rides the pending snapshot */
       sqSavePending(pend);
       window.__powSqUrl = plat === 'android' ? sqAndroidUrl(pend) : sqIosUrl(pend);
       window.location.href = window.__powSqUrl;
@@ -2311,11 +2521,12 @@ function fetchRoom(room, limit) {
     var st = $('posSendStatus');
     if (!cur) return;
     if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    if (!dlvGate(st)) return;   /* 🛵 POW-DELIVERY: a delivery ticket charges only with its address standing */
     if (btn) btn.disabled = true;
     st.textContent = 'Recording the Square payment…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, dlv: snap.dlv || null };   /* 🛵 POW-DELIVERY: dlv rides to the writer */
       sqWriteOrder(f, 'link', function (ok) {
         if (btn) btn.disabled = false;
         if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
@@ -2351,11 +2562,12 @@ function fetchRoom(room, limit) {
     var st = $('posSendStatus');
     if (!cur) return;
     if (!pad.length) { st.textContent = 'The pad is empty — tap a menu item first.'; return; }
+    if (!dlvGate(st)) return;   /* 🛵 POW-DELIVERY: a delivery ticket charges only with its address standing */
     if (btn) btn.disabled = true;
     st.textContent = payProvider() === 'other' ? 'Recording the payment…' : 'Recording the ' + provName() + ' payment…';
     sqPrepare(st, function (n) {
       var snap = sqSnapshot();
-      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note };
+      var f = { room: ordersRoom(cur), wt: cur.room, n: n, items: snap.items, subtotal: snap.subtotal, taxRate: snap.taxRate, tax: snap.tax, taxStateAmt: snap.taxStateAmt, taxFedAmt: snap.taxFedAmt, tip: snap.tip, total: snap.total, count: snap.count, forName: snap.forName, note: snap.note, dlv: snap.dlv || null };   /* 🛵 POW-DELIVERY: dlv rides to the writer */
       sqWriteOrder(f, 'link', function (ok) {
         if (btn) btn.disabled = false;
         if (!ok) { st.textContent = 'The transmission did not land — check your connection and try again.'; return; }
@@ -2421,6 +2633,7 @@ function fetchRoom(room, limit) {
       if (tipCustom != null) $('posTipCustom').value = String(tipCustom);
       $('posFor').value = pend.forName === 'the counter' ? '' : pend.forName;
       $('posNote').value = pend.note || '';
+      if (pend.dlv && pend.dlv.addr) dlvSet(pend.dlv.addr); else dlvReset();   /* 🛵 POW-DELIVERY: the delivery comes back with the pad, form refilled */
       renderPad(); renderMenu();
       if (st) st.textContent = 'Square didn’t complete that payment — the order is not marked paid.' + (errCode ? ' (Square said: ' + errCode + '.)' : '') + ' The pad is back as it was — retry Square, or take another tender.';
     }
@@ -2458,11 +2671,13 @@ function fetchRoom(room, limit) {
       var chipCls = st === 'NEW' ? 'st-new' : st === 'MAKING' ? 'st-making' : st === 'DONE' ? 'st-done' : 'st-void';
       var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + st + '</span>' +
         (o.table ? '<span class="chip tblchip">🍽️ ' + esc(String(o.table)) + '</span>' : '') +
+        dlvChipHtml(o) +
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span><span class="owhen">' + esc(fmtWhen(e.row.created_at)) + '</span>';
       var html = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(itemsTxt) + ' — <b style="color:var(--gold)">' + money(effT) + '</b>' + (effT !== round2(Number(o.total) || 0) ? ' <span class="onote">(was ' + money(o.total) + ')</span>' : '') + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>' + orderModsHtml(o) +
         (lkStoreOrdersFor(e.row.id, roomRows).length ? '<div class="onote">' + lkStoreHtml(e.row.id, roomRows) + '</div>' : '') +
         (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
+        dlvLineHtml(o) +
         (st === 'VOID' ? '<div class="onote" style="color:var(--red)">🚫 Voided by ' + esc((srec && srec.by) || '') + (srec && srec.reason ? ' — ' + esc(srec.reason) : '') + '</div>' : '') +
         '<div class="oby">Taken by ' + esc(o.by || e.row.hero_name || '') + '</div>' +
         (spPayByOid[e.row.id] ? '<div class="onote">✅ CLOSED OUT TAB — ' + money(typeof spPayByOid[e.row.id].total === 'number' ? spPayByOid[e.row.id].total : effT) + ' · ' + esc(spPayByOid[e.row.id].tender || '') + ' · closed ' + esc(fmtWhen(spPayByOid[e.row.id].at || e.row.created_at)) + ((spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) ? ' · server ' + esc(spPayByOid[e.row.id].server || spPayByOid[e.row.id].by) : '') + '</div>' : '') +   /* POW-SETTLEFIX · Amendment 2: a paid tab reads CLOSED OUT on its card */
@@ -5255,11 +5470,13 @@ function fetchRoom(room, limit) {
       var head = '<span class="onum">#' + o.n + '</span><span class="chip ' + chipCls + '">' + t.st + '</span>' +
         '<span class="ofor">for ' + esc(o.forName || 'the counter') + '</span>' +
         (table ? '<span class="ofor">🍽️ ' + esc(table) + '</span>' : '') +
+        dlvChipHtml(o) +
         '<span class="owhen">' + esc(tmAge(e.row.created_at)) + '</span>';
       var holder = ttHolder(e, roomRows);
       div.innerHTML = '<div class="ohead">' + head + '</div>' +
         '<div class="oitems">' + esc(o.items.map(function (i) { return i.qty + ' × ' + i.name; }).join(' · ')) + ' — <b style="color:var(--gold)">' + money(t.total) + '</b></div>' + orderModsHtml(o) +
         (lkStoreOrdersFor(e.row.id, roomRows).length ? '<div class="onote">' + lkStoreHtml(e.row.id, roomRows) + '</div>' : '') +
+        dlvLineHtml(o) +
         '<div class="oby">Held by ' + esc(holder || '—') + '</div>' +
         (t.claim ? '<div class="onote">' + esc(spClaimLabel(t.claim)) + '</div>' : '') +
         (t.guestTip ? '<div class="onote">💚 Guest tip picked: ' + money(t.guestTip.amt) + '</div>' : '');
