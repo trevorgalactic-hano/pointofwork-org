@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <meta name="theme-color" content="#000000">
 <title>🧾 Store POS — Point of Work</title>
-<meta name="description" content="The POW Store POS — the merchandise register for a business's own products: ring up what the business carries, in stock and dropship, settle on the business's own payment link, and keep the tally of what sold.">
+<meta name="description" content="The POW Store POS — the merchandise register for a business's own products: ring up what the business carries in stock, settle on the business's own payment link, and keep the tally of what sold.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
 /* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
@@ -344,7 +344,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
       <div class="card" id="spShipPanel" style="display:none">
         <h2>🚚 Shipping — where do the ordered items go?</h2>
-        <p class="fineprint" style="margin-top:0">Something in this sale is not in hand today — a dropship item, or a back-order. The supplier needs a ship-to for it; what you type rides the order record, and only the order record.</p>
+        <p class="fineprint" style="margin-top:0">Something in this sale is not in hand today — a back-order. The business needs a ship-to for it; what you type rides the order record, and only the order record.</p>
         <div class="fld"><label for="spShipName"><b>Ship-to name</b></label><input type="text" id="spShipName" maxlength="80" autocomplete="off"></div>
         <div class="fld"><label for="spShipStreet"><b>Street</b></label><input type="text" id="spShipStreet" maxlength="120" autocomplete="off"></div>
         <div class="fld"><label for="spShipCity"><b>City</b></label><input type="text" id="spShipCity" maxlength="60" autocomplete="off"></div>
@@ -777,6 +777,50 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function newId() { return 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
 
   /* ================= READS / WRITES (the fleet's room pattern) ================= */
+  async function fetchRowsFull(room, limit) {
+    try {
+      var r = await sb.from('chat_messages').select('id,body,hero_name,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 1500);
+      if (r.error) return [];
+      return r.data || [];
+    } catch (e) { return []; }
+  }
+  function buildTabMap(full) {
+    tabByRowId = {}; tabVoidByRowId = {};
+    (full || []).forEach(function (r) {
+      var b = r.body || '';
+      if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.v === 2 && o.via !== 'shop') tabByRowId[String(r.id)] = o; } catch (e) {} }
+      else if (b.indexOf('status:') === 0) { try { var st = JSON.parse(b.slice(7)); if (st && st.oid && st.st === 'VOID' && !tabVoidByRowId[String(st.oid)]) tabVoidByRowId[String(st.oid)] = 1; } catch (e) {} }
+    });
+  }
+  /* 🧾 POW-TABLINK (Dec 7, 2026): a store order with a tablink: record
+     rides a standing tab — it is not awaiting its own payment, and it
+     reads PAID when the tab's own pay: stands (the paid state resolves
+     through the tab). tablink:{v:1, oid:<store order id>, tab:<the tab
+     order's room row id>, by, at}; the latest word per oid stands. */
+  function linkOf(o) { return tabLinks[String(o.id)] || null; }
+  function tabOf(o) { var lk = linkOf(o); return lk ? (tabByRowId[String(lk.tab)] || null) : null; }
+  function onTab(o) {
+    var lk = linkOf(o);
+    return !!lk && !!tabByRowId[String(lk.tab)] && !tabVoidByRowId[String(lk.tab)] && !payMap[String(o.id)];
+  }
+  function storePaid(o) {
+    if (payMap[String(o.id)]) return true;
+    var lk = linkOf(o);
+    return !!lk && !!payMap[String(lk.tab)];
+  }
+  function tabLabelOf(o) {
+    var t = tabOf(o);
+    if (!t) return 'a standing tab';
+    var s = 'the tab of ' + (t.forName || 'the counter');
+    if (t.table) s += ' · Table ' + t.table;
+    return s;
+  }
+  function openStandingTabs() {
+    return Object.keys(tabByRowId).filter(function (rid) {
+      return !payMap[rid] && !tabVoidByRowId[rid];
+    }).map(function (rid) { return { rid: rid, o: tabByRowId[rid] }; })
+      .sort(function (a, b) { return (+a.o.n || 0) - (+b.o.n || 0); });
+  }
   async function fetchRoom(room, limit) {
     if (!sb || !me) return [];
     try {
@@ -870,7 +914,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
 
   /* ================= STATE ================= */
-  var rows = [], prods = {}, ordersAll = [], payMap = {}, claimMap = {}, clockRecs = [], roomReadOk = true;
+  var rows = [], prods = {}, ordersAll = [], payMap = {}, claimMap = {}, clockRecs = [], roomReadOk = true, tabLinks = {}, tabByRowId = {}, tabVoidByRowId = {};
   var S = { sqLink: '', sqApp: '', sqLoc: '', provider: '', taxState: null, taxFed: null, taxRate: 0 };
   var myRole = '', regOpen = false, lines = [], lastOrder = null, soldScope = 'today', rtChan = null, refreshTimer = null;
   var addPid = '', addPicks = {}, addQty = 1, recvPid = '', tabOrder = null, pendingCharge = null;
@@ -891,13 +935,14 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   }
   function rebuild() {
     prods = parseProds(rows);
-    ordersAll = []; payMap = {}; claimMap = {}; clockRecs = [];
+    ordersAll = []; payMap = {}; claimMap = {}; clockRecs = []; tabLinks = {};
     S = { sqLink: '', sqApp: '', sqLoc: '', provider: '', taxState: null, taxFed: null, taxRate: 0 };
     var setDone = false;
     for (var i = 0; i < rows.length; i++) {
       var b = rows[i];
       if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.v === 2 && o.id) ordersAll.push(o); } catch (e) {} continue; }
       if (b.indexOf('pay:') === 0) { try { var pr = JSON.parse(b.slice(4)); if (pr && pr.oid) payMap[String(pr.oid)] = 1; } catch (e) {} continue; }
+      if (b.indexOf('tablink:') === 0) { try { var lk = JSON.parse(b.slice(8)); if (lk && lk.oid && lk.tab && !tabLinks[String(lk.oid)]) tabLinks[String(lk.oid)] = lk; } catch (e) {} continue; }
       if (b.indexOf('payclaim:') === 0) { try { var pc = JSON.parse(b.slice(9)); if (pc && pc.oid) claimMap[String(pc.oid)] = 1; } catch (e) {} continue; }
       if (b.indexOf('clock:') === 0) { try { var ck = JSON.parse(b.slice(6)); if (ck) clockRecs.push(ck); } catch (e) {} continue; }
       if (b.indexOf('settings:') === 0 && !setDone) {
@@ -924,19 +969,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function activeProds() { return prodList().filter(function (p) { return p.active !== 0; }); }
   function prodState(p) {
     if (p.active === 0) return { t: 'OFF THE SHELF', c: 'warn' };
-    if (p.mode === 'dropship') return { t: '🚚 DROPSHIP', c: 'blue' };
     var q = +p.qty || 0, low = (p.lowAt == null ? 3 : +p.lowAt);
     if (q <= 0) return { t: 'OUT OF STOCK — ORDER IT', c: 'warn' };
     if (q <= low) return { t: 'LOW — ' + q + ' LEFT', c: 'warn' };
     return { t: 'IN STOCK — ' + q, c: 'good' };
   }
-  function supplierOf(p) {
-    var s = p && p.supplier;
-    if (!s) return null;
-    if (typeof s === 'string') return { name: s, note: '' };
-    return { name: String(s.name || ''), note: String(s.note || '') };
-  }
-
   /* ================= TAX — the tabs' own lines =================
      The owner's settings: carries the split (taxState / taxFed, percents)
      — charged as two lines, exactly like a tab; a lone settings taxRate
@@ -967,7 +1004,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var list = activeProds(), box = el('spShelf');
     if (!list.length) { box.innerHTML = '<p class="empty">No products on this business\'s shelf yet — a lead adds them in the 🛍️ Store room, and they land here to ring up.</p>'; return; }
     box.innerHTML = list.map(function (p) {
-      var st = prodState(p), bo = p.mode !== 'dropship' && (+p.qty || 0) <= 0;
+      var st = prodState(p), bo = (+p.qty || 0) <= 0;
       var h = '<div class="spitem' + (bo ? ' bo' : '') + '" data-open="' + esc(p.id) + '" role="button" tabindex="0">';
       var img = p.img || optImgFor(p, picksFor(p)) || '';
       if (img) h += '<img class="spimg" src="' + esc(img) + '" alt="">';
@@ -975,10 +1012,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       h += '<div class="itemtop"><span class="itemname">' + esc(p.name) + '</span><span class="chip ' + st.c + '">' + esc(st.t) + '</span></div>';
       h += '<div class="itemprice">' + money(p.price) + '</div>';
       h += '<div class="itemmeta">';
-      if (p.mode === 'dropship') { var s = supplierOf(p); h += '🚚 Ships from supplier' + (s && s.name ? ' — <b>' + esc(s.name) + '</b>' : ''); }
-      else h += '📦 ' + (+p.qty || 0) + ' on hand';
+      h += '📦 ' + (+p.qty || 0) + ' on hand';
       h += '</div>';
-      if (myRole && p.mode !== 'dropship') h += '<button class="btn small ghost spstock" data-stock="' + esc(p.id) + '" type="button">＋ ADD STOCK</button>';
+      if (myRole) h += '<button class="btn small ghost spstock" data-stock="' + esc(p.id) + '" type="button">＋ ADD STOCK</button>';
       return h + '</div>';
     }).join('');
   }
@@ -1029,7 +1065,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var im = el('spAddImg');
     if (img) { im.src = img; im.style.display = ''; } else im.style.display = 'none';
     var st = prodState(p);
-    el('spAddState').textContent = money(p.price) + ' · ' + st.t + (p.mode === 'dropship' ? '' : ' · ' + inSale(p.id) + ' already in this sale');
+    el('spAddState').textContent = money(p.price) + ' · ' + st.t + ' · ' + inSale(p.id) + ' already in this sale';
     var box = el('spAddOpts');
     if (p.options && typeof p.options === 'object') {
       box.innerHTML = Object.keys(p.options).filter(function (g) { return Array.isArray(p.options[g]) && p.options[g].length; }).map(function (g) {
@@ -1074,7 +1110,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var after = (+p.qty || 0) + n;
     el('spRecvBtn').disabled = true;
     var okMove = await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: p.id, kind: 'restock', delta: n, qtyAfter: after, by: myName, at: Date.now() });
-    var okProd = await writeRec(room(), 'prod:', Object.assign({}, p, { qty: after, by: myName, at: Date.now() }));
+    var recP = Object.assign({}, p, { qty: after, by: myName, at: Date.now() }); delete recP.mode; delete recP.supplier;
+    var okProd = await writeRec(room(), 'prod:', recP);
     el('spRecvBtn').disabled = false;
     if (!okMove || !okProd) { say('spRecvStatus', 'The receive did not record — check the connection and try once more.'); return; }
     el('spRecvPanel').style.display = 'none';
@@ -1086,7 +1123,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function saleItems() {
     return lines.map(function (l) {
       var p = prods[l.prodId] || {};
-      var it = { name: p.name || 'Product', price: +p.price || 0, qty: l.qty, prodId: l.prodId, mode: p.mode === 'dropship' ? 'dropship' : 'stock' };
+      var it = { name: p.name || 'Product', price: +p.price || 0, qty: l.qty, prodId: l.prodId, mode: 'stock' };
       if (l.opts && Object.keys(l.opts).length) it.opts = l.opts;
       return it;
     });
@@ -1096,7 +1133,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
        count, allocated to its lines in order — every unit past it is a
        back-order (the store page's item shape, flagged the same way). */
     var p = prods[l.prodId];
-    if (!p || p.mode === 'dropship') return 0;
+    if (!p) return 0;
     var onHand = +p.qty || 0, used = 0;
     for (var i = 0; i < lines.length; i++) {
       var x = lines[i];
@@ -1121,7 +1158,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var p = prods[l.prodId] || { name: 'Product', price: 0 };
       var ot = l.opts ? Object.keys(l.opts).map(function (k) { return l.opts[k]; }).join(' · ') : '';
       var bo = lineBackorder(l);
-      return '<div class="trow"><span>' + esc(p.name) + (p.mode === 'dropship' ? ' 🚚' : '') + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + money(p.price) + ' each</span>' + (bo > 0 ? ' <span class="chip warn">BACK-ORDER' + (bo < l.qty ? ' ×' + bo : '') + '</span>' : '') + '</span>'
+      return '<div class="trow"><span>' + esc(p.name) + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + money(p.price) + ' each</span>' + (bo > 0 ? ' <span class="chip warn">BACK-ORDER' + (bo < l.qty ? ' ×' + bo : '') + '</span>' : '') + '</span>'
         + '<span><button class="qtybtn" data-ldec="' + esc(l.key) + '" type="button" aria-label="One less">−</button> <b>' + l.qty + '</b> <button class="qtybtn" data-linc="' + esc(l.key) + '" type="button" aria-label="One more">+</button></span>'
         + '<span>' + money((+p.price || 0) * l.qty) + ' <button class="btn small ghost" data-lrm="' + esc(l.key) + '" type="button">✕</button></span></div>';
     }).join('');
@@ -1196,21 +1233,19 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var remain = {};
     var items = lines.map(function (l) {
       var p = fp[l.prodId];
-      var it = { name: p.name, price: +p.price || 0, qty: l.qty, prodId: l.prodId, mode: p.mode === 'dropship' ? 'dropship' : 'stock' };
+      var it = { name: p.name, price: +p.price || 0, qty: l.qty, prodId: l.prodId, mode: 'stock' };
       if (l.opts && Object.keys(l.opts).length) it.opts = l.opts;
-      if (it.mode !== 'dropship') {
-        if (remain[l.prodId] == null) remain[l.prodId] = +p.qty || 0;
-        var bo = Math.max(0, l.qty - Math.max(0, remain[l.prodId]));
-        remain[l.prodId] -= l.qty;
-        if (bo > 0) it.backorder = bo;
-      }
+      if (remain[l.prodId] == null) remain[l.prodId] = +p.qty || 0;
+      var bo = Math.max(0, l.qty - Math.max(0, remain[l.prodId]));
+      remain[l.prodId] -= l.qty;
+      if (bo > 0) it.backorder = bo;
       return it;
     });
-    /* Shipping gate: anything not in hand today — a dropship line or a
-       back-ordered line — needs a ship-to before the charge completes,
-       or the customer's word that they will pick it up here. A
-       stock-only sale never sees this panel. */
-    var needsShip = items.some(function (it) { return it.mode === 'dropship' || (it.backorder || 0) > 0; });
+    /* Shipping gate: anything not in hand today — a back-ordered line —
+       needs a ship-to before the charge completes, or the customer's
+       word that they will pick it up here. A stock-only sale never
+       sees this panel. */
+    var needsShip = items.some(function (it) { return (it.backorder || 0) > 0; });
     if (needsShip) { pendingCharge = { items: items, fp: fp, freshBodies: freshBodies }; openShipPanel(); return; }
     await finishCharge(items, fp, freshBodies, null);
   }
@@ -1219,7 +1254,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     /* Stock moves count ONLY the on-hand units of each product — the
        back-ordered share takes no move; counts never go negative. */
     var perPid = {};
-    items.forEach(function (it) { if (it.mode !== 'dropship') perPid[it.prodId] = (perPid[it.prodId] || 0) + (it.qty - (it.backorder || 0)); });
+    items.forEach(function (it) { perPid[it.prodId] = (perPid[it.prodId] || 0) + (it.qty - (it.backorder || 0)); });
     var t = totalsFor(items), tk = todayKey();
     var nToday = 0;
     freshBodies.forEach(function (b) { if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.at && todayKey(new Date(o.at)) === tk) nToday++; } catch (e) {} } });
@@ -1227,25 +1262,17 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var rec = { v: 2, id: oid, n: nToday + 1, items: items, subtotal: t.subC / 100, tax: t.taxC / 100, total: t.totalC / 100, by: myName, at: Date.now(), via: 'store-pos' };
     if (t.split) { rec.taxStateAmt = t.stC / 100; rec.taxFedAmt = t.fdC / 100; }
     else if (S.taxRate > 0) { rec.taxRate = S.taxRate; }
-    var dropLines = items.filter(function (it) { return it.mode === 'dropship'; });
-    if (dropLines.length) {
-      rec.dropship = 1;
-      var sups = [];
-      dropLines.forEach(function (it) { var s = supplierOf(fp[it.prodId]); if (s && s.name && sups.indexOf(s.name) < 0) sups.push(s.name); });
-      var first = supplierOf(fp[dropLines[0].prodId]);
-      if (first) rec.supplier = { name: first.name || '', note: first.note || '' };
-      if (sups.length) rec.supplierNames = sups;
-    }
     if (ship) rec.ship = ship;
     var landed = await writeRec(room(), 'order:', rec);
     if (!landed) { say('spSaleStatus', 'The sale did not record — check the connection and try once more.'); btn.disabled = false; return; }
     /* The sale stands — now the stock moves, the store's two-record way. */
     for (var pid2 in perPid) {
       var lp = fp[pid2];
-      if (!lp || lp.mode === 'dropship' || !(perPid[pid2] > 0)) continue;
+      if (!lp || !(perPid[pid2] > 0)) continue;
       var after = Math.max(0, (+lp.qty || 0) - perPid[pid2]);
       await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: lp.id, kind: 'sale', delta: -perPid[pid2], qtyAfter: after, oid: oid, by: myName, at: Date.now() });
-      await writeRec(room(), 'prod:', Object.assign({}, lp, { qty: after, at: Date.now() }));
+      var recL = Object.assign({}, lp, { qty: after, at: Date.now() }); delete recL.mode; delete recL.supplier;
+      await writeRec(room(), 'prod:', recL);
     }
     lines = [];
     renderSale();
@@ -1276,9 +1303,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     finishCharge(pc.items, pc.fp, pc.freshBodies, ship);
   }
   async function recordPay(oid) {
-    var o = null;
-    ordersAll.forEach(function (x) { if (String(x.id) === String(oid)) o = x; });
-    if (!o || payMap[String(oid)]) return;
+    var o = ordersAll.filter(function (x) { return String(x.id) === String(oid); })[0];
+    if (!o || payMap[String(o.id)]) return;
+    if (onTab(o)) { say('spSettleStatus', '🧾 Store order #' + (+o.n || '') + ' is on a standing tab — it closes when that tab pays.'); say('spOpenStatus', '🧾 Store order #' + (+o.n || '') + ' is on a standing tab — it closes when that tab pays.'); return; }
     var ok = await writeRec(room(), 'pay:', { v: 1, oid: String(oid), confirm: 'register', server: myName, total: o.total, tip: 0, at: Date.now() });
     if (!ok) return;
     payMap[String(oid)] = 1;
@@ -1306,7 +1333,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     return line;
   }
   function openShopOrders() {
-    return ordersAll.filter(function (o) { return o.via === 'shop' && !payMap[String(o.id)]; }).sort(function (a, b) { return orderWhen(a) - orderWhen(b); });
+    return ordersAll.filter(function (o) { return o.via === 'shop' && !storePaid(o); }).sort(function (a, b) { return orderWhen(a) - orderWhen(b); });
   }
   function fmtTime(t) {
     if (!t) return '';
@@ -1318,8 +1345,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (!list.length) { box.innerHTML = '<p class="empty">No open store orders — every shelf order is paid and closed.</p>'; return; }
     box.innerHTML = list.map(function (o) {
       var count = (o.items || []).reduce(function (n, it) { return n + (Math.floor(+it.qty) || 0); }, 0);
-      var sup = supplierOf(o);
-      return '<div class="trow shopord" data-shoporder="' + esc(o.id) + '" role="button" tabindex="0"><span><b>Order #' + (+o.n || '') + '</b> — ' + esc(o.forName || 'Guest') + '<br><span class="fineprint">' + count + ' item' + (count === 1 ? '' : 's') + ' · ' + esc(fmtTime(orderWhen(o))) + (o.dropship ? ' · 🚚 ' + esc((sup && sup.name) || 'the supplier') : '') + '</span></span><span><span class="chip warn">OPEN TAB</span></span><span><b>' + money(o.total) + '</b></span></div>';
+      if (onTab(o)) return '<div class="trow shopord" data-shoporder="' + esc(o.id) + '" role="button" tabindex="0"><span><b>Order #' + (+o.n || '') + '</b> — ' + esc(o.forName || 'Guest') + '<br><span class="fineprint">' + count + ' item' + (count === 1 ? '' : 's') + ' · ' + esc(fmtTime(orderWhen(o))) + ' · rides ' + esc(tabLabelOf(o)) + '</span></span><span><span class="chip good">🧾 ON TAB</span></span><span><b>' + money(o.total) + '</b></span></div>';
+      return '<div class="trow shopord" data-shoporder="' + esc(o.id) + '" role="button" tabindex="0"><span><b>Order #' + (+o.n || '') + '</b> — ' + esc(o.forName || 'Guest') + '<br><span class="fineprint">' + count + ' item' + (count === 1 ? '' : 's') + ' · ' + esc(fmtTime(orderWhen(o))) + '</span></span><span><span class="chip warn">OPEN TAB</span></span><span><b>' + money(o.total) + '</b></span></div>';
     }).join('');
   }
   function openShopOrder(o) {
@@ -1332,6 +1359,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     renderTab();
     showSettle(o);
     el('spSettleTitle').textContent = '🧾 Store order #' + (+o.n || '') + ' — ' + money(o.total);
+    if (onTab(o)) {
+      el('spSettleBody').innerHTML = '<p class="empty">🧾 This order rides ' + esc(tabLabelOf(o)) + ' — pay for everything together when that tab closes. It takes no payment of its own here.</p>';
+      el('spQr').style.display = 'none';
+      el('spRecordPay').disabled = true;
+    }
     el('spNewSale').textContent = '↩ BACK TO THE REGISTER';
   }
   function closeTab() {
@@ -1348,9 +1380,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     h += (o.items || []).map(function (it) {
       var ot = it.opts ? Object.keys(it.opts).map(function (k) { return it.opts[k]; }).join(' · ') : '';
       var bo = Math.floor(+it.backorder) || 0;
-      return '<div class="trow"><span>' + esc(it.name) + (it.mode === 'dropship' ? ' 🚚' : '') + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + money(it.price) + ' each</span>' + (bo > 0 ? ' <span class="chip warn">BACK-ORDER' + (bo < (+it.qty || 0) ? ' ×' + bo : '') + '</span>' : '') + '</span><span><b>' + (+it.qty || 1) + '</b></span><span>' + money((+it.price || 0) * (+it.qty || 1)) + '</span></div>';
+      return '<div class="trow"><span>' + esc(it.name) + (ot ? '<br><span class="fineprint">' + esc(ot) + '</span>' : '') + '<br><span class="fineprint">' + money(it.price) + ' each</span>' + (bo > 0 ? ' <span class="chip warn">BACK-ORDER' + (bo < (+it.qty || 0) ? ' ×' + bo : '') + '</span>' : '') + '</span><span><b>' + (+it.qty || 1) + '</b></span><span>' + money((+it.price || 0) * (+it.qty || 1)) + '</span></div>';
     }).join('');
-    if (o.dropship) { var s2 = supplierOf(o); h += '<p class="fineprint">🚚 Dropship — fulfilled by <b>' + esc((s2 && s2.name) || 'the supplier') + '</b>' + (s2 && s2.note ? ' · ' + esc(s2.note) : '') + '</p>'; }
     var sl = shipLineOf(o);
     if (sl) h += '<p class="fineprint">🚚 Ship to: ' + esc(sl) + '</p>';
     if (o.note) h += '<p class="fineprint">📝 ' + esc(o.note) + '</p>';
@@ -1363,9 +1394,38 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       th += '<div class="trow sub"><span>Tax</span><span></span><span>' + money(o.tax) + '</span></div>';
     }
     th += '<div class="trow tot"><span>Total</span><span></span><span>' + money(o.total) + '</span></div>';
+    th += '<div style="margin-top:.7rem;border-top:1px solid var(--line);padding-top:.6rem">';
+    var lkNow = linkOf(o);
+    if (lkNow && tabOf(o)) th += '<p class="fineprint" style="margin:0 0 .45rem">🧾 <b>On a standing tab</b> — this order rides ' + esc(tabLabelOf(o)) + ' and pays when that tab pays.</p>';
+    else if (lkNow) th += '<p class="fineprint" style="margin:0 0 .45rem">🧾 This order was marked for a standing tab that no longer stands open here — it can ride another tab:</p>';
+    th += '<div class="btnrow"><button class="btn small ghost" id="spTabPickBtn" type="button">🧾 ' + (lkNow ? 'Move to another standing tab' : 'Add to a standing tab') + '</button></div><div id="spTabPick" style="margin-top:.45rem"></div><div class="statusline" id="spTabStatus"></div></div>';
     el('spTotals').innerHTML = th;
+    var pb = el('spTabPickBtn');
+    if (pb) pb.addEventListener('click', renderTabPicker);
     el('spCharge').disabled = true;
     el('spClear').disabled = true;
+  }
+
+  function renderTabPicker() {
+    var box = el('spTabPick'); if (!box) return;
+    var tabs = openStandingTabs();
+    if (!tabs.length) { box.innerHTML = '<p class="fineprint">No standing tab is open right now — a store order can ride a tab only while one stands open.</p>'; return; }
+    box.innerHTML = '<p class="fineprint" style="margin:0 0 .4rem">Pick the standing tab this order rides — everything settles together:</p>'
+      + tabs.map(function (t) { return '<button class="btn ghost small" type="button" data-tabpick="' + esc(t.rid) + '" style="margin:0 .3rem .3rem 0">🧾 #' + (+t.o.n || '') + ' · ' + esc(t.o.forName || 'the counter') + (t.o.table ? ' · Table ' + esc(t.o.table) : '') + ' — ' + money(t.o.total) + '</button>'; }).join('');
+    box.querySelectorAll('[data-tabpick]').forEach(function (btn) {
+      btn.addEventListener('click', function () { attachToTab(btn.getAttribute('data-tabpick')); });
+    });
+  }
+  async function attachToTab(rid) {
+    if (!tabOrder) return;
+    var t = tabByRowId[String(rid)];
+    var rec = { v: 1, oid: String(tabOrder.id), tab: (isNaN(+rid) ? rid : +rid), by: myName, at: Date.now() };
+    var ok = await writeRec(room(), 'tablink:', rec);
+    if (!ok) { say('spTabStatus', 'The link did not record — check the connection and try once more.'); return; }
+    tabLinks[String(tabOrder.id)] = rec;
+    renderTab(); renderOpenOrders(); renderSold();
+    say('spTabStatus', '🧾 On the tab — it pays with that tab.', true);
+    softLoad();
   }
 
   /* ================= TODAY'S SALES + WHAT'S SOLD ================= */
@@ -1390,7 +1450,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     ordersAll.forEach(function (o) {
       if (o.via !== 'shop' && o.via !== 'store-pos') return;
       if (soldScope === 'today' && chicagoKey(orderWhen(o)) !== tk) return;
-      var isPaid = !!payMap[String(o.id)], totC = centsOf(o.total);
+      var isPaid = storePaid(o), totC = centsOf(o.total);
       a.orders++; a.grossC += totC;
       if (isPaid) a.paidC += totC; else a.awaitC += totC;
       (o.items || []).forEach(function (it) {
@@ -1436,6 +1496,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var bodies = await fetchRoomE(room(), 1500);
     roomReadOk = bodies !== null;
     rows = bodies || [];
+    buildTabMap(await fetchRowsFull(room(), 1500));
     rebuild();
     var map = await leadMap(cur);
     var mine = map[String(myName).toLowerCase()];
@@ -1460,6 +1521,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (softBusy || !cur || !me) return; softBusy = true;
     try {
       var bodies = await fetchRoom(room(), 1500);
+      buildTabMap(await fetchRowsFull(room(), 1500));
       rows = bodies; rebuild();
       if (regOpen) { renderShelf(); renderToday(); renderSold(); renderOpenOrders(); }
     } catch (e) {}
