@@ -272,6 +272,27 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
   #badgeCard .badge-photo-note{display:none}
 }
 </style>
+<style id="pow-badge-template-style">
+/* POW BADGE TEMPLATE · Dec 8, 2026 — Trevor’s order: "Make it so they can
+   customize badge templates for their business or organization"; his ruling
+   the same day: the OWNER of the business edits the template. The standing
+   badgetpl: record in the business’s own orders room shapes the badge face:
+   the org line, and which of logo / photo / role / employee number /
+   organization name / QR stand on it. No record → the standard badge,
+   exactly as it has always printed. The badge-foot line is NOT part of the
+   template — it stands on every badge (footer law). */
+.badge-logo{display:block;max-width:62%;max-height:46px;margin:.3rem auto .05rem;object-fit:contain}
+.badge-qr{display:inline-block;background:#fff;padding:5px;border-radius:8px;margin:.45rem auto 0;line-height:0}
+.badge-qr canvas{display:block;width:68px;height:68px}
+.bt-tog{display:flex;gap:.55rem;align-items:flex-start;margin:.4rem 0;text-align:left}
+.bt-tog input{margin-top:.25rem;flex:none}
+.bt-tog .bt-note{display:block;color:var(--dim);font-size:.82rem;margin-top:.1rem}
+@media print{
+  #badgeCard .badge-logo{max-height:.3in;max-width:60%;margin:.02in auto 0}
+  #badgeCard .badge-qr{padding:.03in;border-radius:.04in;margin-top:.03in}
+  #badgeCard .badge-qr canvas{width:.55in;height:.55in}
+}
+</style>
 <style id="pow-theme-light">
 /* powThemeV1 "light" — black on white, the family's one personal choice.
    A personal choice wins; else the workplace's settings: themeDefault;
@@ -382,6 +403,27 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <p class="badge-boundary">🔒 <b>Yours only.</b> Your badge shows your own name, number, and email — the email comes from your own signed-in account, and nobody else's badge or email can be looked up here. Badges are read from the workplace's database, never written from this page.</p>
     </div>
 
+    <div class="card" id="badgeTplCard" style="display:none">
+      <h2>🎨 Badge template</h2>
+      <p class="fineprint" style="margin-top:0">Owners only — this template sets the face of every badge at <b id="btWpName" style="color:var(--ink)"></b>. Every member keeps printing their own badge; the template shapes what stands on it.</p>
+      <div class="fld">
+        <label for="btSub"><b>Org line</b> — the line under POW — POINT OF WORK</label>
+        <input type="text" id="btSub" maxlength="48" placeholder="Point of Work Systems" autocomplete="off">
+      </div>
+      <div class="bt-tog"><input type="checkbox" id="btLogo"><label for="btLogo"><b>Business logo</b><span class="bt-note" id="btLogoNote">The logo from your business settings, at the top of the badge.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btPhoto"><label for="btPhoto"><b>Photo</b><span class="bt-note">The member’s headshot, or their initials when they have none.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btRole"><label for="btRole"><b>Role</b><span class="bt-note">Owner, Manager, Employee — the member’s role at this business.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btEmpno"><label for="btEmpno"><b>Employee number</b><span class="bt-note">The big number — the member’s POW tag.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btOrg"><label for="btOrg"><b>Organization name</b><span class="bt-note">The 🏢 line naming this business.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btQr"><label for="btQr"><b>QR code</b><span class="bt-note">A QR of this business’s guest menu link, so anyone can scan straight to it.</span></label></div>
+      <p style="margin:.7rem 0 .2rem">
+        <button class="btn small" id="btSave" type="button">Save badge template</button>
+        <button class="btn small blue" id="btReset" type="button">Back to the standard badge</button>
+        <span class="statusline" id="btStatus"></span>
+      </p>
+      <p class="fineprint">The badge’s bottom line — “Point of Work by Totally New Technologies” — stands on every badge and is not part of the template.</p>
+    </div>
+
     <div class="card">
       <h2>⚡ Point of Work Systems</h2>
       <p class="fineprint" style="margin-top:0">Badge in hand — where to next? The clock stands at <a href="/login">🔑 /login</a>, your in-shift home is the <a href="/workspace">💼 /workspace</a>, and every POW door is one tap away. The seat doors carry your workplace with them.</p>
@@ -462,6 +504,311 @@ function fetchRoom(room, limit) {
 }
 </script>
 <script>
+/* ===== POWQR · vendored QR renderer — GALAQR, the ID Printer's compact
+   QR generator (Kazuhiko Arase's qrcode-generator design, MIT), carried
+   on-device: no CDN, the code is drawn from the link text right here. ===== */
+if (typeof GALAQR === 'undefined') {
+//---------------------------------------------------------------------
+// QR Code generator for JavaScript — compact build for the GALA♾️ ID Printer.
+//
+// Based on the design of qrcode-generator by Kazuhiko Arase
+// URL: http://www.d-project.com/
+// Copyright (c) 2009 Kazuhiko Arase
+// Licensed under the MIT license:
+//   http://www.opensource.org/licenses/mit-license.php
+// The word 'QR Code' is a registered trademark of DENSO WAVE INCORPORATED
+//   http://www.denso-wave.com/qrcode/faqpatent-e.html
+//
+// Byte mode, error correction level M, versions 1-10 (auto-fit).
+// API: GALAQR.make(text) -> {version, size, modules: [[bool]]} (no quiet zone)
+//---------------------------------------------------------------------
+var GALAQR = (function () {
+  // [ecCodewordsPerBlock, [[blockCount, dataCodewordsPerBlock], ...]] — level M
+  var ECC = {
+    1: [10, [[1, 16]]], 2: [16, [[1, 28]]], 3: [26, [[1, 44]]],
+    4: [18, [[2, 32]]], 5: [24, [[2, 43]]], 6: [16, [[4, 27]]],
+    7: [18, [[4, 31]]], 8: [22, [[2, 38], [2, 39]]],
+    9: [22, [[3, 36], [2, 37]]], 10: [26, [[4, 43], [1, 44]]]
+  };
+  var ALIGN = {
+    1: [], 2: [6, 18], 3: [6, 22], 4: [6, 26], 5: [6, 30], 6: [6, 34],
+    7: [6, 22, 38], 8: [6, 24, 42], 9: [6, 26, 46], 10: [6, 28, 50]
+  };
+  var EXP = new Array(512), LOG = new Array(256);
+  (function () {
+    var x = 1;
+    for (var i = 0; i < 255; i++) {
+      EXP[i] = x; LOG[x] = i;
+      x <<= 1; if (x & 0x100) x ^= 0x11d;
+    }
+    for (var j = 255; j < 512; j++) EXP[j] = EXP[j - 255];
+  })();
+  function gmul(a, b) { return (a && b) ? EXP[LOG[a] + LOG[b]] : 0; }
+
+  function utf8(str) {
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) { out.push(0xc0 | (c >> 6), 0x80 | (c & 63)); }
+      else if (c >= 0xd800 && c <= 0xdbff && i + 1 < str.length) {
+        var cp = 0x10000 + ((c - 0xd800) << 10) + (str.charCodeAt(++i) - 0xdc00);
+        out.push(0xf0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63));
+      } else { out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63)); }
+    }
+    return out;
+  }
+
+  // generator polynomial coefficients, highest degree first, leading coeff 1
+  function genPoly(deg) {
+    var p = [1];
+    for (var i = 0; i < deg; i++) {
+      var q = new Array(p.length + 1);
+      for (var j = 0; j < q.length; j++) q[j] = 0;
+      for (var k = 0; k < p.length; k++) {
+        q[k] ^= p[k];
+        q[k + 1] ^= gmul(p[k], EXP[i]);
+      }
+      p = q;
+    }
+    return p; // length deg+1, p[0]=1 (x^deg), ..., p[deg]=constant
+  }
+  function rsRemainder(data, deg) {
+    var gen = genPoly(deg);
+    var res = new Array(deg);
+    for (var i = 0; i < deg; i++) res[i] = 0;
+    for (var d = 0; d < data.length; d++) {
+      var factor = data[d] ^ res.shift();
+      res.push(0);
+      for (var j = 0; j < deg; j++) res[j] ^= gmul(gen[j + 1], factor);
+    }
+    return res;
+  }
+
+  function totalDataCw(version) {
+    var groups = ECC[version][1], t = 0;
+    for (var i = 0; i < groups.length; i++) t += groups[i][0] * groups[i][1];
+    return t;
+  }
+  function dataCwFor(version, bytesLen) {
+    // mode(4) + length(8 for v<=9, 16 for v10) + data
+    var bits = 4 + (version <= 9 ? 8 : 16) + bytesLen * 8;
+    return Math.ceil(bits / 8);
+  }
+  function buildDataCodewords(bytes, version) {
+    var total = totalDataCw(version);
+    var bits = [];
+    function put(val, len) { for (var i = len - 1; i >= 0; i--) bits.push((val >>> i) & 1); }
+    put(0x4, 4); // byte mode = 0100
+    put(bytes.length, version <= 9 ? 8 : 16);
+    for (var i = 0; i < bytes.length; i++) put(bytes[i], 8);
+    var cap = total * 8;
+    var term = Math.min(4, cap - bits.length);
+    for (var t = 0; t < term; t++) bits.push(0);
+    while (bits.length % 8) bits.push(0);
+    var out = [];
+    for (var b = 0; b < bits.length; b += 8) {
+      var v = 0; for (var k = 0; k < 8; k++) v = (v << 1) | bits[b + k];
+      out.push(v);
+    }
+    var pads = [0xec, 0x11], pi = 0;
+    while (out.length < total) out.push(pads[pi++ % 2]);
+    return out;
+  }
+  function interleave(dataCw, version) {
+    var ecLen = ECC[version][0], groups = ECC[version][1];
+    var blocks = [], offset = 0;
+    for (var g = 0; g < groups.length; g++) {
+      for (var n = 0; n < groups[g][0]; n++) {
+        var dc = dataCw.slice(offset, offset + groups[g][1]);
+        offset += groups[g][1];
+        blocks.push({ data: dc, ec: rsRemainder(dc, ecLen) });
+      }
+    }
+    var out = [], i, b;
+    var maxD = Math.max.apply(null, blocks.map(function (x) { return x.data.length; }));
+    for (i = 0; i < maxD; i++) for (b = 0; b < blocks.length; b++) if (i < blocks[b].data.length) out.push(blocks[b].data[i]);
+    for (i = 0; i < ecLen; i++) for (b = 0; b < blocks.length; b++) out.push(blocks[b].ec[i]);
+    return out;
+  }
+
+  function bchDigit(d) { var n = 0; while (d) { n++; d >>>= 1; } return n; }
+  function bchTypeInfo(data) {
+    var d = data << 10, g = 0x537;
+    while (bchDigit(d) - bchDigit(g) >= 0) d ^= (g << (bchDigit(d) - bchDigit(g)));
+    return ((data << 10) | d) ^ 0x5412;
+  }
+  function bchTypeNumber(v) {
+    var d = v << 12, g = 0x1f25;
+    while (bchDigit(d) - bchDigit(g) >= 0) d ^= (g << (bchDigit(d) - bchDigit(g)));
+    return (v << 12) | d;
+  }
+
+  var MASKS = [
+    function (r, c) { return (r + c) % 2 === 0; },
+    function (r, c) { return r % 2 === 0; },
+    function (r, c) { return c % 3 === 0; },
+    function (r, c) { return (r + c) % 3 === 0; },
+    function (r, c) { return (Math.floor(r / 2) + Math.floor(c / 3)) % 2 === 0; },
+    function (r, c) { return ((r * c) % 2) + ((r * c) % 3) === 0; },
+    function (r, c) { return (((r * c) % 2) + ((r * c) % 3)) % 2 === 0; },
+    function (r, c) { return (((r + c) % 2) + ((r * c) % 3)) % 2 === 0; }
+  ];
+
+  function buildMatrix(version, codewords, mask) {
+    var size = version * 4 + 17;
+    var mod = [], res = [];
+    var r, c, i, j;
+    for (r = 0; r < size; r++) { mod.push(new Array(size).fill(null)); res.push(new Array(size).fill(false)); }
+    function set(rw, cl, val, isRes) { mod[rw][cl] = val; if (isRes) res[rw][cl] = true; }
+    function finder(r0, c0) {
+      for (var dr = -1; dr <= 7; dr++) for (var dc = -1; dc <= 7; dc++) {
+        var rr = r0 + dr, cc = c0 + dc;
+        if (rr < 0 || rr >= size || cc < 0 || cc >= size) continue;
+        var dark = (0 <= dr && dr <= 6 && (dc === 0 || dc === 6)) ||
+                   (0 <= dc && dc <= 6 && (dr === 0 || dr === 6)) ||
+                   (2 <= dr && dr <= 4 && 2 <= dc && dc <= 4);
+        set(rr, cc, dark, true);
+      }
+    }
+    finder(0, 0); finder(size - 7, 0); finder(0, size - 7);
+    var pos = ALIGN[version];
+    for (i = 0; i < pos.length; i++) for (j = 0; j < pos.length; j++) {
+      var cr = pos[i], cc2 = pos[j];
+      if (mod[cr][cc2] !== null) continue;
+      for (var dr2 = -2; dr2 <= 2; dr2++) for (var dc2 = -2; dc2 <= 2; dc2++) {
+        set(cr + dr2, cc2 + dc2, dr2 === -2 || dr2 === 2 || dc2 === -2 || dc2 === 2 || (dr2 === 0 && dc2 === 0), true);
+      }
+    }
+    for (i = 8; i < size - 8; i++) {
+      if (mod[i][6] === null) set(i, 6, i % 2 === 0, true);
+      if (mod[6][i] === null) set(6, i, i % 2 === 0, true);
+    }
+    // reserve format info cells
+    for (i = 0; i <= 8; i++) {
+      if (i !== 6) { if (mod[i][8] === null) set(i, 8, false, true); if (mod[8][i] === null) set(8, i, false, true); }
+    }
+    for (i = 0; i < 8; i++) {
+      if (mod[8][size - 1 - i] === null) set(8, size - 1 - i, false, true);
+      if (mod[size - 1 - i][8] === null) set(size - 1 - i, 8, false, true);
+    }
+    set(size - 8, 8, true, true); // dark module
+    if (version >= 7) {
+      var bits = bchTypeNumber(version);
+      for (i = 0; i < 18; i++) {
+        var vbit = ((bits >>> i) & 1) === 1;
+        set(Math.floor(i / 3), (i % 3) + size - 8 - 3, vbit, true);
+        set((i % 3) + size - 8 - 3, Math.floor(i / 3), vbit, true);
+      }
+    }
+    // data placement
+    var bitIdx = 0, totalBits = codewords.length * 8;
+    function nextBit() {
+      if (bitIdx >= totalBits) return 0;
+      var b = (codewords[Math.floor(bitIdx / 8)] >>> (7 - (bitIdx % 8))) & 1;
+      bitIdx++; return b;
+    }
+    var dir = -1, row = size - 1;
+    for (var col = size - 1; col > 0; col -= 2) {
+      if (col === 6) col -= 1;
+      while (true) {
+        for (var cc3 = 0; cc3 < 2; cc3++) {
+          var cx = col - cc3;
+          if (mod[row][cx] === null) {
+            var dark = nextBit() === 1;
+            if (mask >= 0 && MASKS[mask](row, cx)) dark = !dark;
+            mod[row][cx] = dark;
+          }
+        }
+        row += dir;
+        if (row < 0 || row >= size) { row -= dir; dir = -dir; break; }
+      }
+    }
+    if (mask >= 0) {
+      var finfo = bchTypeInfo((0 << 3) | mask); // EC level M = 0
+      for (i = 0; i < 15; i++) {
+        var mb = ((finfo >>> i) & 1) === 1;
+        if (i < 6) mod[i][8] = mb;
+        else if (i < 8) mod[i + 1][8] = mb;
+        else mod[size - 15 + i][8] = mb;
+        if (i < 8) mod[8][size - i - 1] = mb;
+        else if (i < 9) mod[8][15 - i - 1 + 1] = mb;
+        else mod[8][15 - i - 1] = mb;
+      }
+      mod[size - 8][8] = true;
+    }
+    return mod;
+  }
+
+  function lostPoint(mod) {
+    var size = mod.length, lost = 0, r, c, i;
+    // level 1: runs >= 5
+    function runs(line) {
+      var pts = 0, run = 1;
+      for (var k = 1; k <= line.length; k++) {
+        if (k < line.length && line[k] === line[k - 1]) run++;
+        else { if (run >= 5) pts += 3 + (run - 5); run = 1; }
+      }
+      return pts;
+    }
+    for (r = 0; r < size; r++) {
+      lost += runs(mod[r]);
+      var colArr = []; for (c = 0; c < size; c++) colArr.push(mod[c][r]);
+      lost += runs(colArr);
+    }
+    // level 2: 2x2 blocks
+    for (r = 0; r < size - 1; r++) for (c = 0; c < size - 1; c++) {
+      if (mod[r][c] === mod[r + 1][c] && mod[r][c] === mod[r][c + 1] && mod[r][c] === mod[r + 1][c + 1]) lost += 3;
+    }
+    // level 3: finder-like patterns
+    function hasPattern(line) {
+      var pts = 0;
+      for (var k = 0; k + 7 <= line.length; k++) {
+        if (line[k] && !line[k + 1] && line[k + 2] && line[k + 3] && line[k + 4] && !line[k + 5] && line[k + 6]) {
+          var before = k >= 4 && !line[k - 1] && !line[k - 2] && !line[k - 3] && !line[k - 4];
+          var after = k + 11 <= line.length && !line[k + 7] && !line[k + 8] && !line[k + 9] && !line[k + 10];
+          if (before || after) pts += 40;
+        }
+      }
+      return pts;
+    }
+    for (r = 0; r < size; r++) {
+      lost += hasPattern(mod[r]);
+      var colArr2 = []; for (c = 0; c < size; c++) colArr2.push(mod[c][r]);
+      lost += hasPattern(colArr2);
+    }
+    // level 4: dark ratio
+    var dark = 0;
+    for (r = 0; r < size; r++) for (c = 0; c < size; c++) if (mod[r][c]) dark++;
+    var k4 = Math.floor(Math.abs(100 * dark / (size * size) - 50) / 5);
+    lost += k4 * 10;
+    return lost;
+  }
+
+  function make(text) {
+    var bytes = utf8(text);
+    var version = 0;
+    for (var v = 1; v <= 10; v++) {
+      if (dataCwFor(v, bytes.length) <= totalDataCw(v)) { version = v; break; }
+    }
+    if (!version) throw new Error("GALAQR: text too long");
+    var dataCw = buildDataCodewords(bytes, version);
+    var all = interleave(dataCw, version);
+    var best = null, bestLost = Infinity, bestMask = 0;
+    for (var m = 0; m < 8; m++) {
+      var mat = buildMatrix(version, all, m);
+      var lp = lostPoint(mat);
+      if (lp < bestLost) { bestLost = lp; best = mat; bestMask = m; }
+    }
+    return { version: version, size: version * 4 + 17, mask: bestMask, modules: best };
+  }
+  return { make: make };
+})();
+if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
+
+}
+</script>
+<script>
 /* ===== POW BADGE — the employee badge.
    Trevor's order, Dec 4, 2026: "Employee Badge — /badge to
    hold employee's name, id number and email."
@@ -502,6 +849,114 @@ function fetchRoom(room, limit) {
 
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
   function seatQs() { return cur ? ('?wp=' + encodeURIComponent(cur.est) + '&ch=' + encodeURIComponent(cur.channel) + '&code=' + encodeURIComponent(cur.code)) : ''; }
+
+  /* ---------- the badge template: badgetpl: in this workplace's own room ----------
+     POW BADGE TEMPLATE · Dec 8, 2026 — Trevor's order: businesses customize
+     their badge template; his ruling: the OWNER of the business edits it.
+     The newest badgetpl: record in the badge's OWN orders room shapes the
+     badge face. No record → the standard badge, byte for byte the badge
+     this page has always printed. The badge-foot line is never templated. */
+  var tpl = null;            /* the standing template for the picked workplace (null = standard badge) */
+  var bizLogo = '';          /* the business logo on its settings: record ('' = none on file) */
+  var myRoleHere = '';       /* my role at the picked workplace, off my own powlogin: record */
+  var isOwnerHere = false;   /* the picked workplace's entity: record names me its owner */
+  var btDirty = false;       /* the owner has unsaved edits in the template card */
+  function tplDefault() { return { v: 1, sub: 'Point of Work Systems', logo: 0, photo: 1, role: 0, empno: 1, org: 1, qr: 0 }; }
+  function tplEff() {
+    var t = tplDefault();
+    if (tpl) {
+      if (typeof tpl.sub === 'string') t.sub = tpl.sub;
+      ['logo', 'photo', 'role', 'empno', 'org', 'qr'].forEach(function (k) { if (tpl[k] != null) t[k] = tpl[k] ? 1 : 0; });
+    }
+    return t;
+  }
+  function parseTpl(body) {
+    if (String(body || '').indexOf('badgetpl:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function parseSettingsLogo(body) {
+    if (String(body || '').indexOf('settings:') !== 0) return '';
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      var l = (o && typeof o.logo === 'string') ? o.logo : '';
+      if (l && l.indexOf('https://') !== 0 && l.indexOf('/') !== 0 && l.indexOf('data:image/') !== 0) l = '';
+      return l;
+    } catch (e) { return ''; }
+  }
+  function parseEntity(body) {
+    if (String(body || '').indexOf('entity:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (o && o.name) return { slug: String(o.slug || slug(o.name)), ownerUid: String(o.ownerUid || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* the newest record whose body opens with a prefix — asked of the room
+     directly, the phone panel's way, so a standing record is never lost
+     under newer rows */
+  function fetchStanding(room, prefix, cb) {
+    if (!sb || !me) { cb(null); return; }
+    sb.from('chat_messages').select('body,created_at').eq('room', room).like('body', prefix + '%').order('created_at', { ascending: false }).limit(1)
+      .then(function (r) { cb((r && r.data && r.data[0]) ? r.data[0].body : null); }, function () { cb(null); });
+  }
+  function bizSlugCands() {
+    if (!cur) return [];
+    var a = slug(cur.channel), b = slug(cur.est), out = [];
+    if (a) out.push(a);
+    if (b && b !== a) out.push(b);
+    return out;
+  }
+  function loadTemplate() {
+    if (!cur) return;
+    var mine = cur, room = ordersRoom(cur);
+    fetchStanding(room, 'badgetpl:', function (body) {
+      if (cur !== mine) return;
+      tpl = parseTpl(body);
+      if (badgeLoaded) renderBadge();
+      renderTplCard();
+    });
+    fetchStanding(room, 'settings:', function (body) {
+      if (cur !== mine) return;
+      bizLogo = parseSettingsLogo(body);
+      if (badgeLoaded) renderBadge();
+      renderTplCard();
+    });
+    fetchRoom('pow:entities', 400).then(function (rows) {
+      if (cur !== mine) return;
+      var cands = bizSlugCands(), verdict = null;
+      for (var ci = 0; ci < cands.length && verdict === null; ci++) {
+        for (var i = 0; i < rows.length; i++) {
+          var e = parseEntity(rows[i].body);
+          if (e && e.slug === cands[ci]) { verdict = (e.ownerUid === String(me.id)); break; }
+        }
+      }
+      isOwnerHere = !!verdict;
+      renderTplCard();
+    });
+  }
+  function qrLink() { return 'https://pointofwork.org/menu' + seatQs(); }
+  function drawBadgeQr() {
+    var cv = $('badgeQrCv');
+    if (!cv || typeof GALAQR === 'undefined') return;
+    window.__powQrPayloads = window.__powQrPayloads || [];
+    window.__powQrPayloads.push(qrLink());
+    cv.setAttribute('data-payload', qrLink());
+    try {
+      var qr = GALAQR.make(qrLink()), n = qr.size, quiet = 4, cells = n + quiet * 2, cell = Math.max(2, Math.floor(264 / cells)), size = cell * cells;
+      cv.width = size; cv.height = size;
+      var ctx = cv.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#000000';
+      for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (qr.modules[r][c]) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+    } catch (e) { var w = cv.parentNode; if (w) w.style.display = 'none'; }
+  }
+  function roleWord(r) {
+    r = String(r || '').toLowerCase();
+    if (r === 'it') return 'IT';
+    return r ? (r.charAt(0).toUpperCase() + r.slice(1)) : '';
+  }
 
   /* ---------- the empno records: my number is my rank in this room ---------- */
   function parseEmpno(body) {
@@ -581,18 +1036,30 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || '') };
+      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || ''), role: String(o.role || ''), entitySlug: String(o.entitySlug || '') };
     } catch (e) {}
     return null;
+  }
+  var myLogins = null;      /* my own powlogin: records, newest first (null = not read yet) */
+  function applyMyLogins() {
+    if (!myLogins) return;
+    var cands = bizSlugCands(), role = '';
+    for (var i = 0; i < myLogins.length; i++) {
+      if (cands.indexOf(myLogins[i].entitySlug) >= 0) { role = myLogins[i].role; break; }
+    }
+    myRoleHere = role;
   }
   function loadMyTag() {
     if (!me) return;
     fetchRoom('pow:logins', 400).then(function (rows) {
       /* rows arrive newest first — the first record for my uid is my latest word */
+      myLogins = [];
       for (var i = 0; i < rows.length; i++) {
         var o = parsePowLogin(rows[i].body);
-        if (o && o.uid === String(me.id)) { myTag = o.tag || ''; break; }
+        if (o && o.uid === String(me.id)) myLogins.push(o);
       }
+      if (myLogins.length) myTag = myLogins[0].tag || '';
+      applyMyLogins();
       if (badgeLoaded) renderBadge();
     });
   }
@@ -634,6 +1101,7 @@ function fetchRoom(room, limit) {
       analyze(rows);
       badgeLoaded = true;
       renderBadge();
+      loadTemplate();
     });
   }
   var loadTimer = null;
@@ -654,7 +1122,7 @@ function fetchRoom(room, limit) {
     var box = $('badgeBody');
     if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your badge wakes up.</p>'; return; }
     if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
-    if (!myBadge && !myTag) {
+    if (!myBadge && !myTag && tplEff().empno) {
       box.innerHTML = '<div class="nonum">' +
         '<p class="big">No employee number yet at ' + esc(cur.est) + '</p>' +
         '<p class="fineprint" style="max-width:480px;margin:.3rem auto .7rem">This database has not assigned you a number — <b style="color:var(--ink)">log in for work at /login</b> and it will assign yours the moment you arrive. Then your badge stands here, ready to print.</p>' +
@@ -663,24 +1131,91 @@ function fetchRoom(room, limit) {
       return;
     }
     var email = (me && me.email) ? String(me.email) : '';
+    var t = tplEff();
     var html = '<div class="badge" id="badgeCard">' +
       '<div class="badge-banner">POW — POINT OF WORK</div>' +
-      '<div class="badge-sub">Point of Work Systems</div>' +
+      (t.logo && bizLogo ? '<img class="badge-logo" alt="" src="' + esc(bizLogo) + '">' : '') +
+      '<div class="badge-sub">' + esc(t.sub || 'Point of Work Systems') + '</div>' +
       '<div class="badge-rule"></div>' +
-      badgePhotoHtml() +
+      (t.photo ? badgePhotoHtml() : '') +
       '<div class="badge-name">' + esc(myName) + '</div>' +
-      '<div class="badge-no">' + esc(myTag ? myTag : fmtEmpNo(myBadge.rank)) + '</div>' +
+      (t.role && myRoleHere ? '<div class="badge-tag">' + esc(roleWord(myRoleHere)) + '</div>' : '') +
+      (t.empno ? '<div class="badge-no">' + esc(myTag ? myTag : fmtEmpNo(myBadge.rank)) + '</div>' : '') +
       (email
         ? '<div class="badge-email">' + esc(email) + '</div>'
         : '<div class="badge-email none">No email on your account</div>') +
-      '<div class="badge-wp">🏢 ' + esc(cur.est) + '</div>' +
+      (t.org ? '<div class="badge-wp">🏢 ' + esc(cur.est) + '</div>' : '') +
       (myBadge ? '<div class="badge-since">Employee since ' + esc(fmtSince(myBadge.since)) + '</div>' : '') +
+      (t.qr ? '<div class="badge-qr"><canvas id="badgeQrCv" aria-label="QR code for the guest menu of this business"></canvas></div>' : '') +
       '<div class="badge-foot">Point of Work by Totally New Technologies</div>' +
       '</div>' +
       '<div class="badge-actions"><button class="btn" id="printBadgeBtn" type="button">🖨️ PRINT MY BADGE</button></div>';
     box.innerHTML = html;
     $('printBadgeBtn').addEventListener('click', function () { window.print(); });
+    if (t.qr) drawBadgeQr();
   }
+
+  /* ---------- the template card: the owner of this business, and only the owner ---------- */
+  function renderTplCard() {
+    var card = $('badgeTplCard');
+    if (!card) return;
+    if (!cur || !isOwnerHere) { card.style.display = 'none'; return; }
+    card.style.display = 'block';
+    $('btWpName').textContent = cur.est;
+    var t = tplEff();
+    if (!btDirty) {
+      $('btSub').value = tpl ? (typeof tpl.sub === 'string' ? tpl.sub : '') : cur.est;
+      $('btLogo').checked = !!t.logo;
+      $('btPhoto').checked = !!t.photo;
+      $('btRole').checked = !!t.role;
+      $('btEmpno').checked = !!t.empno;
+      $('btOrg').checked = !!t.org;
+      $('btQr').checked = !!t.qr;
+    }
+    $('btLogo').disabled = !bizLogo;
+    $('btLogoNote').textContent = bizLogo
+      ? 'The logo from your business settings, at the top of the badge.'
+      : 'No logo on file for this business — the badge uses the logo from your business settings once one stands there.';
+  }
+  function saveTpl(reset) {
+    var st = $('btStatus');
+    if (!cur || !isOwnerHere) {
+      /* the write path itself refuses — a hidden card is not the lock, this is */
+      if (st) st.textContent = 'Only the owner of this business can change its badge template.';
+      return;
+    }
+    var rec;
+    if (reset) {
+      rec = tplDefault();
+    } else {
+      rec = {
+        v: 1,
+        sub: trim($('btSub').value).slice(0, 48),
+        logo: $('btLogo').checked ? 1 : 0,
+        photo: $('btPhoto').checked ? 1 : 0,
+        role: $('btRole').checked ? 1 : 0,
+        empno: $('btEmpno').checked ? 1 : 0,
+        org: $('btOrg').checked ? 1 : 0,
+        qr: $('btQr').checked ? 1 : 0
+      };
+    }
+    rec.by = myName;
+    rec.at = Date.now();
+    insertMsg(ordersRoom(cur), 'badgetpl:' + JSON.stringify(rec), function (row) {
+      if (!row) { st.textContent = 'The template could not be saved — check your connection and try again.'; return; }
+      tpl = rec;
+      btDirty = false;
+      st.textContent = reset ? 'Back to the standard badge — saved.' : 'Saved — every badge at ' + cur.est + ' wears it now.';
+      if (badgeLoaded) renderBadge();
+      renderTplCard();
+    });
+  }
+  ['btSub', 'btLogo', 'btPhoto', 'btRole', 'btEmpno', 'btOrg', 'btQr'].forEach(function (id) {
+    var el = $(id);
+    if (el) { el.addEventListener('input', function () { btDirty = true; }); el.addEventListener('change', function () { btDirty = true; }); }
+  });
+  if ($('btSave')) $('btSave').addEventListener('click', function () { saveTpl(false); });
+  if ($('btReset')) $('btReset').addEventListener('click', function () { saveTpl(true); });
 
   /* ---------- ⚡ Point of Work Systems — the dropdown ---------- */
   var DOORS = [
@@ -759,10 +1294,14 @@ function fetchRoom(room, limit) {
       'Badge database: <span class="mono">' + esc(ordersRoom(cur)) + '</span> — this workplace\'s own room, and no one else\'s.';
     badgeLoaded = false; myBadge = null;
     myPhoto = '';
+    tpl = null; bizLogo = ''; isOwnerHere = false; btDirty = false;
+    applyMyLogins();
     renderBadge(); renderSysMenu();
     subscribeRoom();
     loadRoom();
     loadMyPhoto();
+    loadTemplate();
+    renderTplCard();
   }
   $('lgSelect').addEventListener('change', function () { pick(this.value); });
 
