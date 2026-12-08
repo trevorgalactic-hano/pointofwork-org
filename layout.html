@@ -317,8 +317,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
    writes NO tab record when it rings a table's first order — the orders
    themselves are the tab. That is the call, and it is printed on the
    page in plain words.
-   Only lead seats (owner/manager via lead: records in crew:<slug>) see
-   the builder — for everyone else the editor is never in the DOM. ===== */
+   Only lead seats see the builder — for everyone else the editor is
+   never in the DOM. A lead seat is the viewer's standing powlogin: seat
+   at THIS workplace (owner/manager, from pow:logins, seat-off: folded);
+   the crew-room lead: marker speaks only when no seat record stands
+   for the viewer at all. ===== */
 (function () {
   'use strict';
 
@@ -419,6 +422,51 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var o = jparse(body, 'lead:');
     return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? o : null;
   }
+  function parsePowLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), firstName: String(o.firstName || ''), lastName: String(o.lastName || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || ''), email: String(o.email || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* seat-off: {v:1, uid, entitySlug, by, at} — the tombstone that
+     retires a seat (Multi-seat, Dec 8, 2026). */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* The standing seats at THIS workplace. pow:logins rows arrive
+     newest-first; for each account, the first record that names this
+     workplace (by entitySlug, or the slug of its entity name) decides
+     the pair: a powlogin: stands the seat with its role, a seat-off:
+     retires it (stored as false). Records for other businesses, and
+     records naming no business at all, never speak here — a seat at
+     another business confers nothing at this one. */
+  function buildSeatMap(rows, k) {
+    var slugs = {};
+    [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+    var byUid = {};
+    rows.forEach(function (r) {
+      var so = parseSeatOff(r.body);
+      if (so) {
+        if ((so.uid in byUid) || !slugs[so.entitySlug]) return;
+        byUid[so.uid] = false;
+        return;
+      }
+      var o = parsePowLogin(r.body);
+      if (!o || (o.uid in byUid)) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) return;
+      var nm = trim((o.firstName || '') + ' ' + (o.lastName || ''));
+      byUid[o.uid] = { uid: o.uid, hero: o.hero, role: o.role || 'employee', name: nm || o.hero, email: o.email, tag: o.tag };
+    });
+    return byUid;
+  }
 
   /* ---------- live state ---------- */
   var sb = null, me = null, myName = '';
@@ -449,7 +497,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   function writeRec(prefix, rec, after) { insertMsg(ordersRoom(cur), prefix + JSON.stringify(rec), after); }
 
-  function collect(ordersRows, crewRows) {
+  function collect(ordersRows, crewRows, loginRows) {
     roomRows = ordersRows;
     var lay = null, words = {};
     ordersRows.forEach(function (r) {
@@ -466,14 +514,27 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (selectedId && !floorTables.some(function (t) { return t.id === selectedId; })) selectedId = null;
       if (openTabId && !floorTables.some(function (t) { return t.id === openTabId; })) openTabId = null;
     }
-    /* my own seat: the newest lead word on my name decides */
+    /* my own seat at THIS workplace: my standing powlogin: seat for
+       (my uid, this workplace), folded with seat-off: — the seat
+       decides, and a seat at another business confers nothing here.
+       Only when no seat record stands for me at all does the crew-room
+       lead: marker speak, exactly as it did before seats were kept. */
     myLeadRole = '';
-    for (var i = 0; i < crewRows.length; i++) {
-      var mine = parseLead(crewRows[i].body);
-      if (!mine) continue;
-      if (!sameName(mine.display, myName)) continue;
-      myLeadRole = mine.left ? '' : mine.role;
-      break;
+    var seatMap = buildSeatMap(loginRows || [], cur);
+    var seatStood = false;
+    if (me && (String(me.id) in seatMap)) {
+      seatStood = true;
+      var mySeatRec = seatMap[String(me.id)];
+      if (mySeatRec && (mySeatRec.role === 'owner' || mySeatRec.role === 'manager')) myLeadRole = mySeatRec.role;
+    }
+    if (!seatStood) {
+      for (var i = 0; i < crewRows.length; i++) {
+        var mine = parseLead(crewRows[i].body);
+        if (!mine) continue;
+        if (!sameName(mine.display, myName)) continue;
+        myLeadRole = mine.left ? '' : mine.role;
+        break;
+      }
     }
     document.body.classList.toggle('lead', !!myLeadRole);
   }
@@ -483,12 +544,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var room = ordersRoom(cur);
     var jobs = [fetchRoom(room, 800)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 300)); });
+    jobs.push(fetchRoom('pow:logins', 800));
     Promise.all(jobs).then(function (lists) {
       if (!cur || ordersRoom(cur) !== room) return;
       var crewRows = [];
-      for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+      for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
-      collect(lists[0], crewRows);
+      collect(lists[0], crewRows, lists[lists.length - 1]);
       loaded = true;
       render();
     });
@@ -681,7 +743,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ---------- the builder (lead seats only — never in anyone else's DOM) ---------- */
   function renderEditor() {
     var wrap = $('layEditWrap');
-    if (!cur || !myLeadRole) { wrap.innerHTML = ''; return; }
+    if (!cur || !myLeadRole) {
+      /* in normal use the wrap simply stays empty for non-leads; a
+         refused save (saveFloor checks the seat itself) leaves its
+         plain words standing here instead */
+      wrap.innerHTML = (cur && editStatus) ? '<div class="card"><div class="statusline">' + esc(editStatus) + '</div></div>' : '';
+      return;
+    }
     var sel = selectedId ? tableById(selectedId) : null;
     var h = '<div class="card"><h2>🏗️ Build the floor</h2>' +
       '<p class="fineprint" style="margin-top:0">👑 You hold the <b>' + esc(myLeadRole) + '</b> seat at ' + esc(kitEst(cur)) + ' — you lay out this workplace\'s floor. Drag a table to move it; tap it to name it. One floor, one record: every save writes the whole floor.</p>' +
@@ -752,7 +820,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     render();
   }
   function saveFloor() {
-    if (!cur || !myLeadRole) return;
+    if (!cur) return;
+    if (!myLeadRole) {
+      /* the write path checks the seat itself, not just the render —
+         a forced save from a non-lead writes nothing and says so */
+      editStatus = 'Only the owner or a manager of this workplace lays out its floor — your seat here doesn\'t carry the builder, so nothing was saved.';
+      renderEditor();
+      return;
+    }
     var tables = floorTables.map(function (t) {
       return { id: t.id, label: trim(t.label) || 'Table', x: t.x, y: t.y, shape: t.shape, seats: t.seats };
     });
@@ -1205,7 +1280,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
 /* ===== POWQR · the guest-menu QR generator (lay) =====
    Every card encodes the EXACT guest link for this workplace:
      the current origin + '/menu?wp=<name>&ch=<channel>&code=<code>'
-   plus &table=<label> on a table's own card. The QR is drawn on-device
+   plus &table=<label> on a table's own card. Dining tables carry one
+   card each; bar seating — an element shaped as a bar stool — carries
+   one card PER SEAT, &table=<the bar's label>&seat=<n>, because a bar
+   has a QR at each seat (Trevor, Dec 8, 2026). The QR is drawn on-device
    by the vendored GALAQR renderer — no CDN, no outside service, and the
    link it encodes is printed under the code so a human can check it.
    The block is self-contained (its own reader of the orders room), so
@@ -1239,9 +1317,10 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     return kits[0];
   }
-  function menuLink(k, table) {
+  function menuLink(k, table, seat) {
     var u = location.origin + '/menu?wp=' + encodeURIComponent(kitEst(k) || kitChannel(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code));
     if (table) u += '&table=' + encodeURIComponent(table);
+    if (seat) u += '&seat=' + encodeURIComponent(seat);
     return u;
   }
   function drawQR(canvas, text) {
@@ -1274,12 +1353,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var biz = kitEst(k) || kitChannel(k);
     gridEl.innerHTML = '';
     lastCards = [];
-    function addCard(tableLabel) {
-      var link = menuLink(k, tableLabel);
+    function addCard(tableLabel, seat) {
+      var link = menuLink(k, tableLabel, seat);
+      var title = seat ? (tableLabel + ' · Seat ' + seat) : tableLabel;
       var card = document.createElement('div'); card.className = 'powqr-card';
       var b = document.createElement('div'); b.className = 'pq-biz'; b.textContent = biz;
-      var t = document.createElement('div'); t.className = 'pq-table'; t.textContent = tableLabel || '🍽️ The whole menu — any table, the counter, to go';
-      var cv = document.createElement('canvas'); cv.setAttribute('aria-label', 'QR code for the guest menu' + (tableLabel ? ' at ' + tableLabel : ''));
+      var t = document.createElement('div'); t.className = 'pq-table'; t.textContent = title || '🍽️ The whole menu — any table, the counter, to go';
+      var cv = document.createElement('canvas'); cv.setAttribute('aria-label', 'QR code for the guest menu' + (tableLabel ? ' at ' + title : ''));
       var sc = document.createElement('div'); sc.className = 'pq-scan'; sc.textContent = '📱 Scan to see the menu and order';
       var lk = document.createElement('div'); lk.className = 'pq-link'; lk.textContent = link;
       var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'btn small ghost pq-print'; pb.textContent = '🖨️ Print its QR';
@@ -1287,13 +1367,22 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       gridEl.appendChild(card);
       var ok = drawQR(cv, link);
       if (!ok) { sc.textContent = 'That link is too long for one code — the link below still works typed or tapped.'; }
-      var rec = { biz: biz, table: tableLabel, link: link, canvas: cv };
+      var rec = { biz: biz, table: title, link: link, canvas: cv };
       lastCards.push(rec);
       pb.addEventListener('click', function () { printCards([rec]); });
       return rec;
     }
     addCard('');
-    (tables || []).forEach(function (t) { if (t && t.label) addCard(t.label); });
+    (tables || []).forEach(function (t) { if (t && t.label && t.shape !== 'stool') addCard(t.label); });
+    (tables || []).forEach(function (t) {
+      if (!t || !t.label || t.shape !== 'stool') return;
+      /* bar seating: a QR at each seat — one card per seat in the
+         element's seat count (the floor model's own count, clamped
+         the same way the builder clamps it), each card naming the
+         bar and its seat */
+      var nSeats = Math.max(1, Math.min(20, Math.floor(Number(t.seats) || 1)));
+      for (var s = 1; s <= nSeats; s++) addCard(t.label, s);
+    });
     if (modeEl) {
       var gp = settings && settings.guestPay === 'first' ? 'first' : 'after';
       modeEl.style.display = 'block';
