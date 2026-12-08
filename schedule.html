@@ -193,6 +193,9 @@ tr.scmine td{box-shadow:inset 3px 0 0 var(--ink)}
 body.train-on{padding-top:2.6rem}
 .scmineline{padding:.34rem 0;border-bottom:1px dashed var(--line);font-size:1rem}
 .scmineline:last-of-type{border-bottom:none}
+.scarea{margin:1.15rem 0 .5rem;font-size:1.05rem}
+.scarea:first-child{margin-top:.1rem}
+.scarea .scareasum{color:var(--dim);font-weight:400;font-size:.86rem}
 </style>
 </head>
 <body>
@@ -463,12 +466,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= STATE ================= */
   var leads = {}, logins = [], roster = [], myRole = '', isLead = false;
   var shiftsById = {}, pubsByWeek = {}, sessions = [];
+  var schedSecs = null;   /* the business's own section list (schedsec:) — null until one stands */
   var weekStart = mondayOf(chicagoKey(new Date()) || dayStr(Date.now()));
 
   function room() { return ordersRoom(cur); }
 
   function rebuild(rowsIn) {
-    shiftsById = {}; pubsByWeek = {}; sessions = [];
+    shiftsById = {}; pubsByWeek = {}; sessions = []; schedSecs = null;
     var decided = {}, sessSeen = {};
     (rowsIn || []).forEach(function (r) {   /* rows arrive newest-first: the first word per key stands */
       var b = r.body || '';
@@ -478,6 +482,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         try { var d = JSON.parse(b.slice(10)); if (d && d.id && !decided[d.id]) decided[d.id] = 1; } catch (e) {}
       } else if (b.indexOf('schedpub:') === 0) {
         try { var p = JSON.parse(b.slice(9)); if (p && p.week && !pubsByWeek[p.week]) pubsByWeek[p.week] = p; } catch (e) {}
+      } else if (b.indexOf('schedsec:') === 0) {
+        try { var ssx = JSON.parse(b.slice(9)); if (ssx && Array.isArray(ssx.sections) && !schedSecs) schedSecs = ssx.sections.filter(function (x) { return x && trim(x.name); }).map(function (x) { return { name: trim(x.name) }; }); } catch (e) {}
       } else if (b.indexOf('clock:') === 0) {
         try {
           var c = JSON.parse(b.slice(6));
@@ -512,6 +518,74 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     Object.keys(shiftsById).forEach(function (id) { var s = shiftsById[id]; if (s.hero === hero && (!day || s.day === day)) out.push(s); });
     out.sort(function (a, b) { return (a.day + a.start).localeCompare(b.day + b.start); });
     return out;
+  }
+  /* ================= AREAS — the week stands by area (Dec 8, 2026) =================
+     A shift's station IS its area. The week renders as a stack of area
+     sections — the fixed order first (a qualified name like
+     "Floor — owner" stands with its area), other areas alphabetically,
+     General (no station) last — each section with its own grid and its
+     own subtotal. A person with shifts in two areas stands in both
+     sections; their totals still count every area at once. A day's
+     clock word and flags live in the section of that day's first area. */
+  var AREA_ORDER = ['Manager', 'Host stand', 'Server', 'Kitchen', 'Bar', 'Delivery', 'Floor', 'Warehouse'];
+  function sectionNames() {   /* the business's own list when one stands (schedsec:), else the fleet starter set */
+    return schedSecs ? schedSecs.map(function (x) { return x.name; }) : AREA_ORDER.slice();
+  }
+  function areaOf(s) { var a = trim(s && s.station); return a || 'General'; }
+  function areaRank(a) {
+    if (a === 'General') return 9000;
+    var names = sectionNames();
+    for (var i = 0; i < names.length; i++) {
+      if (a === names[i]) return i * 10;
+      if (a.indexOf(names[i]) === 0 && !/[A-Za-z0-9]/.test(a.charAt(names[i].length))) return i * 10 + 1;
+    }
+    return 5000;
+  }
+
+  function areasInWeek() {
+    var seen = {}, out = [];
+    Object.keys(shiftsById).forEach(function (id) {
+      var s = shiftsById[id];
+      if (!inWeek(s.day)) return;
+      var a = areaOf(s);
+      if (!seen[a]) { seen[a] = 1; out.push(a); }
+    });
+    out.sort(function (x, y) { return areaRank(x) - areaRank(y) || x.localeCompare(y); });
+    return out;
+  }
+  function shiftsInArea(hero, day, area) {
+    return shiftsFor(hero, day).filter(function (s) { return areaOf(s) === area; });
+  }
+  function areaHours(area) {
+    var t = 0;
+    Object.keys(shiftsById).forEach(function (id) { var s = shiftsById[id]; if (inWeek(s.day) && areaOf(s) === area) t += shiftHours(s); });
+    return t;
+  }
+  function areaPlannedHours(hero, area) {
+    return shiftsFor(hero).reduce(function (t, s) { return inWeek(s.day) && areaOf(s) === area ? t + shiftHours(s) : t; }, 0);
+  }
+  function orphansInWeek(ppl) {   /* clocked in this week, scheduled nowhere — their clock word still needs a home */
+    return (ppl || people()).filter(function (p) {
+      if (shiftsFor(p.hero).some(function (s) { return inWeek(s.day); })) return false;
+      return sessionsFor(p.hero).some(function (c) { return inWeek(c.day); });
+    });
+  }
+  function weekAreas(ppl) {
+    var areas = areasInWeek();
+    if (orphansInWeek(ppl).length && areas.indexOf('General') < 0) areas.push('General');
+    return areas;
+  }
+  function areaPeople(area, ppl) {
+    var orph = orphansInWeek(ppl);
+    return (ppl || people()).filter(function (p) {
+      if (shiftsFor(p.hero).some(function (s) { return inWeek(s.day) && areaOf(s) === area; })) return true;
+      return area === 'General' && orph.indexOf(p) >= 0;
+    });
+  }
+  function dayHomeArea(hero, day) {   /* the day's first area; a day with no shift borrows the week's first */
+    if (day) { var sh = shiftsFor(hero, day); if (sh.length) return areaOf(sh[0]); }
+    var wk = shiftsFor(hero).filter(function (s) { return inWeek(s.day); });
+    return wk.length ? areaOf(wk[0]) : 'General';
   }
   function sessionsFor(hero, day) {
     return sessions.filter(function (c) { return String(c.hero).toLowerCase() === String(hero).toLowerCase() && (!day || c.day === day); })
@@ -565,36 +639,55 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var pub = pubsByWeek[weekStart];
     el('scPubInfo').textContent = pub ? ('✓ Published ' + new Date(timeOf(pub.at)).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' by ' + (pub.by || 'a lead') + ' — this is the week the team was sent.') : 'Not published yet — the leads are still building this week in the 🛠️ Scheduler.';
     if (!ppl.length) { box.innerHTML = '<p class="empty">No crew on this workplace\'s roster yet — when the crew stands, their rows stand here.</p>'; el('scSumLine').textContent = ''; renderMine(); return; }
-    var h = '<div class="scscroll"><table class="scgrid"><thead><tr><th class="scwho">Crew</th>';
-    days.forEach(function (d) { h += '<th' + (d === today ? ' class="sctoday"' : '') + '>' + dayShort(d) + '</th>'; });
-    h += '<th class="schrs">Hours</th></tr></thead><tbody>';
+    var areas = weekAreas(ppl);
+    if (!areas.length) { box.innerHTML = '<p class="empty">No shifts stand this week yet — when the leads build the week in the 🛠️ Scheduler, it stands here, area by area.</p>'; el('scSumLine').textContent = ''; renderMine(); return; }
     var flagCount = 0, totPlan = 0, totAct = 0;
     ppl.forEach(function (p) {
-      var mine = myName && p.hero.toLowerCase() === String(myName).toLowerCase();
-      h += '<tr' + (mine ? ' class="scmine"' : '') + '><td class="scwho"><b>' + esc(p.hero) + '</b>' + (mine ? ' <span class="scyou">← you</span>' : '') + (p.role ? '<div class="scrole">' + esc(p.role) + '</div>' : '') + '</td>';
-      days.forEach(function (d) {
-        var sh = shiftsFor(p.hero, d), se = sessionsFor(p.hero, d), fl = dayFlags(p.hero, d);
-        flagCount += fl.length;
-        h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
-        sh.forEach(function (s) {
-          h += '<div class="scshift">' + esc(rangeTxt(s, false)) + (s.station ? '<div class="scst">' + esc(s.station) + '</div>' : '') + '</div>';
-        });
-        se.forEach(function (c) {
-          h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
-        });
-        fl.forEach(function (f) { h += '<div class="scflag">' + esc(f.t) + '</div>'; });
-        if (!sh.length && !se.length) h += '<div class="scoff">—</div>';
-        h += '</td>';
-      });
-      var ph = plannedHours(p.hero), ah = actualHours(p.hero);
-      totPlan += ph; totAct += ah;
-      h += '<td class="schrs"><b>' + hrsTxt(ph) + '</b> planned' + (ah > 0 ? '<br>' + hrsTxt(ah) + ' clocked' : '') + '</td></tr>';
+      days.forEach(function (d) { flagCount += dayFlags(p.hero, d).length; });
+      totPlan += plannedHours(p.hero); totAct += actualHours(p.hero);
     });
-    h += '</tbody></table></div>';
+    var seenFirst = {}, h = '';
+    areas.forEach(function (area) {
+      var rows = areaPeople(area, ppl);
+      if (!rows.length) return;
+      h += '<h3 class="scarea">' + esc(area) + ' <span class="scareasum">' + hrsTxt(areaHours(area)) + ' scheduled this week</span></h3>';
+      h += '<div class="scscroll"><table class="scgrid"><thead><tr><th class="scwho">Crew</th>';
+      days.forEach(function (d) { h += '<th' + (d === today ? ' class="sctoday"' : '') + '>' + dayShort(d) + '</th>'; });
+      h += '<th class="schrs">Hours</th></tr></thead><tbody>';
+      rows.forEach(function (p) {
+        var key = p.hero.toLowerCase(), mine = myName && key === String(myName).toLowerCase();
+        h += '<tr' + (mine ? ' class="scmine"' : '') + '><td class="scwho"><b>' + esc(p.hero) + '</b>' + (mine ? ' <span class="scyou">← you</span>' : '') + (p.role ? '<div class="scrole">' + esc(p.role) + '</div>' : '') + '</td>';
+        days.forEach(function (d) {
+          var sh = shiftsInArea(p.hero, d, area);
+          var isHome = dayHomeArea(p.hero, d) === area;
+          var se = isHome ? sessionsFor(p.hero, d) : [], fl = isHome ? dayFlags(p.hero, d) : [];
+          h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
+          sh.forEach(function (s) {
+            h += '<div class="scshift">' + esc(rangeTxt(s, false)) + '</div>';
+          });
+          se.forEach(function (c) {
+            h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
+          });
+          fl.forEach(function (f) { h += '<div class="scflag">' + esc(f.t) + '</div>'; });
+          if (!sh.length && !se.length && !fl.length) h += '<div class="scoff">—</div>';
+          h += '</td>';
+        });
+        var areaPh = areaPlannedHours(p.hero, area), ph = plannedHours(p.hero), ah = actualHours(p.hero);
+        h += '<td class="schrs"><b>' + hrsTxt(areaPh) + '</b> planned';
+        if (!seenFirst[key]) {
+          seenFirst[key] = 1;
+          if (ph !== areaPh) h += '<br>' + hrsTxt(ph) + ' all areas';
+          if (ah > 0) h += '<br>' + hrsTxt(ah) + ' clocked';
+        }
+        h += '</td></tr>';
+      });
+      h += '</tbody></table></div>';
+    });
     box.innerHTML = h;
     el('scSumLine').textContent = 'Team: ' + hrsTxt(totPlan) + ' planned' + (totAct > 0 ? ' · ' + hrsTxt(totAct) + ' clocked' : '') + (flagCount ? ' · ⚠ ' + flagCount + ' to look at (late in, early out, no-show, unscheduled)' : '') + '. Clocked hours count closed clock records; an open clock-in counts when it closes.';
     renderMine();
   }
+
   function renderAll() {
     var rib = el('scTrainRibbon');
     if (rib) rib.style.display = trainingOn ? 'block' : 'none';
@@ -699,7 +792,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ================= TEST HOOK (read-only, like the page) ================= */
   window.__powSchedule = {
     state: function () { return { isLead: isLead, myName: myName, myRole: myRole, trainingOn: trainingOn, weekStart: weekStart, roster: roster.map(function (r) { return r.hero; }) }; },
-    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, people: people },
+    data: { shiftsFor: shiftsFor, dayFlags: dayFlags, plannedHours: plannedHours, actualHours: actualHours, people: people, areasInWeek: areasInWeek, areaHours: areaHours, areaOf: areaOf, shiftsInArea: shiftsInArea, areaPlannedHours: areaPlannedHours, sectionNames: sectionNames },
     view: { setWeek: function (monday) { weekStart = mondayOf(monday); renderAll(); }, load: load }
   };
 })();
