@@ -1062,14 +1062,30 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('layout:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(7));
-      if (!o || !Array.isArray(o.tables)) return null;
+      if (!o || (!Array.isArray(o.tables) && !Array.isArray(o.floors))) return null;
       var labels = {}, byLabel = {};
-      o.tables.forEach(function (t) {
-        if (t && t.label) {
-          labels[trim(t.label).toLowerCase()] = String(t.label);
-          if (t.section) byLabel[trim(t.label).toLowerCase()] = String(t.section);
-        }
-      });
+      function addTables(tables, floorName) {
+        (tables || []).forEach(function (t) {
+          if (t && t.label) {
+            var key = trim(t.label).toLowerCase();
+            if (!(key in labels)) labels[key] = String(t.label);
+            if (t.section && !(key in byLabel)) byLabel[key] = String(t.section);
+            if (floorName) {
+              var q = floorName + ' · ' + String(t.label);
+              labels[q.toLowerCase()] = q;
+              if (t.section) byLabel[q.toLowerCase()] = String(t.section);
+            }
+          }
+        });
+      }
+      if (Array.isArray(o.floors)) {
+        /* several floors (Dec 8, 2026): every floor's tables stand in
+           the map, under their plain labels AND their public
+           "<Floor> · <Label>" names, so an order from any floor
+           resolves its section the way it always did */
+        var multi = o.floors.length > 1;
+        o.floors.forEach(function (f) { if (f) addTables(f.tables, multi ? trim(f.name || '') : ''); });
+      } else addTables(o.tables, '');
       return { labels: labels, byLabel: byLabel };
     } catch (e) {}
     return null;
