@@ -702,25 +702,32 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <a class="tile" id="tile-requests" href="/requests"><div class="ticon">📥</div><div class="tname">Requests</div><div class="tjob">Inventory requests — pull and fill</div></a>
     <a class="tile" href="/walkietalkie"><div class="ticon">📻</div><div class="tname">Walkie Talkie</div><div class="tjob">The crew channel</div></a>
     <a class="tile" href="/pager"><div class="ticon">📟</div><div class="tname">Pager</div><div class="tjob">Tasks and pages</div></a>
-    <!-- STORE: the desktop's one store door — it opens the Store POS register (migrated Dec 7, 2026, Trevor's order: the store tile IS the store POS; the Store room stands behind the register's own lead door). It stands second-to-last: About POW is the last tile, always (Trevor, Dec 8, 2026). -->
+    <!-- STORE: the desktop's one store door — it opens the Store POS register (migrated Dec 7, 2026, Trevor's order: the store tile IS the store POS; the Store room stands behind the register's own lead door). It stands third-to-last: About POW second-to-last, the Settings tile last (Trevor, Dec 8, 2026, 16:06 CT). -->
     <a class="tile" id="tile-store" href="/store-pos"><div class="ticon">🛍️</div><div class="tname">STORE</div><div class="tjob">Products — in stock, ready to reorder</div></a>
-    <!-- ABOUT POW — THE LAST TILE, ALWAYS (Trevor, Dec 8, 2026, 15:32 CT): "About POW should be the last tile always." It renders after every other tile, Store included, on every seat's desktop. Every shaping path on this page only ever REMOVES tiles — the workplace doors map, the scope module, the role gates — none reorders them, so this seat in the markup is the render order; and the pin right below the grid re-seats the tile at the end whenever the desktop settles, whatever a saved doors list says. A desktop whose set does not carry About never gains it from the pin: the pin moves the tile, it never creates one. -->
+    <!-- ABOUT POW — SECOND-TO-LAST (Trevor, Dec 8, 2026, 16:06 CT): About stood last by the 15:32 word; the 16:06 word seats the Settings tile after it, so About renders second-to-last and Settings last. Every shaping path on this page only ever REMOVES tiles — the workplace doors map, the scope module, the role gates — none reorders them, so this seat in the markup is the render order; and the pin right below the grid re-seats both tiles at the end whenever the desktop settles, whatever a saved doors list says. A desktop whose set does not carry About never gains it from the pin: the pin moves tiles, it never creates one. -->
     <a class="tile" id="tile-about" href="/pointofwork"><div class="ticon">📃</div><div class="tname">About POW</div><div class="tjob">What POW is</div></a>
+    <!-- SETTINGS — THE LAST TILE (Trevor, Dec 8, 2026, 16:06 CT): "a settings tile after about pow." It doors to the Owner desk (/owner) — the one page that carries the ⚙️ Settings modal (the POWST desk): payments, taxes and the workplace settings, tiered by the seat that opens it (owner = all settings; manager = manager settings; employee = their own). No second settings surface is built here: the tile is a door, the modal stays where it lives. It rides the 'owner' door key like the Owner tile (doors match by href), and the seat-tile prefill below carries the workplace to it the same way. -->
+    <a class="tile" id="tile-settings-wp" href="/owner#powSettings"><div class="ticon">⚙️</div><div class="tname">Settings</div><div class="tjob">Payments, taxes, and your workplace settings</div></a>
   </nav>
 
   <script>
-  /* ===== ABOUT POW — THE LAST TILE, ALWAYS (Trevor, Dec 8, 2026) =====
-     The pin: whenever the desktop settles, the About POW tile moves to
-     the very end of the grid. The scope module re-runs it each time it
-     lifts (see liftScope in the EMPDESK module), so a saved desktop
-     that lists About anywhere renders it last all the same. A desktop
-     whose set does not include About is untouched — no tile is ever
-     created here. */
+  /* ===== ABOUT SECOND-TO-LAST, SETTINGS LAST (Trevor, Dec 8, 2026, 16:06 CT) =====
+     The pin (name kept — the scope module calls it by this name):
+     whenever the desktop settles, the About POW tile re-seats at the
+     end of the grid and the Settings tile re-seats right after it, so
+     the final order is always About second-to-last, Settings last.
+     The scope module re-runs it each time it lifts (see liftScope in
+     the EMPDESK module), so a saved desktop that lists either tile
+     anywhere renders them in this order all the same. A desktop whose
+     set does not include a tile is untouched — no tile is ever
+     created here. This supersedes the 15:32 "About is last" word. */
   window.__powPinAboutLast = function () {
     try {
       var nav = document.getElementById('powDesktop');
       var t = document.getElementById('tile-about');
       if (nav && t && t.parentNode === nav) nav.appendChild(t);
+      var s = document.getElementById('tile-settings-wp');
+      if (nav && s && s.parentNode === nav) nav.appendChild(s);
     } catch (e) {}
   };
   window.__powPinAboutLast();
@@ -1727,6 +1734,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     { id: 'tile-workspace', path: '/workspace' },
     { id: 'tile-badge', path: '/badge' },
     { id: 'tile-owner', path: '/owner' },
+    { id: 'tile-settings-wp', path: '/owner#powSettings' },
     { id: 'tile-manager', path: '/manager' },
     { id: 'tile-employee', path: '/employee' },
     { id: 'tile-inventory', path: '/inventory' },
@@ -1759,6 +1767,16 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         if (!k) { el.style.display = 'none'; el.setAttribute('href', t.path); return; }
         el.style.display = '';
         el.setAttribute('href', t.path + menuPrefill(k));
+        return;
+      }
+      var hp = t.path.indexOf('#');
+      if (hp >= 0) {
+        /* a path can carry a hash (the Settings tile doors to
+           /owner#powSettings, so the Owner desk lands with its
+           settings modal open): the workplace pre-fill glues on
+           BEFORE the hash — the pre-fill stays in the query the
+           page reads, and the hash reaches the page whole */
+        el.setAttribute('href', (k ? (t.path.slice(0, hp) + prefill(k)) : t.path.slice(0, hp)) + t.path.slice(hp));
         return;
       }
       el.setAttribute('href', k ? (t.path + prefill(k)) : t.path);
@@ -3321,7 +3339,7 @@ label();
     if (window.__powDeskScopeTimer) { clearTimeout(window.__powDeskScopeTimer); window.__powDeskScopeTimer = null; }
     var s = $('powDeskScopeStyle');
     if (s && s.parentNode) s.parentNode.removeChild(s);
-    if (window.__powPinAboutLast) window.__powPinAboutLast();   /* About POW is the last tile, always (Trevor, Dec 8, 2026) */
+    if (window.__powPinAboutLast) window.__powPinAboutLast();   /* About POW second-to-last, Settings last (Trevor, Dec 8, 2026, 16:06 CT) */
   }
   function applyScope(set) {
     var keep = {};
