@@ -238,6 +238,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
   </div>
 
+  <style id="pow-training-style">
+/* 🎓 POW TRAINING MODE (Dec 7, 2026) — the practice floor's ribbon and
+   the Train-with-Magic panel. Pure black & white, like the rest of POW. */
+#spTrainRibbon{position:fixed;top:0;left:0;right:0;z-index:2147482000;background:#fff;color:#000;font-weight:800;letter-spacing:.04em;text-align:center;padding:.5rem .8rem;font-size:.95rem;border-bottom:3px solid #000;display:none}
+body.train-on{padding-top:2.6rem}
+.tskill{display:flex;gap:.55rem;align-items:flex-start;padding:.34rem 0;border-bottom:1px solid var(--line);line-height:1.45}
+.tskill:last-child{border-bottom:none}
+.tskill .tbox{flex:0 0 auto;width:1.35rem;height:1.35rem;border:2px solid var(--ink);border-radius:6px;text-align:center;line-height:1.2rem;font-weight:800;margin-top:.1rem}
+.tskill.done .tbox{background:#fff;color:#000}
+html.light .tskill.done .tbox{background:#000;color:#fff}
+.tskill .tname{flex:1;min-width:0}
+.tskill.done .tname{color:var(--dim)}
+</style>
+  <div id="spTrainRibbon" role="status">🎓 TRAINING MODE — practice floor: nothing here touches real money, real stock, or real tabs · 🪄 Magic is your trainer</div>
   <div id="appView">
     <div class="card">
       <h2>🏢 Your workplace</h2>
@@ -273,6 +287,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
 
     <div id="spRegWrap" style="display:none">
+      <div class="card" id="spTrainCard" style="display:none">
+        <h2>🎓 Train with Magic</h2>
+        <p class="fineprint" style="margin-top:0">🪄 <b>Magic trains you here.</b> This register is on the practice floor: it reads the real shelf, but every sale, payment, and stock move lands in the practice room — real money, real stock, and real tabs are never touched. Walk the first-shift road; Magic checks each skill off as you do it, and a lead can see your progress in About POW.</p>
+        <div id="spTrainSkills"></div>
+        <p class="invsum" id="spTrainMagic" style="margin-top:.7rem"></p>
+        <p style="margin:.4rem 0 0"><a class="btn small ghost" id="spTrainAsk" href="/magic">🪄 Ask Magic</a></p>
+      </div>
+
       <div class="card" id="spRoomCard" style="display:none">
         <h2>🛍️ Store room — products &amp; sales</h2>
         <p class="fineprint" style="margin-top:0">The register rings the sales; the Store room keeps the merchandise — this business's products, their pictures, prices and stock, its orders and the 📊 sales card. A lead's door, standing with the register's own lead tools.</p>
@@ -920,6 +942,110 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   var addPid = '', addPicks = {}, addQty = 1, recvPid = '', tabOrder = null, pendingCharge = null;
   function room() { return ordersRoom(cur); }
 
+  /* ================= 🎓 TRAINING MODE — the practice floor =========
+     Trevor's orders (Dec 7, 2026, 20:32–20:34 CT): a training mode in
+     the About POW tab, and "Magic is what trains them." When the
+     business's settings: carries training:1, this register runs in
+     practice: reads of products/settings/clock still come from the
+     REAL room (the trainee practices on the real shelf), while tabs
+     and orders read from — and EVERY write lands in — the practice
+     room, orders:<slug>:<code>:training. Real money, real stock, and
+     real tabs are never touched. Turning the switch off in About POW
+     returns this register to the real room on its next load. */
+  var trainingOn = false, pracBodies = [], trainProg = {}, trainProgSent = {};
+  function orderRoom() { return trainingOn ? room() + ':training' : room(); }
+  var TRAIN_OW = { 'order:': 1, 'pay:': 1, 'payclaim:': 1, 'tablink:': 1 };
+  function trainIsOW(b) { b = String(b || ''); for (var p in TRAIN_OW) if (b.indexOf(p) === 0) return true; return false; }
+  function scanTraining(bodies) {
+    trainingOn = false;
+    for (var i = 0; i < (bodies || []).length; i++) {
+      var b = bodies[i];
+      if (String(b).indexOf('settings:') !== 0) continue;
+      try { var s = JSON.parse(String(b).slice(9)); if (s && typeof s === 'object') trainingOn = (s.training === 1 || s.training === true); } catch (e) {}
+      break;   /* the latest settings: stands — the first one met */
+    }
+    return trainingOn;
+  }
+  /* The merged floor: the real room minus its tab/order world, plus
+     the practice room's tab/order world. Products, settings, and
+     clock records are read from the real room only — practice
+     prod:/prod-move: copies never feed the shelf. */
+  function mergeBodies(realBodies, practiceBodies) {
+    var out = [];
+    (realBodies || []).forEach(function (b) { if (!trainIsOW(b)) out.push(b); });
+    (practiceBodies || []).forEach(function (b) { if (trainIsOW(b)) out.push(b); });
+    return out;
+  }
+  /* ---------- 🪄 Magic the trainer — the first-shift skill path ---- */
+  var TRAIN_SKILLS = [
+    { id: 'tab', label: 'Open a tab' },
+    { id: 'item', label: 'Add a menu item' },
+    { id: 'store', label: 'Ring up a store product' },
+    { id: 'tablink', label: 'Put a store purchase on a tab' },
+    { id: 'pay', label: 'Take a payment and close out' },
+    { id: 'backorder', label: 'Handle a back-order with shipping info' }
+  ];
+  var TRAIN_LINES = {
+    tab: 'Do this: tap a store order under OPEN STORE ORDERS to open it as a tab — or ring up a sale of your own on the shelf below.',
+    item: 'Do this: at the food register (the 🧾 POS tile in POW OS), open a tab and tap a menu item — Magic checks it off here too.',
+    store: 'Do this: tap a product on the shelf — it rings onto the receipt — then tap CHARGE.',
+    tablink: 'Do this: open a store order above and tap “Add to a standing tab”, then pick the standing tab it rides.',
+    pay: 'Do this: open the sale or the store order, let the settle card stand, and tap RECORD PAYMENT — the tab closes.',
+    backorder: 'Do this: ring up a product that reads OUT OF STOCK and finish the charge — when the shipping panel asks, add the ship-to.'
+  };
+  var TRAIN_DONE_LINE = '🎓 The whole road is walked — every first-shift skill stands checked. A lead can turn Training Mode off in About POW when you are ready for the real floor.';
+  function trainMarkSkill(skill) {
+    if (!trainingOn || !cur || trainProg[skill] || trainProgSent[skill]) return;
+    trainProgSent[skill] = 1; trainProg[skill] = 1;
+    writeRec(chanRoom(cur), 'trainprog:', { v: 1, hero: myName, skill: skill, at: Date.now() });
+    renderTrain();
+  }
+  function trainDetect() {
+    if (!trainingOn) return;
+    var saw = {};
+    (pracBodies || []).forEach(function (b) {
+      b = String(b || '');
+      if (b.indexOf('order:') === 0) {
+        try {
+          var o = JSON.parse(b.slice(6));
+          if (o && o.by === myName) {
+            saw.tab = 1;
+            if (Array.isArray(o.items) && o.items.length) saw.item = 1;
+            if (o.via === 'store-pos') saw.store = 1;
+            if (o.ship && (o.items || []).some(function (it) { return (+it.backorder || 0) > 0; })) saw.backorder = 1;
+          }
+        } catch (e) {}
+      } else if (b.indexOf('tablink:') === 0) {
+        try { var lk = JSON.parse(b.slice(8)); if (lk && lk.by === myName) { saw.tablink = 1; saw.tab = 1; } } catch (e) {}
+      } else if (b.indexOf('pay:') === 0) {
+        try { var pr = JSON.parse(b.slice(4)); if (pr && pr.server === myName) { saw.pay = 1; saw.tab = 1; } } catch (e) {}
+      }
+    });
+    TRAIN_SKILLS.forEach(function (sk) { if (saw[sk.id]) trainMarkSkill(sk.id); });
+    renderTrain();
+  }
+  function renderTrain() {
+    var rib = el('spTrainRibbon'), card = el('spTrainCard');
+    if (rib) rib.style.display = trainingOn ? 'block' : 'none';
+    document.body.classList.toggle('train-on', !!trainingOn);
+    if (!card) return;
+    card.style.display = trainingOn ? '' : 'none';
+    if (!trainingOn) return;
+    var box = el('spTrainSkills');
+    if (box) box.innerHTML = TRAIN_SKILLS.map(function (sk) {
+      var done = !!trainProg[sk.id];
+      return '<div class="tskill' + (done ? ' done' : '') + '"><span class="tbox">' + (done ? '✓' : '') + '</span><span class="tname">' + esc(sk.label) + '</span></div>';
+    }).join('');
+    var mg = el('spTrainMagic');
+    if (mg) {
+      var next = null;
+      for (var i = 0; i < TRAIN_SKILLS.length; i++) if (!trainProg[TRAIN_SKILLS[i].id]) { next = TRAIN_SKILLS[i]; break; }
+      mg.innerHTML = '🪄 <b>Magic:</b> ' + esc(next ? TRAIN_LINES[next.id] : TRAIN_DONE_LINE);
+    }
+    var ask = el('spTrainAsk');
+    if (ask && cur) ask.href = '/magic?wp=' + encodeURIComponent(slug(cur.est)) + '&ch=' + encodeURIComponent(slug(cur.channel)) + '&code=' + encodeURIComponent(String(cur.code || '').trim());
+  }
+
   function parseProds(bodies) {
     var map = {}, del = {}, done = {};
     for (var i = 0; i < bodies.length; i++) {
@@ -1109,9 +1235,9 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (!(n > 0)) { say('spRecvStatus', 'Enter the quantity received first.'); return; }
     var after = (+p.qty || 0) + n;
     el('spRecvBtn').disabled = true;
-    var okMove = await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: p.id, kind: 'restock', delta: n, qtyAfter: after, by: myName, at: Date.now() });
+    var okMove = await writeRec(orderRoom(), 'prod-move:', { v: 1, id: newId(), prodId: p.id, kind: 'restock', delta: n, qtyAfter: after, by: myName, at: Date.now() });
     var recP = Object.assign({}, p, { qty: after, by: myName, at: Date.now() }); delete recP.mode; delete recP.supplier;
-    var okProd = await writeRec(room(), 'prod:', recP);
+    var okProd = await writeRec(orderRoom(), 'prod:', recP);
     el('spRecvBtn').disabled = false;
     if (!okMove || !okProd) { say('spRecvStatus', 'The receive did not record — check the connection and try once more.'); return; }
     el('spRecvPanel').style.display = 'none';
@@ -1224,11 +1350,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
        never promised twice — the public shop's own rule. */
     var freshBodies = await fetchRoom(room(), 1500);
     var fp = parseProds(freshBodies);
+    var cntBodies = freshBodies;
+    if (trainingOn) { var pbNow = await fetchRoom(orderRoom(), 1500); if (pbNow) { cntBodies = pbNow; pracBodies = pbNow; } }
     var perPid = {};
     lines.forEach(function (l) { perPid[l.prodId] = (perPid[l.prodId] || 0) + l.qty; });
     for (var pid in perPid) {
       var f = fp[pid];
-      if (!f || f.active === 0) { rows = freshBodies; rebuild(); renderAll(); say('spSaleStatus', '"' + ((f && f.name) || 'A product') + '" just left the shelf — the sale was not charged.'); return; }
+      if (!f || f.active === 0) { rows = trainingOn ? mergeBodies(freshBodies, pracBodies) : freshBodies; rebuild(); renderAll(); say('spSaleStatus', '"' + ((f && f.name) || 'A product') + '" just left the shelf — the sale was not charged.'); return; }
     }
     var remain = {};
     var items = lines.map(function (l) {
@@ -1246,8 +1374,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
        word that they will pick it up here. A stock-only sale never
        sees this panel. */
     var needsShip = items.some(function (it) { return (it.backorder || 0) > 0; });
-    if (needsShip) { pendingCharge = { items: items, fp: fp, freshBodies: freshBodies }; openShipPanel(); return; }
-    await finishCharge(items, fp, freshBodies, null);
+    if (needsShip) { pendingCharge = { items: items, fp: fp, freshBodies: cntBodies }; openShipPanel(); return; }
+    await finishCharge(items, fp, cntBodies, null);
   }
   async function finishCharge(items, fp, freshBodies, ship) {
     var btn = el('spCharge'); btn.disabled = true;
@@ -1263,16 +1391,16 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (t.split) { rec.taxStateAmt = t.stC / 100; rec.taxFedAmt = t.fdC / 100; }
     else if (S.taxRate > 0) { rec.taxRate = S.taxRate; }
     if (ship) rec.ship = ship;
-    var landed = await writeRec(room(), 'order:', rec);
+    var landed = await writeRec(orderRoom(), 'order:', rec);
     if (!landed) { say('spSaleStatus', 'The sale did not record — check the connection and try once more.'); btn.disabled = false; return; }
     /* The sale stands — now the stock moves, the store's two-record way. */
     for (var pid2 in perPid) {
       var lp = fp[pid2];
       if (!lp || !(perPid[pid2] > 0)) continue;
       var after = Math.max(0, (+lp.qty || 0) - perPid[pid2]);
-      await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: lp.id, kind: 'sale', delta: -perPid[pid2], qtyAfter: after, oid: oid, by: myName, at: Date.now() });
+      await writeRec(orderRoom(), 'prod-move:', { v: 1, id: newId(), prodId: lp.id, kind: 'sale', delta: -perPid[pid2], qtyAfter: after, oid: oid, by: myName, at: Date.now() });
       var recL = Object.assign({}, lp, { qty: after, at: Date.now() }); delete recL.mode; delete recL.supplier;
-      await writeRec(room(), 'prod:', recL);
+      await writeRec(orderRoom(), 'prod:', recL);
     }
     lines = [];
     renderSale();
@@ -1306,7 +1434,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var o = ordersAll.filter(function (x) { return String(x.id) === String(oid); })[0];
     if (!o || payMap[String(o.id)]) return;
     if (onTab(o)) { say('spSettleStatus', '🧾 Store order #' + (+o.n || '') + ' is on a standing tab — it closes when that tab pays.'); say('spOpenStatus', '🧾 Store order #' + (+o.n || '') + ' is on a standing tab — it closes when that tab pays.'); return; }
-    var ok = await writeRec(room(), 'pay:', { v: 1, oid: String(oid), confirm: 'register', server: myName, total: o.total, tip: 0, at: Date.now() });
+    var ok = await writeRec(orderRoom(), 'pay:', { v: 1, oid: String(oid), confirm: 'register', server: myName, total: o.total, tip: 0, at: Date.now() });
     if (!ok) return;
     payMap[String(oid)] = 1;
     renderToday(); renderSold(); renderOpenOrders();
@@ -1350,6 +1478,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }).join('');
   }
   function openShopOrder(o) {
+    if (trainingOn) trainMarkSkill('tab');
     if (tabOrder && String(tabOrder.id) === String(o.id)) return;
     if (lines.length && !window.confirm('A counter sale is rung up and not charged. Leave it and open store order #' + (+o.n || '') + ' instead? The rung-up lines will be cleared.')) return;
     lines = [];
@@ -1420,7 +1549,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (!tabOrder) return;
     var t = tabByRowId[String(rid)];
     var rec = { v: 1, oid: String(tabOrder.id), tab: (isNaN(+rid) ? rid : +rid), by: myName, at: Date.now() };
-    var ok = await writeRec(room(), 'tablink:', rec);
+    var ok = await writeRec(orderRoom(), 'tablink:', rec);
     if (!ok) { say('spTabStatus', 'The link did not record — check the connection and try once more.'); return; }
     tabLinks[String(tabOrder.id)] = rec;
     renderTab(); renderOpenOrders(); renderSold();
@@ -1496,8 +1625,24 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var bodies = await fetchRoomE(room(), 1500);
     roomReadOk = bodies !== null;
     rows = bodies || [];
-    buildTabMap(await fetchRowsFull(room(), 1500));
+    scanTraining(rows);
+    if (trainingOn) {
+      pracBodies = await fetchRoom(orderRoom(), 1500);
+      rows = mergeBodies(rows, pracBodies);
+      buildTabMap(await fetchRowsFull(orderRoom(), 1500));
+    } else {
+      pracBodies = [];
+      buildTabMap(await fetchRowsFull(room(), 1500));
+    }
     rebuild();
+    if (trainingOn) {
+      trainProg = {};
+      var crewRows = await fetchRoom(chanRoom(cur), 400);
+      crewRows.forEach(function (b) {
+        if (String(b).indexOf('trainprog:') !== 0) return;
+        try { var tp = JSON.parse(String(b).slice(10)); if (tp && tp.hero === myName && tp.skill) trainProg[tp.skill] = 1; } catch (e) {}
+      });
+    }
     var map = await leadMap(cur);
     var mine = map[String(myName).toLowerCase()];
     myRole = (mine && !mine.left && (mine.role === 'owner' || mine.role === 'manager')) ? mine.role : '';
@@ -1506,14 +1651,17 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     el('spGateCard').style.display = regOpen ? 'none' : '';
     el('spRegWrap').style.display = regOpen ? '' : 'none';
     renderRoomDoor();
+    renderTrain();
     if (regOpen) renderAll();
+    if (trainingOn) trainDetect();
     subscribe();
   }
   function subscribe() {
     try { if (rtChan) { sb.removeChannel(rtChan); rtChan = null; } } catch (e) {}
     if (!sb || !cur) return;
     try {
-      rtChan = sb.channel('pow-storepos-' + room()).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room() }, function () { softLoad(); }).subscribe();
+      var subRoom = trainingOn ? orderRoom() : room();
+      rtChan = sb.channel('pow-storepos-' + subRoom).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + subRoom }, function () { softLoad(); }).subscribe();
     } catch (e) {}
   }
   var softBusy = false;
@@ -1521,9 +1669,19 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (softBusy || !cur || !me) return; softBusy = true;
     try {
       var bodies = await fetchRoom(room(), 1500);
-      buildTabMap(await fetchRowsFull(room(), 1500));
+      scanTraining(bodies);
+      if (trainingOn) {
+        pracBodies = await fetchRoom(orderRoom(), 1500);
+        bodies = mergeBodies(bodies, pracBodies);
+        buildTabMap(await fetchRowsFull(orderRoom(), 1500));
+      } else {
+        pracBodies = [];
+        buildTabMap(await fetchRowsFull(room(), 1500));
+      }
       rows = bodies; rebuild();
+      renderTrain();
       if (regOpen) { renderShelf(); renderToday(); renderSold(); renderOpenOrders(); }
+      if (trainingOn) trainDetect();
     } catch (e) {}
     softBusy = false;
   }
