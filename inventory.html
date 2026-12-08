@@ -363,8 +363,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <input type="text" id="invRqWhere" maxlength="60" placeholder="e.g. Bar station" autocomplete="off">
         </div>
         <div class="fld">
-          <label for="invRqBy">Needed by — optional (the date they need it pulled and dropped off by)</label>
-          <input type="date" id="invRqBy">
+          <label for="invRqBy"><b>Deliver drop on</b> — the date the drop should be delivered (today or a day coming up)</label>
+          <input type="date" id="invRqBy" required>
         </div>
         <div class="fld">
           <label for="invRqNote">Note — optional</label>
@@ -1779,7 +1779,35 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
      in the warehouse / not in the warehouse stock. The shelf: flag
      keeps its total-units truth; only its words changed. writeMove
      now also carries an item's perCase / casesPerPallet forward,
-     so a filed case structure survives its stock moves. */
+     so a filed case structure survives its stock moves.
+
+     THE DROP DATE + SHORTFALL ORDERS (Dec 8, 2026 — Trevor's
+     orders): the request form's date is REQUIRED now and speaks
+     as DELIVER DROP ON. It still rides the invreq: record as
+     needBy: 'YYYY-MM-DD', defaults to today, and a day already
+     gone is refused at the form in plain words — every filed
+     request carries the day its drop is due. The request board,
+     the employee's Request page and the Drops sheet all sort by
+     that date, soonest first; a request whose date has passed
+     without a CONFIRMED drop reads OVERDUE, one due today reads
+     DUE TODAY, and the paper form prints the date standing tall.
+     A request filed before the date was required carries no
+     needBy: it sorts by its filed day and never wears a flag.
+     When the shelf can't cover a request, a lead can order the
+     shortfall from the request itself (the board row and the
+     assign panel both carry it): the shortfall joins the item
+     supplier's still-open stock order — a fresh invorder: word
+     with the SAME id carrying the merged items, the fleet's
+     standing-row way, so the placed row stays in the ledger's
+     history — or starts a new one, in the item's own unit,
+     rounded up to whole units the way the Order Guide suggests.
+     The request's standing word then carries orderedLines:
+     [{name, qty, uqty, unit, ord, by, at}] (the order line's own
+     shape riding along), the board reads "Shortfall ordered —
+     arrives with stock order", and the tap is gone, so nobody
+     orders the same shortfall twice. Receiving the stock order
+     is the existing flow — the restock covers the shelf and the
+     drop proceeds; nothing auto-drops. */
 
   var TK_KINDS = { bow: '🌅 Beginning of Week', eow: '🌇 End of Week', monthly: '🗓️ Monthly' };
   function parseInvOrder(body) { var o = jparse(body, 'invorder:'); return (o && o.id && Array.isArray(o.items)) ? o : null; }
@@ -2060,6 +2088,128 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (!m) return String(k || '');
     try { return new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return String(k); }
   }
+  /* the drop date's arithmetic (Dec 8, 2026): the sort key is the
+     needBy day itself; a dateless older request sorts by the day
+     it was filed. The flags read against today, and a confirmed
+     drop closes the question — no flag ever stands on it. */
+  function todayKey() { return dayKey(new Date()); }
+  function reqDueKey(q) {
+    if (q && q.needBy) return q.needBy;
+    var d = q && q.at ? new Date(q.at) : null;
+    return (d && !isNaN(d.getTime())) ? dayKey(d) : todayKey();
+  }
+  function reqDueFlag(q) {
+    if (!q || !q.needBy || reqConfirmById[q.id]) return '';
+    var t = todayKey();
+    if (q.needBy < t) return ' · 🔴 <b>OVERDUE</b>';
+    if (q.needBy === t) return ' · 🟠 <b>DUE TODAY</b>';
+    return '';
+  }
+  function reqDateMeta(q) {
+    return q.needBy ? ' · 🗓️ Deliver drop on <b>' + esc(fmtDayKey(q.needBy)) + '</b>' + reqDueFlag(q) : '';
+  }
+  function reqByNeed(a, b) {
+    var ka = reqDueKey(a), kb = reqDueKey(b);
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0);
+  }
+  function reqOrderedLine(q, name) {
+    var found = null;
+    (q && Array.isArray(q.orderedLines) ? q.orderedLines : []).forEach(function (ol) { if (!found && sameName(ol.name, name)) found = ol; });
+    return found;
+  }
+  /* on hand vs asked, line by line: the ordered word once the
+     shortfall is on a stock order (everyone who can see the
+     request reads it); the shelf's own numbers and the one-tap
+     shortfall order for a lead's eyes, while the request still
+     stands undropped. */
+  function reqShortfallHTML(q) {
+    if (!q || reqDoneById[q.id]) return '';
+    var h = '';
+    (q.items || []).forEach(function (ln) {
+      var ol = reqOrderedLine(q, ln.name);
+      if (ol) {
+        h += '<div class="mvmeta">📦 <b>' + esc(ln.name) + '</b> — Shortfall ordered — arrives with stock order · ' + esc(reqExplain(ol) || (fmtQty(ol.qty) + ' ' + singleWord(ol.qty))) + '</div>';
+        return;
+      }
+      if (!myLeadRole) return;
+      var it = shelfItemByName(ln.name);
+      if (!it) return;
+      var asked = num(ln.qty), onHand = num(it.qty);
+      var line = '<div class="mvmeta">📦 <b>' + esc(ln.name) + '</b> — asked ' + esc(reqExplain(ln) || (fmtQty(asked) + ' ' + singleWord(asked))) + ' · on hand ' + fmtQty(onHand);
+      if (onHand < asked) {
+        var u = countUnitOf(it);
+        var uq = Math.max(1, Math.ceil((asked - onHand) / u.per));
+        h += line + ' · <b>short ' + fmtQty(asked - onHand) + '</b></div>' +
+          '<div class="btnrow"><button class="btn small" type="button" data-rqord="' + esc(q.id) + '" data-rqordline="' + esc(ln.name) + '">➕ Add shortfall to stock order — ' + esc(ordLineQtyText(it, uq)) + ' from ' + esc(supplierName(supplierOf(it))) + '</button></div>';
+      } else {
+        h += line + ' · covered ✅</div>';
+      }
+    });
+    return h;
+  }
+  /* the shortfall order itself: append to the supplier's open
+     stock order when one stands (a fresh invorder: word with the
+     same id, items merged — a line already on the order grows),
+     else file a new one; then the request's standing word carries
+     the ordered line, so the tap is gone and the word stands. */
+  function doOrderShortfall(id, lineName) {
+    if (!myLeadRole) return;
+    var q = reqsById[id];
+    if (!q || reqDoneById[id]) return;
+    var ln = null;
+    (q.items || []).forEach(function (x) { if (!ln && sameName(x.name, lineName)) ln = x; });
+    if (!ln) return;
+    if (reqOrderedLine(q, ln.name)) { reqFlash('📦 ' + ln.name + ' — the shortfall is already ordered; it arrives with the stock order.'); render(); return; }
+    var it = shelfItemByName(ln.name);
+    if (!it) return;
+    var asked = num(ln.qty), onHand = num(it.qty);
+    if (onHand >= asked) { reqFlash('📦 ' + ln.name + ' — the shelf covers it now; nothing to order.'); render(); return; }
+    var u = countUnitOf(it);
+    var uqty = Math.max(1, Math.ceil((asked - onHand) / u.per));
+    var ordLine = ordLineFrom(it, uqty);
+    var sup = supplierOf(it);
+    var openOrd = null;
+    Object.keys(ordsById).forEach(function (oid) {
+      var o = ordsById[oid];
+      if (!openOrd && trim(o.supplier) === sup && !ordRecvById[o.id]) openOrd = o;
+    });
+    var ordId;
+    if (openOrd) {
+      var merged = false;
+      var items = (openOrd.items || []).map(function (x) {
+        if (!sameName(x.name, ln.name)) return x;
+        merged = true;
+        var xu = x.mode === 'pallet' ? num(x.pallets) : (x.mode === 'case' ? num(x.cases) : num(x.qty));
+        return ordLineFrom(it, xu + uqty);
+      });
+      if (!merged) items.push(ordLine);
+      var arec = { v: 1, id: openOrd.id, supplier: openOrd.supplier, items: items, note: openOrd.note || '', by: openOrd.by, at: openOrd.at, status: 'placed' };
+      writeRec('invorder:', arec, function () {});
+      ordsById[arec.id] = arec;
+      overlayOrd(arec.id, { rec: arec });
+      ordId = arec.id;
+    } else {
+      var nrec = { v: 1, id: newId('iord'), supplier: sup, items: [ordLine], note: '', by: myName, at: new Date().toISOString(), status: 'placed' };
+      writeRec('invorder:', nrec, function () {});
+      ordsById[nrec.id] = nrec;
+      overlayOrd(nrec.id, { rec: nrec });
+      ordId = nrec.id;
+    }
+    var entry = { name: ln.name, qty: ordLine.qty, uqty: uqty, unit: u.unit, ord: ordId, by: myName, at: new Date().toISOString() };
+    if (ordLine.mode) entry.mode = ordLine.mode;
+    if (ordLine.cases != null) entry.cases = ordLine.cases;
+    if (ordLine.perCase != null) entry.perCase = ordLine.perCase;
+    if (ordLine.pallets != null) entry.pallets = ordLine.pallets;
+    if (ordLine.casesPerPallet != null) entry.casesPerPallet = ordLine.casesPerPallet;
+    var nq = JSON.parse(JSON.stringify(q));
+    nq.orderedLines = (Array.isArray(nq.orderedLines) ? nq.orderedLines : []).concat([entry]);
+    writeRec('invreq:', nq, function () {});
+    reqsById[id] = nq;
+    overlayReq(id, { rec: nq });
+    reqFlash('📦 Shortfall ordered — ' + ln.name + ', ' + ordLineQtyText(it, uqty) + ', added to the stock order from ' + supplierName(sup) + '. It arrives with the stock order.');
+    render();
+  }
   /* plain-words quantity explanations: every quantity an employee
      reads explains itself — no bare numbers to decode. A pallet
      line reads "2 pallets (40 cases per pallet · 24 per case =
@@ -2209,7 +2359,8 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
   function assignPanelHTML(q) {
     var st = assignState[q.id] || { mode: 'certain', ticks: {} };
-    var h = '<div class="invform"><div class="fld"><label><b>Assign to</b> — the whole crew, or certain employees</label>' +
+    var h = (q.needBy ? '<div class="mvmeta">🗓️ Deliver drop on <b>' + esc(fmtDayKey(q.needBy)) + '</b>' + reqDueFlag(q) + '</div>' : '') + reqShortfallHTML(q) +
+      '<div class="invform"><div class="fld"><label><b>Assign to</b> — the whole crew, or certain employees</label>' +
       '<div class="tkkind" role="radiogroup" aria-label="Assign to">' +
       '<label><input type="radio" name="rqmode-' + esc(q.id) + '" data-rqmode="' + esc(q.id) + '" value="certain"' + (st.mode === 'certain' ? ' checked' : '') + '> 🎯 Certain employees</label>' +
       '<label><input type="radio" name="rqmode-' + esc(q.id) + '" data-rqmode="' + esc(q.id) + '" value="all"' + (st.mode === 'all' ? ' checked' : '') + '> 👥 All employees</label>' +
@@ -2244,12 +2395,13 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     var openBtn = $('invRqOpen');
     if (openBtn) openBtn.style.display = me ? '' : 'none';
     $('invRqPanel').style.display = (reqOpen && me) ? '' : 'none';
+    rqByInit();
     rqStockShow();
     renderReqCompose();
     renderRqDrop();
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the requests…</p>'; return; }
     var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return myLeadRole ? reqVisible(q) : sameName(q.by, myName); });
-    all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+    all.sort(reqByNeed);
     var h = '';
     if (!myLeadRole) {
       var myPicks = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return reqAssignedToMe(q) && reqStatus(q).key === 'assigned'; });
@@ -2266,7 +2418,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     all.forEach(function (q) {
       var stt = reqStatus(q);
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(reqItemsText(q)) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
-        '<div class="mvmeta">asked by <b>' + esc(q.by || '—') + '</b> · ' + esc(fmtWhen(q.at)) + (q.note ? ' · “' + esc(q.note) + '”' : '') + (q.needBy ? ' · ⏰ Needed by <b>' + esc(fmtDayKey(q.needBy)) + '</b>' : '') + '</div>';
+        '<div class="mvmeta">asked by <b>' + esc(q.by || '—') + '</b> · ' + esc(fmtWhen(q.at)) + (q.note ? ' · “' + esc(q.note) + '”' : '') + reqDateMeta(q) + '</div>';
       if (stt.key === 'done') {
         var cf = reqConfirmById[q.id];
         h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
@@ -2287,6 +2439,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       } else {
         h += '<div class="mvmeta">🟠 <b>Open</b> — waiting for a lead to assign it.</div>';
       }
+      if (assignOpenId !== q.id) h += reqShortfallHTML(q);
       h += '<div class="btnrow"><button class="btn small ghost" type="button" data-rqprint="' + esc(q.id) + '">🖨️ Print request form</button></div>';
       if (myLeadRole && stt.key !== 'done') {
         if (assignOpenId === q.id) h += assignPanelHTML(q);
@@ -2303,6 +2456,17 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     renderReqs();
     if (reqOpen) { var n = $('invRqName'); if (n) n.focus(); }
   });
+  /* the drop-date box: today is the floor and the standing
+     default — a filed request always carries the day its drop
+     is due. Only an empty box is filled, so a date the filer
+     picked survives every re-render. */
+  function rqByInit() {
+    var el = $('invRqBy');
+    if (!el) return;
+    var t = todayKey();
+    el.min = t;
+    if (!trim(el.value)) el.value = t;
+  }
   /* the warehouse word while an item is chosen or typed on the
      request form: the filed stock answers in the same words the
      pick screen uses. */
@@ -2507,12 +2671,14 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (!where) { st.textContent = 'Say where it goes — the drop-off spot.'; $('invRqWhere').focus(); return; }
     var rec = { v: 1, id: newId('irq'), items: reqDraft.map(function (e) { var it = { name: e.name, qty: e.qty, mode: e.mode || 'single' }; if (e.mode === 'case') { it.cases = e.cases; it.perCase = e.perCase; } if (e.mode === 'pallet') { it.pallets = e.pallets; it.casesPerPallet = e.casesPerPallet; it.perCase = e.perCase; } return it; }), where: where, note: trim($('invRqNote').value), by: myName, at: new Date().toISOString() };
     var needBy = trim($('invRqBy').value);
-    if (/^\d{4}-\d{2}-\d{2}$/.test(needBy)) rec.needBy = needBy;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(needBy)) { st.textContent = 'Pick the date the drop should be delivered — the Deliver drop on box, above.'; $('invRqBy').focus(); return; }
+    if (needBy < todayKey()) { st.textContent = 'That date has already passed — pick today or a day coming up for the drop.'; $('invRqBy').focus(); return; }
+    rec.needBy = needBy;
     writeRec('invreq:', rec, function () {});
     reqsById[rec.id] = rec;
     overlayReq(rec.id, { rec: rec });
     reqDraft = [];
-    $('invRqWhere').value = ''; $('invRqNote').value = ''; $('invRqBy').value = '';
+    $('invRqWhere').value = ''; $('invRqNote').value = ''; $('invRqBy').value = ''; rqByInit();
     reqOpen = false;
     reqFlash('✅ Request filed — a lead can assign it now.');
     render();
@@ -2535,7 +2701,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         : 'Tick at least one employee first — or switch to 👥 All employees.';
       return;
     }
-    var text = '📦 Fill inventory request — ' + reqItemsText(q) + ' → drop off at ' + q.where + (q.needBy ? ' · needed by ' + q.needBy : '') + ' · pick it on the Request page (/requests)';
+    var text = '📦 Fill inventory request — ' + reqItemsText(q) + ' → drop off at ' + q.where + (q.needBy ? ' · deliver drop on ' + q.needBy : '') + ' · pick it on the Request page (/requests)';
     var day = dayKey(new Date());
     var solo = targets.length === 1;
     targets.forEach(function (name, i) {
@@ -2664,6 +2830,8 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (sgc) { signOpenId = ''; renderReqs(); return; }
     var sgd = closest('data-rqsigndo');
     if (sgd) { doSignDrop(sgd.getAttribute('data-rqsigndo')); return; }
+    var ord = closest('data-rqord');
+    if (ord) { doOrderShortfall(ord.getAttribute('data-rqord'), ord.getAttribute('data-rqordline')); return; }
     var pr = closest('data-rqprint');
     if (pr) { printReqForm(pr.getAttribute('data-rqprint')); return; }
   });
@@ -2721,7 +2889,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       '<div class="rqmeta">' +
       'Deliver to: <b>' + esc(q.where || '') + '</b><br>' +
       'Asked by: <b>' + esc(q.by || '') + '</b> · ' + esc(fmtWhen(q.at)) +
-      (q.needBy ? '<br>Needed by: <b>' + esc(fmtDayKey(q.needBy)) + '</b>' : '') +
+      (q.needBy ? '<br><span style="font-size:16px">🗓️ DELIVER DROP ON: <b>' + esc(fmtDayKey(q.needBy)) + '</b></span>' : '') +
       (q.note ? '<br>Note: ' + esc(q.note) : '') +
       '</div>' +
       '<table><tr><th>ITEM</th><th>ASKED</th><th>PICKED</th><th>RECEIVED</th></tr>';
@@ -2744,7 +2912,11 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading the drops…</p>'; return; }
     var drops = Object.keys(reqDoneById).map(function (id) { return { q: reqsById[id], d: reqDoneById[id], c: reqConfirmById[id] || null }; })
       .filter(function (x) { return x.q && reqVisible(x.q); });
-    drops.sort(function (a, b) { return String(b.d.at || '') < String(a.d.at || '') ? -1 : (String(b.d.at || '') > String(a.d.at || '') ? 1 : 0); });
+    drops.sort(function (a, b) {
+      var ka = reqDueKey(a.q), kb = reqDueKey(b.q);
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return String(b.d.at || '') < String(a.d.at || '') ? -1 : (String(b.d.at || '') > String(a.d.at || '') ? 1 : 0);
+    });
     if (!drops.length) { board.innerHTML = '<p class="empty">No drops yet — a filled request lands here the moment it is finished.</p>'; return; }
     var h = '';
     drops.forEach(function (x) {
@@ -2752,7 +2924,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       var lines = (Array.isArray(d.lines) && d.lines.length) ? d.lines : (q.items || []);
       var lt = lines.map(function (ln) { return esc(dropLineText(ln, q)); }).join('<br>');
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(lt) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
-        '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(d.by || '—') + '</b>, ' + esc(fmtWhen(d.at)) + ' · asked by <b>' + esc(q.by || '—') + '</b></div>';
+        '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(d.by || '—') + '</b>, ' + esc(fmtWhen(d.at)) + ' · asked by <b>' + esc(q.by || '—') + '</b>' + reqDateMeta(q) + '</div>';
       if (c) {
         h += '<div class="mvmeta">✅ <b>Confirmed</b> — dropped correctly, checked by <b>' + esc(c.by || '—') + '</b>, ' + esc(fmtWhen(c.at)) + '</div>';
       } else {
