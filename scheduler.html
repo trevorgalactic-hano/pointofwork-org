@@ -318,6 +318,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="statusline" id="scSecStatus"></div>
     </div>
 
+    <div class="card" id="scMagicCard" style="display:none">
+      <h2>🪄 Make the schedule with Magic</h2>
+      <p class="fineprint" style="margin-top:0">Tell Magic the week in plain words and it lays the shifts out for your approval — nothing is written until you tap ✓. Magic works on the week you're looking at. Ask two ways: give a person days and times — “Maya Mon–Fri 9 to 5 in Kitchen” — or copy a week — “copy this week to next week”.</p>
+      <div class="fld"><label for="scMagicAsk"><b>Ask Magic</b></label><input type="text" id="scMagicAsk" maxlength="200" placeholder="e.g. Maya Mon–Fri 9 to 5 in Kitchen" autocomplete="off"></div>
+      <div class="btnrow"><button class="btn small" id="scMagicGo" type="button">🪄 ASK MAGIC</button></div>
+      <div id="scMagicPlan" style="display:none;margin-top:.7rem"></div>
+      <div class="statusline" id="scMagicStatus"></div>
+    </div>
+
     <div class="card" id="scChgCard">
       <h2>🔁 Shift change requests</h2>
       <p class="fineprint" style="margin-top:0">The crew asks from their 🗓️ Schedule page — a move, a swap, or a request to drop a shift. Approving a move or swap writes the new standing shifts at once; approving a drop posts the shift as open — it stays the poster's, counted in their week, until someone grabs it or swaps for it. Every decision sends the requester the word through the outbox.</p>
@@ -1317,11 +1326,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       el('scPublishCard').style.display = 'none';
       el('scEmailCard').style.display = 'none';
       el('scSectionsCard').style.display = 'none';
+      el('scMagicCard').style.display = 'none';
       el('scChgCard').style.display = 'none';
       return;
     }
     el('scLeadWall').style.display = 'none';
     el('scPublishCard').style.display = '';
+    el('scMagicCard').style.display = '';
     el('scChgCard').style.display = '';
     await load();
     openEditor(null, weekStart, null);
@@ -1402,6 +1413,243 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
   else boot();
+
+  /* ================= 🪄 MAGIC — MAKE THE SCHEDULE IN PLAIN WORDS ====
+     Trevor's order (Dec 8, 2026): "the ability to use magic in
+     scheduler to make the schedule." Magic is Instant Intelligence:
+     a local, deterministic parser + planner over this page's own
+     records — no network call, no AI service, nothing leaves the
+     page. It reads the ask, lays the exact shifts out as a preview,
+     and writes NOTHING until the lead taps ✓ Make these shifts —
+     the human oversees (the standing training doctrine). The writes
+     are the editor's own writes: the same record shape saveShift()
+     stands ({v:1, id, hero, day, start, end, by, at} + station when
+     one is named), through the same call it makes —
+     writeRec(orderRoom(), 'shift:', rec) — so the Training Mode
+     routing is the page's own, never forked. */
+  var magicPlan = null;   /* {kind, weekStart, targetStart, shifts:[{hero,day,start,end,station}]} */
+  var MAGIC_DOW = { sun: 0, sunday: 0, mon: 1, monday: 1, tue: 2, tues: 2, tuesday: 2, wed: 3, wednesday: 3, thu: 4, thur: 4, thurs: 4, thursday: 4, fri: 5, friday: 5, sat: 6, saturday: 6 };
+  var MAGIC_MON3 = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+  function magicRx(s) { return String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'); }
+  function magicSay(msg, good) { say('scMagicStatus', msg, good); }
+  function magicClearPlan() { magicPlan = null; var p = el('scMagicPlan'); if (p) { p.style.display = 'none'; p.innerHTML = ''; } }
+  function magicRefuse(msg) { magicClearPlan(); magicSay(msg); }
+
+  function magicTo24(h, ap) { h = h % 12; if (ap === 'pm') h += 12; return h; }
+
+  /* one time range out of the words — {start:'HH:MM', end:'HH:MM'} or null.
+     "9 to 5" reads 09:00–17:00: a bare end hour at or before the start
+     reads as PM. Explicit am/pm on both sides can stand overnight. */
+  function magicParseTimes(text) {
+    var m = String(text).match(/(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?\s*(?:to|–|—|-)\s*(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)?/i);
+    if (!m) return null;
+    var h1 = +m[1], min1 = m[2] ? +m[2] : 0, ap1 = m[3] ? m[3].replace(/\./g, '').toLowerCase() : '';
+    var h2 = +m[4], min2 = m[5] ? +m[5] : 0, ap2 = m[6] ? m[6].replace(/\./g, '').toLowerCase() : '';
+    if (min1 > 59 || min2 > 59 || h1 < 0 || h2 < 0) return null;
+    var s24, e24;
+    if (h1 > 12 || h2 > 12) {                    /* a 24-hour word on either side: both sides read plain */
+      if (h1 > 23 || h2 > 23) return null;
+      s24 = h1; e24 = h2;
+    } else if (ap1 || ap2) {
+      if (ap1 && ap2) { s24 = magicTo24(h1, ap1); e24 = magicTo24(h2, ap2); }
+      else if (ap2) { e24 = magicTo24(h2, ap2); s24 = magicTo24(h1, ap2); if (s24 >= e24) s24 -= 12; if (s24 < 0) s24 += 24; }
+      else { s24 = magicTo24(h1, ap1); e24 = magicTo24(h2, ap1); if (e24 <= s24) e24 += 12; }
+    } else {
+      s24 = h1 % 24; e24 = h2 % 24;
+      if (e24 <= s24) e24 += 12;
+      if (e24 > 24) return null;
+    }
+    return { start: pad2(s24) + ':' + pad2(min1), end: pad2(e24 % 24) + ':' + pad2(min2) };
+  }
+
+  /* the days of the ask, resolved inside the week on screen:
+     {days:[…]} · {error:'out', label} for a dated day outside the week · null */
+  function magicParseDays(text) {
+    var days = weekDays(), t = String(text).toLowerCase(), i;
+    var dm = t.match(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\s+(\d{1,2})(?:st|nd|rd|th)?\b/) || t.match(/\b(\d{1,2})\/(\d{1,2})(?:\/\d{2,4})?\b/);
+    if (dm) {
+      var mon, dom;
+      if (/^\d+$/.test(dm[1])) { mon = +dm[1] - 1; dom = +dm[2]; }
+      else { mon = MAGIC_MON3[dm[1].slice(0, 3)]; dom = +dm[2]; }
+      if (mon == null || !(dom >= 1 && dom <= 31)) return null;
+      for (i = 0; i < days.length; i++) { var pd = parseDay(days[i]); if (pd.getMonth() === mon && pd.getDate() === dom) return { days: [days[i]] }; }
+      return { error: 'out', label: MON_L[mon] + ' ' + dom };
+    }
+    var range = t.match(/\b(sun|sunday|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\s*(?:–|—|-|to|through|thru)\s*(sun|sunday|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\b/);
+    if (range) {
+      var a = (MAGIC_DOW[range[1]] + 6) % 7, b = (MAGIC_DOW[range[2]] + 6) % 7, out = [], p = a;
+      for (i = 0; i < 7; i++) { out.push(days[p]); if (p === b) break; p = (p + 1) % 7; }
+      return { days: out };
+    }
+    if (/\bweekdays?\b/.test(t)) return { days: days.slice(0, 5) };
+    if (/\bweekends?\b/.test(t)) return { days: [days[5], days[6]] };
+    if (/\b(every day|each day|all week|daily)\b/.test(t)) return { days: days.slice() };
+    var found = {}, any = false;
+    t.replace(/\b(sun|sunday|mon|monday|tue|tues|tuesday|wed|wednesday|thu|thur|thurs|thursday|fri|friday|sat|saturday)\b/g, function (w) { found[(MAGIC_DOW[w] + 6) % 7] = 1; any = true; return w; });
+    if (!any) return null;
+    var out2 = [];
+    for (i = 0; i < 7; i++) if (found[i]) out2.push(days[i]);
+    return { days: out2 };
+  }
+
+  function magicNameGuess(text) {
+    var skip = { give: 1, schedule: 1, please: 1, works: 1, work: 1, working: 1, shift: 1, shifts: 1, the: 1, a: 1, an: 1, for: 1, on: 1, in: 1, to: 1, from: 1, copy: 1, week: 1, next: 1, last: 1, this: 1, and: 1, with: 1, every: 1, day: 1, weekdays: 1, weekday: 1, weekend: 1, daily: 1 };
+    Object.keys(MAGIC_DOW).forEach(function (k) { skip[k] = 1; });
+    var toks = String(text).toLowerCase().replace(/[^a-z' ]/g, ' ').split(/\s+/);
+    for (var i = 0; i < toks.length; i++) if (toks[i] && !skip[toks[i]]) return toks[i].charAt(0).toUpperCase() + toks[i].slice(1);
+    return 'that name';
+  }
+
+  /* {person} · {ambiguous:[…]} · {unknown:'<the name as typed>'} */
+  function magicMatchPerson(text) {
+    var ppl = people(), low = String(text).toLowerCase(), i, p, full = null;
+    for (i = 0; i < ppl.length; i++) { p = ppl[i]; if (p.hero && new RegExp('\\b' + magicRx(p.hero.toLowerCase()) + '\\b').test(low) && (!full || p.hero.length > full.hero.length)) full = p; }
+    if (full) return { person: full };
+    var firsts = {};
+    for (i = 0; i < ppl.length; i++) { p = ppl[i]; var fn = p.hero.split(/\s+/)[0].toLowerCase(); if (fn) (firsts[fn] = firsts[fn] || []).push(p); }
+    var hits = [], seen = {};
+    low.replace(/[^a-z' ]/g, ' ').split(/\s+/).forEach(function (tk) {
+      if (tk && firsts[tk]) firsts[tk].forEach(function (pp) { if (!seen[pp.hero]) { seen[pp.hero] = 1; hits.push(pp); } });
+    });
+    if (hits.length === 1) return { person: hits[0] };
+    if (hits.length > 1) return { ambiguous: hits };
+    return { unknown: magicNameGuess(text) };
+  }
+
+  /* {section} · {ambiguous:[…], guess} · {unknown:'<the words typed>'} · {} when none is named */
+  function magicMatchSection(text) {
+    var names = sectionNames(), low = String(text).toLowerCase(), i;
+    var sorted = names.slice().sort(function (a, b) { return b.length - a.length; });
+    for (i = 0; i < sorted.length; i++) if (new RegExp('\\b' + magicRx(sorted[i].toLowerCase()) + '\\b').test(low)) return { section: sorted[i] };
+    var im = low.match(/\bin\s+([a-z][a-z ]*?)\s*$/) || low.match(/\bin\s+([a-z]+)/);
+    if (im) {
+      var tail = trim(im[1]);
+      if (tail && !MAGIC_DOW.hasOwnProperty(tail) && !/^(the|a|an|morning|afternoon|evening|week|day)$/.test(tail)) {
+        var hits = names.filter(function (n) { var nl = n.toLowerCase(); return nl.indexOf(tail) === 0 || tail.indexOf(nl) === 0 || nl.indexOf(tail) >= 0; });
+        if (hits.length === 1) return { section: hits[0] };
+        if (hits.length > 1) return { ambiguous: hits, guess: tail };
+        return { unknown: tail };
+      }
+    }
+    return {};
+  }
+
+  function magicSpan(s) { var a = hmMins(s.start), b = hmMins(s.end); if (a == null || b == null) return null; if (b <= a) b += 1440; return [a, b]; }
+  function magicOverlap(a, b) { var x = magicSpan(a), y = magicSpan(b); return !!(x && y && x[0] < y[1] && y[0] < x[1]); }
+  function magicWeekHours(hero, monday) {
+    var t = 0, hi = addDays(monday, 6);
+    Object.keys(shiftsById).forEach(function (id) { var s = shiftsById[id]; if (s.hero === hero && s.day >= monday && s.day <= hi) t += shiftHours(s); });
+    return t;
+  }
+  function magicPast(s) {
+    var today = chicagoKey(new Date()) || dayStr(Date.now());
+    if (s.day < today) return true;
+    if (s.day === today && hmMins(s.end) > hmMins(s.start) && dayTs(s.day, s.end) <= Date.now()) return true;
+    return false;
+  }
+
+  function magicShowPlan(kind, shifts, targetStart) {
+    var warnings = [], wseen = {}, totals = {}, order = [];
+    function warn(w) { if (!wseen[w]) { wseen[w] = 1; warnings.push(w); } }
+    shifts.forEach(function (s, idx) {
+      if (s.hero) {
+        if (!totals[s.hero]) { totals[s.hero] = { before: magicWeekHours(s.hero, targetStart), add: 0 }; order.push(s.hero); }
+        totals[s.hero].add += shiftHours(s);
+        shiftsFor(s.hero, s.day).forEach(function (o) {
+          if (magicOverlap(s, o)) warn('⚠ ' + s.hero + ' — ' + dayShort(s.day) + ', ' + rangeTxt(s, false) + ' overlaps the standing ' + (o.station ? o.station + ' ' : '') + 'shift, ' + rangeTxt(o, false) + ', that day.');
+        });
+        for (var j = 0; j < idx; j++) { var q = shifts[j]; if (q.hero === s.hero && q.day === s.day && magicOverlap(s, q)) warn('⚠ ' + s.hero + ' — two of these new shifts overlap each other on ' + dayShort(s.day) + '.'); }
+      }
+      if (magicPast(s)) warn('⚠ ' + (s.hero || 'Open shift') + ' — ' + dayShort(s.day) + ' is in the past.');
+    });
+    order.forEach(function (hero) { var t = totals[hero]; if (t.before + t.add > 40) warn('⚠ ' + hero + "'s week of " + dayShort(targetStart) + ' goes to ' + hrsTxt(t.before + t.add) + ' — over 40h.'); });
+    magicPlan = { kind: kind, weekStart: weekStart, targetStart: targetStart, shifts: shifts };
+    var h = '<p style="margin:.1rem 0 .45rem"><b>🪄 Do this:</b> check the plan, then tap ✓ Make these shifts — nothing is written until you do.</p>';
+    shifts.forEach(function (s) { h += '<div style="padding:.14rem 0">· ' + esc(s.hero || 'Open shift') + ' · ' + esc(dayShort(s.day)) + ' · ' + esc(rangeTxt(s, false)) + (s.station ? ' · ' + esc(s.station) : '') + ' · ' + esc(durTxt(shiftHours(s))) + '</div>'; });
+    order.forEach(function (hero) { var t = totals[hero]; h += '<p style="margin:.35rem 0 0">' + esc(hero) + ': ' + esc(hrsTxt(t.before)) + ' → ' + esc(hrsTxt(t.before + t.add)) + ' in the week of ' + esc(dayShort(targetStart)) + '.</p>'; });
+    warnings.forEach(function (w) { h += '<p style="margin:.35rem 0 0">' + esc(w) + '</p>'; });
+    h += '<div class="btnrow" style="margin-top:.6rem"><button class="btn small" id="scMagicMake" type="button">✓ MAKE THESE SHIFTS</button> <button class="btn small ghost" id="scMagicCancel" type="button">Cancel</button></div>';
+    var box = el('scMagicPlan');
+    box.innerHTML = h; box.style.display = '';
+    magicSay('');
+    el('scMagicMake').addEventListener('click', magicMake);
+    el('scMagicCancel').addEventListener('click', function () { magicClearPlan(); magicSay('Nothing written — the plan is cleared. Ask again any time.'); });
+  }
+
+  function magicPlanPattern(text) {
+    var times = magicParseTimes(text);
+    if (!times) { magicRefuse('🪄 I need the times as well — a start and an end, like "9 to 5". Do this: "Maya Mon–Fri 9 to 5 in Kitchen".'); return; }
+    var daysR = magicParseDays(text);
+    if (!daysR) { magicRefuse('🪄 I need the days as well — "Mon–Fri", "Mon, Wed, Fri", "weekdays", or one dated day like "Dec 19". The week on screen is the week of ' + dayShort(weekStart) + '.'); return; }
+    if (daysR.error === 'out') { magicRefuse('🪄 ' + daysR.label + " isn't in the week on screen — this page is standing on the week of " + dayShort(weekStart) + ' – ' + dayShort(addDays(weekStart, 6)) + ". Magic works on the week you're looking at. Do this: flip the week with ◀ ▶ until it shows, then ask again."); return; }
+    var pm = magicMatchPerson(text);
+    if (pm.ambiguous) { magicRefuse('🪄 More than one person answers to that name here: ' + pm.ambiguous.map(function (p) { return p.hero; }).join(' and ') + '. Do this: use the full name.'); return; }
+    if (!pm.person) { magicRefuse("🪄 I don't know '" + pm.unknown + "' here. The crew is: " + people().map(function (p) { return p.hero; }).join(', ') + '. Do this: ask with a full name from the crew.'); return; }
+    var sm = magicMatchSection(text);
+    if (sm.unknown) { magicRefuse("🪄 I don't know a section '" + sm.unknown + "' here. The sections are: " + sectionNames().join(', ') + ". Do this: end the ask with one of those — '… in Kitchen'."); return; }
+    if (sm.ambiguous) { magicRefuse("🪄 '" + sm.guess + "' could be " + sm.ambiguous.join(' or ') + '. Do this: name the whole section.'); return; }
+    var shifts = [];
+    daysR.days.forEach(function (d) { var rec = { hero: pm.person.hero, day: d, start: times.start, end: times.end }; if (sm.section) rec.station = sm.section; shifts.push(rec); });
+    magicShowPlan('pattern', shifts, weekStart);
+  }
+
+  function magicPlanCopy(text) {
+    var t = String(text).toLowerCase(), src = null, dst = null;
+    if (/\blast\b/.test(t)) { src = addDays(weekStart, -7); dst = weekStart; }
+    else if (/\bnext\b/.test(t) || /\bforward\b/.test(t)) { src = weekStart; dst = addDays(weekStart, 7); }
+    if (!src) { magicRefuse("🪄 Copy which way? Do this: say 'copy last week to this week' or 'copy this week to next week'."); return; }
+    var hi = addDays(src, 6);
+    var srcShifts = Object.keys(shiftsById).map(function (id) { return shiftsById[id]; })
+      .filter(function (s) { return s.day >= src && s.day <= hi; })
+      .sort(function (a, b) { return (a.day + a.start + (a.hero || '')).localeCompare(b.day + b.start + (b.hero || '')); });
+    if (!srcShifts.length) { magicRefuse('🪄 The week of ' + dayShort(src) + ' has no shifts standing to copy. Do this: build a shift with the editor, or stand on a week that has shifts and copy from there.'); return; }
+    var delta = Math.round((parseDay(dst) - parseDay(src)) / 86400000);
+    var shifts = srcShifts.map(function (s) { var rec = { hero: s.hero, day: addDays(s.day, delta), start: s.start, end: s.end }; if (s.station) rec.station = s.station; return rec; });
+    magicShowPlan('copy', shifts, dst);
+  }
+
+  async function magicMake() {
+    if (!isLead) { magicSay('Only the owner and managers write the schedule.'); return; }
+    var plan = magicPlan;
+    if (!plan) return;
+    if (plan.weekStart !== weekStart) { magicRefuse('🪄 The week changed since Magic made this plan. Do this: ask again on the week on screen.'); return; }
+    var btn = el('scMagicMake'); if (btn) btn.disabled = true;
+    var ok = 0, missed = [];
+    for (var i = 0; i < plan.shifts.length; i++) {
+      var s = plan.shifts[i];
+      var rec = { v: 1, id: newId(), hero: s.hero, day: s.day, start: s.start, end: s.end, by: myName, at: Date.now() };
+      if (s.station) rec.station = s.station;
+      var row = await writeRec(orderRoom(), 'shift:', rec);
+      if (row) ok++; else missed.push(s);
+    }
+    var targetStart = plan.targetStart, total = plan.shifts.length;
+    magicClearPlan();
+    if (targetStart && targetStart !== weekStart) weekStart = targetStart;   /* land the lead on the week they just built */
+    await load();
+    if (missed.length) {
+      magicSay('✓ ' + ok + ' of ' + total + ' shifts stand. These did not record — check the connection, then ask Magic for just these again: ' + missed.map(function (s) { return (s.hero || 'Open shift') + ' ' + dayShort(s.day) + ' ' + rangeTxt(s, false); }).join('; ') + '.');
+    } else {
+      magicSay('✓ ' + ok + (ok === 1 ? ' shift stands' : ' shifts stand') + ' on the week of ' + dayShort(targetStart) + '.', true);
+    }
+  }
+
+  function magicAsk() {
+    if (!isLead) { magicSay('Only the owner and managers write the schedule — Magic helps the leads at this desk.'); return; }
+    var text = trim(el('scMagicAsk').value);
+    magicClearPlan();
+    if (!text) { magicRefuse("🪄 Ask in plain words — 'Maya Mon–Fri 9 to 5 in Kitchen', or 'copy this week to next week'."); return; }
+    if (/\b(delete|remove|erase)\b/i.test(text) || /\bdrop\b/i.test(text)) { magicRefuse("🪄 I don't remove shifts — a human stays on every removal. Do this: tap the shift in the grid and use the editor's 🗑 Delete this shift."); return; }
+    if (/\b(move|swap|change)\b/i.test(text)) { magicRefuse('🪄 I don\'t move or swap shifts — the crew asks for those from their 🗓️ Schedule page, and a lead approves them here in 🔁 Shift change requests. To build new shifts, ask "Maya Mon–Fri 9 to 5".'); return; }
+    if (/\bcopy\b/i.test(text)) { magicPlanCopy(text); return; }
+    var anchored = magicParseTimes(text) || magicParseDays(text) || magicMatchPerson(text).person || magicMatchSection(text).section;
+    if (!anchored) { magicRefuse("🪄 I can do two things: give a person days and times — 'Maya Mon–Fri 9 to 5 in Kitchen' — or copy a week — 'copy this week to next week'. Do this: ask one of those ways."); return; }
+    magicPlanPattern(text);
+  }
+
+  el('scMagicGo').addEventListener('click', magicAsk);
+  el('scMagicAsk').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') { ev.preventDefault(); magicAsk(); } });
+
 
   /* ================= TEST HOOK ================= */
   window.__powScheduler = {
