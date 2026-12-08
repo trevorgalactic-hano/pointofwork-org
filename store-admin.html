@@ -323,6 +323,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="stOrders"><p class="empty">Reading…</p></div>
     </div>
 
+    <div class="card" id="stSalesCard" style="display:none">
+      <h2>📊 Store sales</h2>
+      <p class="fineprint" style="margin-top:0">The money picture of this business's shop, read from its own order records — nothing new is written. Leads only: the crew sees the shelves and the orders; the sales totals are a lead's report.</p>
+      <div class="segrow">
+        <button class="segbtn on" id="stSalesToday" type="button">📅 TODAY</button>
+        <button class="segbtn" id="stSalesAll" type="button">🗓️ ALL TIME</button>
+      </div>
+      <div id="stSalesBody" style="margin-top:.6rem"><p class="empty">Reading the sales…</p></div>
+    </div>
+
     <div class="houserule" style="margin-top:1.1rem">👔 <b>The Suit Rule:</b> everyone on camera wears clothing. The POW standard is a full suit — suit coat, button shirt, and tie. We track work, never people: no location, no spying — presence, orders, and points, that's all.</div>
     <p class="fineprint" style="margin-top:1.1rem">Privacy: the Store rides POW's own network. Workplace kits live in your browser only; the product records live in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
     <div class="foot">Point of Work by Totally New Technologies</div>
@@ -557,7 +567,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       return h + '</div>';
     }).join('');
   }
-  function render() { renderShare(); renderProds(); renderOrders(); }
+  function render() { renderShare(); renderProds(); renderOrders(); renderSales(); }
 
   /* ================= LOAD ================= */
   async function load() {
@@ -578,7 +588,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   var softBusy = false;
   async function softRefresh() {
     if (softBusy || !cur || !me) return; softBusy = true;
-    try { rows = await fetchRoom(room(), 1500); rebuild(); renderProds(); renderOrders(); } catch (e) {}
+    try { rows = await fetchRoom(room(), 1500); rebuild(); renderProds(); renderOrders(); renderSales(); } catch (e) {}
     softBusy = false;
   }
 
@@ -664,6 +674,129 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('stAddCard').scrollIntoView({ behavior: 'smooth', block: 'start' });
   }
 
+  /* ================= 📊 SALES — POW-STORESALES (Trevor's order, Dec 7,
+     2026, 18:58 CST): "Have it so it tracks sales of store tile on
+     pointofwork.org." The Sales view reads THIS business's own orders
+     room and nothing else — the store orders already standing here
+     (order: via 'shop'), the fleet's pay: / payclaim: words, and the
+     product records. It writes NOTHING: every figure is derived at
+     read time, and money is carried in integer cents inside so the
+     totals land exact to the cent. PAID follows the fleet's rule
+     (pay.html's gate; the receipts report's "no pay: record, no
+     entry"): an order is paid when a pay: record stands for its id.
+     The guest's payclaim: is a claim, never a payment — claimed money
+     stays in Awaiting, flagged 🙋, until a pay: stands. Days are
+     America/Chicago days. Leads only: the crew sees the shelves and
+     the orders; money totals are a lead's report, the fleet's
+     reports pattern. */
+  var salesScope = 'today';
+  function centsOf(n) { return Math.round((+n || 0) * 100); }
+  function moneyC(c) { return '$' + (c / 100).toFixed(2); }
+  function chicagoKey(t) {
+    var d = (t instanceof Date) ? t : new Date(t);
+    if (isNaN(d.getTime())) return '';
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d), y = '', m = '', dd = '';
+      for (var i = 0; i < parts.length; i++) { if (parts[i].type === 'year') y = parts[i].value; else if (parts[i].type === 'month') m = parts[i].value; else if (parts[i].type === 'day') dd = parts[i].value; }
+      if (y) return y + '-' + m + '-' + dd;
+    } catch (e) {}
+    return todayKey(d);
+  }
+  function orderWhen(o) { var t = +o.at; if (!t && o.at) t = Date.parse(o.at); return t || 0; }
+  function salesPayMaps() {
+    var paid = {}, claimed = {};
+    for (var i = 0; i < rows.length; i++) {
+      var b = rows[i];
+      if (b.indexOf('pay:') === 0) { try { var pr = JSON.parse(b.slice(4)); if (pr && pr.oid) paid[String(pr.oid)] = 1; } catch (e) {} }
+      else if (b.indexOf('payclaim:') === 0) { try { var pc = JSON.parse(b.slice(9)); if (pc && pc.oid) claimed[String(pc.oid)] = 1; } catch (e) {} }
+    }
+    return { paid: paid, claimed: claimed };
+  }
+  function salesSupplierFor(it, o) {
+    var p = it.prodId ? prods[it.prodId] : null;
+    var s = p ? supplierOf(p) : null;
+    if (s && s.name) return s.name;
+    if (o) {
+      if (Array.isArray(o.supplierNames) && o.supplierNames.length === 1) return String(o.supplierNames[0]);
+      var os = supplierOf(o);
+      if (os && os.name) return os.name;
+      if (Array.isArray(o.supplierNames) && o.supplierNames.length) return o.supplierNames.join(' + ');
+    }
+    return 'Supplier not named';
+  }
+  function salesAgg() {
+    var maps = salesPayMaps(), tk = chicagoKey(new Date());
+    var a = { orders: 0, grossC: 0, paidC: 0, awaitC: 0, claimedC: 0, perProd: {}, opt: {}, stockUnits: 0, stockGrossC: 0, dropUnits: 0, dropGrossC: 0, bySup: {} };
+    orders.forEach(function (o) {
+      if (salesScope === 'today' && chicagoKey(orderWhen(o)) !== tk) return;
+      var isPaid = !!maps.paid[String(o.id)], totC = centsOf(o.total);
+      a.orders++; a.grossC += totC;
+      if (isPaid) a.paidC += totC; else { a.awaitC += totC; if (maps.claimed[String(o.id)]) a.claimedC += totC; }
+      (o.items || []).forEach(function (it) {
+        var qty = Math.floor(+it.qty) || 0;
+        if (!(qty > 0)) return;
+        var lineC = centsOf(it.price) * qty;
+        var key = it.prodId || ('name:' + (it.name || ''));
+        var pp = a.perProd[key] || (a.perProd[key] = { name: it.name || 'Product', units: 0, grossC: 0, paidC: 0, awaitC: 0 });
+        pp.units += qty; pp.grossC += lineC;
+        if (isPaid) pp.paidC += lineC; else pp.awaitC += lineC;
+        if (it.opts && typeof it.opts === 'object') {
+          var ot = a.opt[key] || (a.opt[key] = { name: pp.name, groups: {} });
+          Object.keys(it.opts).forEach(function (g) {
+            var gv = ot.groups[g] || (ot.groups[g] = {});
+            var choice = String(it.opts[g]);
+            gv[choice] = (gv[choice] || 0) + qty;
+          });
+        }
+        if (it.mode === 'dropship') {
+          a.dropUnits += qty; a.dropGrossC += lineC;
+          var sn = salesSupplierFor(it, o);
+          var ds = a.bySup[sn] || (a.bySup[sn] = { units: 0, grossC: 0 });
+          ds.units += qty; ds.grossC += lineC;
+        } else { a.stockUnits += qty; a.stockGrossC += lineC; }
+      });
+    });
+    return a;
+  }
+  function renderSales() {
+    var card = el('stSalesCard');
+    if (!card) return;
+    if (!cur || !myRole) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    var tB = el('stSalesToday'), aB = el('stSalesAll');
+    if (tB) tB.classList.toggle('on', salesScope === 'today');
+    if (aB) aB.classList.toggle('on', salesScope === 'all');
+    var a = salesAgg(), box = el('stSalesBody');
+    if (!a.orders) {
+      box.innerHTML = '<p class="empty">' + (salesScope === 'today' ? 'No store sales yet today — tap ALL TIME for the whole story.' : 'No store sales yet — when a guest buys from the shop, the numbers land here.') + '</p>';
+      return;
+    }
+    var h = '<p class="invsum">🧾 <b>' + a.orders + '</b> store order' + (a.orders === 1 ? '' : 's') + ' · 💰 Gross sold <b>' + moneyC(a.grossC) + '</b><br>✅ Paid in <b>' + moneyC(a.paidC) + '</b> · ⏳ Awaiting payment <b>' + moneyC(a.awaitC) + '</b></p>';
+    if (a.claimedC > 0) h += '<p class="fineprint">🙋 ' + moneyC(a.claimedC) + ' of the awaiting money is guest-claimed paid (their ✅ I PAID tap) — a claim is not a payment; it lands in Paid in when the business\'s own pay: record stands.</p>';
+    h += '<p class="fineprint">The header counts full order totals, tax in — the register\'s numbers. The product and fulfillment figures are merchandise before tax, so they add to the merchandise part of the gross.</p>';
+    var keys = Object.keys(a.perProd).sort(function (x, y) { return a.perProd[y].grossC - a.perProd[x].grossC; });
+    h += '<h3>Per product</h3><table class="gtable"><tr><th>Product</th><th>Units</th><th>Gross</th><th>Paid</th><th>Awaiting</th></tr>';
+    keys.forEach(function (k) { var pp = a.perProd[k]; h += '<tr><td>' + esc(pp.name) + '</td><td>' + pp.units + '</td><td>' + moneyC(pp.grossC) + '</td><td>' + moneyC(pp.paidC) + '</td><td>' + moneyC(pp.awaitC) + '</td></tr>'; });
+    h += '</table>';
+    var ok = Object.keys(a.opt);
+    if (ok.length) {
+      h += '<h3>🎛️ Buyer picks (units)</h3>';
+      ok.forEach(function (k) {
+        var ot = a.opt[k];
+        var gs = Object.keys(ot.groups).map(function (g) {
+          return esc(g.charAt(0).toUpperCase() + g.slice(1)) + ': ' + Object.keys(ot.groups[g]).sort().map(function (c) { return esc(c) + ' <b>' + ot.groups[g][c] + '</b>'; }).join(' · ');
+        });
+        h += '<p class="fineprint" style="margin:.3rem 0">' + esc(ot.name) + ' — ' + gs.join(' &nbsp;·&nbsp; ') + '</p>';
+      });
+    }
+    h += '<h3>How it ships</h3><table class="gtable"><tr><th>Fulfillment</th><th>Units</th><th>Gross</th></tr>'
+      + '<tr><td>📦 In stock — held here</td><td>' + a.stockUnits + '</td><td>' + moneyC(a.stockGrossC) + '</td></tr>'
+      + '<tr><td>🚚 Dropship — the supplier ships it</td><td>' + a.dropUnits + '</td><td>' + moneyC(a.dropGrossC) + '</td></tr></table>';
+    var sk = Object.keys(a.bySup).sort();
+    if (sk.length) h += sk.map(function (s) { var d = a.bySup[s]; return '<p class="fineprint" style="margin:.3rem 0">🚚 ' + esc(s) + ' — ' + d.units + ' unit' + (d.units === 1 ? '' : 's') + ' · ' + moneyC(d.grossC) + '</p>'; }).join('');
+    box.innerHTML = h;
+  }
+
   /* ================= KIT PICKER (the fleet's manual door) ================= */
   function standKit(est, channel, code, roomName) {
     est = String(est || '').trim(); channel = String(channel || '').trim(); code = String(code || '').trim();
@@ -707,6 +840,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('stSelect').addEventListener('change', function () {
       for (var i = 0; i < kits.length; i++) if (kits[i].id === el('stSelect').value) { pickKit(kits[i]); return; }
     });
+    el('stSalesToday').addEventListener('click', function () { salesScope = 'today'; renderSales(); });
+    el('stSalesAll').addEventListener('click', function () { salesScope = 'all'; renderSales(); });
     el('stCopyLink').addEventListener('click', function () {
       var inp = el('stShopLink'); inp.select();
       function done() { say('stShareStatus', 'Copied — hand it anywhere. It also rides this business\'s receipts on its own.', true); }
