@@ -360,6 +360,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <p class="fineprint">Already signed in on this device? This panel clears itself in a moment…</p>
   </div>
 
+  <style id="pow-training-style">
+/* 🎓 POW TRAINING MODE (Dec 7, 2026) — the practice floor's ribbon and
+   the Train-with-Magic panel. Pure black & white, like the rest of POW. */
+#posTrainRibbon{position:fixed;top:0;left:0;right:0;z-index:2147482000;background:#fff;color:#000;font-weight:800;letter-spacing:.04em;text-align:center;padding:.5rem .8rem;font-size:.95rem;border-bottom:3px solid #000;display:none}
+body.train-on{padding-top:2.6rem}
+.tskill{display:flex;gap:.55rem;align-items:flex-start;padding:.34rem 0;border-bottom:1px solid var(--line);line-height:1.45}
+.tskill:last-child{border-bottom:none}
+.tskill .tbox{flex:0 0 auto;width:1.35rem;height:1.35rem;border:2px solid var(--ink);border-radius:6px;text-align:center;line-height:1.2rem;font-weight:800;margin-top:.1rem}
+.tskill.done .tbox{background:#fff;color:#000}
+html.light .tskill.done .tbox{background:#000;color:#fff}
+.tskill .tname{flex:1;min-width:0}
+.tskill.done .tname{color:var(--dim)}
+</style>
+  <div id="posTrainRibbon" role="status">🎓 TRAINING MODE — practice floor: nothing here touches real money, real stock, or real tabs · 🪄 Magic is your trainer</div>
   <div id="appView">
     <div class="card">
       <h2>🏢 Your workplace</h2>
@@ -384,6 +398,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <button class="btn small blue" id="posShiftClose" type="button" style="display:none">🔴 Close shift &amp; Z-report</button>
       <button class="btn small ghost" id="posZView" type="button" style="display:none">🧾 Last Z-report</button>
       <div class="statusline" id="posShiftStatus"></div>
+    </div>
+
+    <div class="card" id="posTrainCard" style="display:none">
+      <h2>🎓 Train with Magic</h2>
+      <p class="fineprint" style="margin-top:0">🪄 <b>Magic trains you here.</b> This register is on the practice floor: it reads the real menu, but every tab, payment, and close-out lands in a practice room — real money, real stock, and real tabs are never touched. Walk the first-shift road; Magic checks each skill off as you do it, and a lead can see your progress in About POW.</p>
+      <div id="posTrainSkills"></div>
+      <p class="mgwords" id="posTrainMagic" style="margin-top:.7rem"></p>
+      <p style="margin:.4rem 0 0"><a class="btn small ghost" id="posTrainAsk" href="/magic">🪄 Ask Magic</a></p>
     </div>
 
     <div class="card" id="posHostCard">
@@ -741,6 +763,17 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   } catch (e) { return body; }
 };
 function insertMsg(room, body, after) {
+  /* 🎓 POW TRAINING MODE (Dec 7, 2026): the register's practice-floor
+     router (window.__powTrainRoute, defined by the POS script below)
+     may redirect an orders-room write into the practice room, or drop
+     it (a practice payment never mints real ESE). Identity — the call
+     runs exactly as before — whenever training is off or unset. */
+  if (typeof window !== 'undefined' && window.__powTrainRoute) {
+    var __tr = null;
+    try { __tr = window.__powTrainRoute(room, body); } catch (e) { __tr = null; }
+    if (__tr === 'drop') { if (after) after(null); return; }
+    if (__tr) room = __tr;
+  }
   if (window.__powIsoStampPage) body = window.__powIsoStampPage(room, body);
   if (!sb || !me) { if (after) after(null); return; }
   if (typeof navigator !== 'undefined' && navigator.onLine === false) { posOutboxAdd(room, body); if (after) after(null); return; }
@@ -1264,19 +1297,180 @@ function fetchRoom(room, limit) {
     renderPad();
     renderShift();
     $('posBoard').innerHTML = '<p class="empty">Reading the board…</p>';
+    trainPickReset();
     subscribeOrders();
     loadRoom();
     sfResolveRole();   /* POW-SETTLEFIX: the fix panel's role gate reads this workplace's roster */
   }
   $('posSelect').addEventListener('change', function () { pick(this.value); });
 
+  /* ================= 🎓 POW-TRAINING-START =================
+     TRAINING MODE — the practice floor (Trevor's orders, Dec 7, 2026,
+     20:32–20:34 CT: the switch lives in the About POW tab, and "Magic
+     is what trains them"). When the business's settings: carries
+     training:1, this register runs in practice:
+       · menu and settings still read from the REAL orders room;
+       · tabs/orders read from the practice room
+         (orders:<slug>:<code>:training) — loadRoom and the send
+         paths fetch BOTH rooms and merge: the real room minus its
+         tab/order world, plus the practice room's;
+       · EVERY transactional write the register makes into the orders
+         room is routed to the practice room by window.__powTrainRoute
+         (consulted at the top of the shared insertMsg); menu:/settings:
+         writes are configuration and stay real, matching their reads;
+       · a practice close-out never mints real ESE — writes to
+         pow:customers are dropped while training stands;
+       · order side-sends (the crew-channel burst, ORDER READY / DONE
+         pages) are held while training stands — the practice floor
+         does not burst the real channel.
+     With training off (or no flag), every path below is the register's
+     original behavior, byte for byte. */
+  var trainOn = false, trainProg = {}, trainProgSent = {}, trainProgLoadedFor = '', ordCh2 = null;
+  var TRAIN_OW = { 'order:': 1, 'status:': 1, 'pay:': 1, 'payclaim:': 1, 'tip:': 1, 'pickup:': 1, 'tablink:': 1, 'closereq:': 1, 'adjust:': 1, 'transfer:': 1, 'gift:': 1, 'drinkspage:': 1, 'notify:': 1, 'shift:': 1, 'paged:': 1, 'cust:': 1, 'tabapprove:': 1 };
+  function trainIsOW(body) { var b = String(body || ''); for (var p in TRAIN_OW) if (b.indexOf(p) === 0) return true; return false; }
+  function trainPublish() {
+    window.__powTrain = { on: !!trainOn, real: cur ? ordersRoom(cur) : '' };
+    try { if (cur) localStorage.setItem('powTrainV1:' + ordersRoom(cur), trainOn ? '1' : '0'); } catch (e) {}
+  }
+  window.__powTrainRoute = function (room, body) {
+    var T = window.__powTrain;
+    if (!T || !T.on || !T.real) return null;
+    if (room === 'pow:customers') return 'drop';
+    if (room === T.real && trainIsOW(body)) return T.real + ':training';
+    return null;
+  };
+  function trainScanRows(rows) {
+    var on = false;
+    for (var i = 0; i < (rows || []).length; i++) {
+      var b = String((rows[i] && rows[i].body) || '');
+      if (b.indexOf('settings:') !== 0) continue;
+      try { var s = JSON.parse(b.slice(9)); if (s && typeof s === 'object') on = (s.training === 1 || s.training === true); } catch (e) {}
+      break;   /* the latest settings: stands — the first one met */
+    }
+    trainOn = on;
+    trainPublish();
+  }
+  function mergeRoomRows(realRows, pracRows) {
+    var out = [];
+    (realRows || []).forEach(function (r) { if (!trainIsOW(r && r.body)) out.push(r); });
+    (pracRows || []).forEach(function (r) { if (trainIsOW(r && r.body)) out.push(r); });
+    out.sort(function (a, b) { return String((b && b.created_at) || '').localeCompare(String((a && a.created_at) || '')); });
+    return out;
+  }
+  function fetchRoomMerged(room, limit, cb) {
+    fetchRoom(room, limit).then(function (rows) {
+      if (!trainOn) { cb(rows); return; }
+      fetchRoom(room + ':training', limit).then(function (prows) { cb(mergeRoomRows(rows, prows || [])); }, function () { cb(rows); });
+    });
+  }
+  function trainCrewRoom() { return 'crew:' + slug(cur && cur.channel); }
+  function sideSend(room, body, after) {
+    if (trainOn) { if (after) after(null); return; }
+    insertMsg(room, body, after);
+  }
+  /* ---------- 🪄 Magic the trainer — the first-shift skill path ---- */
+  var TRAIN_SKILLS = [
+    { id: 'tab', label: 'Open a tab' },
+    { id: 'item', label: 'Add a menu item' },
+    { id: 'store', label: 'Ring up a store product' },
+    { id: 'tablink', label: 'Put a store purchase on a tab' },
+    { id: 'pay', label: 'Take a payment and close out' },
+    { id: 'backorder', label: 'Handle a back-order with shipping info' }
+  ];
+  var TRAIN_LINES = {
+    tab: 'Do this: if the practice shift stands closed, open it on the 🔐 card above — then tap a menu item, name the tab, and tap SEND. Your first practice tab stands open.',
+    item: 'Do this: tap a menu item so it lands on the pad, then SEND the tab — the item rides the tab\'s lines.',
+    store: 'Do this: open the Store POS (the 🛍️ Store tile in POW OS), ring up any product, and CHARGE — Magic checks it off here too.',
+    tablink: 'Do this: in the Store POS, open a store order and tap “Add to a standing tab”, then pick the tab you opened here.',
+    pay: 'Do this: find your tab on the board below, tap SETTLE, take the payment, and close it out — the tab leaves the board.',
+    backorder: 'Do this: in the Store POS, ring up a product that reads OUT OF STOCK and finish the charge — add the ship-to when the panel asks, and the back-order stands on the order.'
+  };
+  var TRAIN_DONE_LINE = '🎓 The whole road is walked — every first-shift skill stands checked. A lead can turn Training Mode off in About POW when you are ready for the real floor.';
+  function trainMarkSkill(skill) {
+    if (!trainOn || !cur || trainProg[skill] || trainProgSent[skill]) return;
+    trainProgSent[skill] = 1; trainProg[skill] = 1;
+    insertMsg(trainCrewRoom(), 'trainprog:' + JSON.stringify({ v: 1, hero: myName, skill: skill, at: new Date().toISOString() }), function () {});
+    renderTrain();
+  }
+  function trainDetect() {
+    if (!trainOn || !cur) return;
+    var saw = {};
+    roomRows.forEach(function (r) {
+      var b = String((r && r.body) || '');
+      if (b.indexOf('order:') === 0) {
+        try {
+          var o = JSON.parse(b.slice(6));
+          if (!o) return;
+          if (o.by === myName) {
+            saw.tab = 1;
+            if (Array.isArray(o.items) && o.items.length) saw.item = 1;
+            if (o.ship && (o.items || []).some(function (it) { return (+it.backorder || 0) > 0; })) saw.backorder = 1;
+          }
+          if (o.via === 'shop') saw.store = 1;
+        } catch (e) {}
+      } else if (b.indexOf('tablink:') === 0) { saw.tablink = 1; saw.store = 1; }
+      else if (b.indexOf('pay:') === 0) {
+        try { var pr = JSON.parse(b.slice(4)); if (pr && pr.by === myName) saw.pay = 1; } catch (e) {}
+      }
+    });
+    TRAIN_SKILLS.forEach(function (sk) { if (saw[sk.id]) trainMarkSkill(sk.id); });
+    renderTrain();
+  }
+  function trainAfterLoad() {
+    renderTrain();
+    if (!trainOn || !cur) return;
+    var roomKey = ordersRoom(cur);
+    if (trainProgLoadedFor !== roomKey) {
+      trainProgLoadedFor = roomKey;
+      fetchRoom(trainCrewRoom(), 400).then(function (rows) {
+        (rows || []).forEach(function (r) {
+          var b = String((r && r.body) || '');
+          if (b.indexOf('trainprog:') !== 0) return;
+          try { var tp = JSON.parse(b.slice(10)); if (tp && tp.hero === myName && tp.skill) trainProg[tp.skill] = 1; } catch (e) {}
+        });
+        trainDetect();
+      });
+    } else trainDetect();
+  }
+  function trainPickReset() {
+    trainProg = {}; trainProgSent = {}; trainProgLoadedFor = '';
+    trainOn = false;
+    try { if (cur && localStorage.getItem('powTrainV1:' + ordersRoom(cur)) === '1') trainOn = true; } catch (e) {}
+    trainPublish();
+    renderTrain();
+  }
+  function renderTrain() {
+    var rib = $('posTrainRibbon'), card = $('posTrainCard');
+    if (rib) rib.style.display = trainOn ? 'block' : 'none';
+    try { document.body.classList.toggle('train-on', !!trainOn); } catch (e) {}
+    if (!card) return;
+    card.style.display = trainOn ? '' : 'none';
+    if (!trainOn) return;
+    var box = $('posTrainSkills');
+    if (box) box.innerHTML = TRAIN_SKILLS.map(function (sk) {
+      var done = !!trainProg[sk.id];
+      return '<div class="tskill' + (done ? ' done' : '') + '"><span class="tbox">' + (done ? '✓' : '') + '</span><span class="tname">' + esc(sk.label) + '</span></div>';
+    }).join('');
+    var mg = $('posTrainMagic');
+    if (mg) {
+      var next = null;
+      for (var i = 0; i < TRAIN_SKILLS.length; i++) if (!trainProg[TRAIN_SKILLS[i].id]) { next = TRAIN_SKILLS[i]; break; }
+      mg.innerHTML = '🪄 <b>Magic:</b> ' + esc(next ? TRAIN_LINES[next.id] : TRAIN_DONE_LINE);
+    }
+    var ask = $('posTrainAsk');
+    if (ask && cur) ask.href = '/magic?wp=' + encodeURIComponent(slug(cur.est)) + '&ch=' + encodeURIComponent(slug(cur.channel)) + '&code=' + encodeURIComponent(trim(cur.code || ''));
+  }
+  /* ================= 🎓 POW-TRAINING-END ================= */
+
   /* ---------- the room: load, realtime, poll ---------- */
   function loadRoom() {
     if (!cur) return;
     var room = ordersRoom(cur);
-    fetchRoom(room, 300).then(function (rows) {
+    fetchRoomMerged(room, 300, function (rows) {
       if (!cur || ordersRoom(cur) !== room) return;
       roomRows = rows;
+      trainScanRows(rows);
+      trainAfterLoad();
       shiftLatest = latestShift(rows);
       for (var si = 0; si < rows.length; si++) { var sqs = parseSettingsRec(rows[si].body); if (sqs) { wpSettings = sqs; break; } }
       renderShift();
@@ -1301,11 +1495,17 @@ function fetchRoom(room, limit) {
   function subscribeOrders() {
     if (!sb) return;
     if (ordCh) { try { sb.removeChannel(ordCh); } catch (e) {} ordCh = null; }
+    if (ordCh2) { try { sb.removeChannel(ordCh2); } catch (e) {} ordCh2 = null; }
     if (!cur) return;
     var room = ordersRoom(cur);
     try {
       ordCh = sb.channel('pos-live-' + room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room }, function () { scheduleLoad(); }).subscribe();
     } catch (e) { ordCh = null; }
+    if (trainOn) {
+      try {
+        ordCh2 = sb.channel('pos-live-' + room + ':training').on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + room + ':training' }, function () { scheduleLoad(); }).subscribe();
+      } catch (e) { ordCh2 = null; }
+    }
   }
   setInterval(function () { if (cur && me) loadRoom(); }, 20000);
   $('posRefresh').addEventListener('click', function () { loadRoom(); });
@@ -1872,7 +2072,7 @@ function fetchRoom(room, limit) {
     $('posSend').disabled = true;
     st.textContent = 'Transmitting…';
     var room = ordersRoom(cur);
-    fetchRoom(room, 300).then(function (rows) {
+    fetchRoomMerged(room, 300, function (rows) {
       roomRows = rows;
       var sh = latestShift(rows);
       shiftLatest = sh;
@@ -1896,7 +2096,7 @@ function fetchRoom(room, limit) {
       insertMsg(room, 'order:' + JSON.stringify(rec), function (row) {
         if (!row) { st.textContent = 'The transmission did not land — check your connection and send again.'; sending = false; $('posSend').disabled = false; return; }
         var burst = '🧾 NEW ORDER #' + n + ' — ' + count + (count === 1 ? ' item' : ' items') + ' — ' + money(total) + ' — ' + tender + ' — for ' + forName;
-        insertMsg(cur.room, burst, function () {
+        sideSend(cur.room, burst, function () {
           st.textContent = '✅ Order #' + n + ' transmitted — the crew has it.';
           pad = [];
           resetTip();
@@ -2051,7 +2251,7 @@ function fetchRoom(room, limit) {
     /* a fresh room read: the shift must stand open, and the next order
        number is counted the register's own way */
     var room = ordersRoom(cur);
-    fetchRoom(room, 300).then(function (rows) {
+    fetchRoomMerged(room, 300, function (rows) {
       roomRows = rows;
       var sh = latestShift(rows);
       shiftLatest = sh;
@@ -2075,7 +2275,7 @@ function fetchRoom(room, limit) {
     insertMsg(f.room, 'order:' + JSON.stringify(rec), function (row) {
       if (!row) { done(false); return; }
       var burst = '🧾 NEW ORDER #' + f.n + ' — ' + f.count + (f.count === 1 ? ' item' : ' items') + ' — ' + money(f.total) + ' — ' + tName + ' — for ' + f.forName;
-      insertMsg(f.wt, burst, function () { done(true); });
+      sideSend(f.wt, burst, function () { done(true); });
     });
   }
   function sqClearPad() {
@@ -2398,7 +2598,7 @@ function fetchRoom(room, limit) {
     insertMsg(roomStr, 'paged:' + JSON.stringify(marker), function () {});
     if (hero) {
       var who = (o && o.forName) ? String(o.forName) : 'the counter';
-      insertMsg('pager:' + encodeURIComponent(hero), '🍽️ ORDER READY — Order #' + n + ' for ' + who + ' is DONE and ready to serve.', function () {});
+      sideSend('pager:' + encodeURIComponent(hero), '🍽️ ORDER READY — Order #' + n + ' for ' + who + ' is DONE and ready to serve.', function () {});
     }
   }
 
@@ -2449,7 +2649,7 @@ function fetchRoom(room, limit) {
     if (cust.email) {
       var who = trim(o.forName || (o.cust && o.cust.name) || '') || 'Guest';
       var itemsTxt = (o.items || []).map(function (it) { return it.name + ' ×' + it.qty; }).join(', ');
-      insertMsg('pager:' + encodeURIComponent(cust.email), who + ' — your order is ready at ' + spEst() + '! ' + itemsTxt + ' · Order #' + o.n, function () {});
+      sideSend('pager:' + encodeURIComponent(cust.email), who + ' — your order is ready at ' + spEst() + '! ' + itemsTxt + ' · Order #' + o.n, function () {});
     }
   }
   /* POW-DRINKSREADY-END */
@@ -2624,13 +2824,13 @@ function fetchRoom(room, limit) {
     var who = trim(o.forName || (o.cust && o.cust.name) || '') || 'Guest';
     var msg = '🍸 Drinks made — Order #' + o.n + ' (' + who + ') is ready ' + dpStationPhrase() + '.';
     insertMsg(ordersRoom(cur), 'drinkspage:' + JSON.stringify({ v: 1, oid: oid, n: o.n, to: holder, by: myName, at: new Date().toISOString() }), function () {});
-    insertMsg('pager:' + encodeURIComponent(holder), msg, function () {});
+    sideSend('pager:' + encodeURIComponent(holder), msg, function () {});
     fetchRoom('pow:logins', 800).then(function (rows) {
       var recs = [];
       (rows || []).forEach(function (r) { var L = dpParseLogin(r.body); if (L && L.hero) recs.push(L); });
       var rec = dpPickLogin(recs, holder);
       if (!rec) return;
-      if (rec.email) insertMsg('pager:' + encodeURIComponent(rec.email), msg, function () {});
+      if (rec.email) sideSend('pager:' + encodeURIComponent(rec.email), msg, function () {});
       dpQueueAlert(holder, rec, msg, oid);
     }, function () {});
   }
@@ -2906,7 +3106,7 @@ function fetchRoom(room, limit) {
         spClosing[oid] = false;
         if (row2) {
           var taker = o.by || e.row.hero_name || '';
-          if (taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + o.n + ' is DONE — thank you!', function () {});
+          if (taker) sideSend('pager:' + encodeURIComponent(taker), '🧾 Order #' + o.n + ' is DONE — thank you!', function () {});
           powPageServerOnDone(rm, oid, o.n);
           pageGuestReady(e.row);
           pageServerDrinks(e.row);   /* POW-DRINKSPAGE: DONE pages the server — drinks made */
@@ -3699,7 +3899,7 @@ function fetchRoom(room, limit) {
     insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) {
       if (btn) btn.disabled = false;
       if (row) {
-        if (next === 'DONE' && taker) insertMsg('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
+        if (next === 'DONE' && taker) sideSend('pager:' + encodeURIComponent(taker), '🧾 Order #' + n + ' is DONE — thank you!', function () {});
         if (next === 'DONE') powPageServerOnDone(ordersRoom(cur), oid, n);
         if (next === 'DONE') pageGuestReady(powOrderRowById(oid));
         if (next === 'DONE') pageServerDrinks(powOrderRowById(oid));   /* POW-DRINKSPAGE: DONE pages the server — drinks made */
