@@ -370,12 +370,24 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (String(body || '').indexOf('layout:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(7));
-      if (!o || !Array.isArray(o.tables)) return null;
+      if (!o || (!Array.isArray(o.tables) && !Array.isArray(o.floors))) return null;
       var names = [], byLabel = {};
       if (Array.isArray(o.sections)) o.sections.forEach(function (s) { var n = trim(s); if (n) names.push(n); });
-      o.tables.forEach(function (t) {
-        if (t && t.label && t.section) byLabel[trim(t.label).toLowerCase()] = String(t.section);
-      });
+      function addTables(tables, floorName) {
+        (tables || []).forEach(function (t) {
+          if (t && t.label && t.section) {
+            var key = trim(t.label).toLowerCase();
+            if (!(key in byLabel)) byLabel[key] = String(t.section);
+            if (floorName) byLabel[(floorName + ' · ' + trim(t.label)).toLowerCase()] = String(t.section);
+          }
+        });
+      }
+      if (Array.isArray(o.floors)) {
+        /* several floors (Dec 8, 2026): sections resolve from every
+           floor's tables, under plain and "<Floor> · <Label>" names */
+        var multi = o.floors.length > 1;
+        o.floors.forEach(function (f) { if (f) addTables(f.tables, multi ? trim(f.name || '') : ''); });
+      } else addTables(o.tables, '');
       return { names: names, byLabel: byLabel };
     } catch (e) {}
     return null;
