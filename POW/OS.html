@@ -122,11 +122,33 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
    (pagehide), or any later OS load without the support params,
    restores the stash — the business never joins his switcher for
    good. A business whose slug names no entity record stops the visit
-   on the module's honest line: "That business could not be found." */
+   on the module's honest line: "That business could not be found."
+
+   THE MASTERS REGISTRY (Trevor, Dec 8, 2026): the Lead IT is not the
+   only support seat anymore. A POW MASTER — an account standing in
+   the masters registry (room pow:masters, body master: + JSON
+   {v:1, email, uid?, by, at}; the newest word per email stands, an
+   off:1 word revokes) — arms the same visit. This head script runs
+   before any library loads, so it arms a master visit on the
+   registry cache (powMastersCacheV1: {email, uid, at}, a day's
+   freshness) that the pow-master module stamps after its live
+   pow:masters read and the pow-support module refreshes on every
+   verified visit; the pow-support module then re-verifies the
+   standing LIVE against pow:masters before the visit stands, and
+   undoes the visit when the registry says no. A master visit also
+   sets window.__powMasterArmed, so the IT Editor's doors — tile and
+   card — stand for the visit: inside a visited business the master
+   works as its IT seat for customization (crew desktops + the doors
+   map), while password resets stay with the business's own leads
+   and payments stay the owner's own step. For anyone who is neither
+   the Lead IT nor a cached master, the three params are ignored
+   completely, exactly as before. */
 (function () {
   'use strict';
   var OWNER_UID = 'e8bbc177-7a02-4316-837b-bb84a2b971f8';
   var OWNER_EMAIL = 'trevormagicimagine@icloud.com';
+  var MASTER_CACHE_KEY = 'powMastersCacheV1';
+  var MASTER_CACHE_MAX = 24 * 60 * 60 * 1000; /* a day — the foot module re-verifies live */
   var STASH_KEY = 'powSupportStashV1';
   var NAME_KEY = 'powSupportNameV1';
   var SES_KEY = 'powSessionV1';
@@ -151,6 +173,17 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
     if (!u) return false;
     if (String(u.id || '') === OWNER_UID) return true;
     return String(u.email || '').toLowerCase() === OWNER_EMAIL;
+  }
+  /* A master arms on the registry cache alone (see the header): the
+     cached identity must be this very user, and the stamp fresh. */
+  function cachedMaster(u) {
+    if (!u) return false;
+    var c = null;
+    try { c = JSON.parse(localStorage.getItem(MASTER_CACHE_KEY) || 'null'); } catch (e) {}
+    if (!c || typeof c !== 'object') return false;
+    if (!c.at || (Date.now() - Number(c.at)) > MASTER_CACHE_MAX) return false;
+    if (c.uid && u.id && String(c.uid) === String(u.id)) return true;
+    return !!c.email && String(c.email).toLowerCase() === String(u.email || '').toLowerCase();
   }
   function readStash() {
     var raw = null;
@@ -207,13 +240,22 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
     window.__powSupport = null;
     return;
   }
-  if (!isOwnerUser(storedUser())) {
-    /* Not the Lead IT: the params grant nothing. If a stash for this
-       very visit is standing, the storage under it is support-scoped
-       and not this visitor's to keep — put the account's own back. */
-    if (stash && stash.slug === armed.slug && stash.code === armed.code) restoreStash(stash);
-    window.__powSupport = null;
-    return;
+  var su = storedUser();
+  var masterArmed = false;
+  if (!isOwnerUser(su)) {
+    /* Not the Lead IT — a POW master (Dec 8, 2026) may still arm the
+       visit on the registry cache; the pow-support module re-verifies
+       that standing live against pow:masters before the visit stands. */
+    if (cachedMaster(su)) {
+      masterArmed = true;
+    } else {
+      /* Neither seat: the params grant nothing. If a stash for this
+         very visit is standing, the storage under it is support-scoped
+         and not this visitor's to keep — put the account's own back. */
+      if (stash && stash.slug === armed.slug && stash.code === armed.code) restoreStash(stash);
+      window.__powSupport = null;
+      return;
+    }
   }
 
   if (!stash || stash.slug !== armed.slug || stash.code !== armed.code) {
@@ -247,6 +289,7 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
   try { localStorage.setItem(SES_KEY, JSON.stringify(ses)); } catch (e) {}
 
   window.__powSupport = { slug: armed.slug, code: armed.code, name: name, nameAtArm: name, state: 'arming' };
+  if (masterArmed) window.__powMasterArmed = true;
   window.addEventListener('pagehide', function () { var st = readStash(); if (st) restoreStash(st); });
   window.addEventListener('pageshow', function (ev) { if (ev && ev.persisted) { try { location.reload(); } catch (e) {} } });
 })();
@@ -594,9 +637,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
          desktop: crew desktops + the workplace doors map in one place. -->
     <a class="tile" id="tile-iteditor" href="#powItCard"><div class="ticon">🧰</div><div class="tname">IT Editor</div><div class="tjob">Crew desktops + workplace doors</div></a>
     <script>
-    /* ===== IT EDITOR — IT ONLY (Trevor, Dec 6, 2026) ===== */
+    /* ===== IT EDITOR — IT ONLY (Trevor, Dec 6, 2026) =====
+       Dec 8, 2026: a master visit (window.__powMasterArmed, set by the
+       support gate for a registry master only) keeps the door too —
+       inside the visited business the master works as its IT seat. */
     (function () {
-      if (window.__powRole === 'it') return;
+      if (window.__powRole === 'it' || window.__powMasterArmed) return;
       var t = document.getElementById('tile-iteditor');
       if (t && t.parentNode) t.parentNode.removeChild(t);
     })();
@@ -687,6 +733,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
 
+  <style id="pow-master-style">
+  /* 👑 MASTER — help a business: the panel's rows (Dec 8, 2026). */
+  .pmrow{border-top:1px solid var(--line);padding:.7rem 0}
+  .pmrow:first-child{border-top:none;padding-top:.2rem}
+  .pmname{font-weight:800;font-size:1.05rem}
+  .pmslug{opacity:.65;font-size:.82rem}
+  .pmflag{display:inline-block;border:1px solid currentColor;border-radius:999px;padding:.05rem .55rem;font-size:.76rem;font-weight:700;letter-spacing:.03em;margin-left:.45rem;white-space:nowrap}
+  </style>
+  <!-- ===== 👑 MASTER — help a business (Trevor, Dec 8, 2026) =====
+       The masters registry's panel: a POW master (pow:masters) sees
+       every business on the system and opens any of them as a support
+       visit — the Lead IT support door, widened to the registry. The
+       POW-MASTER module at the foot of the page runs it; for anyone
+       who is not a standing master the module removes this card
+       before it ever shows, and the card starts hidden regardless. -->
+  <div class="card" id="powMasterCard" style="display:none">
+    <h2>👑 Master — help a business</h2>
+    <p class="fineprint" id="powMasterLine" style="margin-top:0"></p>
+    <div id="powMasterList"><p class="fineprint">Reading the businesses&hellip;</p></div>
+    <div class="statusline" id="powMasterStatus"></div>
+    <p class="fineprint" style="margin-bottom:0">Opening a business is a support visit: its Power OS scopes to that business for the visit, and the 🛠️ Manage + 🧰 IT Editor consoles there shape its crew desktops and doors — your saves sign your own name. Payments stay the owner&rsquo;s own step: a master points, never saves payment settings.</p>
+  </div>
+
   <!-- ===== 🛠️ MANAGE — customize each crew member's desktop (Trevor, Dec 6, 2026) =====
        The lead seats' editor: an OWNER shapes managers and employees, a
        MANAGER shapes employees only. Saving writes an empdesk: record
@@ -746,9 +815,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="statusline" id="powItMapStatus"></div>
   </div>
   <script>
-  /* ===== IT EDITOR CARD — IT ONLY (Trevor, Dec 6, 2026) ===== */
+  /* ===== IT EDITOR CARD — IT ONLY (Trevor, Dec 6, 2026) =====
+     Dec 8, 2026: a master visit keeps the card, like the tile. */
   (function () {
-    if (window.__powRole === 'it') return;
+    if (window.__powRole === 'it' || window.__powMasterArmed) return;
     var c = document.getElementById('powItCard');
     if (c && c.parentNode) c.parentNode.removeChild(c);
   })();
@@ -2978,6 +3048,20 @@ label();
    · The workplace's own doors map (settings: doors, the customizer
      above) is untouched: it can only ever take a door away, for
      every seat alike, exactly as before.
+   · MASTER VISITS (Trevor, Dec 8, 2026): when a POW master (the
+     masters registry, pow:masters) is on a support visit — the
+     session flag carries support:1 and the support door stands —
+     this module treats the visit as the workplace's IT seat for
+     customization: the IT Editor builds (crew desktops + the doors
+     map, resolved to the VISITED workplace by the same kit/session
+     scoping the support door set), and Manage builds as it does for
+     the master's own owner seat. Two guardrails ride the visit: the
+     Manage card's RESET PASSWORD button is hidden and its handler
+     refuses — resets stay with the business's own leads — and every
+     save signs the master's own name (myName falls back to the
+     session's own hero, never the visited owner's). A master NOT on
+     a visit changes nothing here: their own workplace scopes exactly
+     as before, and no other seat's path moves at all.
    · WORKPLACE RESOLUTION rides the same precedence as the Assign
      repair: a device kit (galaWorkplacesV1) wins when present; else
      the signed-in account's own workplace (the session's entity
@@ -3061,6 +3145,8 @@ label();
   var empdeskBy = {};          /* email (lowercase) -> newest empdesk: record */
   var leadRole = {};           /* hero name (lowercase) -> {role, left} from lead: records */
   var discoveredRoom = null;   /* the account-discovered orders room ('' = none found) */
+  var masterMe = null;         /* my standing master: row from pow:masters, when I stand in the registry */
+  var masterVisit = false;     /* a registry master on a support visit (Dec 8, 2026) */
 
   function fetchRoom(room, limit) {
     return new Promise(function (res) {
@@ -3072,6 +3158,26 @@ label();
     });
   }
 
+  /* The masters registry, matched the pow-support module's way:
+     master: rows in pow:masters, the newest word per email standing,
+     an off:1 word revoking; a row matches me by email, or by uid
+     when the row carries one. */
+  function matchMaster(rows) {
+    var email = (me && me.email) ? String(me.email).toLowerCase() : '';
+    var uid = (me && me.id) || (SES && SES.uid) || '';
+    var decided = {};
+    var list = (rows || []).slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    for (var i = 0; i < list.length; i++) {
+      var o = jparse(list[i].body, 'master:');
+      if (!o) continue;
+      var oe = String(o.email || '').toLowerCase();
+      if (!oe || decided[oe]) continue;
+      decided[oe] = 1;
+      var hit = (oe === email) || (!!o.uid && !!uid && String(o.uid) === String(uid));
+      if (hit) return o.off ? null : o;
+    }
+    return null;
+  }
   function buildIdentity(rows) {
     var byEmail = {};
     rosterAll = [];
@@ -3269,6 +3375,7 @@ label();
     if (lead) lead.textContent = (role === 'owner' || role === 'it')
       ? 'You can shape any manager\u2019s or employee\u2019s desktop at this workplace — pick a person, leave the doors they get standing, and save.'
       : 'You can shape any employee\u2019s desktop at this workplace — pick a person, leave the doors they get standing, and save.';
+    if (lead && masterVisit) lead.textContent += ' You are visiting as a POW master: your saves sign your own name, and password resets stay with this business\u2019s own leads.';
     if (!people.length) {
       sel.innerHTML = '';
       var o = document.createElement('option'); o.textContent = 'No crew records yet'; sel.appendChild(o);
@@ -3282,6 +3389,7 @@ label();
       sel.appendChild(o);
     });
     var resetBtn = $('powManageReset');
+    if (masterVisit && resetBtn) resetBtn.style.display = 'none';   /* a master visit carries no password resets (Dec 8, 2026) */
     var pick = function () {
       edPerson = null;
       people.forEach(function (p) { if (p.email === sel.value) edPerson = p; });
@@ -3319,6 +3427,7 @@ label();
        not just by the picker: a manager resets employees only. */
     if (resetBtn) resetBtn.addEventListener('click', function () {
       if (!edPerson || !sb) return;
+      if (masterVisit) { if (st) st.textContent = 'Password resets stay with this business\u2019s own leads — a master visit never sends one.'; return; }
       if (role === 'manager' && edPerson.role !== 'employee') {
         if (st) st.textContent = 'Managers can reset an employee\u2019s password — ' + edPerson.hero + ' is a ' + edPerson.role + ', so this one is the owner\u2019s to send.';
         return;
@@ -3394,7 +3503,8 @@ label();
   }
   function buildItEditor() {
     var card = $('powItCard');
-    if (!card || role !== 'it') return;
+    if (!card) return;
+    if (role !== 'it' && !masterVisit) return;   /* a master visit builds it too (Dec 8, 2026) */
     var sel = $('powItWho'), st = $('powItStatus'), mapSt = $('powItMapStatus');
     var people = rosterAll.filter(function (p) { return p.role === 'manager' || p.role === 'employee'; });
     people.sort(function (a, b) {
@@ -3503,10 +3613,18 @@ label();
     }).then(function (loginRows) {
       buildIdentity(loginRows || []);
       var rooms = crewReadRooms();
-      return Promise.all(rooms.map(function (rm) { return fetchRoom(rm, 300); }));
+      var jobs = rooms.map(function (rm) { return fetchRoom(rm, 300); });
+      /* The masters registry rides last — and only on a support visit
+         (the one place this module needs it); other loads never read it. */
+      jobs.push((SES && SES.support === 1) ? fetchRoom('pow:masters', 200) : Promise.resolve(null));
+      return Promise.all(jobs);
     }).then(function (lists) {
+      var all = (lists || []).slice();
+      var mrows = all.length ? all.pop() : null;
+      masterMe = matchMaster(mrows || []);
+      masterVisit = !!masterMe && !!(SES && SES.support === 1) && !!window.__powSupport;
       var rows = [];
-      (lists || []).forEach(function (l) { rows = rows.concat(l || []); });
+      all.forEach(function (l) { rows = rows.concat(l || []); });
       buildCrew(rows);
       clearTimeout(safety);
       runScope();
@@ -4010,6 +4128,8 @@ html.light #powSupportMissing{background:#fff;color:#000}
   var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
   var OWNER_UID = 'e8bbc177-7a02-4316-837b-bb84a2b971f8';
   var OWNER_EMAIL = 'trevormagicimagine@icloud.com';
+  var MASTERS_ROOM = 'pow:masters';
+  var MASTER_CACHE_KEY = 'powMastersCacheV1';
   var STASH_KEY = 'powSupportStashV1';
   var NAME_KEY = 'powSupportNameV1';
   var SES_KEY = 'powSessionV1';
@@ -4045,12 +4165,45 @@ html.light #powSupportMissing{background:#fff;color:#000}
     window.__powSupport = null;
     try { location.replace('/POW/OS.html'); } catch (e) {}
   }
-  function paintBanner(name) {
+  /* The masters registry (Dec 8, 2026): master: rows in pow:masters,
+     the newest word per email standing, an off:1 word revoking. A row
+     matches the live user by email, or by uid when the row carries
+     one — the registry is keyed on email, so a row stands before the
+     account's uid is known. */
+  function matchMaster(rows, u) {
+    if (!u) return null;
+    var email = String(u.email || '').toLowerCase();
+    var uid = String(u.id || '');
+    var decided = {};
+    var list = (rows || []).slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    for (var i = 0; i < list.length; i++) {
+      var b = String(list[i].body || '');
+      if (b.indexOf('master:') !== 0) continue;
+      var o = null;
+      try { o = JSON.parse(b.slice(7)); } catch (e) {}
+      if (!o || typeof o !== 'object') continue;
+      var oe = String(o.email || '').toLowerCase();
+      if (!oe || decided[oe]) continue;
+      decided[oe] = 1;   /* rows arrive newest first — the first word per email is the truth */
+      var hit = (oe === email) || (!!o.uid && !!uid && String(o.uid) === uid);
+      if (hit) return o.off ? null : o;
+    }
+    return null;
+  }
+  function stampMasterCache(u) {
+    try { localStorage.setItem(MASTER_CACHE_KEY, JSON.stringify({ email: String(u.email || ''), uid: String(u.id || ''), at: Date.now() })); } catch (e) {}
+  }
+  function paintBanner(name, master) {
     if ($('powSupportBanner')) return;
     var b = document.createElement('div');
     b.id = 'powSupportBanner';
-    b.innerHTML = '<div class="psb-line">🛠️ LEAD IT TECH SUPPORT — ' + esc(name) + ' · Point of Work Systems</div>' +
-      '<div class="psb-sub">You are viewing as support, not a member. Entering support wrote no membership record, and this business leaves your switcher when you leave this page.</div>';
+    if (master) {
+      b.innerHTML = '<div class="psb-line">🛠️ MASTER SUPPORT — ' + esc(name) + ' · Point of Work Systems</div>' +
+        '<div class="psb-sub">You are helping this business as a POW master, not a member. Entering support wrote no membership record, your edits sign your own name, and this business leaves your switcher when you leave this page.</div>';
+    } else {
+      b.innerHTML = '<div class="psb-line">🛠️ LEAD IT TECH SUPPORT — ' + esc(name) + ' · Point of Work Systems</div>' +
+        '<div class="psb-sub">You are viewing as support, not a member. Entering support wrote no membership record, and this business leaves your switcher when you leave this page.</div>';
+    }
     var wrap = document.querySelector('.wrap');
     if (wrap) wrap.insertBefore(b, wrap.firstChild);
     else if (document.body) document.body.insertBefore(b, document.body.firstChild);
@@ -4070,32 +4223,310 @@ html.light #powSupportMissing{background:#fff;color:#000}
     var sb = window.supabase.createClient(SB_URL, SB_KEY);
     sb.auth.getSession().then(function (r) {
       var sess = r && r.data ? r.data.session : null;
-      if (!isOwnerUser(sess && sess.user)) { denyVisit(); return; }
-      sb.from('chat_messages').select('id,body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: false }).limit(800).then(function (rr) {
-        var rows = (rr && rr.data) || [], ent = null;
-        for (var i = 0; i < rows.length; i++) {
-          var b = String(rows[i].body || '');
-          if (b.indexOf('entity:') !== 0) continue;
-          try {
-            var o = JSON.parse(b.slice(7));
-            if (o && slug(o.slug || o.name) === SUP.slug) { ent = o; break; }
-          } catch (e) {}
-        }
-        if (!ent) { notFound(); return; }
-        var name = String(ent.name || SUP.slug);
-        SUP.name = name;
-        SUP.state = 'active';
-        paintBanner(name);
-        if (SUP.nameAtArm !== name) {
-          try { sessionStorage.setItem(NAME_KEY, JSON.stringify({ slug: SUP.slug, name: name })); } catch (e) {}
-          try { location.replace(location.href); } catch (e) {}
-        }
-      }, function () { notFound(); });
+      var user = sess && sess.user;
+      if (isOwnerUser(user)) { verifyEntity(sb, null); return; }
+      /* POW MASTER (Dec 8, 2026): not the Lead IT — the visit stands
+         only if the live session stands in the masters registry
+         (pow:masters), read live here. The head gate's cache only
+         ever armed the visit; this read is the verdict. */
+      sb.from('chat_messages').select('id,body,created_at').eq('room', MASTERS_ROOM).order('created_at', { ascending: false }).limit(200).then(function (mr) {
+        var m = matchMaster((mr && mr.data) || [], user);
+        if (!m) { denyVisit(); return; }
+        window.__powMasterVisit = { email: String(user.email || ''), uid: String(user.id || '') };
+        stampMasterCache(user);
+        verifyEntity(sb, m);
+      }, function () { denyVisit(); });
     }, function () { denyVisit(); });
+  }
+  function verifyEntity(sb, masterRow) {
+    sb.from('chat_messages').select('id,body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: false }).limit(800).then(function (rr) {
+      var rows = (rr && rr.data) || [], ent = null;
+      for (var i = 0; i < rows.length; i++) {
+        var b = String(rows[i].body || '');
+        if (b.indexOf('entity:') !== 0) continue;
+        try {
+          var o = JSON.parse(b.slice(7));
+          if (o && slug(o.slug || o.name) === SUP.slug) { ent = o; break; }
+        } catch (e) {}
+      }
+      if (!ent) { notFound(); return; }
+      var name = String(ent.name || SUP.slug);
+      SUP.name = name;
+      SUP.state = 'active';
+      paintBanner(name, !!masterRow);
+      if (SUP.nameAtArm !== name) {
+        try { sessionStorage.setItem(NAME_KEY, JSON.stringify({ slug: SUP.slug, name: name })); } catch (e) {}
+        try { location.replace(location.href); } catch (e) {}
+      }
+    }, function () { notFound(); });
   }
   boot();
 })();
 </script>
+
+<script id="pow-master">
+/* ===== 👑 POW MASTER — help a business (Trevor, Dec 8, 2026) =====
+   The masters registry's panel on the Power OS. A POW MASTER — an
+   account standing in the registry (room pow:masters, body
+   master: + JSON {v:1, email, uid?, by, at}; the newest word per
+   email stands, an off:1 word revokes) — can step into ANY business
+   or organization on the system during its setup and help make its
+   Power OS a customized solution:
+
+   · THE PANEL (this module): the card below the desktop lists every
+     business in the directory (pow:entities) with its owner, its
+     membership standing (pow:members) and a NEEDS SETUP flag when a
+     business is brand new — no tier yet, no activity yet, or an
+     orders room with neither a settings: nor a menu: record in it.
+     Each business carries the support door — the fleet's own
+     /POW/OS.html?wp=<slug>&code=<code>&support=1, its code read out
+     of the business's orders room name (the Owners Registry's own
+     way; a join code lives on the creating device, and no code is
+     ever guessed). For anyone who is not a standing master this
+     module removes the card before it ever shows — the card starts
+     hidden regardless, and a failed registry read fails closed.
+   · THE VISIT: the support door scopes the whole OS to the business
+     for the visit (the pow-support-gate + pow-support machinery,
+     widened to the registry by this build). Inside the visit the
+     master works as the business's IT seat for customization: the
+     🛠️ Manage console shapes crew desktops and the 🧰 IT Editor
+     shapes desktops + the workplace doors map — every save an
+     empdesk: / settings: record in the business's own rooms, signed
+     with the master's own hero name, never the owner's.
+   · GUARDRAILS (Trevor's standing laws): payments stay the owner's
+     own step — this panel carries no payment surface at all, and the
+     doors-map save writes the settings record whole exactly as the
+     IT Editor always has, its payment words riding along unedited;
+     password resets stay with the business's own leads (the Manage
+     card hides its reset button on a master visit and its handler
+     refuses); NO SPYING stands — the master sees a workplace's
+     setup and work records only in the course of helping it, the IT
+     seat's existing reach.
+   · THE CACHE: this module also keeps the registry cache
+     (powMastersCacheV1: {email, uid, at}) the head support gate arms
+     master visits on — stamped here after the live read, refreshed
+     by the pow-support module on every verified visit, and cleared
+     when the signed-in account no longer stands in the registry. */
+(function () {
+  'use strict';
+  var card = document.getElementById('powMasterCard');
+  if (!card) return;
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var MASTERS_ROOM = 'pow:masters';
+  var CACHE_KEY = 'powMastersCacheV1';
+
+  function $(id) { return document.getElementById(id); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function removeCard() { if (card && card.parentNode) card.parentNode.removeChild(card); }
+
+  /* The registry match — the pow-support module's own rule: master:
+     rows, the newest word per email standing, an off:1 word revoking;
+     a row matches by email, or by uid when the row carries one. */
+  function matchMaster(rows, u) {
+    if (!u) return null;
+    var email = String(u.email || '').toLowerCase();
+    var uid = String(u.id || '');
+    var decided = {};
+    var list = (rows || []).slice().sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
+    for (var i = 0; i < list.length; i++) {
+      var o = jparse(list[i].body, 'master:');
+      if (!o) continue;
+      var oe = String(o.email || '').toLowerCase();
+      if (!oe || decided[oe]) continue;
+      decided[oe] = 1;
+      var hit = (oe === email) || (!!o.uid && !!uid && String(o.uid) === uid);
+      if (hit) return o.off ? null : o;
+    }
+    return null;
+  }
+  function stampCache(u) {
+    try { localStorage.setItem(CACHE_KEY, JSON.stringify({ email: String(u.email || ''), uid: String(u.id || ''), at: Date.now() })); } catch (e) {}
+  }
+  function clearCacheFor(u) {
+    try {
+      var c = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null');
+      if (c && ((c.email && String(c.email).toLowerCase() === String(u.email || '').toLowerCase()) || (c.uid && u.id && String(c.uid) === String(u.id)))) localStorage.removeItem(CACHE_KEY);
+    } catch (e) {}
+  }
+
+  var sb = null;
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      if (!sb || !room) { res(null); return; }
+      try {
+        sb.from('chat_messages').select('id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 200)
+          .then(function (x) { res((x && x.data) || []); }, function () { res(null); });
+      } catch (e) { res(null); }
+    });
+  }
+
+  /* ---------- the registry words (the Owners Registry's own) ---------- */
+  var TIER_NAMES = { starter: 'Starter', business: 'Business', enterprise: 'Enterprise' };
+  function tierName(k) { return TIER_NAMES[String(k || '').toLowerCase()] || ''; }
+  function money(cents) {
+    var c = Math.round(+cents || 0), neg = c < 0; if (neg) c = -c;
+    var d = Math.floor(c / 100), r = c % 100;
+    var ds = String(d).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+    return (neg ? '-$' : '$') + ds + (r ? '.' + (r < 10 ? '0' : '') + r : '');
+  }
+  function fmtDayCT(ts) {
+    try { return new Date(ts).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'long', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; }
+  }
+  function fmtWhen(ts) {
+    try { return new Date(ts).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'long', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit', timeZoneName: 'short' }); } catch (e) { return ''; }
+  }
+  function statusOf(b, now) {
+    var m = b.member;
+    if (!m) return { key: 'none', text: 'NO TIER YET' };
+    if (m.trial) {
+      return m.trialEnds > now
+        ? { key: 'trial', text: 'TRIAL — ends ' + fmtDayCT(m.trialEnds) }
+        : { key: 'trialx', text: 'TRIAL — ended ' + fmtDayCT(m.trialEnds) };
+    }
+    return { key: 'paid', text: 'PAID' };
+  }
+  function pickEntities(rows) {
+    var bySlug = {}, out = [];
+    (rows || []).forEach(function (r) {
+      var o = jparse(r.body, 'entity:');
+      if (!o) return;
+      var sl = slug(o.slug || o.name || '');
+      if (!sl || bySlug[sl]) return;   /* rows arrive newest first — the first word per slug stands */
+      bySlug[sl] = 1;
+      out.push({ name: String(o.name || sl), slug: sl, ownerHero: String(o.ownerHero || ''), ownerUid: String(o.ownerUid || ''), at: Number(o.at) || 0 });
+    });
+    return out;
+  }
+  function pickMembers(rows) {
+    var bySlug = {};
+    (rows || []).forEach(function (r) {
+      var o = jparse(r.body, 'member:');
+      if (!o || !o.entitySlug) return;
+      var sl = slug(o.entitySlug);
+      if (!sl || bySlug[sl]) return;
+      bySlug[sl] = { entitySlug: sl, ownerHero: String(o.ownerHero || ''), ownerEmail: String(o.ownerEmail || ''), tier: String(o.tier || '').toLowerCase(), price: +o.price || 0, trial: o.trial ? 1 : 0, trialEnds: +o.trialEnds || 0, at: +o.at || 0 };
+    });
+    return bySlug;
+  }
+  /* A business's join code survives server-side in one place only:
+     its orders room name — the Owners Registry's own read. */
+  function resolveCode(slugv) {
+    return new Promise(function (res) {
+      if (!sb || !slugv) { res(''); return; }
+      try {
+        sb.from('chat_messages').select('room').like('room', 'orders:' + slugv + ':%').limit(5).then(function (r) {
+          var rows = (r && r.data) || [], pre = 'orders:' + slugv + ':';
+          for (var i = 0; i < rows.length; i++) {
+            var room = String((rows[i] && rows[i].room) || '');
+            if (room.indexOf(pre) === 0 && room.length > pre.length) { res(room.slice(pre.length)); return; }
+          }
+          res('');
+        }, function () { res(''); });
+      } catch (e) { res(''); }
+    });
+  }
+  function probeRoom(room) {
+    return fetchRoom(room, 400).then(function (rows) {
+      var hasSettings = false, hasMenu = false;
+      (rows || []).forEach(function (r) {
+        if (String(r.body || '').indexOf('settings:') === 0) hasSettings = true;
+        if (String(r.body || '').indexOf('menu:') === 0) hasMenu = true;
+      });
+      return { hasSettings: hasSettings, hasMenu: hasMenu };
+    });
+  }
+  function setupReasons(b) {
+    var out = [];
+    if (!b.member) out.push('no tier yet');
+    if (!b.code) out.push('no activity yet — the join code lives on the owner\u2019s device');
+    else if (!b.hasSettings && !b.hasMenu) out.push('no settings or menu yet');
+    return out;
+  }
+
+  function render(list, membersBy) {
+    var box = $('powMasterList'), st = $('powMasterStatus'), line = $('powMasterLine');
+    if (!box) return;
+    var now = Date.now();
+    var sup = window.__powSupport || null;
+    var hero = '';
+    try { var ses = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (ses && ses.hero) hero = String(ses.hero); } catch (e) {}
+    if (line) line.textContent = 'Signed in as a POW master' + (hero ? ' — ' + hero : '') + '. Pick a business to help: open it as a support visit, then shape its crew desktops (🛠️ Manage) and its doors (🧰 IT Editor) and walk it through setup.' + (sup ? ' You are on a support visit to ' + (sup.name || sup.slug) + ' right now.' : '');
+    var flagged = 0;
+    var html = list.map(function (b) {
+      var m = membersBy[b.slug] || null;
+      b.member = m;
+      var reasons = setupReasons(b);
+      if (reasons.length) flagged++;
+      var stt = statusOf(b, now);
+      var tierLine = m
+        ? esc(tierName(m.tier)) + ' · ' + esc(money(m.price)) + '/mo · <b>' + esc(stt.text) + '</b>'
+        : '<b>NO TIER YET</b> — no membership record for this business yet';
+      var owner = b.ownerHero || (m && m.ownerHero) || '';
+      var email = (m && m.ownerEmail) || '';
+      var door = b.code
+        ? '<div class="btnrow"><a class="btn small" href="/POW/OS.html?wp=' + encodeURIComponent(b.slug) + '&code=' + encodeURIComponent(b.code) + '&support=1">🛠️ OPEN AS MASTER SUPPORT</a>' + (sup && sup.slug === b.slug ? '<span class="fineprint" style="align-self:center">— you are here</span>' : '') + '</div>'
+        : '<div class="btnrow"><button type="button" class="btn small ghost" disabled style="opacity:.55;cursor:default">No activity yet — join code lives on the owner\u2019s device</button></div>';
+      return '<div class="pmrow">' +
+        '<div><span class="pmname">🏢 ' + esc(b.name) + '</span>' + (reasons.length ? '<span class="pmflag">⚠ NEEDS SETUP — ' + esc(reasons.join(' · ')) + '</span>' : '') + '</div>' +
+        '<div class="pmslug mono">' + esc(b.slug) + '</div>' +
+        (owner ? '<p style="margin:.2rem 0">Owner: <b>' + esc(owner) + '</b>' + (email ? ' · ' + esc(email) : '') + '</p>' : '') +
+        '<p style="margin:.2rem 0">' + tierLine + '</p>' +
+        (b.at ? '<p class="fineprint" style="margin:.35rem 0 0">Signed up ' + esc(fmtWhen(b.at)) + '</p>' : '') +
+        door +
+        '</div>';
+    });
+    box.innerHTML = html.length ? html.join('') : '<p class="empty">No businesses have signed up yet — the panel fills the moment the first owner creates a business.</p>';
+    if (st) st.textContent = list.length + (list.length === 1 ? ' business' : ' businesses') + (flagged ? ' · ' + flagged + ' flagged needs setup' : ' · none flagged needs setup');
+  }
+
+  function loadPanel() {
+    Promise.all([fetchRoom('pow:entities', 800), fetchRoom('pow:members', 800)]).then(function (lists) {
+      var list = pickEntities(lists[0] || []);
+      var membersBy = pickMembers(lists[1] || []);
+      list.sort(function (a, b) { return (b.at || 0) - (a.at || 0); });   /* newest sign-up first */
+      return Promise.all(list.map(function (b) {
+        return resolveCode(b.slug).then(function (code) {
+          b.code = code;
+          if (!code) { b.hasSettings = false; b.hasMenu = false; return; }
+          return probeRoom('orders:' + b.slug + ':' + code).then(function (p) { b.hasSettings = p.hasSettings; b.hasMenu = p.hasMenu; });
+        });
+      })).then(function () { render(list, membersBy); });
+    });
+  }
+
+  /* ---------- boot (the family's way: wait for the sign-in library) ---------- */
+  var tries = 0;
+  var timer = setInterval(function () {
+    tries++;
+    if (tries > 24) { clearInterval(timer); removeCard(); return; }
+    if (!(window.supabase && window.supabase.createClient)) return;
+    clearInterval(timer);
+    try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { removeCard(); return; }
+    var sessP;
+    try { sessP = sb.auth.getSession(); } catch (e) { sessP = null; }
+    Promise.resolve(sessP).then(function (r) {
+      var user = (r && r.data && r.data.session && r.data.session.user) || null;
+      if (!user) { removeCard(); return; }
+      fetchRoom(MASTERS_ROOM, 200).then(function (rows) {
+        var m = matchMaster(rows || [], user);
+        if (!m) { clearCacheFor(user); removeCard(); return; }
+        stampCache(user);
+        window.__powMaster = { email: String(user.email || ''), uid: String(user.id || '') };
+        card.style.display = '';
+        loadPanel();
+      });
+    }, function () { removeCard(); });
+  }, 250);
+})();
+</script>
+
 
 <!-- POW-COMMSLAYER-START · POW COMMS LAYER 1.0 · Dec 6, 2026 — Trevor's design (voice, Dec 6, 09:44–09:46 CT):
      the walkie-talkie CARRIES with the signed-in crew member through the whole site on their station —
