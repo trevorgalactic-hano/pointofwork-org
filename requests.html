@@ -585,6 +585,31 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     applyItem(upd);
     return mv;
   }
+  /* the drop date's arithmetic (Dec 8, 2026 — the same words the
+     Inventory page speaks): the sort key is the needBy day; a
+     dateless older request sorts by its filed day; the flags read
+     against today and never stand on a confirmed drop. */
+  function todayKey() { return dayKey(new Date()); }
+  function reqDueKey(q) {
+    if (q && q.needBy) return q.needBy;
+    var d = q && q.at ? new Date(q.at) : null;
+    return (d && !isNaN(d.getTime())) ? dayKey(d) : todayKey();
+  }
+  function reqDueFlag(q) {
+    if (!q || !q.needBy || reqConfirmById[q.id]) return '';
+    var t = todayKey();
+    if (q.needBy < t) return ' · 🔴 <b>OVERDUE</b>';
+    if (q.needBy === t) return ' · 🟠 <b>DUE TODAY</b>';
+    return '';
+  }
+  function reqDateMeta(q) {
+    return q.needBy ? ' · 🗓️ Deliver drop on <b>' + esc(fmtDayKey(q.needBy)) + '</b>' + reqDueFlag(q) : '';
+  }
+  function reqByNeed(a, b) {
+    var ka = reqDueKey(a), kb = reqDueKey(b);
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0);
+  }
   function fmtDayKey(k) {
     var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(k || ''));
     if (!m) return String(k || '');
@@ -884,13 +909,13 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (!cur || !loaded) { board.innerHTML = '<p class="empty">Reading your requests…</p>'; return; }
     if (myLeadRole) { board.innerHTML = '<p class="empty">Leads file and assign requests on the Inventory page — the forms that stand here belong to the crew member each request is assigned to.</p>'; return; }
     var all = Object.keys(reqsById).map(function (id) { return reqsById[id]; }).filter(function (q) { return reqAssignedToMe(q); });
-    all.sort(function (a, b) { return String(b.at || '') < String(a.at || '') ? -1 : (String(b.at || '') > String(a.at || '') ? 1 : 0); });
+    all.sort(reqByNeed);
     if (!all.length) { board.innerHTML = '<p class="empty">No requests are assigned to you right now — when a lead assigns one, its form stands here, ready to pick and drop.</p>'; return; }
     var h = '';
     all.forEach(function (q) {
       var stt = reqStatus(q);
       h += '<div class="moverow"><div class="mvtop"><span class="mvkind">' + esc(reqItemsText(q)) + '</span><span>→ ' + esc(q.where || '') + '</span></div>' +
-        '<div class="mvmeta">asked by <b>' + esc(q.by || '—') + '</b> · ' + esc(fmtWhen(q.at)) + (q.note ? ' · “' + esc(q.note) + '”' : '') + (q.needBy ? ' · ⏰ Needed by <b>' + esc(fmtDayKey(q.needBy)) + '</b>' : '') + '</div>';
+        '<div class="mvmeta">asked by <b>' + esc(q.by || '—') + '</b> · ' + esc(fmtWhen(q.at)) + (q.note ? ' · “' + esc(q.note) + '”' : '') + reqDateMeta(q) + '</div>';
       if (stt.key === 'done') {
         var cf = reqConfirmById[q.id];
         h += '<div class="mvmeta">📥 <b>Dropped</b> by <b>' + esc(stt.rec.by || '—') + '</b>, ' + esc(fmtWhen(stt.rec.at)) +
@@ -911,6 +936,8 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         }
       } else if (stt.key === 'assigned') {
         h += '<div class="mvmeta">📦 <b>Assigned</b> to <b>' + esc((stt.rec.to || []).join(', ')) + '</b> · by ' + esc(stt.rec.by || '—') + ', ' + esc(fmtWhen(stt.rec.at)) + '</div>';
+        if (q.needBy) h += '<div class="mvmeta">🗓️ <b>Deliver drop on ' + esc(fmtDayKey(q.needBy)) + '</b>' + reqDueFlag(q) + ' — pick it and drop it by that day.</div>';
+        if (Array.isArray(q.orderedLines) && q.orderedLines.length) h += '<div class="mvmeta">📦 Shortfall ordered — arrives with stock order.</div>';
         h += '<div class="invform"><div class="fld"><label><b>Picked</b> — how many you actually pick off the shelf and load for the drop-off, counted the way each line asks — cases, pallets, or single items (the request stands beside each line)</label>';
         (q.items || []).forEach(function (ln, i) {
           var it = shelfItemByName(ln.name);
