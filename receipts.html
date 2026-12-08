@@ -692,6 +692,36 @@ function fetchRoom(room, limit) {
   $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; });
   $('sheetPrint').addEventListener('click', function () { window.print(); });
   $('sheetOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
+  /* 🛍️ THE STORE rides the receipt (Trevor, Dec 7, 2026, 18:47 CST):
+     when this business's store has a product standing, the receipt
+     carries its store link in the SETTLE YOUR TAB style — the guest
+     taps through to the business's own public store at /store. No
+     products standing — no line, never a dead link. Products are the
+     prod: records in this same room; newest per id wins, a prod-del:
+     retires the id (the fleet's record law). */
+  function rcStoreSlug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function rcStoreHasProducts() {
+    var del = {}, done = {}, found = false;
+    for (var i = 0; i < roomRows.length; i++) {
+      var b = (roomRows[i] && roomRows[i].body) || '';
+      if (b.indexOf('prod-del:') === 0) { try { var d = JSON.parse(b.slice(9)); if (d && d.id) del[d.id] = 1; } catch (e) {} continue; }
+      if (b.indexOf('prod:') !== 0 || found) continue;
+      try { var p = JSON.parse(b.slice(5)); } catch (e) { continue; }
+      if (!p || !p.id || done[p.id]) continue; done[p.id] = 1;
+      if (!del[p.id] && p.active !== 0) found = true;
+    }
+    return found;
+  }
+  function rcStoreLink() {
+    if (!cur) return '';
+    return location.origin + '/store?wp=' + encodeURIComponent(rcStoreSlug(cur.est || cur.name || cur.channel)) + '&ch=' + encodeURIComponent(rcStoreSlug(cur.channel || cur.name || cur.est)) + '&code=' + encodeURIComponent(trim(cur.code));
+  }
+  function rcStoreReceiptLines(o, oid, srec) {
+    if (!o || !cur) return [];
+    if (srec && srec.st === 'VOID') return [];
+    if (!rcStoreHasProducts()) return [];
+    return ['--------------------------------', '🛍️ Shop ' + (cur.est || 'this business') + ' merchandise', 'Shop here: ' + rcStoreLink()];
+  }
   function buildReceipt(e, srec) {
     var o = e.o, L = [];
     L.push('POW POS · POW by Totally New Technologies');
@@ -721,6 +751,8 @@ function fetchRoom(room, limit) {
     if (srec && srec.st === 'VOID') L.push('🚫 VOID — ' + (srec.reason || 'no reason given'));
     var stlLines = rcStlReceiptLines(o, e.row.id, srec);
     for (var sli = 0; sli < stlLines.length; sli++) L.push(stlLines[sli]);
+    var storeLines = rcStoreReceiptLines(o, e.row.id, srec);
+    for (var sti = 0; sti < storeLines.length; sti++) L.push(storeLines[sti]);
     L.push('--------------------------------');
     L.push('Thank you! 🇺🇸');
     return L.join('\n');
@@ -818,7 +850,7 @@ function fetchRoom(room, limit) {
     paper.appendChild(cv);
     try { if (!rcStlDrawQR(cv, inf.link)) cv.style.display = 'none'; } catch (err) { cv.style.display = 'none'; }
   }
-  window.__powSettleLink = { info: rcStlInfo, lines: rcStlReceiptLines, paypalLink: rcStlPaypalLink, settings: rcStlSettings, tabLink: rcTabLink, receipt: buildReceipt, show: showReceiptSheet,
+  window.__powSettleLink = { info: rcStlInfo, lines: rcStlReceiptLines, paypalLink: rcStlPaypalLink, settings: rcStlSettings, tabLink: rcTabLink, receipt: buildReceipt, show: showReceiptSheet, storeLines: rcStoreReceiptLines, storeLink: rcStoreLink, storeHas: rcStoreHasProducts,
     setFixtureState: function (s) { if (!s) return; if (s.rows) roomRows = s.rows; if (s.kit) cur = s.kit; rcStlSettingsOverride = s.settings || null; } };
   function buildDaySummary(st) {
     var L = [];
