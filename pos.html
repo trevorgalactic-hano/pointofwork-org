@@ -214,6 +214,10 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .modchip{font:inherit;font-size:.95rem;font-weight:700;border-radius:999px;padding:.42rem .85rem;cursor:pointer;border:1.5px solid var(--dim);background:transparent;color:var(--dim)}
 .modchip.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
 .modchip.on::before{content:'\2713  '}
+.sectiles{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.6rem}
+.sectile{font:inherit;font-size:.92rem;font-weight:700;border-radius:999px;padding:.42rem .9rem;cursor:pointer;border:1.5px solid var(--dim);background:transparent;color:var(--dim)}
+.sectile.on{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+.improw.impsec span{color:var(--gold);font-weight:700}
 .padtotal{display:flex;justify-content:space-between;align-items:baseline;font-size:1.15rem;margin-top:.7rem;color:#fff}
 .padtotal .amt{color:var(--gold);font-weight:800;font-size:1.35rem}
 .ordrow{padding:.65rem .2rem;border-bottom:1px solid var(--line)}
@@ -489,6 +493,10 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
       <h3>⭐ Top sellers today — one tap rings them</h3>
       <div id="posMagicTop" class="menugrid"></div>
       <p class="empty" id="posMagicTopEmpty">No sales yet today — the day's top sellers land here as orders ring up.</p>
+      <!-- POW-MENUSEC · Dec 8, 2026 — Trevor's order: a larger menu opens on section
+           tiles; tapping one shows that section's items. A menu with no sections on it
+           keeps the flat full grid, exactly as before — the tiles simply never stand. -->
+      <div id="posMenuSections" class="sectiles" style="display:none"></div>
       <div id="posMenuGrid" class="menugrid"></div>
       <p class="empty" id="posMenuEmpty" style="display:none">No menu yet for this workplace. Add the first items below — the whole crew sells from the same menu.</p>
       <h3>🛠️ Work the menu</h3>
@@ -504,6 +512,9 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
         <div class="f-name"><input type="text" id="posItemIng" maxlength="600" placeholder="🧂 Toppings / ingredients — comma list, e.g. Lettuce, Tomato, Onion, Bacon" autocomplete="off"></div>
         <div class="f-name"><input type="text" id="posItemOn" maxlength="600" placeholder="On it standard — comma list (blank = all of them)" autocomplete="off"></div>
       </div>
+      <div class="addrow" style="margin-top:.45rem">
+        <div class="f-name"><input type="text" id="posItemSection" maxlength="40" placeholder="🗂️ Menu section — optional, e.g. Drinks (a big menu opens on section tiles)" autocomplete="off"></div>
+      </div>
       <p class="fineprint" style="margin:.3rem 0 0">🧂 Ingredients are optional. Add them and the register — and your guests on their own phones — can take toppings off or add them when ordering. They never change the price. For an item already on the menu, set its list from its 🧂 Ingredients button in the list above.</p>
       <div class="quickrow" id="posQuick">
         <button type="button" data-q="Coffee">Coffee</button>
@@ -513,8 +524,8 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
         <button type="button" data-q="Cookie">Cookie</button>
       </div>
       <div class="fld" style="margin-top:1rem">
-        <label for="posImportText"><b>📥 Import a menu</b> — paste the list here, one item per line, like <i>Taco Pizza Slice — 4.50</i> (a hyphen, a comma, or a $ price works too), or pick a CSV file with name,price rows. Nothing saves until you preview it and choose how it lands.</label>
-        <textarea id="posImportText" rows="6" placeholder="Taco Pizza Slice — 4.50&#10;Coffee - 2.00&#10;Garden Salad, 6.00&#10;Cookie $1.50" autocomplete="off"></textarea>
+        <label for="posImportText"><b>📥 Import a menu</b> — paste the list here, one item per line, like <i>Taco Pizza Slice — 4.50</i> (a hyphen, a comma, or a $ price works too), or pick a CSV file with name,price rows. Start a section with a line ending in a colon, like <i>Drinks:</i> — the items under it land in that section. Nothing saves until you preview it and choose how it lands.</label>
+        <textarea id="posImportText" rows="6" placeholder="Drinks:&#10;Taco Pizza Slice — 4.50&#10;Coffee - 2.00&#10;Garden Salad, 6.00&#10;Cookie $1.50" autocomplete="off"></textarea>
       </div>
       <div>
         <button class="btn small ghost" id="posImportFileBtn" type="button">📄 Choose a CSV file</button>
@@ -867,6 +878,9 @@ function fetchRoom(room, limit) {
    Everything rides the workplace's orders room, orders:<slug>:<code> (the kit's
    channel slug + code — the same tail as points:<slug>:<code> and crew:<slug>:<code>):
      menu:   {v, items:[{name, price}], tax, by, at}  — latest wins; the tax rate rides it
+             an item may also carry section:'<plain name>' (POW-MENUSEC,
+             Dec 8, 2026): when any item names one, the register's menu
+             opens on section tiles — one tap shows that section's items.
              an item may also carry ing:[…] + on:[…] (POW-MODS, Dec 6, 2026):
              every topping/ingredient that can be on the item, and the
              subset that comes on it standard. Tapping such an item opens
@@ -1034,6 +1048,19 @@ function fetchRoom(room, limit) {
     named.forEach(function (g) { var c = low[g.toLowerCase()]; if (c && out.indexOf(c) < 0) out.push(c); });
     return out;
   }
+  /* ---------- 🗂️ POW-MENUSEC helpers (Dec 8, 2026 — Trevor's order: a
+     larger menu opens on section tiles). An item may carry
+     section:'<plain name>'. The tiles stand only when the menu carries
+     sections: one per section, in menu order, plus All items. Items with
+     no section stand under All items only — no invented bucket. Sections
+     organize the menu; they never ride an order line. ---------- */
+  function itemSection(it) { var s = it ? trim(String(it.section == null ? '' : it.section)).slice(0, 40) : ''; return s; }
+  function menuSectionNames() {
+    var out = [], seen = {};
+    menuItems.forEach(function (it) { var s = itemSection(it); if (s && !seen[s]) { seen[s] = 1; out.push(s); } });
+    return out;
+  }
+  var menuSection = '';   /* the section tile standing picked — '' = All items */
   function modsOf(line) { return (line && line.mods && ((line.mods.removed || []).length || (line.mods.added || []).length)) ? line.mods : null; }
   function modsSig(m) { return m ? ('R:' + (m.removed || []).join('|') + ' A:' + (m.added || []).map(function (a) { return a.name; }).join('|')) : ''; }
   function modsText(m) {
@@ -1052,7 +1079,7 @@ function fetchRoom(room, limit) {
   /* ---------- record parsing ---------- */
   function parseMenuRec(body) {
     if (String(body || '').indexOf('menu:') !== 0) return null;
-    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; var ing = cleanIngList(i.ing); if (ing) { it.ing = ing; it.on = itemOn(i, ing); } return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
+    try { var o = JSON.parse(String(body).slice(5)); if (o && Array.isArray(o.items)) return { items: o.items.filter(function (i) { return i && i.name; }).map(function (i) { var it = { name: String(i.name), price: round2(i.price) }; if (typeof i.img === 'string' && i.img.indexOf('data:image/') === 0 && i.img.length <= 300000) it.img = i.img; var sec = trim(String(i.section == null ? '' : i.section)).slice(0, 40); if (sec) it.section = sec; var ing = cleanIngList(i.ing); if (ing) { it.ing = ing; it.on = itemOn(i, ing); } return it; }), tax: (typeof o.tax === 'number' && o.tax >= 0) ? round2(o.tax) : 0 }; } catch (e) {}
     return null;
   }
   function parseOrder(body) {
@@ -1793,13 +1820,33 @@ function fetchRoom(room, limit) {
     var grid = $('posMenuGrid'), mg = $('posMenuManage');
     grid.innerHTML = ''; mg.innerHTML = '';
     $('posMenuEmpty').style.display = menuItems.length ? 'none' : 'block';
+    /* 🗂️ POW-MENUSEC: the section tiles — they stand only when the menu
+       carries sections; a picked section that no longer stands falls back
+       to All items. The manage list below always shows every item. */
+    var secBox = $('posMenuSections'), secNames = menuSectionNames();
+    if (secNames.length && secNames.indexOf(menuSection) < 0) menuSection = '';
+    if (!secNames.length) menuSection = '';
+    secBox.innerHTML = '';
+    secBox.style.display = secNames.length ? 'flex' : 'none';
+    if (secNames.length) {
+      var mkTile = function (label, val) {
+        var t = document.createElement('button');
+        t.type = 'button'; t.className = 'sectile' + (menuSection === val ? ' on' : '');
+        t.textContent = label;
+        t.setAttribute('aria-pressed', menuSection === val ? 'true' : 'false');
+        t.addEventListener('click', function () { menuSection = val; renderMenu(); });
+        secBox.appendChild(t);
+      };
+      mkTile('🍽️ All items', '');
+      secNames.forEach(function (s) { mkTile('🗂️ ' + s, s); });
+    }
     menuItems.forEach(function (it, idx) {
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'mitem';
       var q = padQty(it.name);
       b.innerHTML = itemImgHtml(it) + '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span><span class="mq">' + (q ? '✓ ' + q + ' on the pad' : '') + '</span>';
       b.addEventListener('click', function () { tapItem(it); });
-      grid.appendChild(b);
+      if (!menuSection || itemSection(it) === menuSection) grid.appendChild(b);
       var row = document.createElement('div'); row.className = 'mgrow';
       row.innerHTML = '<span class="mn">' + esc(it.name) + '</span><span class="mp">' + money(it.price) + '</span>';
       var isrc = itemImgSrc(it);
@@ -1830,6 +1877,16 @@ function fetchRoom(room, limit) {
       ingBtn.type = 'button'; ingBtn.className = 'delbtn'; ingBtn.textContent = '🧂 Ingredients';
       ingBtn.addEventListener('click', function () { toggleIngEditor(idx, row); });
       row.appendChild(ingBtn);
+      var secNow = itemSection(it);
+      if (secNow) {
+        var ssum = document.createElement('div'); ssum.className = 'ingsum';
+        ssum.textContent = '🗂️ Section: ' + secNow;
+        row.appendChild(ssum);
+      }
+      var secBtn = document.createElement('button');
+      secBtn.type = 'button'; secBtn.className = 'delbtn'; secBtn.textContent = '🗂️ Section';
+      secBtn.addEventListener('click', function () { toggleSecEditor(idx, row); });
+      row.appendChild(secBtn);
       var del = document.createElement('button');
       del.type = 'button'; del.className = 'delbtn'; del.textContent = '✕ Remove';
       del.addEventListener('click', function () {
@@ -1876,6 +1933,33 @@ function fetchRoom(room, limit) {
     row.appendChild(ed);
     var f = ed.querySelector('.ingAll'); if (f) f.focus();
   }
+  function toggleSecEditor(idx, row) {
+    var old = row.querySelector('.secedit');
+    if (old) { old.parentNode.removeChild(old); return; }
+    var it = menuItems[idx]; if (!it) return;
+    var names = menuSectionNames();
+    var ed = document.createElement('div'); ed.className = 'ingedit secedit';
+    ed.innerHTML = '<label>Menu section — items under the same name stand together behind one tile<input type="text" class="secName" maxlength="40" placeholder="e.g. Drinks, Breakfast, Mains" autocomplete="off"></label>' +
+      (names.length ? '<p class="fineprint" style="margin:.35rem 0 0">Sections on this menu now: ' + esc(names.join(' · ')) + '</p>' : '') +
+      '<div style="margin-top:.45rem"><button type="button" class="btn small secDone">✓ Set section</button> <button type="button" class="btn small ghost secClear">No section</button></div>' +
+      '<p class="fineprint" style="margin:.35rem 0 0">Sections only organize the menu — a big menu opens on its section tiles, and tapping one shows just that section. They never ride an order.</p>';
+    ed.querySelector('.secName').value = itemSection(it);
+    ed.querySelector('.secDone').addEventListener('click', function () {
+      var v = trim(ed.querySelector('.secName').value).slice(0, 40);
+      if (v) menuItems[idx].section = v; else delete menuItems[idx].section;
+      menuDirty = true;
+      $('posMenuStatus').textContent = v ? ('🗂️ "' + menuItems[idx].name + '" now stands in the ' + v + ' section on this phone — press Save the menu so the whole crew gets it.') : ('🗂️ "' + menuItems[idx].name + '" has no section now — press Save the menu so the whole crew gets it.');
+      renderMenu();
+    });
+    ed.querySelector('.secClear').addEventListener('click', function () {
+      delete menuItems[idx].section;
+      menuDirty = true;
+      $('posMenuStatus').textContent = '🗂️ Section cleared for "' + menuItems[idx].name + '" — press Save the menu so the whole crew gets it.';
+      renderMenu();
+    });
+    row.appendChild(ed);
+    var f = ed.querySelector('.secName'); if (f) f.focus();
+  }
   $('posTaxRate').addEventListener('input', function () {
     var v = parseFloat(this.value);
     taxRate = (isNaN(v) || v < 0) ? 0 : round2(v);
@@ -1906,7 +1990,12 @@ function fetchRoom(room, limit) {
         }
       }
     }
-    $('posItemIng').value = ''; $('posItemOn').value = '';
+    var secAdd = trim($('posItemSection').value).slice(0, 40);
+    if (secAdd) {
+      var secTgt = found >= 0 ? menuItems[found] : menuItems[menuItems.length - 1];
+      if (secTgt) secTgt.section = secAdd;
+    }
+    $('posItemIng').value = ''; $('posItemOn').value = ''; $('posItemSection').value = '';
     menuDirty = true;
     $('posItemName').value = ''; $('posItemPrice').value = '';
     renderMenu();
@@ -1966,7 +2055,13 @@ function fetchRoom(room, limit) {
     ];
     var m = null;
     for (var i = 0; i < pats.length; i++) { m = line.match(pats[i]); if (m) break; }
-    if (!m) return { bad: line };
+    if (!m) {
+      /* 🗂️ POW-MENUSEC: a line ending in a colon, with no price on it, is a
+         section header — the items under it land in that section. */
+      var hm = line.match(/^(.*?)\s*:\s*$/);
+      if (hm) { var hname = trim(hm[1]).replace(/^"+|"+$/g, ''); if (hname) return { section: hname.slice(0, 40) }; }
+      return { bad: line };
+    }
     var name = trim(m[1]).replace(/^"+|"+$/g, '');
     var price = parseFloat(m[2]);
     if (!name || isNaN(price) || price < 0) return { bad: line };
@@ -1974,7 +2069,7 @@ function fetchRoom(room, limit) {
     return { name: name, price: round2(price) };
   }
   function impParse(text) {
-    var items = [], skipped = [], byName = {};
+    var items = [], skipped = [], byName = {}, curSec = '';
     var first = true;
     String(text == null ? '' : text).split(/\r?\n/).forEach(function (raw) {
       if (!trim(raw)) return;
@@ -1985,8 +2080,10 @@ function fetchRoom(room, limit) {
       }
       if (!r) return;
       if (r.bad) { skipped.push(r.bad); return; }
+      if (r.section) { curSec = r.section; return; }
+      if (curSec) r.section = curSec;
       var key = r.name.toLowerCase();
-      if (byName[key]) byName[key].price = r.price; /* a repeated name keeps the last price, like Add item */
+      if (byName[key]) { byName[key].price = r.price; if (r.section) byName[key].section = r.section; else delete byName[key].section; } /* a repeated name keeps the last price, like Add item */
       else { byName[key] = r; items.push(r); }
     });
     return { items: items, skipped: skipped };
@@ -1998,7 +2095,17 @@ function fetchRoom(room, limit) {
     if (!impParsed.length && !impSkipped.length) { st.textContent = 'Paste a list or choose a CSV file first — then preview it here.'; return; }
     if (!impParsed.length) st.textContent = 'Nothing here I can save — every line is missing a price. The flagged lines below show why.';
     else st.textContent = impParsed.length + (impParsed.length === 1 ? ' item' : ' items') + ' ready — choose Replace menu or Add to menu to save for the crew.';
+    var prevSec = null;
     impParsed.forEach(function (it) {
+      var isec = it.section || '';
+      if (isec !== prevSec) {
+        prevSec = isec;
+        if (isec) {
+          var hrow = document.createElement('div'); hrow.className = 'improw impsec';
+          hrow.innerHTML = '<span>🗂️ ' + esc(isec) + '</span><span>section</span>';
+          box.appendChild(hrow);
+        }
+      }
       var row = document.createElement('div'); row.className = 'improw';
       row.innerHTML = '<span>' + esc(it.name) + '</span><span class="impprice">' + money(it.price) + '</span>';
       box.appendChild(row);
@@ -2028,11 +2135,11 @@ function fetchRoom(room, limit) {
       items.forEach(function (it, ix) { pos[it.name.toLowerCase()] = ix; });
       impParsed.forEach(function (it) {
         k = it.name.toLowerCase();
-        if (k in pos) { var c = {}; for (var f in items[pos[k]]) c[f] = items[pos[k]][f]; c.price = it.price; items[pos[k]] = c; }
-        else { pos[k] = items.length; items.push({ name: it.name, price: it.price }); }
+        if (k in pos) { var c = {}; for (var f in items[pos[k]]) c[f] = items[pos[k]][f]; c.price = it.price; if (it.section) c.section = it.section; items[pos[k]] = c; }
+        else { pos[k] = items.length; var ni = { name: it.name, price: it.price }; if (it.section) ni.section = it.section; items.push(ni); }
       });
     } else {
-      items = impParsed.map(function (it) { return { name: it.name, price: it.price }; });
+      items = impParsed.map(function (it) { var o = { name: it.name, price: it.price }; if (it.section) o.section = it.section; return o; });
     }
     st.textContent = 'Saving the menu to the crew…';
     var rec = { v: 2, items: items, tax: taxRate, by: myName, at: new Date().toISOString() };
