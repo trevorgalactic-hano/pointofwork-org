@@ -1425,6 +1425,19 @@ function fetchRoom(room, limit) {
       fetchRoom(room + ':training', limit).then(function (prows) { cb(mergeRoomRows(rows, prows || [])); }, function () { cb(rows); });
     });
   }
+  /* POW-MENUFIX (Dec 8, 2026): the newest menu: record in the room, asked
+     for directly by its body prefix — a busy room buries the standing menu
+     under hundreds of newer rows and a newest-N scan never reaches it.
+     The phone panel's fix of the same morning, ported to the register:
+     loadRoom's window scan stays the first road; this is the road in
+     when the window comes up empty. */
+  function fetchMenuRec(room, cb) {
+    if (!sb) { cb(null); return; }
+    try {
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).like('body', 'menu:%').order('created_at', { ascending: false }).limit(1)
+        .then(function (r) { var rows = (r && r.data) || []; cb(rows.length ? parseMenuRec(rows[0].body) : null); }, function () { cb(null); });
+    } catch (e) { cb(null); }
+  }
   function trainCrewRoom() { return 'crew:' + slug(cur && cur.channel); }
   function sideSend(room, body, after) {
     if (trainOn) { if (after) after(null); return; }
@@ -1684,11 +1697,21 @@ function fetchRoom(room, limit) {
       renderShift();
       renderSquare();
       if (!menuDirty) {
+        var menuFound = false;
         for (var i = 0; i < rows.length; i++) {
           var mr = parseMenuRec(rows[i].body);
-          if (mr) { menuItems = mr.items; if (!taxDirty) taxRate = mr.tax; cacheMenu(room, mr.items, mr.tax); break; }
+          if (mr) { menuItems = mr.items; if (!taxDirty) taxRate = mr.tax; cacheMenu(room, mr.items, mr.tax); menuFound = true; break; }
         }
         renderMenu();
+        if (!menuFound) {
+          /* POW-MENUFIX: the standing menu sits deeper than this window —
+             ask the room for it directly and paint it when it lands. */
+          fetchMenuRec(room, function (fmr) {
+            if (!fmr || menuDirty || !cur || ordersRoom(cur) !== room) return;
+            menuItems = fmr.items; if (!taxDirty) taxRate = fmr.tax; cacheMenu(room, fmr.items, fmr.tax);
+            renderMenu();
+          });
+        }
       }
       renderBoard();
       spAutoSendSweep(rows);   /* POW-TABFLOW: DONE + guest contact + nothing sent yet → the tab queues itself */
@@ -7666,7 +7689,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     }, function () { return 'employee'; });
     return scRoleByRoom[roomName];
   }
-  function scIsDecider(role) { return role === 'owner' || role === 'manager' || role === 'it'; }
+  function scIsDecider(role) { return role === 'owner' || role === 'manager'; }
   function scNote(t) { var n = $('powcPopActNote'); if (n) n.textContent = t || ''; }
   function scPaintActs() {
     var acts = $('powcPopActs'), recv = $('powcPopRecv'), ap = $('powcPopApprove'), dn = $('powcPopDeny'), lt = $('powcPopLater');
