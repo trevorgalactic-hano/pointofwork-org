@@ -6195,7 +6195,16 @@ label();
      chg:{v:1, id, room} — and the pop-up learns to decide it right
      there: Approve / Deny / Later, writing the Scheduler card's own
      records (see "shift change pages" in the script). Everything
-     else in the layer stands exactly as v5 left it. -->
+     else in the layer stands exactly as v5 left it.
+     SPAN v7 (Dec 8, 2026 — Trevor's order): "Have it so they can
+     scroll up and see previous transmissions on the walkie talkie
+     that clear at the end of every night." The bubble gains TODAY
+     ON THIS CHANNEL: the current channel's bursts from today
+     (America/Chicago) — sender, time, words, a play control —
+     scrollable back to the morning. A burst from before today
+     never renders, and opening a channel quietly sweeps that
+     channel's pre-today transmission rows, so the clearing is
+     real, not just hidden. Everything else stands as v6 left it. -->
 <style id="powcStyle">
 #powcBtn{position:fixed;right:14px;bottom:18px;z-index:2147483000;width:58px;height:58px;border-radius:50%;background:#000;color:#fff;border:2px solid #fff;box-shadow:0 2px 14px rgba(0,0,0,.5);cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:1px;font-family:inherit;padding:0}
 #powcBtn svg{width:22px;height:22px;flex:none}
@@ -6216,6 +6225,12 @@ html.light .powcCard{background:#fff;color:#000;border-color:#000}
 .powcCard .powcTxt{margin:4px 0 2px;word-wrap:break-word}
 .powcCard .powcRecent{margin-top:8px;border-top:1px solid rgba(127,127,127,.5);padding-top:6px;font-size:12.5px;opacity:.85}
 .powcCard .powcRecent div{margin:2px 0;word-wrap:break-word}
+.powcCard .powcHist{margin-top:8px;border-top:1px solid rgba(127,127,127,.5);padding-top:6px}
+.powcCard .powcHistHead{font-weight:900;letter-spacing:.04em;font-size:12px;margin-bottom:2px}
+.powcCard .powcHistList{max-height:190px;overflow-y:auto;-webkit-overflow-scrolling:touch}
+.powcCard .powcHistRow{margin:6px 0;font-size:12.5px;word-wrap:break-word}
+.powcHistPlay{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:1px 8px;font-family:inherit;font-size:11px;font-weight:700;cursor:pointer;margin-left:6px;white-space:nowrap}
+.powcCard .powcHistEmpty{font-size:12.5px;opacity:.8;margin:3px 0}
 .powcCard .powcMissed{margin-top:8px;border-top:1px solid rgba(127,127,127,.5);padding-top:6px;font-size:12.5px}
 .powcCard .powcMissed div{margin:2px 0;word-wrap:break-word}
 .powcCard .powcNote{font-size:12px;opacity:.75;margin-top:7px;min-height:14px}
@@ -6520,6 +6535,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   var seenIds = {}, wtCh = null, wtPoll = null, lastTs = '';
   var armed = false, player = null, playQueue = [], playing = null, recent = [], foldTimer = null;
   var missed = [];
+  var histRoom = '', histDay = '', histEntries = [], histShown = [], histLoading = false;
   var pageCh = null, pagePoll = null, popQueue = [], currentPop = null, heldPages = [], heldState = null, heldAt = 0;
   var capCtx = null, capGen = 0, srObj = null, srWords = '', srSession = 0, sharedAC = null, pressActive = false, endPressRef = null, pressPtrId = null, pressTouchId = null;
 
@@ -6632,6 +6648,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       '<button type="button" id="powcReplay">▶ Play that burst again</button>' +
       '<div class="powcMissed" id="powcMissed" style="display:none"></div>' +
       '<div class="powcRecent" id="powcRecent" style="display:none"></div>' +
+      '<div class="powcHist" id="powcHist" style="display:none"><div class="powcHistHead">📻 TODAY ON THIS CHANNEL</div><div class="powcHistList" id="powcHistList"></div></div>' +
       '<div id="powcTalk">HOLD TO TALK</div>' +
       '<select class="powcSel" id="powcChanSel" aria-label="Your station"></select>' +
       '<div class="powcNote" id="powcNote"></div>' +
@@ -6646,6 +6663,15 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     $('powcTkList').addEventListener('click', tkWinOnClick);
     $('powcSwitch').addEventListener('click', function () { setOn(!station.on); });
     $('powcReplay').addEventListener('click', function () { armAudio(); if (playing && playing.audioSrc) playSrc(playing.audioSrc); });
+    $('powcHistList').addEventListener('click', function (ev) {
+      var el = ev && ev.target;
+      if (!el || !el.getAttribute) return;
+      var idx = el.getAttribute('data-hist');
+      if (idx == null) return;
+      var e = histShown[Number(idx)];
+      if (e && e.audioSrc) { armAudio(); playSrc(e.audioSrc); scheduleFold(); }
+    });
+    $('powcHistList').addEventListener('scroll', function () { scheduleFold(); });
     $('powcChanSel').addEventListener('change', function () { switchStation(this.value); });
     wireTalk($('powcTalk'));
     $('powcTkList').addEventListener('change', tkOnChange);
@@ -6728,6 +6754,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     var b = $('powcBubble'); if (!b) return;
     b.style.display = '';
     paintStation(); renderMissed(); renderRecent();
+    if (station && (histRoom !== station.room || histDay !== chiTodayKey())) loadHistory();
     tkMaybeLoad();
     scheduleFold();
   }
@@ -6789,6 +6816,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
         wtCh = sb.channel('powc-live-' + station.room).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + station.room }, function (p) { if (p && p.new) onBurst(p.new); }).subscribe();
       } catch (e) {}
       wtPoll = setInterval(pollRoom, 15000);
+      loadHistory();
     });
   }
   function leaveRoom() {
@@ -6816,6 +6844,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     } else {
       entry = { who: m.hero_name || 'Crew', text: body, audioSrc: null, at: m.created_at, mine: false };
     }
+    histAppend(entry, m.id);
     playQueue.push(entry);
     setWaiting(true);
     pump();
@@ -6877,6 +6906,150 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     }).join('');
   }
 
+  /* ================= WT history — today's transmissions, cleared nightly (span v7, Dec 8, 2026) =================
+     Trevor's order: "Have it so they can scroll up and see previous
+     transmissions on the walkie talkie that clear at the end of every
+     night." Opening the bubble loads the CURRENT channel's bursts
+     from TODAY (America/Chicago) in time order — sender, time, the
+     words, and a play control for the bursts that carry sound — in a
+     list that opens on the newest and scrolls up to the morning.
+     Channel switches load that channel's today the same way, and
+     bursts that land live append at the bottom. The night clearing
+     stands on two legs: DISPLAY — a burst from before today never
+     renders, on any day, even while its row still stands (the
+     WT-off missed list reads by the same rule: yesterday's bursts
+     are gone, not transcribed); SWEEP — opening a channel quietly
+     deletes that channel's pre-today TRANSMISSION rows by the app's
+     own delete path. Plumbing (wtchan:, wtchan-del:, ord-del:,
+     sys:) is room state, never a transmission, and is never swept —
+     a workplace channel's registry survives every night. The sweep
+     and the load are best-effort: a failed read or delete never
+     blocks the panel. History rows are read-only — no delete or
+     edit rides on a single burst. */
+  function chiDayKey(ts) {
+    try {
+      return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(ts));
+    } catch (e) {
+      var d = new Date(ts);
+      return d.getFullYear() + '-' + cgPad2(d.getMonth() + 1) + '-' + cgPad2(d.getDate());
+    }
+  }
+  function chiTodayKey() { return chiDayKey(Date.now()); }
+  function wtIsToday(iso) { var t = Date.parse(iso || ''); return isFinite(t) && chiDayKey(t) === chiTodayKey(); }
+  function chiWallMs(t) {
+    var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit' }).formatToParts(new Date(t));
+    var o = {};
+    for (var i = 0; i < parts.length; i++) o[parts[i].type] = parts[i].value;
+    return Date.UTC(+o.year, +o.month - 1, +o.day, (+o.hour) % 24, +o.minute, +o.second);
+  }
+  function chiTodayStartMs() {
+    try {
+      var key = chiTodayKey().split('-');
+      if (key.length !== 3) throw new Error('day key');
+      var target = Date.UTC(+key[0], +key[1] - 1, +key[2], 0, 0, 0);
+      var t = target + 6 * 3600000; /* Chicago stands 5-6 hours behind UTC; walk in from the far side */
+      for (var i = 0; i < 3; i++) {
+        var diff = chiWallMs(t) - target;
+        if (!diff) break;
+        t -= diff;
+      }
+      return t;
+    } catch (e) {
+      var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime();
+    }
+  }
+  function histEntryFromRow(m) {
+    if (!m) return null;
+    var body = String(m.body || '');
+    if (isPlumbing(body)) return null;
+    if (!wtIsToday(m.created_at)) return null;
+    var who = m.hero_name || 'Crew';
+    var mine = !!myName && who === myName;
+    if (body.indexOf('audio:') === 0) {
+      var mp = memoParts(body);
+      return { id: m.id, who: mine ? 'You' : who, text: mp.text, audioSrc: mp.audio.slice(6), at: m.created_at, mine: mine };
+    }
+    return { id: m.id, who: mine ? 'You' : who, text: body, audioSrc: null, at: m.created_at, mine: mine };
+  }
+  function wtSweepRoom(room) {
+    if (!sb || !room) return;
+    try {
+      var cutoff = new Date(chiTodayStartMs()).toISOString();
+      var q = sb.from('chat_messages').select('id,body,created_at').eq('room', room);
+      if (!q || typeof q.lt !== 'function') return;
+      q = q.lt('created_at', cutoff);
+      if (typeof q.limit === 'function') q = q.limit(500);
+      q.then(function (r) {
+        var ids = [];
+        ((r && r.data) || []).forEach(function (m) { if (m && !isPlumbing(m.body)) ids.push(m.id); });
+        if (!ids.length) return;
+        try {
+          var dq = sb.from('chat_messages').delete();
+          if (dq && typeof dq.in === 'function') { dq.in('id', ids).then(function () {}, function () {}); return; }
+          ids.forEach(function (id) { try { sb.from('chat_messages').delete().eq('id', id).then(function () {}, function () {}); } catch (e) {} });
+        } catch (e) {}
+      }, function () {});
+    } catch (e) {}
+  }
+  function loadHistory() {
+    if (!sb || !station) return;
+    var room = station.room;
+    wtSweepRoom(room);
+    if (histLoading && histRoom === room && histDay === chiTodayKey()) return;
+    histLoading = true;
+    var q = null;
+    try {
+      q = sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room);
+      if (q && typeof q.gte === 'function') q = q.gte('created_at', new Date(chiTodayStartMs()).toISOString());
+      if (q && typeof q.order === 'function') q = q.order('created_at', { ascending: true });
+      if (q && typeof q.limit === 'function') q = q.limit(500);
+    } catch (e) { q = null; }
+    if (!q || typeof q.then !== 'function') { histLoading = false; return; }
+    q.then(function (r) {
+      histLoading = false;
+      if (!station || station.room !== room) return; /* the station moved on while this read was out */
+      var seen = {}, out = [];
+      ((r && r.data) || []).forEach(function (m) {
+        if (!m || seen[m.id]) return;
+        seen[m.id] = 1;
+        var e = histEntryFromRow(m);
+        if (e) { e.room = room; out.push(e); }
+      });
+      /* a burst that landed live while the read was out stands too — keep it */
+      histEntries.forEach(function (e) { if (e && e.room === room && !seen[e.id]) { seen[e.id] = 1; out.push(e); } });
+      out.sort(function (a, b) {
+        var d = String(a.at || '').localeCompare(String(b.at || ''));
+        return d !== 0 ? d : (a.id - b.id);
+      });
+      histRoom = room; histDay = chiTodayKey(); histEntries = out;
+      renderHist();
+    }, function () { histLoading = false; });
+  }
+  function renderHist() {
+    var box = $('powcHist'), list = $('powcHistList');
+    if (!box || !list) return;
+    if (!station || histRoom !== station.room) { box.style.display = 'none'; return; }
+    histShown = histEntries.filter(function (e) { return e && e.room === histRoom && wtIsToday(e.at); });
+    box.style.display = '';
+    if (!histShown.length) {
+      list.innerHTML = '<div class="powcHistEmpty">No transmissions yet today on this channel — every morning starts fresh.</div>';
+      return;
+    }
+    list.innerHTML = histShown.map(function (e, i) {
+      return '<div class="powcHistRow"><b>' + esc(e.who) + '</b> <span class="powcWhen">' + esc(fmtTime(e.at)) + '</span>' +
+        (e.audioSrc ? '<button type="button" class="powcHistPlay" data-hist="' + i + '">▶ Play</button>' : '') +
+        '<div>' + esc(e.text ? e.text : (e.audioSrc ? '🎙️ Voice burst — no words were caught with it.' : '')) + '</div></div>';
+    }).join('');
+    list.scrollTop = list.scrollHeight; /* open on the newest — the morning is a scroll up */
+  }
+  function histAppend(entry, id) {
+    if (!entry || !station || histRoom !== station.room) return;
+    if (!wtIsToday(entry.at)) return;
+    if (id != null && histEntries.some(function (e) { return e && e.id === id; })) return;
+    histEntries.push({ id: id, room: station.room, who: entry.who, text: entry.text, audioSrc: entry.audioSrc, at: entry.at, mine: !!entry.mine });
+    renderHist();
+  }
+
   /* ================= the WT on/off switch ================= */
   function setOn(on) {
     if (!station) return;
@@ -6904,6 +7077,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
           if (m.hero_name === myName) return;
           var body = String(m.body || '');
           if (isPlumbing(body)) return;
+          if (!wtIsToday(m.created_at)) return; /* last night's bursts cleared with the night — gone, not transcribed */
           if (body.indexOf('audio:') === 0) { var mp = memoParts(body); missed.push({ who: m.hero_name || 'Crew', text: mp.text }); }
           else missed.push({ who: m.hero_name || 'Crew', text: body });
         });
@@ -6921,6 +7095,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     stopPlayback();
     paintStation();
     if (station.on) joinRoom();
+    loadHistory();
     note('You are on ' + (c.tag ? c.tag + ' · ' : '') + c.label + '.');
   }
 
@@ -7180,6 +7355,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
         recent.unshift({ who: 'You', text: words, audioSrc: null, at: row.created_at, mine: true });
         if (recent.length > 3) recent.pop();
         renderRecent();
+        var he = histEntryFromRow(row); if (he) histAppend(he, row.id);
         note('Sent on ' + (station.tag ? station.tag + ' · ' : '') + station.label + '.');
       } else {
         note('The burst could not be sent — check your connection and try again.');
