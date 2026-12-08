@@ -773,6 +773,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     }
     return flags;
   }
+  function clockMatches(c, hero, day) {   /* the clocked span IS the scheduled span, to the minute — the shift box already says it, so the cell needs no second line */
+    var sh = shiftsFor(hero, day); if (!sh.length) return false;
+    var cin = Math.floor(c.in / 60000), cout = c.out == null ? null : Math.floor(c.out / 60000);
+    var starts = [], ends = [];
+    var hit = sh.some(function (s) {
+      var a = Math.floor(dayTs(day, s.start) / 60000), b = Math.floor(dayTs(day, s.end) / 60000);
+      if (b <= a) b += 1440;
+      starts.push(a); ends.push(b);
+      return cout != null && cin === a && cout === b;
+    });
+    if (hit) return true;
+    if (cout == null) return starts.indexOf(cin) >= 0;   /* still on the clock, and in on the minute */
+    return cin === Math.min.apply(null, starts) && cout === Math.max.apply(null, ends);   /* one session covering the whole scheduled day */
+  }
 
   /* ================= RENDER — the grid ================= */
   function renderGrid() {
@@ -811,10 +825,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           var se = isHome ? sessionsFor(p.hero, d) : [], fl = isHome ? dayFlags(p.hero, d) : [];
           h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
           sh.forEach(function (s) {
-            h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + (s.posted ? ' 🎁' : '') + '</div>';
+            h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + ' · ' + hrsTxt(shiftHours(s)) + (s.posted ? ' 🎁' : '') + '</div>';
           });
           se.forEach(function (c) {
-            h += '<div class="scact">🕐 ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) + ' (' + hrsTxt((c.out - c.in) / 3600000) + ')' : ' · on the clock') + '</div>';
+            if (clockMatches(c, p.hero, d)) return;   /* clocked exactly as scheduled — the box already says it */
+            h += '<div class="scact">🕐 clocked ' + esc(fmtTsHM(c.in, false)) + (c.out != null ? ' – ' + esc(fmtTsHM(c.out, false)) : ' · on the clock') + '</div>';
           });
           fl.forEach(function (f) { h += '<div class="scflag">' + esc(f.t) + '</div>'; });
           if (!sh.length && !se.length && !fl.length) h += '<div class="scoff">—</div>';
@@ -835,7 +850,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         days.forEach(function (d) {
           var sh = openHere.filter(function (s) { return s.day === d; });
           h += '<td' + (d === today ? ' class="sctoday"' : '') + '>';
-          sh.forEach(function (s) { h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + '</div>'; });
+          sh.forEach(function (s) { h += '<div class="scshift"' + (isLead ? ' data-edit="' + esc(s.id) + '" title="Tap to edit"' : '') + '>' + esc(rangeTxt(s, false)) + ' · ' + hrsTxt(shiftHours(s)) + '</div>'; });
           if (!sh.length) h += '<div class="scoff">—</div>';
           if (isLead) h += '<button class="scadd" data-add="|' + d + '" data-add-area="' + esc(area) + '" type="button">＋ add</button>';
           h += '</td>';
