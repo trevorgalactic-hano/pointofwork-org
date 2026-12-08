@@ -386,6 +386,19 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
                 ships. Legacy prod: records carrying mode/supplier keys
                 read as stock (qty as recorded, or 0) and save back
                 without those keys.
+   Ordering more (Trevor's order, Dec 8, 2026, 15:31 CT): "The store
+   should just have in stock clothing ability for owner to order more."
+   A lead's 📦 ORDER MORE on a product files a standing prod-order:
+   {v:1, id, productId, qty, by, at, status:'ordered'} in the same room —
+   the newest word per id stands. While one stands open the product
+   shows 🕓 N on order (open orders summed). ✅ MARK RECEIVED writes the
+   fleet's restock pair — a fresh prod: carrying the new on-hand plus a
+   prod-move: {kind:'restock'} — and closes the order with a fresh
+   prod-order: {status:'received', recvBy, recvAt}. No supplier, no
+   dropship, no money: ordering more is a stock record, and paying for
+   stock stays the owner's own business, off POW entirely. (invorder:
+   is the warehouse's supplier contract for inv: items — its receive
+   leg restocks inventory, not products — so it is not reused here.)
    Owners and managers shape the store; the crew sees it. The till never
    lives here — a guest pays through the business's own payment link,
    exactly like a tab. POW never sees a card number, never holds money. */
@@ -479,7 +492,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   /* ================= STATE ================= */
-  var rows = [], prods = {}, moves = [], orders = [], salesOrders = [], tabLinks = {}, myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null, addMarker = false;
+  var rows = [], prods = {}, moves = [], orders = [], salesOrders = [], tabLinks = {}, prodOrders = {}, myRole = '', editingId = '', formMode = 'stock', rtChan = null, refreshTimer = null, addMarker = false;
   function room() { return ordersRoom(cur); }
   function prodList() {
     return Object.keys(prods).map(function (id) { return prods[id]; }).sort(function (a, b) { return String(a.name).localeCompare(String(b.name)); });
@@ -495,7 +508,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* Rebuild the product picture from the room rows — newest prod: per id
      wins; a prod-del: retires the id for good (fleet tombstone law). */
   function rebuild() {
-    prods = {}; moves = []; orders = []; salesOrders = []; tabLinks = {};
+    prods = {}; moves = []; orders = []; salesOrders = []; tabLinks = {}; prodOrders = {};
     var del = {}, done = {};
     for (var i = 0; i < rows.length; i++) {
       var b = rows[i];
@@ -507,6 +520,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         if (!del[p.id]) prods[p.id] = p;
         continue;
       }
+      if (b.indexOf('prod-order:') === 0) { try { var po = JSON.parse(b.slice(11)); if (po && po.id && !prodOrders[po.id]) prodOrders[po.id] = po; } catch (e) {} continue; }
       if (b.indexOf('prod-move:') === 0) { try { var mv = JSON.parse(b.slice(10)); if (mv) moves.push(mv); } catch (e) {} continue; }
       if (b.indexOf('order:') === 0) { try { var o = JSON.parse(b.slice(6)); if (o && o.via === 'shop') { orders.push(o); salesOrders.push(o); } else if (o && o.v === 2 && o.via === 'store-pos') { salesOrders.push(o); } } catch (e) {} continue; }
     }
@@ -517,6 +531,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!cur) return;
     el('stShopLink').value = shopUrl(cur);
     el('stOpenShop').href = shopUrl(cur);
+  }
+  /* Standing restock orders on one product — newest prod-order: word
+     per id stands (rebuild folds it so); open = status 'ordered'. */
+  function openOrdersFor(pid) {
+    return Object.keys(prodOrders).map(function (id) { return prodOrders[id]; }).filter(function (o) { return o && String(o.productId) === String(pid) && o.status === 'ordered'; });
   }
   function prodCard(p) {
     var st = prodState(p);
@@ -532,13 +551,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     h += '<div class="itemmeta">' + money(p.price);
     h += ' · 📦 In stock at ' + esc(cur.est) + ' — ' + (+p.qty || 0) + ' on hand · low line ' + (p.lowAt == null ? 3 : +p.lowAt);
     h += '</div>';
+    var open = openOrdersFor(p.id);
+    var onOrder = open.reduce(function (s2, o) { return s2 + (+o.qty || 0); }, 0);
+    if (onOrder > 0) h += '<div class="itemmeta">🕓 ' + onOrder + ' on order — on the way</div>';
     if (myRole) {
       h += '<div class="btnrow">';
+      h += '<button class="btn small ghost" data-act="order" data-id="' + esc(p.id) + '" type="button">📦 ORDER MORE</button>';
       h += '<button class="btn small ghost" data-act="edit" data-id="' + esc(p.id) + '" type="button">✏️ EDIT</button>';
       h += '<button class="btn small ghost" data-act="count" data-id="' + esc(p.id) + '" type="button">🔢 SET COUNT</button>';
       h += '<button class="btn small ghost" data-act="toggle" data-id="' + esc(p.id) + '" type="button">' + (p.active === 0 ? '▶ PUT BACK ON THE SHELF' : '⏸ TAKE OFF THE SHELF') + '</button>';
       h += '<button class="btn small ghost" data-act="remove" data-id="' + esc(p.id) + '" type="button">🗑 REMOVE</button>';
       h += '</div>';
+      open.forEach(function (o) {
+        h += '<div class="btnrow"><span class="fineprint">🕓 ' + (+o.qty || 0) + ' coming — ordered by ' + esc(o.by || 'a lead') + '</span><button class="btn small" data-act="receive" data-id="' + esc(p.id) + '" data-oid="' + esc(o.id) + '" type="button">✅ MARK RECEIVED</button></div>';
+      });
     }
     return h + '</div></div>';
   }
@@ -838,6 +864,37 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: p.id, kind: 'count', delta: q - cur0, qtyAfter: q, by: myName, at: Date.now() });
     await load();
   }
+  /* 📦 ORDER MORE — file the standing prod-order: (Trevor, Dec 8, 2026).
+     Ordering more is a stock record: no supplier, no payment, no money
+     moves through POW — the owner settles with their own supplier off
+     POW, exactly like the till. A second order while one stands open
+     files a second standing order; the card sums what is on the way. */
+  async function orderMore(p) {
+    var sug = Math.max(1, p.lowAt == null ? 3 : +p.lowAt);
+    var v = window.prompt('Order more "' + p.name + '" — how many are on the way?', String(sug));
+    if (v === null) return;
+    var q = Math.floor(+v) || 0;
+    if (!(q >= 1)) return;
+    var ok = await writeRec(room(), 'prod-order:', { v: 1, id: newId(), productId: p.id, qty: q, by: myName, at: Date.now(), status: 'ordered' });
+    if (ok) await load();
+  }
+  /* ✅ MARK RECEIVED — the shipment landed: the restock pair (a fresh
+     prod: carrying the new on-hand + a prod-move: {kind:'restock'})
+     lands first, and only then does the order close — a failed stock
+     write leaves the order standing open to be received again. */
+  async function receiveOrder(p, oid) {
+    var o = prodOrders[oid];
+    if (!o || o.status !== 'ordered') return;
+    var q = +o.qty || 0;
+    if (!window.confirm('Mark ' + q + ' × "' + p.name + '" as arrived? The stock goes on hand.')) return;
+    var cur0 = +p.qty || 0;
+    var rec = Object.assign({}, p, { qty: cur0 + q, by: myName, at: Date.now() }); delete rec.mode; delete rec.supplier;
+    var ok = await writeRec(room(), 'prod:', rec);
+    if (!ok) return;
+    await writeRec(room(), 'prod-move:', { v: 1, id: newId(), prodId: p.id, kind: 'restock', delta: q, qtyAfter: cur0 + q, by: myName, at: Date.now() });
+    await writeRec(room(), 'prod-order:', Object.assign({}, o, { status: 'received', recvBy: myName, recvAt: Date.now() }));
+    await load();
+  }
   async function toggleActive(p) {
     var rec = Object.assign({}, p, { active: p.active === 0 ? 1 : 0, by: myName, at: Date.now() }); delete rec.mode; delete rec.supplier;
     if (await writeRec(room(), 'prod:', rec)) await load();
@@ -1046,6 +1103,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (!p || !myRole) return;
       var act = b.getAttribute('data-act');
       if (act === 'edit') editProd(p);
+      else if (act === 'order') orderMore(p);
+      else if (act === 'receive') receiveOrder(p, b.getAttribute('data-oid'));
       else if (act === 'count') setCount(p);
       else if (act === 'toggle') toggleActive(p);
       else if (act === 'remove') removeProd(p);
