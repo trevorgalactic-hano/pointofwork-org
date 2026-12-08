@@ -814,6 +814,22 @@ function insertMsg(room, body, after) {
   onPresenceChanged = function () { renderOnline(); };
 
   function sendPage() {
+    /* 👥 CREW PAGES (Dec 8, 2026): when the drop menu stands on
+       Entire crew or a section crew, the send fans out to that crew
+       instead — window.powCrewTarget (the drop menu's own module)
+       names the crew and its heroes, and powSendCrew writes exactly
+       an individual page per person. The individual road below is
+       untouched. */
+    var crew = window.powCrewTarget ? window.powCrewTarget() : null;
+    if (crew) {
+      var ctext = $('pgText').value.replace(/^\s+|\s+$/g, '');
+      var cst = $('pgStatus');
+      if (!crew.heroes.length) { cst.textContent = 'No one else stands in the ' + crew.label + ' right now — nothing was sent.'; return; }
+      if (!ctext) { cst.textContent = 'Write a short page first.'; return; }
+      cst.textContent = 'Sending…';
+      window.powSendCrew(crew, ctext, cst);
+      return;
+    }
     var to = (window.powPageTarget ? window.powPageTarget() : $('pgTo').value).replace(/^\s+|\s+$/g, '');
     var text = $('pgText').value.replace(/^\s+|\s+$/g, '');
     var st = $('pgStatus');
@@ -1083,7 +1099,21 @@ function insertMsg(room, body, after) {
        menu steps aside to Someone else… so the tap still lands).
    Honest empty states: no workplace record → the menu says "No
    workplace crew found — use Someone else…" and the fallback opens;
-   a failed read says so the same way. Nothing is faked. */
+   a failed read says so the same way. Nothing is faked.
+   👥 CREW LEVELS (Dec 8, 2026 — Trevor: "Have a selection for
+   different crews or entire crew"): the menu gains, ahead of the
+   people, one "👥 Entire crew (N)" entry per workplace and one
+   "👥 <Section> crew (N)" entry per section of that business's own
+   schedule — the standing schedsec: vocabulary (or the fleet starter
+   set), membership = the menu's own pageable people who hold a
+   standing shift: in that section in the CURRENT week (Mon–Sun,
+   Chicago, the schedule pages' own week; shift-del: tombstones
+   honored; "General" is never a crew; an empty section never
+   appears). Picking a crew fans the send out to one ordinary page
+   per person — the same hero-room page + the same gated alert an
+   individual page writes — the sender never pages themselves, and
+   houses stay sealed: a crew is only ever the sender's own
+   workplace's people, read from that workplace's own rooms. */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -1218,6 +1248,163 @@ function insertMsg(room, body, after) {
     o.textContent = p.name + ' — ' + roleTitle(p.role);
     return o;
   }
+  /* ----- 👥 crew targets: entire crew + section crews ----- */
+  var CREW_ALL = '__crew_all', CREW_SEC = '__crew_sec', CREW_WP_KEY = 'galaWorkplacesV1';
+  var AREA_STARTER = ['Manager', 'Host stand', 'Server', 'Kitchen', 'Bar', 'Delivery', 'Floor', 'Warehouse'];
+  function pgPad2(n) { return (n < 10 ? '0' : '') + n; }
+  function pgDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pgPad2(d.getMonth() + 1) + '-' + pgPad2(d.getDate()); }
+  /* the schedule pages' own day key: America/Chicago, falling back to
+     the device day — copied so a crew's week is the Scheduler's week */
+  function pgChicagoKey(t) {
+    var d = (t instanceof Date) ? t : new Date(t);
+    if (isNaN(d.getTime())) return '';
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d), y = '', m = '', dd = '';
+      for (var i = 0; i < parts.length; i++) { if (parts[i].type === 'year') y = parts[i].value; else if (parts[i].type === 'month') m = parts[i].value; else if (parts[i].type === 'day') dd = parts[i].value; }
+      if (y) return y + '-' + m + '-' + dd;
+    } catch (e) {}
+    return pgDayStr(d.getTime());
+  }
+  function pgParseDay(s) { var p = String(s || '').split('-'); if (p.length !== 3) return null; var d = new Date(+p[0], +p[1] - 1, +p[2], 12, 0, 0, 0); return isNaN(d.getTime()) ? null : d; }
+  function pgFmtDay(d) { return d.getFullYear() + '-' + pgPad2(d.getMonth() + 1) + '-' + pgPad2(d.getDate()); }
+  function pgAddDays(s, n) { var d = pgParseDay(s); if (!d) return s; d.setDate(d.getDate() + n); return pgFmtDay(d); }
+  function pgMondayOf(s) { var d = pgParseDay(s); if (!d) return s; var off = (d.getDay() + 6) % 7; d.setDate(d.getDate() - off); return pgFmtDay(d); }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(CREW_WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitForSlug(s) {
+    var kits = loadKits();
+    for (var i = 0; i < kits.length; i++) {
+      var k = kits[i], ch = k.channel || k.name || k.est || '', es = k.est || k.name || k.channel || '';
+      if (slug(ch) === s || slug(es) === s) return k;
+    }
+    return null;
+  }
+  /* a shift's area is its station — the schedule pages' rule, with
+     their qualified-name match ("Kitchen — PM" stands with Kitchen) */
+  function areaMatch(station, name) {
+    var a = trim(station); if (!a) return false;
+    if (a === name) return true;
+    return a.indexOf(name) === 0 && !/[A-Za-z0-9]/.test(a.charAt(name.length));
+  }
+  /* fold an orders room (rows newest first: the first word per key
+     stands) into section -> heroes: the standing schedsec: list or
+     the starter set; standing shift: records of the current week;
+     shift-del: retires a shift. One hero once per section, however
+     many shifts they hold in it. */
+  function foldSectionHeroes(rows) {
+    var decided = {}, shifts = [], secs = null;
+    (rows || []).forEach(function (r) {
+      var b = (r && r.body) || '';
+      if (b.indexOf('shift:') === 0) { try { var s = JSON.parse(b.slice(6)); if (s && s.id && !decided[s.id]) { decided[s.id] = 1; if (s.day && s.hero != null) shifts.push(s); } } catch (e) {} }
+      else if (b.indexOf('shift-del:') === 0) { try { var d = JSON.parse(b.slice(10)); if (d && d.id && !decided[d.id]) decided[d.id] = 1; } catch (e) {} }
+      else if (b.indexOf('schedsec:') === 0) { try { var x = JSON.parse(b.slice(9)); if (x && Array.isArray(x.sections) && !secs) { secs = []; x.sections.forEach(function (it) { var nm = trim(it && it.name); if (nm) secs.push(nm); }); } } catch (e) {} }
+    });
+    var names = secs || AREA_STARTER.slice();
+    var ws = pgMondayOf(pgChicagoKey(new Date()) || pgDayStr(Date.now())), we = pgAddDays(ws, 6);
+    var out = [];
+    names.forEach(function (nm) {
+      if (nm === 'General') return;
+      var seen = {}, heroes = [];
+      shifts.forEach(function (s) {
+        if (!s.hero || s.day < ws || s.day > we) return;
+        if (!areaMatch(s.station, nm)) return;
+        var k = String(s.hero).toLowerCase();
+        if (seen[k]) return;
+        seen[k] = 1; heroes.push(String(s.hero));
+      });
+      out.push({ name: nm, heroes: heroes });
+    });
+    return out;
+  }
+  /* each group's sections = the group's own pageable people (the
+     menu's crew — the sender already stands outside it) who hold a
+     standing shift in the section this week. No kit for the business
+     on this device, or a failed read -> no sections are promised. */
+  function loadCrews(gs) {
+    var jobs = gs.map(function (g) {
+      g.sections = [];
+      var kit = kitForSlug(g.slug);
+      if (!kit || !g.people.length) return null;
+      return readRoom('orders:' + g.slug + ':' + trim(kit.code || ''), 1000).then(function (r) {
+        if (!r.ok) return;
+        var byLower = {};
+        g.people.forEach(function (p) { byLower[p.hero.toLowerCase()] = p.hero; });
+        foldSectionHeroes(r.rows).forEach(function (sec) {
+          var heroes = [];
+          sec.heroes.forEach(function (h) { var real = byLower[h.toLowerCase()]; if (real) heroes.push(real); });
+          if (heroes.length) g.sections.push({ name: sec.name, heroes: heroes });
+        });
+      });
+    });
+    return Promise.all(jobs);
+  }
+  function crewOption(value, text) { var o = document.createElement('option'); o.value = value; o.textContent = text; return o; }
+  function crewOptionsFor(g) {
+    var out = [];
+    if (!g.people.length) return out;
+    out.push(crewOption(CREW_ALL + ':' + g.slug, '👥 Entire crew (' + g.people.length + ')'));
+    (g.sections || []).forEach(function (sec) { out.push(crewOption(CREW_SEC + ':' + g.slug + ':' + encodeURIComponent(sec.name), '👥 ' + sec.name + ' crew (' + sec.heroes.length + ')')); });
+    return out;
+  }
+  /* the crew the menu stands on, if it stands on one:
+     { label, heroes } — sendPage asks before it asks for a name */
+  window.powCrewTarget = function () {
+    var sel = $('pgToPick'); if (!sel || !groups) return null;
+    var v = sel.value || '';
+    function findGroup(s) { for (var i = 0; i < groups.length; i++) if (groups[i].slug === s) return groups[i]; return null; }
+    if (v.indexOf(CREW_ALL + ':') === 0) {
+      var g = findGroup(v.slice(CREW_ALL.length + 1)); if (!g) return null;
+      return { kind: 'all', label: 'entire crew', heroes: g.people.map(function (p) { return p.hero; }) };
+    }
+    if (v.indexOf(CREW_SEC + ':') === 0) {
+      var rest = v.slice(CREW_SEC.length + 1), cut = rest.indexOf(':'); if (cut < 0) return null;
+      var g2 = findGroup(rest.slice(0, cut)); if (!g2) return null;
+      var nm = rest.slice(cut + 1); try { nm = decodeURIComponent(nm); } catch (e) {}
+      var secs = g2.sections || [];
+      for (var j = 0; j < secs.length; j++) if (secs[j].name === nm) return { kind: 'section', label: nm + ' crew', heroes: secs[j].heroes.slice() };
+      return null;
+    }
+    return null;
+  };
+  /* fan a page out to a crew: one ordinary page per person — the
+     same insertMsg hero-room page and the same powQueueAlert gated
+     alert an individual page writes (the Ask Manager fan-out's own
+     shape). Fire-and-forget per person: one bad address never
+     blocks the rest; the line names the crew that was paged. */
+  window.powSendCrew = function (crew, text, st) {
+    var list = crew.heroes.slice();
+    var pending = list.length, ok = 0, noContact = [], alertPending = 0, finished = false;
+    function maybeNote() { if (finished && alertPending === 0 && noContact.length) st.textContent += ' No alert contact on file for ' + noContact.join(', ') + ' — no email/text alert was queued for them.'; }
+    list.forEach(function (name) {
+      insertMsg('pager:' + encodeURIComponent(name), text, function (row) {
+        if (row) {
+          ok++;
+          if (window.powQueueAlert) {
+            alertPending++;
+            window.powQueueAlert(name, 'page', text, location.origin + '/dashboard?page=' + row.id, function (ast) { if (ast === 'nocontact') noContact.push(name); alertPending--; maybeNote(); });
+          }
+        }
+        if (--pending === 0) {
+          st.textContent = ok ? '✓ Page sent to the ' + crew.label + ' (' + ok + (ok === 1 ? ' person' : ' people') + ')' : 'It could not be sent — check your connection and try again.';
+          if (ok) { var t = $('pgText'); if (t) t.value = ''; var c = $('pgCount'); if (c) c.textContent = '0 / 160'; }
+          finished = true; maybeNote();
+        }
+      });
+    });
+  };
+  function nameForHero(hero) {
+    if (groups) for (var i = 0; i < groups.length; i++) { var ps = groups[i].people; for (var j = 0; j < ps.length; j++) if (ps[j].hero === hero) return ps[j].name; }
+    return hero;
+  }
+  /* the send button names its target, so the tap is informed */
+  function syncSendLabel() {
+    var btn = $('pgSend'), sel = $('pgToPick'); if (!btn || !sel) return;
+    var crew = window.powCrewTarget ? window.powCrewTarget() : null;
+    if (crew) { btn.textContent = '📟 Page ' + crew.label + ' (' + crew.heroes.length + ')'; return; }
+    var v = sel.value || '';
+    if (v && v !== SOMEONE) { btn.textContent = '📟 Page ' + nameForHero(v); return; }
+    if (v === SOMEONE) { var f = $('pgTo'); var t = f ? trim(f.value) : ''; btn.textContent = t ? '📟 Page ' + t : 'Send Page 📟'; return; }
+    btn.textContent = 'Send Page 📟';
+  }
   function syncFree() {
     var sel = $('pgToPick'), free = $('pgTo');
     if (!sel || !free) return;
@@ -1231,6 +1418,7 @@ function insertMsg(room, body, after) {
     var so = document.createElement('option'); so.value = SOMEONE; so.textContent = 'Someone else…'; sel.appendChild(so);
     if (keep) { for (var i = 0; i < sel.options.length; i++) if (sel.options[i].value === keep) { sel.value = keep; break; } }
     syncFree();
+    syncSendLabel();
   }
   function renderGroups(gs) {
     groups = gs;
@@ -1242,10 +1430,11 @@ function insertMsg(room, body, after) {
       if (gs.length > 1) gs.forEach(function (g) {
         if (!g.people.length) return;
         var og = document.createElement('optgroup'); og.label = g.name;
+        crewOptionsFor(g).forEach(function (o) { og.appendChild(o); });
         g.people.forEach(function (p) { og.appendChild(personOption(p)); });
         sel.appendChild(og);
       });
-      else if (gs.length === 1) gs[0].people.forEach(function (p) { sel.appendChild(personOption(p)); });
+      else if (gs.length === 1) { crewOptionsFor(gs[0]).forEach(function (o) { sel.appendChild(o); }); gs[0].people.forEach(function (p) { sel.appendChild(personOption(p)); }); }
     });
   }
   function renderNone(msg) {
@@ -1286,7 +1475,8 @@ function insertMsg(room, body, after) {
         var bySlug = {};
         per.forEach(function (x) { bySlug[x.slug] = x.rows; });
         var heroes = myRecs.map(function (m) { return m.hero.toLowerCase(); });
-        renderGroups(buildGroups(myRecs, recs, bySlug, { heroes: heroes, email: window.me.email || '', name: window.myName || '' }));
+        var built = buildGroups(myRecs, recs, bySlug, { heroes: heroes, email: window.me.email || '', name: window.myName || '' });
+        loadCrews(built).then(function () { renderGroups(built); });
       });
     });
   }
@@ -1301,7 +1491,9 @@ function insertMsg(room, body, after) {
 
   function wire() {
     var sel = $('pgToPick'); if (!sel) return;
-    sel.addEventListener('change', function () { syncFree(); if (sel.value === SOMEONE) { var f = $('pgTo'); if (f) f.focus(); } });
+    sel.addEventListener('change', function () { syncFree(); syncSendLabel(); if (sel.value === SOMEONE) { var f = $('pgTo'); if (f) f.focus(); } });
+    var freeIn = $('pgTo');
+    if (freeIn) freeIn.addEventListener('input', function () { if (sel.value === SOMEONE) syncSendLabel(); });
     /* the friends list's Page buttons fill the free-text field (their
        own code, untouched) — when one is tapped, this menu steps aside
        to Someone else… so the friend they picked is who gets paged */
@@ -1310,7 +1502,7 @@ function insertMsg(room, body, after) {
       if (!box || !t || t.nodeType !== 1 || !box.contains(t)) return;
       setTimeout(function () {
         var f = $('pgTo'), s = $('pgToPick');
-        if (f && s && trim(f.value) && s.value !== SOMEONE) { s.value = SOMEONE; syncFree(); }
+        if (f && s && trim(f.value) && s.value !== SOMEONE) { s.value = SOMEONE; syncFree(); syncSendLabel(); }
       }, 0);
     }, true);
     document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
