@@ -259,6 +259,12 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .mgflag{padding:.45rem 0;border-bottom:1px solid var(--line);font-size:.97rem}
 .mgflag:last-child{border-bottom:none}
 @media print{.wrap{display:none!important}#sheetOverlay{position:static;display:block;background:#fff;padding:0;overflow:visible}#sheetActions{display:none!important}#sheetPaper{max-width:none;border-radius:0}}
+/* ===== 🖨️ POW-PRINTBILL (Dec 8, 2026): the one-tap register receipt on thermal paper.
+   A named page keeps the 80mm size on the bill alone (the Z-report keeps the house
+   sheet); the bill's content stands 56mm wide — safe on 58mm paper too — black on
+   white always, because thermal printers cannot print a dark ground. */
+@page powbill{size:80mm auto;margin:2mm}
+@media print{#sheetPaper.pow-bill-print{page:powbill;background:#fff!important;color:#000!important;width:56mm;max-width:56mm;margin:0 auto;padding:0;border-radius:0;font-size:11px;line-height:1.45}#sheetPaper.pow-bill-print canvas.pow-settle-qr{width:40mm;height:40mm}}
 /* ===== POSFIX (Dec 6, 2026): the offline outbox banner + the menu importer rows ===== */
 #posOutboxBanner{display:none;border:1px solid var(--gold);background:rgba(255,255,255,.10);color:var(--ink);border-radius:12px;padding:.65rem .95rem;font-weight:700;font-size:.97rem;line-height:1.5;margin-top:1.1rem;text-align:center}
 html.light #posOutboxBanner{background:rgba(0,0,0,.08)}
@@ -2715,9 +2721,16 @@ function fetchRoom(room, limit) {
         rBtn.style.marginLeft = (st === 'NEW' || st === 'MAKING') ? '.45rem' : '0';
         rBtn.addEventListener('click', function () { showReceiptSheet(e, srec); });
         act.appendChild(rBtn);
+        if (spPayByOid[e.row.id]) {   /* POW-PRINTBILL: a closed-out tab reprints its SETTLED bill on the spot */
+          var pbBtn = document.createElement('button');
+          pbBtn.type = 'button'; pbBtn.className = 'btn small'; pbBtn.textContent = '🖨️ Print receipt';
+          pbBtn.style.marginLeft = '.45rem';
+          pbBtn.addEventListener('click', function () { printReceiptNow(e, srec); });
+          act.appendChild(pbBtn);
+        }
       }
       div.appendChild(act);
-      if (st === 'DONE') { var spz = spZoneFor(e, spPayByOid, spClaimByOid, spSentByOid); if (spz) div.appendChild(spz); }
+      if (st === 'DONE') { var spz = spZoneFor(e, spPayByOid, spClaimByOid, spSentByOid, srec); if (spz) div.appendChild(spz); }
       if (st === 'DONE' && !spPayByOid[e.row.id]) { var sfx = sfPanelFor(e); if (sfx) div.appendChild(sfx); }   /* POW-SETTLEFIX: the manager fix panel rides the unpaid DONE card */
       if (st === 'DONE') { var grb = grButtonsFor(e, spPayByOid[e.row.id] || null); if (grb) div.appendChild(grb); }   /* POW-GUESTRECEIPT: email / text the guest their receipt */
       box.appendChild(div);
@@ -3625,7 +3638,7 @@ function fetchRoom(room, limit) {
   window.__powTabFlow = { tabLink: spTabLink, claimLabel: spClaimLabel, sweep: spAutoSendSweep, sendSoon: spAutoSendSoon };
 /* POW-TABFLOW-END */
 
-  function spZoneFor(e, payMap, claimMap, sentMap) {
+  function spZoneFor(e, payMap, claimMap, sentMap, srec) {
     var o = e.o, oid = e.row.id;
     if (payMap[oid]) return null;                        /* already paid — the board stands as it was */
     if (o.via === 'shop' && o.id) {                       /* 🧾 POW-TABLINK: an ON TAB store order takes no payment of its own */
@@ -3662,6 +3675,10 @@ function fetchRoom(room, limit) {
       b.addEventListener('click', function () { spSendPayment(e); });
       btnRow.appendChild(b);
     }
+    var prBtn = document.createElement('button');
+    prBtn.type = 'button'; prBtn.className = 'btn small'; prBtn.textContent = '🖨️ Print receipt';
+    prBtn.addEventListener('click', function () { printReceiptNow(e, srec || null); });
+    btnRow.appendChild(prBtn);
     zone.appendChild(btnRow);
     if (psStatus[oid]) { var psn = document.createElement('div'); psn.className = 'onote'; psn.textContent = psStatus[oid]; zone.appendChild(psn); }   /* POW-PAYSENDPREF: the send's plain-words note */
     if (spShowQr[oid] && link) {
@@ -4135,8 +4152,8 @@ function fetchRoom(room, limit) {
   }
 
   /* ---------- receipts + the sheet ---------- */
-  function showSheet(text) { $('sheetPaper').textContent = text; $('sheetOverlay').style.display = 'block'; if (typeof zSheetSync === 'function') zSheetSync(); }
-  $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; });
+  function showSheet(text) { var shp = $('sheetPaper'); shp.classList.remove('pow-bill-print'); shp.textContent = text; $('sheetOverlay').style.display = 'block'; if (typeof zSheetSync === 'function') zSheetSync(); }
+  $('sheetClose').addEventListener('click', function () { $('sheetOverlay').style.display = 'none'; $('sheetPaper').classList.remove('pow-bill-print'); });
   $('sheetPrint').addEventListener('click', function () { window.print(); });
   $('sheetOverlay').addEventListener('click', function (ev) { if (ev.target === this) this.style.display = 'none'; });
   function buildReceipt(e, srec) {
@@ -4213,7 +4230,7 @@ function fetchRoom(room, limit) {
   }
   function stlInfo(o, oid) {
     var pay = stlPayFor(oid);
-    if (pay) return { state: 'settled', total: (typeof pay.total === 'number' && isFinite(pay.total)) ? round2(pay.total) : spEffTotal(o, oid, roomRows) };
+    if (pay) return { state: 'settled', total: (typeof pay.total === 'number' && isFinite(pay.total)) ? round2(pay.total) : spEffTotal(o, oid, roomRows), tender: pay.tender || pay.method || '' };
     if (o && o.tender) return null;
     var st = stlSettings();
     if (!stlConnected(st)) return null;
@@ -4226,7 +4243,7 @@ function fetchRoom(room, limit) {
     if (srec && srec.st === 'VOID') return [];
     var inf = stlInfo(o, oid);
     if (!inf) return [];
-    if (inf.state === 'settled') return ['--------------------------------', '✓ SETTLED — ' + money(inf.total) + ' paid'];
+    if (inf.state === 'settled') return ['--------------------------------', '✓ SETTLED — ' + money(inf.total) + ' paid' + (inf.tender ? ' · ' + inf.tender : '')];
     var L = ['--------------------------------', 'SETTLE YOUR TAB', 'Amount due: ' + money(inf.total), 'Pay here: ' + inf.link];
     if (inf.paypal) L.push('PayPal — amount filled in: ' + inf.paypal);
     else L.push('The link opens your tab — pay the amount shown there.');
@@ -4261,7 +4278,20 @@ function fetchRoom(room, limit) {
     paper.appendChild(cv);
     try { if (!stlDrawQR(cv, inf.link)) cv.style.display = 'none'; } catch (err) { cv.style.display = 'none'; }
   }
-  window.__powSettleLink = { info: stlInfo, lines: stlReceiptLines, paypalLink: stlPaypalLink, settings: stlSettings, receipt: buildReceipt, show: showReceiptSheet,
+  /* ---------- 🖨️ ONE-TAP RECEIPT PRINT (POW-PRINTBILL, Dec 8, 2026) ----------
+     Trevor's order: "Add one-tap receipt printing at the register." One tap
+     on a tab's 🖨️ Print receipt renders the guest bill — the very sheet
+     showReceiptSheet builds (SETTLE YOUR TAB + the pay link + its QR while
+     unpaid; ✓ SETTLED with the tender once a pay: stands) — into the sheet
+     overlay, sized for receipt paper by the pow-bill-print print rules, and
+     prints at once. No second step, and read-only: printing writes nothing. */
+  function printReceiptNow(e, srec) {
+    showReceiptSheet(e, srec);
+    var paper = $('sheetPaper'); if (paper) paper.classList.add('pow-bill-print');
+    try { window.print(); } catch (err) {}
+  }
+  window.addEventListener('afterprint', function () { var p = $('sheetPaper'); if (p) p.classList.remove('pow-bill-print'); });
+  window.__powSettleLink = { info: stlInfo, lines: stlReceiptLines, paypalLink: stlPaypalLink, settings: stlSettings, receipt: buildReceipt, show: showReceiptSheet, printReceipt: printReceiptNow,
     setFixtureState: function (s) { if (!s) return; if (s.rows) roomRows = s.rows; if (s.kit) cur = s.kit; stlSettingsOverride = s.settings || null; } };
 
   /* ---------- the shift + the Z-report ---------- */
