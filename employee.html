@@ -656,31 +656,62 @@ function rlEmpParseLogin(body) {
   } catch (e) {}
   return null;
 }
-function rlEmpMyRole(cb) {
-  if (!me) { cb(''); return; }
+function rlEmpParseSeatOff(body) {
+  body = String(body == null ? '' : body);
+  if (body.indexOf('seat-off:') !== 0) return null;
+  try {
+    var j = JSON.parse(body.slice(9));
+    if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+  } catch (e) {}
+  return null;
+}
+/* Multi-seat seat read (Dec 8, 2026): the seat this account holds AT
+   THE BUSINESS BEING JOINED. The newest powlogin:/seat-off: word for
+   (my uid, that business's slug) decides — a seat at another business
+   never speaks here, and a retired seat reads as no seat at all. */
+function rlEmpSeat(slugs, cb) {
+  if (!me) { cb(null); return; }
   fetchRoom('pow:logins', 800).then(function (rows) {
-    var mine = '';
+    var seat = null;
     (rows || []).forEach(function (r) {
+      if (seat) return;
+      var so = rlEmpParseSeatOff(r.body);
+      if (so && so.uid === String(me.id) && slugs[so.entitySlug]) { seat = 'off'; return; }
       var o = rlEmpParseLogin(r.body);
-      if (o && o.uid === String(me.id) && !mine) mine = o.role;
+      if (o && o.uid === String(me.id)) {
+        var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (slugs[s]) seat = o;
+      }
     });
-    cb(mine);
+    cb(seat === 'off' ? null : seat);
   });
 }
-function rlEmpRefusal(role) {
-  if (role === 'it') return 'This account is an IT account — it can only sign in as IT.';
-  var a = (role === 'owner' || role === 'employee') ? 'an ' : 'a ';
-  return 'This account is ' + a + role + ' account — it can only sign in as ' + a + role + '.';
+function joinTargetSlugs() {
+  var out = {};
+  var kitIdx = $('empKit').value;
+  if (kitIdx !== '' && kits[Number(kitIdx)]) {
+    var k = kits[Number(kitIdx)];
+    [k.channel, k.est].forEach(function (n) { var s = slug(n); if (s) out[s] = true; });
+    return out;
+  }
+  [trim($('empChan').value), trim($('empEst').value)].forEach(function (n) { var s = slug(n); if (s) out[s] = true; });
+  return out;
 }
 
 function joinCrew() {
   var display = trim($('empName').value);
   var st = $('empStatus');
   if (!display) { st.textContent = 'Your name first — whose line goes on the roster?'; return; }
-  st.textContent = 'Checking your account…';
-  rlEmpMyRole(function (mine) {
-    if (!mine) { st.textContent = 'No login record stands for this account — sign in at the front door first.'; return; }
-    if (mine !== 'employee') { st.textContent = '🔒 ' + rlEmpRefusal(mine); return; }
+  var slugs = joinTargetSlugs();
+  if (!Object.keys(slugs).length) { joinCrewGo(display); return; }
+  st.textContent = 'Checking your seat…';
+  rlEmpSeat(slugs, function (seat) {
+    if (!seat) { st.textContent = 'No seat stands for you at this workplace yet — a seat is made when you enter through an invite link or the front door. Ask the owner or a manager here to send you the invite link, then sign in and you\'re on the crew.'; return; }
+    if (seat.role !== 'employee') {
+      var w = seat.role === 'owner' ? 'the owner\'s' : seat.role === 'manager' ? 'a manager\'s' : 'the IT seat';
+      st.textContent = 'Your seat at this workplace is ' + w + ' — the crew roster here is for employee seats. Your desk opens from the front door.';
+      return;
+    }
     joinCrewGo(display);
   });
 }
@@ -709,6 +740,10 @@ function leaveWorkplace() {
   st.textContent = 'Taking your line off the roster…';
   retireOldEntries(room, function () {
     insertMsg(room, crewBody(reg.display, reg.est, reg.channel, reg.code, true), function () {
+      /* Multi-seat (Dec 8, 2026): leaving retires my SEAT here too —
+         the seat-off word beside the crew line (§1.4). My seats at
+         other businesses are untouched. */
+      if (me) insertMsg('pow:logins', 'seat-off:' + JSON.stringify({ v: 1, uid: String(me.id), entitySlug: slug(reg.est || reg.channel), by: reg.display || myName, at: Date.now() }), function () {});
       myRegs = myRegs.filter(function (r) { return !(r.channel === reg.channel && r.code === reg.code); });
       myReg = myRegs[0] || null;
       st.textContent = '';
@@ -720,25 +755,67 @@ function leaveWorkplace() {
 
 /* ---------- discovery: which crews am I already on? ---------- */
 function discover() {
-  if (!kits.length) return;
   var found = [];
   var rooms = [], byRoom = {};
   kits.forEach(function (k) {
     var room = crewRoom(k.channel, k.code);
     if (!byRoom[room]) { byRoom[room] = k; rooms.push(room); }
   });
-  var pending = rooms.length;
+  var pending = rooms.length + 1; /* +1: the seat scan below */
+  function step() {
+    pending--;
+    if (pending) return;
+    found.sort(function (a, b) { return String(b.at) < String(a.at) ? -1 : 1; });
+    myRegs = found;
+    if (found.length) { myReg = found[0]; renderDesk(); }
+  }
   rooms.forEach(function (room) {
     var k = byRoom[room];
     fetchRoom(room, 200).then(function (rows) {
       var lm = latestMine(rows);
       if (lm && !lm.entry.left) found.push({ est: lm.entry.est || k.est, channel: k.channel, code: k.code, display: lm.entry.display || myName, at: lm.row.created_at });
-      pending--;
-      if (!pending) {
-        found.sort(function (a, b) { return String(b.at) < String(a.at) ? -1 : 1; });
-        myRegs = found;
-        if (found.length) { myReg = found[0]; renderDesk(); }
-      }
+      step();
+    });
+  });
+  discoverSeatRegs(found, step);
+}
+/* Multi-seat discovery (Dec 8, 2026): a standing seat with no kit on
+   this device still earns its desk. The business's room code is found
+   the OS way — the newest orders room the business owns — and a kit is
+   saved beside the owner's own kits so every POW page can use it. A
+   seat whose business has no orders room yet stays undiscovered here;
+   the front door and the OS reconcile seats the same way. */
+function discoverSeatRegs(found, done) {
+  if (!me || !sb) { done(); return; }
+  fetchRoom('pow:logins', 800).then(function (rows) {
+    var seats = [], decided = {};
+    (rows || []).forEach(function (r) {
+      var so = rlEmpParseSeatOff(r.body);
+      if (so && so.uid === String(me.id)) { if (so.entitySlug && !decided[so.entitySlug]) decided[so.entitySlug] = 'off'; return; }
+      var o = rlEmpParseLogin(r.body);
+      if (!o || o.uid !== String(me.id)) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || decided[s]) return;
+      decided[s] = o;
+      seats.push(o);
+    });
+    var kitSlugs = {};
+    kits.forEach(function (k) { [k.channel, k.est].forEach(function (n) { var x = slug(n); if (x) kitSlugs[x] = true; }); });
+    var todo = seats.filter(function (o) { var s = o.entitySlug || (o.entity ? slug(o.entity) : ''); return s && !kitSlugs[s]; });
+    if (!todo.length) { done(); return; }
+    var left = todo.length;
+    todo.forEach(function (seat) {
+      var s = seat.entitySlug || slug(seat.entity);
+      sb.from('chat_messages').select('room').like('room', 'orders:' + s + ':%').order('id', { ascending: false }).limit(1).then(function (res) {
+        var room = res && res.data && res.data[0] && res.data[0].room;
+        var code = room ? String(room).split(':').pop() : '';
+        if (code) {
+          kits.push({ id: 'acct-' + s, est: seat.entity || s, channel: seat.entity || s, code: code });
+          try { localStorage.setItem('galaWorkplacesV1', JSON.stringify(kits)); } catch (e) {}
+          found.push({ est: seat.entity || s, channel: seat.entity || s, code: code, display: seat.hero || myName, at: new Date(seat.at || Date.now()).toISOString() });
+        }
+        if (--left <= 0) done();
+      }, function () { if (--left <= 0) done(); });
     });
   });
 }
@@ -853,12 +930,33 @@ function stgEmpParseLogin(body) {
   return null;
 }
 
+function stgEmpParseSeatOff(body) {
+  body = String(body == null ? '' : body);
+  if (body.indexOf('seat-off:') !== 0) return null;
+  try {
+    var j = JSON.parse(body.slice(9));
+    if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+  } catch (e) {}
+  return null;
+}
 function stgEmpSeat() {
   if (!myReg || !sb || !me || !myName) return;
   Promise.all([fetchRoom(crewRoom(myReg.channel, myReg.code), 200), fetchRoom('pow:logins', 800)]).then(function (res) {
     var rows = res[0];
+    /* Multi-seat (Dec 8, 2026): the account role that speaks here is
+       the seat AT THIS BUSINESS (myReg's), folded with seat-off — a
+       lead seat held at another business no longer opens this line. */
     var acctRole = '';
-    (res[1] || []).forEach(function (r) { var o = stgEmpParseLogin(r.body); if (o && o.uid === String(me.id) && !acctRole) acctRole = o.role; });
+    var stgSlugs = {};
+    [myReg.channel, myReg.est].forEach(function (n) { var s = slug(n); if (s) stgSlugs[s] = true; });
+    (res[1] || []).forEach(function (r) {
+      if (acctRole) return;
+      var so = stgEmpParseSeatOff(r.body);
+      if (so && so.uid === String(me.id) && stgSlugs[so.entitySlug]) { acctRole = 'off'; return; }
+      var o = stgEmpParseLogin(r.body);
+      if (o && o.uid === String(me.id)) { var s2 = o.entitySlug || (o.entity ? slug(o.entity) : ''); if (stgSlugs[s2]) acctRole = o.role; }
+    });
+    if (acctRole === 'off') acctRole = '';
     var seen = {}, seat = null;
     rows.forEach(function (r) {
       var b = String(r.body || '');
@@ -1112,9 +1210,22 @@ boot();
   var open = false;
 
   function currentKit() {
-    try { if (typeof myReg !== 'undefined' && myReg) return { est: myReg.est, channel: myReg.channel, code: myReg.code }; } catch (e) {}
     var ks = [];
     try { if (typeof kits !== 'undefined' && kits) ks = kits; } catch (e) {}
+    /* Multi-seat (Dec 8, 2026): the phone system opens on the ACTIVE
+       SEAT's kit — the business the session names — ahead of the desk's
+       own pick. No session seat, the old order stands untouched. */
+    try {
+      var sf = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      if (sf && sf.entitySlug) {
+        var slugFn = (typeof slug === 'function') ? slug : function (s) { return String(s == null ? '' : s).toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); };
+        for (var i = 0; i < ks.length; i++) {
+          var kk = ks[i];
+          if (slugFn(kk.est || '') === sf.entitySlug || slugFn(kk.channel || '') === sf.entitySlug) return { est: kk.est, channel: kk.channel, code: kk.code };
+        }
+      }
+    } catch (e) {}
+    try { if (typeof myReg !== 'undefined' && myReg) return { est: myReg.est, channel: myReg.channel, code: myReg.code }; } catch (e) {}
     var sel = $('empKit');
     if (sel && sel.value !== '' && ks[Number(sel.value)]) { var k = ks[Number(sel.value)]; return { est: k.est, channel: k.channel, code: k.code }; }
     var chEl = $('empChan'), cdEl = $('empCode'), esEl = $('empEst');
@@ -1774,6 +1885,11 @@ boot();
     if (!location.search) return;
     var a = document.querySelector('#gateView a[href="/signup"]');
     if (a) a.setAttribute('href', '/signup' + location.search);
+    /* Multi-seat Fix 1 (Dec 8, 2026): the Sign In door carries the
+       invite too — an already-registered invitee signs in here and the
+       front door joins their seat at the inviting business. */
+    var b = document.querySelector('#gateView a[href="/signin"]');
+    if (b) b.setAttribute('href', '/signin' + location.search);
   } catch (e) {}
 })();
 </script>
