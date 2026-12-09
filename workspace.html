@@ -192,7 +192,6 @@ input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var
 .presdot{flex:none;width:.62rem;height:.62rem;border-radius:50%;background:#3a3a3a}
 .presdot.on{background:var(--green)}
 .unread{flex:none;min-width:1.35rem;height:1.35rem;border-radius:999px;background:var(--gold);color:#000000;font-weight:800;font-size:.78rem;display:flex;align-items:center;justify-content:center;padding:0 .3rem}
-.wsava{flex:none;width:2rem;height:2rem;border-radius:50%;object-fit:cover;border:1px solid var(--line);background:#3a3a3a}
 .msglog{display:flex;flex-direction:column;gap:.45rem;margin-top:.6rem;max-height:52vh;overflow-y:auto;padding:.2rem .1rem}
 .msg{max-width:82%;border-radius:14px;padding:.5rem .75rem;font-size:.96rem;line-height:1.45;word-break:break-word;white-space:pre-wrap}
 .msg.me{align-self:flex-end;background:rgba(255,255,255,.12);border:1px solid var(--gold);color:var(--ink)}
@@ -605,16 +604,9 @@ function fetchRoom(room, limit) {
     if (String(body == null ? '' : body).indexOf('lead:') === 0) return { hero: '', display: '', workplace: '', left: false };
     var out = { hero: heroName || '', display: '', workplace: '', left: false };
     body = String(body == null ? '' : body);
-    /* 🚫 A record is not a person (Dec 8, 2026): any prefixed record —
-       photo:, ws-pres:, clock:, task: and their kin — is data for its own
-       feature, never a crew member. Only a bare JSON person shape, a crew:
-       line, or a plain name may stand in the roster. */
-    if (/^[A-Za-z][A-Za-z0-9_-]*:/.test(body) && body.indexOf('crew:') !== 0) return { hero: '', display: '', workplace: '', left: false };
     var j = null;
     try { j = JSON.parse(body); } catch (e) {}
     if (j && typeof j === 'object') {
-      if (j.img && !j.display && !j.display_name && !j.name) return { hero: '', display: '', workplace: '', left: false }; /* a photo shape, not a person */
-      if (!j.hero && !j.hero_name && !j.display && !j.display_name && !j.name) return { hero: '', display: '', workplace: '', left: false };
       out.hero = j.hero || j.hero_name || out.hero;
       out.display = j.display || j.display_name || j.name || '';
       out.workplace = j.workplace || j.establishment || j.est || '';
@@ -631,15 +623,8 @@ function fetchRoom(room, limit) {
       try { out.workplace = decodeURIComponent(out.workplace); } catch (e) {}
       return out;
     }
-    /* a plain name, honestly written — never a record fragment */
-    if (body.length <= 80 && body.indexOf('{') < 0 && body.indexOf('}') < 0) { out.display = body; return out; }
-    return { hero: '', display: '', workplace: '', left: false };
-  }
-  function parsePhoto(body) {
-    body = String(body == null ? '' : body);
-    if (body.indexOf('photo:') !== 0) return null;
-    try { var j = JSON.parse(body.slice(6)); if (j && j.hero && typeof j.img === 'string' && (j.img.indexOf('data:image/') === 0 || j.img.indexOf('https://') === 0)) return { hero: String(j.hero), img: j.img }; } catch (e) {}
-    return null;
+    out.display = body;
+    return out;
   }
   function parseMsg(body) {
     if (String(body || '').indexOf('msg:') !== 0) return null;
@@ -652,8 +637,6 @@ function fetchRoom(room, limit) {
   var clockByHeroDay = {}; /* lower hero + '|' + day -> latest clock rec */
   var leadByName = {};   /* lower name -> {name, role} */
   var rosterNames = [];  /* [{name}] latest-wins, left retired */
-  var peopleByKey = {};  /* canonical person key -> {name, avatar}: the standing people of this workplace */
-  var peopleAlias = {};  /* any hero / email / name string (lowercase) -> canonical person key */
   var mySeat = null;     /* 'owner' | 'manager' | null */
   var myShift = null;    /* my open clock rec for today, or null */
   var threads = {};      /* pair room -> [msgs oldest-first] */
@@ -666,24 +649,23 @@ function fetchRoom(room, limit) {
   }
   function contactList() {
     var out = [], seen = {};
-    var myKey = peopleAlias[myName.toLowerCase()] || myName.toLowerCase();
     var leads = Object.keys(leadByName).map(function (k) { return leadByName[k]; });
     leads.sort(function (a, b) {
       if (a.role !== b.role) return a.role === 'owner' ? -1 : 1;
       return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1;
     });
     leads.forEach(function (L) {
-      var k = L.key || L.name.toLowerCase();
-      if (k === myKey || L.name.toLowerCase() === myName.toLowerCase() || seen[k]) return;
+      var k = L.name.toLowerCase();
+      if (k === myName.toLowerCase() || seen[k]) return;
       seen[k] = true;
-      out.push({ name: L.name, role: L.role, key: k, avatar: (peopleByKey[k] && peopleByKey[k].avatar) || '' });
+      out.push({ name: L.name, role: L.role });
     });
     var crew = rosterNames.slice().sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
     crew.forEach(function (c) {
-      var k = c.key || c.name.toLowerCase();
-      if (k === myKey || c.name.toLowerCase() === myName.toLowerCase() || seen[k]) return;
+      var k = c.name.toLowerCase();
+      if (k === myName.toLowerCase() || seen[k]) return;
       seen[k] = true;
-      out.push({ name: c.name, role: null, key: k, avatar: (peopleByKey[k] && peopleByKey[k].avatar) || '' });
+      out.push({ name: c.name, role: null });
     });
     return out;
   }
@@ -709,63 +691,50 @@ function fetchRoom(room, limit) {
     if (body.indexOf('powlogin:') !== 0) return null;
     try {
       var j = JSON.parse(body.slice(9));
-      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), email: String(j.email || ''), firstName: String(j.firstName || ''), lastName: String(j.lastName || ''), at: j.at || 0 };
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
     } catch (e) {}
     return null;
   }
+  function wsRlParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): only a standing seat at THIS workplace
+     vouches for a lead seat here — an entity-less record confers
+     nothing anywhere, a record naming another business is not about
+     this one, and a seat-off word for this workplace retires the
+     seat (the newest word for (uid, this slug) decides). */
   function wsRlByHero(rows) {
     var map = {};
+    if (!cur) return map;
+    var slugs = {};
+    [kitEst(cur), kitChannel(cur)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    var decided = {}, heroOf = {};
     (rows || []).forEach(function (r) {
+      var so = wsRlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
       var o = wsRlParseLogin(r.body);
-      if (!o || !cur) return;
-      var ok = (!o.entity && !o.entitySlug)
-        || (o.entitySlug && (o.entitySlug === slug(kitEst(cur)) || o.entitySlug === slug(kitChannel(cur))))
-        || (o.entity && (o.entity.toLowerCase() === kitEst(cur).toLowerCase() || o.entity.toLowerCase() === kitChannel(cur).toLowerCase()));
-      if (!ok) return;
-      var k = o.hero.toLowerCase();
-      if (k && !map[k]) map[k] = o.role;
+      if (!o) return;
+      if (o.hero) heroOf[o.uid] = o.hero;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s] || decided[o.uid]) return;
+      decided[o.uid] = o.role;
+    });
+    Object.keys(decided).forEach(function (uid) {
+      if (decided[uid] === 'off') return;
+      var h = heroOf[uid];
+      if (h) map[h.toLowerCase()] = decided[uid];
     });
     return map;
   }
   function wsRlSeatOk(acctRoles, display, role) {
     var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
     return !ar || ar === role;
-  }
-
-  /* ---------- the standing people (Dec 8, 2026 — Trevor's order) ----------
-     Contacts are the workplace's standing people: the powlogin: records in
-     pow:logins (entity-matched on the Role Lock's own test) plus the lead:
-     seats and genuine crew records of the crew room. A person's name is
-     their first + last name from that standing record; a hero name stands
-     when it is all they have; an email alone is never a name, and a person
-     with no name does not list. photo: records are avatar data — they
-     dress their person, they are never a person. */
-  function wsLoginInfo(rows) {
-    var people = {}, alias = {};
-    (rows || []).forEach(function (r) {
-      var o = wsRlParseLogin(r.body);
-      if (!o || !cur) return;
-      var ok = (!o.entity && !o.entitySlug)
-        || (o.entitySlug && (o.entitySlug === slug(kitEst(cur)) || o.entitySlug === slug(kitChannel(cur))))
-        || (o.entity && (o.entity.toLowerCase() === kitEst(cur).toLowerCase() || o.entity.toLowerCase() === kitChannel(cur).toLowerCase()));
-      if (!ok) return;
-      var hero = trim(o.hero);
-      var fl = trim(trim(o.firstName) + ' ' + trim(o.lastName));
-      var name = fl || hero;
-      if (!name) return;
-      if (!fl && hero.indexOf('@') >= 0) return; /* an email alone is not a name */
-      var key = name.toLowerCase();
-      if (!people[key]) people[key] = { name: name, avatar: '' };
-      alias[key] = key;
-      if (hero) alias[hero.toLowerCase()] = key;
-      if (o.email) alias[o.email.toLowerCase()] = key;
-    });
-    return { people: people, alias: alias };
-  }
-  function displayNameFor(raw) {
-    var s = String(raw == null ? '' : raw);
-    var k = peopleAlias[s.toLowerCase()];
-    return (k && peopleByKey[k]) ? peopleByKey[k].name : s;
   }
 
   function loadAll() {
@@ -776,8 +745,6 @@ function fetchRoom(room, limit) {
     jobs.push(fetchRoom('pow:logins', 800)); /* 🔒 Role lock: the account roles ride along */
     Promise.all(jobs).then(function (res) {
       var acctRoles = wsRlByHero(res[res.length - 1]);
-      var loginInfo = wsLoginInfo(res[res.length - 1]);
-      peopleByKey = loginInfo.people; peopleAlias = loginInfo.alias;
       var ordRows = res[0] || [];
       presByHero = {}; clockByHeroDay = {};
       ordRows.forEach(function (r) {
@@ -794,21 +761,15 @@ function fetchRoom(room, limit) {
         }
       });
       leadByName = {}; mySeat = null;
-      var seen = {}, roster = [], leftKeys = {}, avatarLoose = {};
+      var seen = {}, roster = [];
       for (var i = 1; i < res.length - 1; i++) { /* 🔒 the last res entry is pow:logins — never roster food */
         (res[i] || []).forEach(function (r) {
-          var ph = parsePhoto(r.body);
-          if (ph) { var hk = ph.hero.toLowerCase(); if (!avatarLoose[hk]) avatarLoose[hk] = ph.img; return; }
           var L = parseLead(r.body);
           if (L) {
             var lk = 'L:' + String(L.display).toLowerCase();
             if (seen[lk]) return;
             seen[lk] = true;
-            var lcanon = peopleAlias[String(L.display).toLowerCase()];
-            var lname = lcanon ? peopleByKey[lcanon].name : String(L.display);
-            var lkey = lname.toLowerCase();
-            if (L.left) { leftKeys[lkey] = true; return; }
-            if (wsRlSeatOk(acctRoles, L.display, L.role)) leadByName[lkey] = { name: lname, role: L.role, key: lkey };
+            if (!L.left && wsRlSeatOk(acctRoles, L.display, L.role)) leadByName[String(L.display).toLowerCase()] = { name: String(L.display), role: L.role };
             return;
           }
           var e = parseCrew(r.body, r.hero_name);
@@ -817,40 +778,15 @@ function fetchRoom(room, limit) {
             var wp = e.workplace.toLowerCase();
             if (wp !== kitEst(cur).toLowerCase() && wp !== kitChannel(cur).toLowerCase()) return;
           }
-          var rawName = e.display || e.hero;
-          var cKey = peopleAlias[String(e.hero).toLowerCase()] || peopleAlias[String(rawName).toLowerCase()];
-          var nm2, key2;
-          if (cKey) { nm2 = peopleByKey[cKey].name; key2 = cKey; }
-          else {
-            if (!e.display && String(e.hero).indexOf('@') >= 0) return; /* an email alone is not a person */
-            nm2 = rawName; key2 = String(nm2).toLowerCase();
-            if (!peopleByKey[key2]) peopleByKey[key2] = { name: nm2, avatar: '' };
-            peopleAlias[String(e.hero).toLowerCase()] = key2;
-            peopleAlias[key2] = key2;
-          }
-          var k = 'R:' + key2;
+          var k = 'R:' + e.hero.toLowerCase();
           if (seen[k]) return;
           seen[k] = true;
-          if (e.left) { leftKeys[key2] = true; return; }
-          roster.push({ name: nm2, key: key2 });
+          if (e.left) return;
+          roster.push({ name: e.display || e.hero });
         });
       }
-      /* every standing powlogin person of this workplace stands on the roster */
-      Object.keys(peopleByKey).forEach(function (key) {
-        if (leadByName[key] || leftKeys[key]) return;
-        var rk = 'R:' + key;
-        if (seen[rk]) return;
-        seen[rk] = true;
-        roster.push({ name: peopleByKey[key].name, key: key });
-      });
-      /* avatars land on their person — matched by name or by account email */
-      Object.keys(avatarLoose).forEach(function (hk) {
-        var ck = peopleAlias[hk];
-        if (ck && peopleByKey[ck] && !peopleByKey[ck].avatar) peopleByKey[ck].avatar = avatarLoose[hk];
-      });
       rosterNames = roster;
-      var myKey0 = peopleAlias[myName.toLowerCase()] || myName.toLowerCase();
-      var mine = leadByName[myKey0] || leadByName[myName.toLowerCase()];
+      var mine = leadByName[myName.toLowerCase()];
       mySeat = mine ? mine.role : null;
       myShift = openShiftFor(myName);
       loadThreads().then(function () { renderAll(); });
@@ -906,14 +842,13 @@ function fetchRoom(room, limit) {
     box.innerHTML = '';
     at.forEach(function (p) {
       var isMe = p.name.toLowerCase() === myName.toLowerCase();
-      var dn = displayNameFor(p.name);
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'wsrow';
-      b.innerHTML = '<span class="presdot on" aria-hidden="true"></span><span class="wn">' + esc(dn) + (isMe ? ' (you)' : '') + '</span>' +
+      b.innerHTML = '<span class="presdot on" aria-hidden="true"></span><span class="wn">' + esc(p.name) + (isMe ? ' (you)' : '') + '</span>' +
         (p.role ? '<span class="crewtag">' + (p.role === 'owner' ? '👑 OWNER' : '🗂️ MANAGER') + '</span>' : '') +
         '<span class="wtag">on the clock since ' + esc(fmtTime(p.since)) + ' · ' + esc(fmtDur(Date.now() - p.since)) + '</span>' +
         (isMe ? '' : '<span class="wtag" style="color:var(--gold);font-weight:700">Message →</span>');
-      if (!isMe) b.addEventListener('click', function () { openThread(dn); });
+      if (!isMe) b.addEventListener('click', function () { openThread(p.name); });
       else b.disabled = true;
       box.appendChild(b);
     });
@@ -939,9 +874,7 @@ function fetchRoom(room, limit) {
       var un = unreadFor(c.name);
       var b = document.createElement('button');
       b.type = 'button'; b.className = 'wsrow';
-      b.innerHTML = '<span class="presdot' + (fresh ? ' on' : '') + '" aria-hidden="true"></span>' +
-        (c.avatar ? '<img class="wsava" src="' + esc(c.avatar) + '" alt="">' : '') +
-        '<span class="wn">' + esc(c.name) + '</span>' +
+      b.innerHTML = '<span class="presdot' + (fresh ? ' on' : '') + '" aria-hidden="true"></span><span class="wn">' + esc(c.name) + '</span>' +
         (c.role ? '<span class="crewtag">' + (c.role === 'owner' ? '👑 OWNER' : '🗂️ MANAGER') + '</span>' : '') +
         '<span class="wtag">' + (fresh ? 'at work now' : 'workspace closed') + '</span>' +
         (un ? '<span class="unread" title="Unread messages">' + un + '</span>' : '');
@@ -962,7 +895,7 @@ function fetchRoom(room, limit) {
         var mine = m.from.toLowerCase() === myName.toLowerCase();
         var d = document.createElement('div');
         d.className = 'msg ' + (mine ? 'me' : 'them');
-        d.innerHTML = esc(m.text) + '<span class="mw">' + (mine ? 'You' : esc(displayNameFor(m.from))) + ' · ' + esc(fmtWhen(m.at)) + '</span>';
+        d.innerHTML = esc(m.text) + '<span class="mw">' + (mine ? 'You' : esc(m.from)) + ' · ' + esc(fmtWhen(m.at)) + '</span>';
         log.appendChild(d);
       });
     }
