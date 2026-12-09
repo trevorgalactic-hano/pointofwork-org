@@ -696,12 +696,20 @@ function fetchRoom(room, limit) {
     return null;
   }
   function countEntityMembers(rows, slugWanted) {
-    var seen = {}, n = 0;
+    /* MULTI-SEAT (Dec 8, 2026): a member counts at a business while
+       their seat there STANDS — the newest word for (person, business)
+       among powlogin: / seat-off: decides, so a retired seat frees its
+       chair and one person never counts twice at one business. */
+    var decided = {}, n = 0;
     (rows || []).forEach(function (row) {
-      var o = parsePowLogin(row && row.body);
-      if (!o) return;
+      var body = row && row.body;
+      var off = parseSeatOff(body);
+      if (off) { if (off.entitySlug === slugWanted && off.uid && !decided[off.uid]) decided[off.uid] = 'off'; return; }
+      var o = parsePowLogin(body);
+      if (!o || !o.uid) return;
       var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
-      if (s === slugWanted && o.uid && !seen[o.uid]) { seen[o.uid] = true; n++; }
+      if (s !== slugWanted) return;
+      if (!decided[o.uid]) { decided[o.uid] = 'seat'; n++; }
     });
     return n;
   }
@@ -897,6 +905,62 @@ function fetchRoom(room, limit) {
       rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === uid && !mine) mine = o; });
       return mine;
     });
+  }
+  /* ---------- MULTI-SEAT (Dec 8, 2026) — Trevor's order: "one account,
+     seats at many businesses." Standing is per (person, business): the
+     newest record naming a (uid, entitySlug) pair decides the seat at
+     that business; records naming other businesses are not about this
+     one. A seat ends with a seat-off: tombstone in the same room
+     {v:1, uid, entitySlug, by, at} — the newest word for the pair,
+     powlogin: or seat-off:, is the standing word, and a later
+     powlogin: re-stands the seat. Identity (name, phone, names) is the
+     person's, read from their newest record overall; role + tag are
+     the seat's. Resolvers that decide standing read 800 rows (the
+     comms layer's depth) so a seat cannot fall out of a shallow
+     window. ---------- */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), by: String(o.by || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function seatSlugOf(o) { return o ? (o.entitySlug || (o.entity ? slug(o.entity) : '')) : ''; }
+  function cloneRec(o) { var r = {}; if (o) for (var k in o) r[k] = o[k]; return r; }
+  /* rows arrive newest-first (fetchRoom's order): the first word for a
+     pair decides, exactly the rule findMyRecord always applied. */
+  function foldSeats(rows, uid) {
+    var decided = {}, seats = [], identity = null;
+    (rows || []).forEach(function (r) {
+      var body = r && r.body;
+      var off = parseSeatOff(body);
+      if (off) { if (off.uid === uid && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+      var o = parsePowLogin(body);
+      if (!o || o.uid !== uid) return;
+      if (!identity) identity = o;
+      var s = seatSlugOf(o);
+      if (!s || decided[s]) return;
+      decided[s] = 'seat';
+      seats.push(o);
+    });
+    return {
+      seats: seats,
+      identity: identity,
+      seatOf: function (s) { for (var i = 0; i < seats.length; i++) if (seatSlugOf(seats[i]) === s) return seats[i]; return null; }
+    };
+  }
+  function findMyRecords(uid) {
+    return fetchRoom(DB_ROOM, 800).then(function (rows) { return foldSeats(rows, uid); });
+  }
+  /* An invite join also puts the member's line in the business's crew
+     room — employee.html's own register() shape — so "on the crew"
+     holds on every surface that reads the crew room, not only the
+     OS roster (diagnosis Fix 4, adopted in the multi-seat design). */
+  function writeInviteCrewLine(hero) {
+    if (!INVITE || !INVITE.name || INVITE_STATE === 'invalid' || !hero) return;
+    var ch = INVITE.ch || INVITE.name;
+    insertMsg('crew:' + slug(ch), JSON.stringify({ crew: 1, display: hero, workplace: INVITE.name, channel: ch, code: INVITE.code || '' }), function () {});
   }
   function parseEntity(body) {
     if (String(body || '').indexOf('entity:') !== 0) return null;
@@ -1185,13 +1249,50 @@ function fetchRoom(room, limit) {
      and show the entry panel; its Enter action routes by role, with an
      explicit next return taking precedence. */
   function afterLogin(user, st) {
-    findMyRecord(user.id).then(function (mine) {
-      var rec = mine || { uid: user.id, email: user.email || '', hero: myName, role: 'employee' };
+    findMyRecords(user.id).then(function (fold) {
+      /* MULTI-SEAT (Dec 8, 2026): the record that governs this entry is
+         the seat at the business being entered — the invite's business
+         first, else the organization picked on the log-in form, else
+         the person's own standing seat (an owner seat first). Records
+         naming other businesses are never read for role here and are
+         never written. */
+      var formOrg = orgFromLoginForm();
+      var target = null;
+      if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') target = { name: INVITE.name, slug: slug(INVITE.name), invite: true };
+      else if (formOrg) target = { name: formOrg.name, slug: formOrg.slug, invite: false };
+      var seat = target ? fold.seatOf(target.slug) : null;
+      var rec;
+      if (seat) rec = cloneRec(seat);
+      else if (target && fold.identity) {
+        rec = cloneRec(fold.identity);
+        rec.entity = target.name; rec.entitySlug = target.slug; rec.role = 'employee';
+        if (seatSlugOf(fold.identity) !== target.slug) { rec.tag = ''; rec.tagSlug = null; }
+      } else if (!target && fold.seats.length) {
+        var primary = null;
+        for (var pi = 0; pi < fold.seats.length; pi++) if (fold.seats[pi].role === 'owner') { primary = fold.seats[pi]; break; }
+        rec = cloneRec(primary || fold.seats[0]);
+      } else if (fold.identity) rec = cloneRec(fold.identity);
+      else rec = { uid: user.id, email: user.email || '', hero: myName, role: 'employee' };
       rec.uid = user.id; rec.email = user.email || rec.email || '';
       if (!rec.hero) rec.hero = myName;
+      /* identity is the person's, not the seat's: whatever the seat
+         record lacks rides forward from their newest record overall */
+      if (fold.identity) {
+        if (!rec.firstName && fold.identity.firstName) rec.firstName = fold.identity.firstName;
+        if (!rec.lastName && fold.identity.lastName) rec.lastName = fold.identity.lastName;
+        if (!rec.phone && fold.identity.phone) rec.phone = fold.identity.phone;
+        if (!rec.notify && fold.identity.notify) rec.notify = fold.identity.notify;
+        if (!rec.remind && fold.identity.remind) rec.remind = fold.identity.remind;
+      }
       rec.band = band;
-      if (!mine && INVITE && INVITE.role && INVITE_STATE !== 'invalid') rec.role = INVITE.role;
-      if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') { rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name); }
+      if (target && target.invite && INVITE.role) {
+        /* the invite's seat, applied to THIS business's seat record
+           only (diagnosis Fix 3, generalized): no seat here, or a seat
+           naming a different role, and the entered record takes the
+           invite's role — for this business alone */
+        if (!seat || seat.role !== INVITE.role) rec.role = INVITE.role;
+        rec.entity = INVITE.name; rec.entitySlug = slug(INVITE.name);
+      }
       /* ORGANIZATION ISOLATION (Dec 6, 2026): an owner seat is honored
          only where the directory's oldest standing record names this
          account its owner. A record claiming owner at a business
@@ -1218,12 +1319,12 @@ function fetchRoom(room, limit) {
       }
       writeInviteKit();
       st.textContent = '✅ Signed in — check your name and organization, then enter.';
-      showEntryPanel(user, rec);
+      showEntryPanel(user, rec, fold);
       };
       /* ORGANIZATION ISOLATION (Dec 6, 2026): an IT invite's role is
          applied only when its code resolves to a standing room —
          otherwise the member enters as crew, never as IT. */
-      if (!mine && INVITE && INVITE.role === 'it') {
+      if (target && target.invite && INVITE.role === 'it' && rec.role === 'it' && !(seat && seat.role === 'it')) {
         verifyItInviteRoom(function (ok) { if (!ok) rec.role = 'employee'; finishLogin(); });
       } else finishLogin();
     });
@@ -1238,6 +1339,29 @@ function fetchRoom(room, limit) {
      attached. A record with no organization picks one here — the pick is
      saved onto the powlogin record and rides in powSessionV1. */
   var pendingEntry = null;
+  /* MULTI-SEAT (Dec 8, 2026): with 2+ seats standing and no business
+     yet chosen, the entry panel itself is the switcher's sign-in form:
+     the person's seats are the pick ("Where are you working today?"),
+     each button naming the business and the seat held there. The
+     directory pick below it remains for a first join at a business
+     where no seat stands yet. The pick container is built by script
+     only when it is needed, so a one-seat person's panel renders
+     exactly as it always has. */
+  function renderSeatPick(user, fold) {
+    var host = $('enPickWrap'); if (!host || !host.parentNode) return;
+    var sp = $('enSeatPick');
+    if (!sp) { sp = document.createElement('div'); sp.id = 'enSeatPick'; sp.className = 'fld'; host.parentNode.insertBefore(sp, host); }
+    sp.innerHTML = '';
+    var lab = document.createElement('label'); lab.innerHTML = '<b>Where are you working today?</b>'; sp.appendChild(lab);
+    fold.seats.forEach(function (seatRec) {
+      var b = document.createElement('button'); b.type = 'button'; b.className = 'btn ghost'; b.style.cssText = 'width:100%;margin-top:6px';
+      b.textContent = '🏢 ' + (seatRec.entity || seatSlugOf(seatRec)) + ' — your ' + seatRec.role + ' seat';
+      b.addEventListener('click', function () { showEntryPanel(user, cloneRec(seatRec), fold, { name: seatRec.entity, slug: seatSlugOf(seatRec) }); });
+      sp.appendChild(b);
+    });
+    sp.style.display = 'block';
+  }
+  function hideSeatPick() { var sp = $('enSeatPick'); if (sp) { sp.style.display = 'none'; sp.innerHTML = ''; } }
   function orgFromLoginForm() {
     var sel = $('fdLiOrg'); if (!sel) return null;
     var v = sel.value; if (!v) return null;
@@ -1257,10 +1381,12 @@ function fetchRoom(room, limit) {
     for (var i = 0; i < entities.length; i++) if (entities[i].slug === sel.value) return { name: entities[i].name, slug: entities[i].slug };
     return { name: sel.value, slug: sel.value };
   }
-  function showEntryPanel(user, rec) {
-    pendingEntry = { user: user, rec: rec, org: null };
+  function showEntryPanel(user, rec, fold, forceOrg) {
+    pendingEntry = { user: user, rec: rec, org: null, fold: fold || null };
     var org = null;
     if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') org = { name: INVITE.name, slug: slug(INVITE.name) };
+    else if (forceOrg) org = forceOrg;
+    else if (fold && fold.seats.length >= 2) org = null;   /* the seat pick below decides */
     else if (rec.role === 'owner') { if (rec.entity) org = { name: rec.entity, slug: rec.entitySlug || slug(rec.entity) }; }
     else {
       org = orgFromLoginForm();
@@ -1284,6 +1410,7 @@ function fetchRoom(room, limit) {
         ensureTag(view, function (t) { if (t) { rec.tag = t; rec.tagSlug = view.tagSlug; showTag(t); } });
       }
     }
+    if (!org && fold && fold.seats.length >= 2) renderSeatPick(user, fold); else hideSeatPick();
     $('enPickWrap').style.display = org ? 'none' : 'block';
     $('enTypeWrap').style.display = 'none';
     /* the one phone ask in the entry flow: only while the record has none */
@@ -1307,6 +1434,7 @@ function fetchRoom(room, limit) {
     st.textContent = 'Saving your organization to your POW login…';
     writePowLogin(rec, function () {
       if (INVITE && INVITE.role === 'it' && rec.role === 'it') writeInviteItTeam(rec.hero);
+      writeInviteCrewLine(rec.hero);
       var dest = roleHome(rec.role);
       setSessionFlag(pendingEntry.user.id, rec.role, org);
       st.textContent = '✅ Entering ' + dest + '…';
@@ -1443,7 +1571,25 @@ function fetchRoom(room, limit) {
     function doSignup() {
     sb.auth.signUp({ email: email, password: pw }).then(function (res) {
       btn.disabled = false;
-      if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'Sign-up did not go through.'); return; }
+      if (res && res.error) {
+        if (/already registered/i.test(res.error.message || '')) {
+          /* MULTI-SEAT (Dec 8, 2026) — diagnosis Fix 2: an account that
+             already exists is not a dead end. The Log In tab opens with
+             the email already in it and the plain words below; the
+             invite is still in the address, so the sign-in that follows
+             is an invite sign-in and the seat lands the moment they
+             enter. Nothing is written on this path. */
+          var seatWord = (INVITE && INVITE.role === 'manager') ? 'a manager' : (INVITE && INVITE.role === 'it') ? 'IT' : 'an employee';
+          showTab('login');
+          $('fdLiEmail').value = email;
+          $('fdLoginStatus').textContent = (INVITE && INVITE.name && INVITE_STATE !== 'invalid')
+            ? 'You already have a POW account — sign in here and this invite joins you as ' + seatWord + ' at ' + INVITE.name + ' the moment you enter.'
+            : 'You already have a POW account — sign in here to enter.';
+          st.textContent = '';
+          return;
+        }
+        st.textContent = '⚠️ ' + (res.error.message || 'Sign-up did not go through.'); return;
+      }
       var user = res && res.data ? res.data.user : null;
       var sess = res && res.data ? res.data.session : null;
       if (!user || !sess) {
@@ -1465,6 +1611,7 @@ function fetchRoom(room, limit) {
         writePowLogin({ uid: user.id, email: email, hero: name, role: role, entity: ent.name, entitySlug: ent.slug, band: band, phone: phone, firstName: first, lastName: last }, function () {
           var dest = roleHome(role);
           writeInviteKit();
+          writeInviteCrewLine(name);
           if (role === 'it') writeInviteItTeam(name);
           setSessionFlag(user.id, role, ent);
           st.textContent = '✅ Your POW account is ready — opening ' + dest + '…';
@@ -1535,7 +1682,37 @@ function fetchRoom(room, limit) {
   function showSignedIn(user) {
     me = user;
     writeInviteKit(); /* a member already signed in who opens an invite link still gets its workplace kit */
-    findMyRecord(user.id).then(function (mine) {
+    findMyRecords(user.id).then(function (fold) {
+      var mine = fold.identity;
+      /* MULTI-SEAT (Dec 8, 2026): an invite in the address applies its
+         seat to the invite's business for a member who is already
+         signed in — the seat is written/refreshed here (the same
+         application afterLogin makes), so the kit is not the only
+         thing the link mints. Other businesses' records never move. */
+      if (INVITE && INVITE.name && INVITE_STATE !== 'invalid') {
+        var iSlug = slug(INVITE.name);
+        var iSeat = fold.seatOf(iSlug);
+        var iRec = iSeat ? cloneRec(iSeat) : (fold.identity ? cloneRec(fold.identity) : { uid: user.id, email: user.email || '', hero: '', role: 'employee' });
+        iRec.uid = user.id; iRec.email = user.email || iRec.email || '';
+        if (!iSeat) {
+          iRec.entity = INVITE.name; iRec.entitySlug = iSlug; iRec.role = 'employee';
+          if (seatSlugOf(fold.identity || {}) !== iSlug) { iRec.tag = ''; iRec.tagSlug = null; }
+        }
+        if (INVITE.role && (!iSeat || iSeat.role !== INVITE.role)) iRec.role = INVITE.role;
+        iRec.entity = INVITE.name; iRec.entitySlug = iSlug;
+        if (iRec.role === 'owner') { var stOwnI = entityStanding(iSlug); if (stOwnI && stOwnI.ownerUid && stOwnI.ownerUid !== user.id) iRec.role = 'employee'; }
+        mine = iRec;
+        var doStand = function () { if (!iSeat || iSeat.role !== iRec.role) writePowLogin(iRec, function () {}); };
+        if (INVITE.role === 'it' && iRec.role === 'it' && !(iSeat && iSeat.role === 'it')) {
+          /* the IT seat is written only once its room verifies; a bad
+             code downgrades the seat (and the session stamp the paint
+             below leaves) to employee — never IT */
+          verifyItInviteRoom(function (ok) {
+            if (!ok) { iRec.role = 'employee'; setSessionFlag(user.id, 'employee', { name: INVITE.name, slug: iSlug }); var irEl = $('inRole'); if (irEl) irEl.textContent = 'employee'; }
+            doStand();
+          });
+        } else doStand();
+      }
       var hero = mine && mine.hero ? mine.hero : '';
       var role = mine && mine.role ? mine.role : '';
       /* ORGANIZATION ISOLATION (Dec 6, 2026): an owner seat stands
