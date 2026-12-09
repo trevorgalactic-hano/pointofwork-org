@@ -1377,22 +1377,40 @@ function fetchRoom(room, limit) {
   /* The owner's email(s) for THIS workplace: latest powlogin per
      member, role owner, entity matched to this kit the way /earnings'
      tag map matches it (entitySlug against the kit's names). */
+  function wkParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): filter to THIS workplace FIRST, then
+     dedupe per uid — the newest word for (uid, this slug) decides, so
+     a person whose newest record overall is at another business still
+     resolves here from their standing seat at this business, and a
+     seat-off word for this slug retires that seat. (This is ruling
+     3's filter-first rule, applied outside the span.) */
   function wkOwnerEmails() {
     if (!wkLogins || !cur) return [];
     var slugs = {};
     [cur.est, cur.channel].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
-    var byUid = {};
+    var decided = {}, byUid = {};
     wkLogins.forEach(function (r) {
+      var so = wkParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
       var o = wkParseLogin(r.body);
-      if (!o || byUid[o.uid]) return;
+      if (!o) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) return;
+      if (decided[o.uid]) return;
+      decided[o.uid] = 'seat';
       byUid[o.uid] = o;
     });
     var out = [];
     Object.keys(byUid).forEach(function (uid) {
       var o = byUid[uid];
       if (o.role !== 'owner') return;
-      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
-      if (!slugs[s]) return;
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(o.email)) return;
       if (out.indexOf(o.email) === -1) out.push(o.email);
     });
