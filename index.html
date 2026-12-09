@@ -275,6 +275,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
               </div>
               <p class="fineprint" style="margin:.35rem 0 0">Your first month is free. Sign up, pick your tier, and your system opens today — the membership starts billing after your 30-day trial. No card today.</p>
             </div>
+            <div class="fld" id="fdGovNote" style="display:none"><p class="fineprint" style="margin:.1rem 0 0" id="fdGovNoteText"></p></div>
             <button class="btn" id="fdSignupBtn" type="button" style="width:100%">SIGN UP</button>
             <div class="statusline" id="fdSignupStatus"></div>
           </div>
@@ -1988,6 +1989,112 @@ if ("serviceWorker" in navigator) {
   window.__powTrialStamp = stampTrial;
   window.__powTrialTierNow = chosenTier;
   window.__powTrial = { days: TRIAL_DAYS, endsMs: trialEndsMs, cents: TIER_CENTS };
+})();
+</script>
+<script>
+/* ===== POWGOV — public-sector Enterprise, free (Dec 9, 2026) =========
+   Trevor's ruling (Dec 9, 2026): "They just need a .gov email and make
+   it free to their enterprise" — extended the same afternoon: "Also
+   include .mil and .edu emails." An owner whose account email ends in
+   .gov, .mil or .edu opens their NEW business on ENTERPRISE, FREE:
+   unlimited seats (Enterprise carries no cap at this door), no trial
+   countdown, no pay-late grace, no subscribe ask. Eligibility is the
+   email domain alone, exactly as ruled — no other verification in v1.
+   The stamp is the family's pair, wearing the sector marker:
+     sub:    {v:1, tier:"enterprise", gov:<sector>, price:0, by, at}
+             → the workplace's orders room;
+     member: {v:1, entity, entitySlug, ownerHero, ownerEmail,
+             tier:"enterprise", price:0, gov:<sector>, at}
+             → pow:members, Trevor's book.
+   <sector> is "gov" | "mil" | "edu", read off the email's domain.
+   This block edits nothing that stands — it rides the door's own
+   hooks, the way POWTIER and POWTRIAL do:
+     · the trial block's chosen-tier hook (__powTrialTierNow) is
+       wrapped, so a public-sector email also carries its owner past
+       the new-business gate, as "enterprise";
+     · the trial stamp (__powTrialStamp) is wrapped, so when the
+       owner is public-sector the gov pair is stamped first; when it
+       cannot stamp (no kit on this device), the trial stamp decides
+       exactly as before.
+   A paid tier riding ?tier= still owns its opening (this block stands
+   down), the house and grandfathered businesses are untouched, and
+   every other sign-up writes exactly what it wrote before — both
+   wraps call the originals and change nothing they decided. */
+(function () {
+  'use strict';
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function sectorOf(email) {
+    var e = trim(email).toLowerCase();
+    if (/\.gov$/.test(e)) return 'gov';
+    if (/\.mil$/.test(e)) return 'mil';
+    if (/\.edu$/.test(e)) return 'edu';
+    return '';
+  }
+  var SECTOR_WORD = { gov: 'Government', mil: 'Military', edu: 'Education' };
+  var SECTOR_ICON = { gov: '🏛️', mil: '🎖️', edu: '🎓' };
+  function signupEmail() {
+    try { var f = document.getElementById('fdSuEmail'); return f ? f.value : ''; } catch (e) { return ''; }
+  }
+  /* the gate pass: a public-sector owner is already past the price
+     tier — their tier is Enterprise, and it is free */
+  var origTierNow = window.__powTrialTierNow;
+  window.__powTrialTierNow = function () {
+    var t = null;
+    try { t = origTierNow ? origTierNow() : null; } catch (e) {}
+    if (t) return t;
+    return sectorOf(signupEmail()) ? 'enterprise' : t;
+  };
+  function stampGov(ent, who, isNew) {
+    if (!isNew || !ent || !ent.slug) return false;
+    if (window.__powTier) return false; /* a paid tier rides — the paid stamp owns this opening */
+    var sector = sectorOf(who && who.email);
+    if (!sector) return false;
+    if (window.__powGate && window.__powGate.isGrandfathered && window.__powGate.isGrandfathered(ent.slug)) return false; /* grandfathered businesses stand exactly as they are */
+    var kit = null;
+    try { kit = window.__powTierKit && window.__powTierKit.kitFor ? window.__powTierKit.kitFor(ent.slug) : null; } catch (e) {}
+    if (!kit) return false; /* no kit on this device — the stamp cannot land here */
+    var room = 'orders:' + window.__powTierKit.slug(kit.channel || kit.est || '') + ':' + trim(kit.code);
+    insertMsg(room, 'sub:' + JSON.stringify({ v: 1, tier: 'enterprise', gov: sector, price: 0, by: who.hero, at: new Date().toISOString() }), function () {});
+    insertMsg('pow:members', 'member:' + JSON.stringify({ v: 1, entity: ent.name, entitySlug: ent.slug, ownerHero: who.hero, ownerEmail: who.email, tier: 'enterprise', price: 0, gov: sector, at: Date.now() }), function () {});
+    return true;
+  }
+  var origTrialStamp = window.__powTrialStamp;
+  window.__powTrialStamp = function (ent, who, isNew) {
+    if (stampGov(ent, who, isNew)) return true;
+    var done = false;
+    try { done = origTrialStamp ? origTrialStamp(ent, who, isNew) : false; } catch (e) {}
+    return done;
+  };
+  /* the form's own honesty: while a public-sector email stands in the
+     owner sign-up, the tier pick steps aside and the free word stands
+     in its place */
+  var noteShown = false;
+  function syncGovNote() {
+    var pick = document.getElementById('fdTrialPick'), note = document.getElementById('fdGovNote'), txt = document.getElementById('fdGovNoteText');
+    if (!pick || !note || !txt) return;
+    var sector = '';
+    try {
+      var invited = (typeof INVITE !== 'undefined' && INVITE && INVITE.name);
+      if (!invited && typeof roleNow === 'function' && roleNow() === 'owner') sector = sectorOf(signupEmail());
+    } catch (e) {}
+    if (sector) {
+      txt.innerHTML = SECTOR_ICON[sector] + ' <b>Enterprise — ' + SECTOR_WORD[sector] + ' (free)</b> — a public-sector email opens its business on Enterprise, free: no trial, no payment, no seat limit.';
+      pick.style.display = 'none';
+      note.style.display = 'block';
+      noteShown = true;
+    } else if (noteShown) {
+      note.style.display = 'none';
+      try { pick.style.display = roleNow() === 'owner' ? 'block' : 'none'; } catch (e) {}
+      noteShown = false;
+    }
+  }
+  try {
+    var em = document.getElementById('fdSuEmail');
+    if (em) { em.addEventListener('input', syncGovNote); em.addEventListener('change', syncGovNote); }
+    var roles = document.querySelectorAll('input[name="fdRole"]');
+    for (var i = 0; i < roles.length; i++) roles[i].addEventListener('change', syncGovNote);
+  } catch (e) {}
+  window.__powGov = { sectorOf: sectorOf, stamp: stampGov, words: SECTOR_WORD, icons: SECTOR_ICON };
 })();
 </script>
 <!-- POW-COMMSLAYER-START · POW COMMS LAYER 1.0 · Dec 6, 2026 — Trevor's design (voice, Dec 6, 09:44–09:46 CT):

@@ -984,6 +984,88 @@ function fetchRoom(room, limit) {
 })();
 </script>
 <script>
+/* ===== POWGOV — the public-sector line (Dec 9, 2026) =================
+   Trevor's ruling (Dec 9, 2026): a business whose owner signed up with
+   a .gov, .mil or .edu email stands on ENTERPRISE, FREE — its sub:
+   record in the workplace's orders room carries the sector marker
+   (gov: "gov" | "mil" | "edu") at price 0, with no trial and no grace.
+   This page's membership card must read that truth, and a business
+   that never pays must never be shown a Subscribe button: when the
+   standing sub: for the picked workplace carries the marker, this
+   block paints the sector line on the card, steps the tier cards and
+   the grace card aside, and keeps the free-trial card down. It reads
+   the same room the page reads (fetchRoom) and paints only the card —
+   every other business's page is exactly as it was. */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var SECTOR_WORD = { gov: 'Government', mil: 'Military', edu: 'Education' };
+  var SECTOR_ICON = { gov: '🏛️', mil: '🎖️', edu: '🎓' };
+  var TIERS = { starter: 1, business: 1, enterprise: 1 };
+  /* the standing sub: — the FIRST sub: record in the room (rows arrive
+     newest-first; the latest word stands, the family's rule), read
+     whole so the sector marker survives */
+  function standingSubGov(rows) {
+    for (var i = 0; i < (rows || []).length; i++) {
+      var body = String((rows[i] && rows[i].body) || '');
+      if (body.indexOf('sub:') !== 0) continue;
+      try {
+        var o = JSON.parse(body.slice(4));
+        if (o && typeof o === 'object' && TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), gov: (o.gov && SECTOR_WORD[String(o.gov).toLowerCase()]) ? String(o.gov).toLowerCase() : '' };
+      } catch (e) {}
+      return null;
+    }
+    return null;
+  }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function activeKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var sel = $('prKitSel');
+    if (sel && sel.value) { var p = String(sel.value).split('|'); return { channel: p[0] || '', est: p[1] || '', code: p[2] || '' }; }
+    var want = '';
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
+    if (want) for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kits[i].channel || '') === want) return kits[i]; }
+    return kits[0];
+  }
+  function ordersRoom(k) { return 'orders:' + slug(k.channel || k.est || '') + ':' + trim(k.code); }
+  function hideCardOf(el) { var n = el; while (n && !(n.className && String(n.className).indexOf('card') >= 0)) n = n.parentElement; if (n) n.style.display = 'none'; }
+  function paintGov(kit, sub) {
+    var line = $('prTierLine'), card = $('prTierCard');
+    if (!line || !card) return;
+    line.innerHTML = SECTOR_ICON[sub.gov] + ' <b>Enterprise — ' + SECTOR_WORD[sub.gov] + ' (free)</b> — for ' + esc(kitEst(kit)) + '. This membership is free: no trial, no payment, no seat limit.';
+    card.style.display = 'block';
+    var free = $('prFreeCard'); if (free) free.style.display = 'none';
+    var links = document.querySelectorAll('a[href^="https://buy.stripe.com/"]');
+    for (var i = 0; i < links.length; i++) hideCardOf(links[i]);
+    var grace = $('prGraceSel'); if (grace) hideCardOf(grace);
+  }
+  function attempt() {
+    try {
+      if (typeof sb === 'undefined' || !sb || typeof fetchRoom !== 'function') return;
+      var kit = activeKit();
+      if (!kit) return;
+      fetchRoom(ordersRoom(kit), 200).then(function (rows) {
+        var sub = standingSubGov(rows);
+        if (sub && sub.gov) paintGov(kit, sub);
+      });
+    } catch (e) {}
+  }
+  /* the page's own paints land as its reads settle; this ladder simply
+     has the last word while they do — and only ever speaks for a
+     public-sector business */
+  var LADDER = [250, 700, 1400, 2400, 4000, 6500, 9500];
+  function runLadder() { for (var i = 0; i < LADDER.length; i++) setTimeout(attempt, LADDER[i]); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runLadder); else runLadder();
+  try { var sel = $('prKitSel'); if (sel) sel.addEventListener('change', runLadder); } catch (e) {}
+  window.__powGovPricing = { standingSubGov: standingSubGov, paint: paintGov };
+})();
+</script>
+<script>
 /* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
    the full-screen trigger (Fullscreen API first; the fixed-layer fallback
    where element fullscreen does not exist, e.g. iPhone Safari). */

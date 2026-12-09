@@ -3187,6 +3187,88 @@ body.pow-fs-fallback .wrap{position:fixed;inset:0;overflow-y:auto;background:#00
 })();
 </script>
 <script>
+/* ===== POWGOV — the public-sector line on the owner desk (Dec 9, 2026)
+   Trevor's ruling (Dec 9, 2026): a business whose owner signed up with
+   a .gov, .mil or .edu email stands on ENTERPRISE, FREE — its sub:
+   record in the workplace's orders room carries the sector marker
+   (gov: "gov" | "mil" | "edu") at price 0, with no trial and no grace.
+   The Membership card must read that truth the way it reads the house
+   and the grandfathered: the sector line, the door into POW OS, and
+   no standing section — there is no payment to be behind on. This
+   block reads the picked workplace's orders room through the desk's
+   own signed-in client and paints only that card, only when the
+   standing sub: carries the marker; every other business's desk is
+   exactly as it was. */
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  var SECTOR_WORD = { gov: 'Government', mil: 'Military', edu: 'Education' };
+  var SECTOR_ICON = { gov: '🏛️', mil: '🎖️', edu: '🎓' };
+  var TIERS = { starter: 1, business: 1, enterprise: 1 };
+  /* the standing sub: — the FIRST sub: record in the room (rows arrive
+     newest-first; the latest word stands, the family's rule), read
+     whole so the sector marker survives */
+  function standingSubGov(rows) {
+    for (var i = 0; i < (rows || []).length; i++) {
+      var body = String((rows[i] && rows[i].body) || '');
+      if (body.indexOf('sub:') !== 0) continue;
+      try {
+        var o = JSON.parse(body.slice(4));
+        if (o && typeof o === 'object' && TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), gov: (o.gov && SECTOR_WORD[String(o.gov).toLowerCase()]) ? String(o.gov).toLowerCase() : '' };
+      } catch (e) {}
+      return null;
+    }
+    return null;
+  }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function activeKit() {
+    var kits = loadKits();
+    if (!kits.length) return null;
+    var sel = $('owSelect'), room = sel ? String(sel.value || '') : '', found = null;
+    if (room) kits.forEach(function (k) { if (k.room === room) found = k; });
+    if (found) return found;
+    var want = '';
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
+    if (want) for (var i = 0; i < kits.length; i++) { if (slug(kits[i].est) === want || slug(kits[i].channel) === want) return kits[i]; }
+    return kits[0];
+  }
+  function ordersRoom(k) { return 'orders:' + slug(k.channel || k.name || k.est || '') + ':' + trim(k.code); }
+  function paintGov(kit, sub) {
+    var line = $('owMemberLine'), door = $('owMemberDoor'), btn = $('owMemberBtn');
+    if (!line || !door) return;
+    line.innerHTML = SECTOR_ICON[sub.gov] + ' <b>Enterprise — ' + SECTOR_WORD[sub.gov] + ' (free)</b> — ' + esc(kitEst(kit)) + ' is carried by Point of Work at no charge. Your system is open.';
+    door.setAttribute('href', '/POW/OS');
+    if (btn) btn.textContent = '⌂ Open POW OS →';
+    var sbx = $('owStandingBox'); if (sbx) sbx.style.display = 'none';
+    var teb = $('owTrialEndBox'); if (teb) teb.style.display = 'none';
+  }
+  function attempt() {
+    try {
+      if (typeof sb === 'undefined' || !sb) return;
+      var kit = activeKit();
+      if (!kit) return;
+      sb.from('chat_messages').select('body,created_at').eq('room', ordersRoom(kit)).order('created_at', { ascending: false }).limit(200)
+        .then(function (r) {
+          var sub = standingSubGov((r && r.data) || []);
+          if (sub && sub.gov) paintGov(kit, sub);
+        }, function () {});
+    } catch (e) {}
+  }
+  /* the desk's own paints land as its reads settle; this ladder simply
+     has the last word while they do — and only ever speaks for a
+     public-sector business */
+  var LADDER = [250, 700, 1400, 2400, 4000, 6500, 9500];
+  function runLadder() { for (var i = 0; i < LADDER.length; i++) setTimeout(attempt, LADDER[i]); }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', runLadder); else runLadder();
+  try { var sel = $('owSelect'); if (sel) sel.addEventListener('change', runLadder); } catch (e) {}
+  window.__powGovDesk = { standingSubGov: standingSubGov, paint: paintGov };
+})();
+</script>
+<script>
 /* ===== POWUPDATES — the word from Point of Work =======================
    Trevor's order (Dec 5, 2026): the subscriber database must
    "automatically update and send them the updates." Updates are
