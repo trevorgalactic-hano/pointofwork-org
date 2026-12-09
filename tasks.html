@@ -625,6 +625,55 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     });
     loginRows = out;
   }
+
+  /* ---------- the lead-seat fallback (MULTI-SEAT, Dec 8, 2026) ----------
+     The crew room's lead: word decides my lead standing FIRST (in
+     collect(), below) — that path is untouched. When no lead: word
+     stands for me in this workplace's crew room, my seat at THIS
+     business in pow:logins decides instead. The defect this fixes:
+     POW Systems' crew room holds no lead: record for its owner, so
+     his write/assign card never rendered even though his owner seat
+     stands in pow:logins. The fold is the seat rule, applied to the
+     RAW pow:logins rows (loginRawRows), never to loginRows:
+     collectLogins admits no-slug and mine-any-slug records for the
+     roster, and a seat is stricter than a roster line. Standing is
+     per (uid, this workplace's slug): rows arrive newest-first and
+     the first word naming the pair decides — a seat-off: tombstone
+     retires the seat, a later powlogin: re-stands it, records naming
+     other businesses are skipped without deciding, and an
+     entity-less record confers nothing. An owner or manager seat
+     confers lead standing; an employee seat (or no seat) confers
+     none — exactly a non-lead crew member's standing today. This
+     page reads no pow:entities directory, so the seat record alone
+     carries owner standing here. */
+  var loginRawRows = [];      /* the raw pow:logins rows of the last loadAll — the seat fold reads these */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), by: String(o.by || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function mySeatLeadRole() {
+    if (!cur || !me) return '';
+    var slugs = {};
+    [kitChannel(cur), kitEst(cur)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = 1; });
+    for (var i = 0; i < loginRawRows.length; i++) {
+      var body = loginRawRows[i] && loginRawRows[i].body;
+      var off = parseSeatOff(body);
+      if (off) {
+        if (off.uid === String(me.id) && off.entitySlug && slugs[off.entitySlug]) return ''; /* my seat at this business was retired */
+        continue;
+      }
+      var o = jparse(body, 'powlogin:');
+      if (!o || !o.uid || String(o.uid) !== String(me.id)) continue;
+      var s = o.entitySlug ? String(o.entitySlug) : (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) continue;   /* a record naming another business is not about this one */
+      return (o.role === 'owner' || o.role === 'manager') ? String(o.role) : '';
+    }
+    return '';
+  }
   function tasksForMine(day) {
     var out = tasksFor(myName, day), seen = {};
     out.forEach(function (t) { seen[t.id] = 1; });
@@ -793,6 +842,9 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       myLeadRole = mine.left ? '' : mine.role;
       break;
     }
+    /* no lead: word stands for me in this workplace's crew room —
+       my seat at this business in pow:logins decides instead */
+    if (!myLeadRole) myLeadRole = mySeatLeadRole();
   }
 
   function loadAll(after) {
@@ -806,6 +858,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       var crewRows = [];
       for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      loginRawRows = lists[lists.length - 1];
       collectLogins(lists[lists.length - 1]);
       collect(lists[0], crewRows);
       loaded = true;
