@@ -457,6 +457,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
       <div id="empNoLine"></div>
       <div id="clockBody"><p class="empty">Pick your workplace above and the clock wakes up.</p></div>
       <div class="statusline" id="clockStatus"></div>
+      <div id="clockElsewhere" class="fineprint" style="display:none;margin-top:.5rem"></div>
       <p class="fineprint">🚪 <b style="color:var(--ink)">You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</b> Your owner sees an unclosed shift as "clock-out not recorded," never a made-up time. The clock records your shift, never your location.</p>
     </div>
 
@@ -706,6 +707,77 @@ function fetchRoom(room, limit) {
     }
   }
 
+  /* ---------- CLOCK HONESTY — the elsewhere line (DESIGN §7.5) ----------
+     An open clock at ANOTHER business where I hold a standing seat is
+     surfaced on this card, never discovered by accident: for each other
+     standing seat, its orders room's newest clock: bodies (newest 200,
+     folded latest per hero|sid, hero = my canonical hero at that
+     business) decide. Switching workplaces never clocks anyone out —
+     the line only says so. A failed read omits the line. ---------- */
+  function parseSeatOffC(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function parseLoginC(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  function renderClockElsewhere() {
+    var box = $('clockElsewhere');
+    if (!box || !me || !cur) { if (box) { box.textContent = ''; box.style.display = 'none'; } return; }
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var decided = {}, seats = [];
+      (rows || []).forEach(function (r) {
+        var off = parseSeatOffC(r && r.body);
+        if (off) { if (off.uid === String(me.id) && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+        var o = parseLoginC(r && r.body);
+        if (!o || o.uid !== String(me.id)) return;
+        var sl = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (!sl || decided[sl]) return;
+        decided[sl] = 'seat';
+        seats.push(o);
+      });
+      var active = {};
+      active[slug(cur.est)] = true; active[slug(cur.channel)] = true;
+      var others = seats.filter(function (st) { var ss = st.entitySlug || slug(st.entity || ''); return !active[ss]; });
+      var seq = Promise.resolve(null);
+      others.forEach(function (seat) {
+        seq = seq.then(function (found) {
+          if (found) return found;
+          var ss = seat.entitySlug || slug(seat.entity || '');
+          var kit = null;
+          kits.forEach(function (k) { if (slug(k.est) === ss || slug(k.channel) === ss) kit = k; });
+          if (!kit) return null;
+          return fetchRoom(ordersRoom(kit), 200).then(function (crows) {
+            var latest = {};
+            (crows || []).forEach(function (r) {
+              var c = parseClock(r && r.body);
+              if (!c || c.hero !== (seat.hero || myName)) return;
+              var key = c.hero + '|' + c.sid;
+              if (!latest[key]) latest[key] = c;
+            });
+            for (var kk in latest) { if (latest[kk].out == null) return { name: seat.entity || kit.est, since: latest[kk].in }; }
+            return null;
+          }, function () { return null; });
+        });
+      });
+      seq.then(function (found) {
+        if (found) {
+          box.textContent = "🕐 You're on the clock at " + found.name + " (since " + fmtClock(found.since) + ") — switching workplaces doesn't clock you out.";
+          box.style.display = 'block';
+        } else { box.textContent = ''; box.style.display = 'none'; }
+      });
+    }, function () { box.textContent = ''; box.style.display = 'none'; });
+  }
+
   /* ---------- the room: load, realtime, poll ---------- */
   function loadRoom() {
     if (!cur) return;
@@ -718,6 +790,7 @@ function fetchRoom(room, limit) {
       renderDb();
       renderEmpNo();
       ensureEmpNo();
+      renderClockElsewhere();
     });
   }
   var loadTimer = null;
@@ -1207,6 +1280,136 @@ function fetchRoom(room, limit) {
       return mine;
     });
   }
+  /* ---------- MULTI-SEAT (Dec 8, 2026) — Trevor's order: "one account,
+     seats at many businesses." Standing is per (person, business): the
+     newest record naming a (uid, entitySlug) pair decides the seat at
+     that business; records naming other businesses are not about this
+     one. A seat ends with a seat-off: tombstone {v:1, uid, entitySlug,
+     by, at} in the same room — the newest word for the pair, powlogin:
+     or seat-off:, is the standing word, and a later powlogin:
+     re-stands the seat. Identity (name, phone, names) is the person's,
+     read from their newest record overall; role + tag are the seat's.
+     Mirrors the front door's Batch 1 machinery. ---------- */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), by: String(o.by || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function seatSlugOf(o) { return o ? String(o.entitySlug || (o.entity ? slug(o.entity) : '')) : ''; }
+  function cloneRec(o) { var r = {}; if (o) for (var k in o) r[k] = o[k]; return r; }
+  /* rows arrive newest-first (fetchRoom's order): the first word for a
+     pair decides, exactly the rule findMyRecord always applied. */
+  function foldSeats(rows, uid) {
+    var decided = {}, seats = [], identity = null;
+    (rows || []).forEach(function (r) {
+      var body = r && r.body;
+      var off = parseSeatOff(body);
+      if (off) { if (off.uid === uid && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+      var o = parsePowLogin(body);
+      if (!o || o.uid !== uid) return;
+      if (!identity) identity = o;
+      var sl = seatSlugOf(o);
+      if (!sl || decided[sl]) return;
+      decided[sl] = 'seat';
+      seats.push(o);
+    });
+    return {
+      seats: seats,
+      identity: identity,
+      seatOf: function (sl) { for (var i = 0; i < seats.length; i++) if (seatSlugOf(seats[i]) === sl) return seats[i]; return null; },
+      retired: function (sl) { return decided[sl] === 'off'; }
+    };
+  }
+  function findMyRecords(uid) {
+    return fetchRoom(DB_ROOM, 800).then(function (rows) { return foldSeats(rows, uid); });
+  }
+  /* The directory's owner of record for a business: entity: rows arrive
+     newest-first, so the LAST record seen per slug is the oldest
+     standing one — the front door's entityStanding rule. */
+  function entityStandingOf(rows, wantSlug) {
+    var found = null;
+    (rows || []).forEach(function (r) {
+      var body = String((r && r.body) || '');
+      if (body.indexOf('entity:') !== 0) return;
+      try {
+        var o = JSON.parse(body.slice(7));
+        if (o && slug(o.slug || o.name || '') === wantSlug) found = { ownerUid: String(o.ownerUid || ''), name: String(o.name || '') };
+      } catch (e) {}
+    });
+    return found;
+  }
+  /* The business this door is entering, from the address: a role-bound
+     invite (wp + role, the /login dialect inviteRole reads below), or a
+     plain workplace link (wp alone, the clock side's inviteParams
+     dialect). Returns {name, slug, role} or null. */
+  function inviteWpName() {
+    var q = null;
+    try { q = new URLSearchParams(location.search); } catch (e) {}
+    if (!q) return '';
+    return trim(q.get('wp') || '');
+  }
+  /* MULTI-SEAT seat application (Dec 8, 2026): resolve the record for
+     the business being entered — the invite's business first (its role
+     applies to THIS business's seat record only, diagnosis Fix 3
+     generalized, exactly as the front door's Batch 1 afterLogin), else
+     a plain workplace link's business when a seat stands there. Other
+     businesses' records are never read for role and never written; a
+     writer on this door writes ONLY the seat record for the business
+     in context. An owner claim at a business whose directory record
+     names someone else reads employee here (the per-seat demotion). */
+  function applySeat(user, fold, done) {
+    var inv = (typeof inviteRole === 'function') ? inviteRole() : null;
+    if (typeof INVITE_STATE_L !== 'undefined' && INVITE_STATE_L === 'invalid') inv = null;
+    var wpOnly = (!inv) ? inviteWpName() : '';
+    var target = null;
+    if (inv) target = { name: inv.wp, slug: slug(inv.wp), role: inv.role };
+    else if (wpOnly && fold.seatOf(slug(wpOnly))) target = { name: wpOnly, slug: slug(wpOnly), role: '' };
+    if (!target) { done(fold.identity || null, false); return; }
+    fetchRoom('pow:entities', 400).then(function (erows) {
+      var seat = fold.seatOf(target.slug);
+      var rec;
+      if (seat) rec = cloneRec(seat);
+      else if (fold.identity) {
+        rec = cloneRec(fold.identity);
+        rec.entity = target.name; rec.entitySlug = target.slug; rec.role = 'employee';
+        if (seatSlugOf(fold.identity) !== target.slug) { rec.tag = ''; rec.tagSlug = null; }
+      } else rec = null;
+      if (rec && fold.identity) {
+        if (!rec.hero && fold.identity.hero) rec.hero = fold.identity.hero;
+        if (!rec.phone && fold.identity.phone) rec.phone = fold.identity.phone;
+        if (!rec.notify && fold.identity.notify) rec.notify = fold.identity.notify;
+        if (!rec.remind && fold.identity.remind) rec.remind = fold.identity.remind;
+      }
+      if (!rec) {
+        /* no record anywhere: the seat is minted at the entered
+           business — the invite's role, or the derived role on the
+           plain-link road */
+        var mint = function (role) {
+          var nr = { uid: user.id, email: user.email || '', hero: myName, role: role || 'employee', entity: target.name, entitySlug: target.slug };
+          var st0 = entityStandingOf(erows, target.slug);
+          if (nr.role === 'owner' && st0 && st0.ownerUid && st0.ownerUid !== user.id) nr.role = 'employee';
+          writePowLogin(nr, function () { done(nr, true); });
+        };
+        if (target.role) mint(target.role);
+        else deriveRole().then(mint);
+        return;
+      }
+      if (target.role) {
+        if (!seat || seat.role !== target.role) rec.role = target.role;
+        rec.entity = target.name; rec.entitySlug = target.slug;
+      }
+      if (rec.role === 'owner') {
+        var st = entityStandingOf(erows, target.slug);
+        if (st && st.ownerUid && st.ownerUid !== user.id) rec.role = 'employee';
+      }
+      var needsWrite = !seat || rec.role !== seat.role || rec.entitySlug !== seatSlugOf(seat);
+      if (needsWrite) writePowLogin(rec, function () { done(rec, true); });
+      else done(rec, false);
+    }, function () { done(fold.identity || null, false); });
+  }
 
   /* ---------- the live count, in the gate's fine print ----------
      Read with the visitor's own client. If the read fails, the line
@@ -1278,12 +1481,32 @@ function fetchRoom(room, limit) {
   function backfill(user) {
     return findDeleted(user.id, user.email).then(function (del) {
       if (del) return { deleted: true };
-      return findMyRecord(user.id).then(function (mine) {
-        if (mine) return mine;
-        return deriveRole().then(function (role) {
-          return new Promise(function (res) {
-            var newRec = { uid: user.id, email: user.email || '', hero: myName, role: role };
-            writePowLogin(newRec, function () { res(newRec); });
+      return findMyRecords(user.id).then(function (fold) {
+        /* MULTI-SEAT (Dec 8, 2026): with a business in context (an
+           invite, or a workplace link naming a standing seat), the
+           record that governs this entry is the seat at THAT business
+           — applySeat resolves and, when the seat is absent or names
+           another role, writes only that business's seat record. With
+           no business in context the standing road is unchanged: the
+           person's newest record, or a first record from deriveRole. */
+        var inv0 = (typeof inviteRole === 'function') ? inviteRole() : null;
+        var hasCtx = !!inv0 || !!inviteWpName();
+        if (!hasCtx) {
+          if (fold.identity) return fold.identity;
+          return deriveRole().then(function (role) {
+            return new Promise(function (res) {
+              var newRec = { uid: user.id, email: user.email || '', hero: myName, role: role };
+              writePowLogin(newRec, function () { res(newRec); });
+            });
+          });
+        }
+        return new Promise(function (res) {
+          applySeat(user, fold, function (rec, wrote) {
+            if (rec) { res(rec); return; }
+            deriveRole().then(function (role) {
+              var newRec = { uid: user.id, email: user.email || '', hero: myName, role: role };
+              writePowLogin(newRec, function () { res(newRec); });
+            });
           });
         });
       });
@@ -1853,7 +2076,26 @@ function fetchRoom(room, limit) {
     st.textContent = 'Making your POW account…';
     sb.auth.signUp({ email: email, password: pw }).then(function (res) {
       btn.disabled = false;
-      if (res && res.error) { st.textContent = '⚠️ ' + (res.error.message || 'Sign-up did not go through.'); return; }
+      if (res && res.error) {
+        if (/already registered/i.test(res.error.message || '')) {
+          /* MULTI-SEAT (Dec 8, 2026) — diagnosis Fix 2, the front
+             door's bridge, mirrored: an account that already exists is
+             not a dead end. The Log In tab opens with the email already
+             in it; the invite is still in the address, so the sign-in
+             that follows is an invite sign-in and the seat lands the
+             moment they enter. Nothing is written on this path. */
+          var invB = inviteRole();
+          var seatWordB = (invB && invB.role === 'manager') ? 'a manager' : 'an employee';
+          showTab('login');
+          $('powLiEmail').value = email;
+          $('powLoginStatus').textContent = invB
+            ? 'You already have a POW account — sign in here and this invite joins you as ' + seatWordB + ' at ' + invB.wp + ' the moment you enter.'
+            : 'You already have a POW account — sign in here to enter.';
+          st.textContent = '';
+          return;
+        }
+        st.textContent = '⚠️ ' + (res.error.message || 'Sign-up did not go through.'); return;
+      }
       var user = res && res.data ? res.data.user : null;
       var sess = res && res.data ? res.data.session : null;
       if (!user || !sess) { st.textContent = '✅ Your POW account is made — check your email to confirm it, then log in here.'; return; }
