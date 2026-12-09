@@ -343,6 +343,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <h2>🕐 MY SHIFT</h2>
         <div id="clockBody"><p class="empty">Reading the clock…</p></div>
         <p id="clockStatus" class="statusline"></p>
+        <p id="clockElsewhere" class="fineprint" style="display:none;margin-top:.5rem"></p>
         <p style="margin-top:.5rem"><button class="btn ghost small" id="fsBtn" type="button">⛶ TAKE OVER MY SCREEN</button></p>
         <p class="fineprint" id="fsNote" style="display:none;margin-top:.5rem"></p>
         <p class="fineprint" style="margin-top:.5rem">You stay clocked in until you tap CLOCK OUT. Closing this page or the browser does not clock you out.</p>
@@ -918,6 +919,18 @@ function bootDashboard(ready) {
     } catch (e) {}
     return null;
   }
+  /* MULTI-SEAT (Dec 8, 2026): the seat-off: tombstone — the newest word
+     for a (uid, entitySlug) pair among powlogin: / seat-off: decides
+     whether a seat stands at that business at all. */
+  function dbParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
 
   function computeRole() {
     var leads = {};
@@ -935,14 +948,85 @@ function bootDashboard(ready) {
       seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) { all = all.concat(rows); });
     });
     seq.then(function () { return fetchRoom('pow:logins', 800); }).then(function (lrows) {
+      /* MULTI-SEAT (Dec 8, 2026): my account role here is my SEAT AT
+         THIS WORKPLACE — the newest word for (my uid, this kit's slug)
+         among powlogin: / seat-off:. A seat at another business
+         confers nothing here, and a retired seat reads as no seat. */
       myAcctRole = '';
-      (lrows || []).forEach(function (r) { var o = dbRlParseLogin(r.body); if (o && me && o.uid === String(me.id) && !myAcctRole) myAcctRole = o.role; });
+      var wantSlugs = {};
+      if (k) { wantSlugs[slug(kitEst(k))] = true; wantSlugs[slug(kitChannel(k))] = true; }
+      var decided = {};
+      (lrows || []).forEach(function (r) {
+        var off = dbParseSeatOff(r.body);
+        if (off) { if (me && off.uid === String(me.id) && off.entitySlug && !(off.entitySlug in decided)) decided[off.entitySlug] = null; return; }
+        var o = dbRlParseLogin(r.body);
+        if (!o || !me || o.uid !== String(me.id)) return;
+        var sl = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (!sl || (sl in decided)) return;
+        decided[sl] = o;
+      });
+      for (var ws in wantSlugs) { if (decided[ws]) { myAcctRole = decided[ws].role; break; } }
     }).then(function () {
       if (cur !== k) return;
       leadRowsCache = all;
       computeRole();
       renderDoors();
     });
+  }
+
+  /* ---------- CLOCK HONESTY — the elsewhere line (DESIGN §7.5) ----------
+     An open clock at ANOTHER business where I hold a standing seat is
+     surfaced on this clock card, never discovered by accident: for
+     each other standing seat, its orders room's newest clock: bodies
+     (newest 200, folded latest per hero|sid, hero = my canonical hero
+     at that business) decide. Switching workplaces never clocks
+     anyone out — the line only says so. A failed read omits it. --- */
+  function renderClockElsewhere() {
+    var box = $('clockElsewhere');
+    if (!box || !me || !cur) { if (box) { box.textContent = ''; box.style.display = 'none'; } return; }
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      var decided = {}, seats = [];
+      (rows || []).forEach(function (r) {
+        var off = dbParseSeatOff(r && r.body);
+        if (off) { if (off.uid === String(me.id) && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+        var o = dbRlParseLogin(r && r.body);
+        if (!o || o.uid !== String(me.id)) return;
+        var sl = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (!sl || decided[sl]) return;
+        decided[sl] = 'seat';
+        seats.push(o);
+      });
+      var active = {};
+      active[slug(kitEst(cur))] = true; active[slug(kitChannel(cur))] = true;
+      var others = seats.filter(function (st) { var ss = st.entitySlug || slug(st.entity || ''); return !active[ss]; });
+      var seq = Promise.resolve(null);
+      others.forEach(function (seat) {
+        seq = seq.then(function (found) {
+          if (found) return found;
+          var ss = seat.entitySlug || slug(seat.entity || '');
+          var kit = null;
+          kits.forEach(function (k) { if (slug(kitEst(k)) === ss || slug(kitChannel(k)) === ss) kit = k; });
+          if (!kit) return null;
+          return fetchRoom(ordersRoom(kit), 200).then(function (crows) {
+            var latest = {};
+            (crows || []).forEach(function (r) {
+              var c = parseClock(r && r.body);
+              if (!c || c.hero !== (seat.hero || myName)) return;
+              var key = c.hero + '|' + c.sid;
+              if (!latest[key]) latest[key] = c;
+            });
+            for (var kk in latest) { if (latest[kk].out == null) return { name: seat.entity || kitEst(kit), since: latest[kk].in }; }
+            return null;
+          }, function () { return null; });
+        });
+      });
+      seq.then(function (found) {
+        if (found) {
+          box.textContent = "🕐 You're on the clock at " + found.name + " (since " + fmtClock(found.since) + ") — switching workplaces doesn't clock you out.";
+          box.style.display = 'block';
+        } else { box.textContent = ''; box.style.display = 'none'; }
+      });
+    }, function () { box.textContent = ''; box.style.display = 'none'; });
   }
 
   /* ---------- the room: load, realtime, poll ---------- */
@@ -957,6 +1041,7 @@ function bootDashboard(ready) {
       computeRole();
       renderIdentity();
       renderClock();
+      renderClockElsewhere();
       renderTasks();
       loadTickets();
       renderScreen();
@@ -2212,16 +2297,43 @@ function bootDashboard(ready) {
     } catch (e) {}
     return null;
   }
+  function parseSeatOffD(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
   function entityOk(o, rawKit) {
-    if (!o.entity && !o.entitySlug) return true; /* a record from before entities — the hero name is all there is */
+    /* MULTI-SEAT — PARENT RULING 4 (Dec 8, 2026): an entity-less record
+       confers NO seat anywhere — the pre-entity admission that stood
+       here is removed. A record speaks only for the business it names. */
+    if (!o.entity && !o.entitySlug) return false;
     if (o.entitySlug && (o.entitySlug === slug(rawKit.est || '') || o.entitySlug === slug(rawKit.channel || ''))) return true;
     var en = String(o.entity || '').toLowerCase();
     return !!en && (en === String(rawKit.est || '').toLowerCase() || en === String(rawKit.channel || '').toLowerCase());
   }
   function acctByHero(rows, rawKit) {
-    var map = {};
+    /* MULTI-SEAT (Dec 8, 2026): fold per (uid, entitySlug) first — the
+       newest word for the pair decides, and a seat-off: retires the
+       seat — then map the standing seats at THIS workplace by hero. */
+    var decided = {};
     (rows || []).forEach(function (r) {
-      var o = parseLogin(r.body);
+      var off = parseSeatOffD(r && r.body);
+      if (off) { var kk = off.uid + '|' + off.entitySlug; if (off.uid && off.entitySlug && !(kk in decided)) decided[kk] = null; return; }
+      var o = parseLogin(r && r.body);
+      if (!o) return;
+      var sl = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!sl) return;
+      var key = o.uid + '|' + sl;
+      if (key in decided) return;
+      decided[key] = o;
+    });
+    var map = {};
+    Object.keys(decided).forEach(function (key) {
+      var o = decided[key];
       if (!o || !entityOk(o, rawKit)) return;
       var k = o.hero.toLowerCase();
       if (k && !map[k]) map[k] = o.role;
@@ -2482,11 +2594,80 @@ html.light #notifyCard .nfrow input[type=checkbox]{accent-color:#000000}
       paint();
     });
   }
+  /* ---------- MULTI-SEAT (Dec 8, 2026) — PARENT RULING 5 ----------
+     This card's record is the member's seat at the BUSINESS IN
+     CONTEXT (the session's stamped business): writeRec below clones
+     myRec, so myRec must BE that seat — never another business's
+     record, which a save here would re-stamp as globally newest.
+     Identity fields (hero, phone, the notify/remind prefs) fall back
+     to the newest record overall; role, entity and tag never cross
+     businesses. When no seat stands at the context business, the
+     write still lands FOR that business only (the seat-scoped clone
+     resolveSeatRecN builds); a seat retired by seat-off: is never
+     resurrected by a save here. ---------- */
+  function parseSeatOffN(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function slugN(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function seatSlugOfN(o) { return o ? String(o.entitySlug || (o.entity ? slugN(o.entity) : '')) : ''; }
+  function foldSeatsN(rows, uid) {
+    var decided = {}, seats = [], identity = null;
+    (rows || []).forEach(function (r) {
+      var body = r && r.body;
+      var off = parseSeatOffN(body);
+      if (off) { if (off.uid === uid && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+      var o = parsePowLogin(body);
+      if (!o || o.uid !== uid) return;
+      if (!identity) identity = o;
+      var sl = seatSlugOfN(o);
+      if (!sl || decided[sl]) return;
+      decided[sl] = 'seat';
+      seats.push(o);
+    });
+    return {
+      seats: seats, identity: identity,
+      seatOf: function (sl) { for (var i = 0; i < seats.length; i++) if (seatSlugOfN(seats[i]) === sl) return seats[i]; return null; },
+      retired: function (sl) { return decided[sl] === 'off'; }
+    };
+  }
+  function contextSlugN() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return String(f.entitySlug || (f.entity ? slugN(f.entity) : '')); } catch (e) {}
+    return '';
+  }
+  function kitNameForSlugN(cs) {
+    try {
+      var ks = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+      if (Array.isArray(ks)) for (var i = 0; i < ks.length; i++) { var k = ks[i]; if (k && (slugN(k.est || k.name || k.channel || '') === cs || slugN(k.channel || k.name || k.est || '') === cs)) return String(k.est || k.name || k.channel || ''); }
+    } catch (e) {}
+    return '';
+  }
+  function resolveSeatRecN(fold) {
+    var cs = contextSlugN();
+    if (!cs) return fold.identity;
+    var seat = fold.seatOf(cs);
+    if (seat) return seat;
+    var id = fold.identity;
+    if (!id) return null;
+    if (fold.retired(cs)) {
+      /* the seat here was retired: a save must not re-stand it — the
+         write carries identity fields only, the shape writeRec has
+         always used when no record stands */
+      return { uid: id.uid, email: id.email, hero: id.hero, role: 'employee', entity: '', entitySlug: '', band: id.band || '', phone: id.phone || '', notify: id.notify || null, remind: id.remind || null, tag: '' };
+    }
+    var rec = {};
+    for (var k in id) rec[k] = id[k];
+    rec.entity = kitNameForSlugN(cs); rec.entitySlug = cs;
+    if (seatSlugOfN(id) !== cs) { rec.role = 'employee'; rec.tag = ''; }
+    return rec;
+  }
   function loadNotify() {
-    fetchRoom(DB_ROOM, 400).then(function (rows) {
-      var mine = null;
-      rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === me.id && !mine) mine = o; });
-      myRec = mine;
+    fetchRoom(DB_ROOM, 800).then(function (rows) {
+      myRec = resolveSeatRecN(foldSeatsN(rows, me.id));
       paint();
     });
   }
@@ -2911,11 +3092,70 @@ html.light #remindCard .rmrow input{accent-color:#000000}
       dueCheck();
     });
   }
+  /* ---------- MULTI-SEAT (Dec 8, 2026) — PARENT RULING 5 ----------
+     Same rule as the NOTIFY card: this module's writeRec clones myRec,
+     so myRec is the member's seat at the BUSINESS IN CONTEXT (the
+     session's stamped business) — cloned from THAT seat, with identity
+     fields falling back to the newest record overall. A save here
+     never re-stamps another business's record, and a seat retired by
+     seat-off: is never resurrected by a save. ---------- */
+  function parseSeatOffR(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function seatSlugOfR(o) { return o ? String(o.entitySlug || (o.entity ? slug(o.entity) : '')) : ''; }
+  function foldSeatsR(rows, uid) {
+    var decided = {}, seats = [], identity = null;
+    (rows || []).forEach(function (r) {
+      var body = r && r.body;
+      var off = parseSeatOffR(body);
+      if (off) { if (off.uid === uid && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+      var o = parsePowLogin(body);
+      if (!o || o.uid !== uid) return;
+      if (!identity) identity = o;
+      var sl = seatSlugOfR(o);
+      if (!sl || decided[sl]) return;
+      decided[sl] = 'seat';
+      seats.push(o);
+    });
+    return {
+      seats: seats, identity: identity,
+      seatOf: function (sl) { for (var i = 0; i < seats.length; i++) if (seatSlugOfR(seats[i]) === sl) return seats[i]; return null; },
+      retired: function (sl) { return decided[sl] === 'off'; }
+    };
+  }
+  function contextSlugR() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return String(f.entitySlug || (f.entity ? slug(f.entity) : '')); } catch (e) {}
+    return '';
+  }
+  function resolveSeatRecR(fold) {
+    var cs = contextSlugR();
+    if (!cs) return fold.identity;
+    var seat = fold.seatOf(cs);
+    if (seat) return seat;
+    var id = fold.identity;
+    if (!id) return null;
+    if (fold.retired(cs)) {
+      return { uid: id.uid, email: id.email, hero: id.hero, role: 'employee', entity: '', entitySlug: '', band: id.band || '', phone: id.phone || '', notify: id.notify || null, remind: id.remind || null, tag: '' };
+    }
+    var rec = {};
+    for (var k in id) rec[k] = id[k];
+    var nm = '';
+    try {
+      var ks = loadKits();
+      for (var i = 0; i < ks.length; i++) { if (slug(kitEst(ks[i])) === cs || slug(kitChannel(ks[i])) === cs) { nm = kitEst(ks[i]); break; } }
+    } catch (e) {}
+    rec.entity = nm; rec.entitySlug = cs;
+    if (seatSlugOfR(id) !== cs) { rec.role = 'employee'; rec.tag = ''; }
+    return rec;
+  }
   function loadRecord() {
-    fetchRoom(DB_ROOM, 400).then(function (rows) {
-      var mine = null;
-      rows.forEach(function (r) { var o = parsePowLogin(r.body); if (o && o.uid === me.id && !mine) mine = o; });
-      myRec = mine;
+    fetchRoom(DB_ROOM, 800).then(function (rows) {
+      myRec = resolveSeatRecR(foldSeatsR(rows, me.id));
       paint();
       loadSchedule();
     });
