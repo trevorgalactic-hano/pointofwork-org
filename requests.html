@@ -717,18 +717,36 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (phone) return { channel: 'text', to: phone, fallback: 1 };
     return null;
   }
+  /* Multi-seat (Dec 8, 2026): the drop-off alert addresses the
+     requester from their record AT this workplace (the active kit) —
+     the newest word for (their uid, this slug) decides, seat-off
+     folded. A record naming another business is never used for
+     addressing here; the pager: hero copy in notifyDropOff is
+     person-global by design and is untouched. */
+  function dropLoginFor(rows, heroName) {
+    if (!cur) return null;
+    var slugs = {};
+    [kitEst(cur), kitChannel(cur)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    var decided = {}, seat = null;
+    (rows || []).forEach(function (r) {
+      var so = jparse(r && r.body, 'seat-off:');
+      if (so && so.uid && slugs[String(so.entitySlug || '')] && !decided[String(so.uid)]) decided[String(so.uid)] = 'off';
+      var o = parsePowLoginR(r && r.body);
+      if (!o || !sameName(o.hero, heroName)) return;
+      var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+      if (!s || !slugs[s] || decided[String(o.uid)] || seat) return;
+      decided[String(o.uid)] = 'seat';
+      seat = o;
+    });
+    return seat;
+  }
   function notifyDropOff(q, shortLines, dropLines) {
     var body = '📥 Drop — your inventory request was dropped at ' + q.where + ' by ' + myName + ': ' +
       ((dropLines && dropLines.length) ? dropLines.map(function (s) { return dropLineText(s, q); }).join(', ') : reqItemsText(q)) + '.';
     body += ' A lead still has to confirm the drop.';
     insertMsg('pager:' + encodeURIComponent(q.by), body, function () {});
     fetchRoom('pow:logins', 400).then(function (rows) {
-      var rec = null;
-      (rows || []).forEach(function (r) {
-        if (rec) return;
-        var o = parsePowLoginR(r.body);
-        if (o && sameName(o.hero, q.by)) rec = o;
-      });
+      var rec = dropLoginFor(rows, q.by);
       if (!rec) return;
       var d = alertDestR(rec);
       if (!d) return;
