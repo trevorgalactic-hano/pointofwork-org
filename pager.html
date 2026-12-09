@@ -1879,10 +1879,47 @@ function insertMsg(room, body, after) {
      the PAGERDROP matching), this workplace's scope preferred; rows
      arrive newest first, so the first hit stands. Returns the RAW
      record object, so a save preserves every field it carries. */
+  function parseSeatOffRaw(body) {
+    var o = jparse(body, 'seat-off:');
+    return (o && o.uid) ? { uid: String(o.uid), entitySlug: String(o.entitySlug || '') } : null;
+  }
+  /* Multi-seat (Dec 8, 2026): my SEAT at the business in context (the
+     kit) — the newest word for (my uid, the kit's slug) among
+     powlogin: / seat-off: decides. This is the only record save()
+     may write: a prefs save re-stamps THIS seat, never a clone of
+     another business's record (the old findMine 'return any' fallback
+     could re-stamp a foreign record as globally newest). */
+  function findMineSeat(rows, kit) {
+    if (!rows || !window.me || !kit) return null;
+    var uid = String(window.me.id || ''), email = String(window.me.email || '').toLowerCase();
+    var slugs = {};
+    [kitEst(kit), kitChannel(kit)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    if (!Object.keys(slugs).length) return null;
+    var decided = {}, seat = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (seat) break;
+      var so = parseSeatOffRaw(rows[i].body);
+      if (so && uid && so.uid === uid && slugs[so.entitySlug] && !decided[so.entitySlug]) { decided[so.entitySlug] = 'off'; continue; }
+      var o = jparse(rows[i].body, 'powlogin:');
+      if (!o || !o.uid) continue;
+      var isMe = (uid && String(o.uid) === uid) || (email && String(o.email || '').toLowerCase() === email);
+      if (!isMe) continue;
+      var s = String(o.entitySlug || '') || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s] || decided[s]) continue;
+      decided[s] = 'seat';
+      seat = o;
+    }
+    return seat;
+  }
+  /* My standing record for READING (channel/preference + identity
+     fields): my seat at this workplace when one stands; otherwise my
+     newest record overall — the identity fallback, for identity and
+     preference fields only. It is never the source of a write. */
   function findMine(rows, kit) {
+    var seat = findMineSeat(rows, kit);
+    if (seat) return seat;
     if (!rows || !window.me) return null;
     var uid = String(window.me.id || ''), email = String(window.me.email || '').toLowerCase(), hero = String(window.myName || '');
-    var want = kit ? slug(kitEst(kit)) : '';
     var any = null;
     for (var i = 0; i < rows.length; i++) {
       var o = jparse(rows[i].body, 'powlogin:');
@@ -1890,11 +1927,10 @@ function insertMsg(room, body, after) {
       var mine = (uid && String(o.uid) === uid) || (email && String(o.email || '').toLowerCase() === email) || (hero && String(o.hero || '') === hero);
       if (!mine) continue;
       if (!any) any = o;
-      if (want && (String(o.entitySlug || '') === want || slug(o.entity || '') === want)) return o;
     }
     return any;
   }
-  var myRec = null, cur = 'email', loaded = false;
+  var myRec = null, mySeat = null, cur = 'email', loaded = false;
   function setNote(t) { var n = $('pgPrefNote'); if (n) n.textContent = t ? ' ' + t : ''; }
   function render() {
     var bE = $('pgPrefEmail'), bT = $('pgPrefText');
@@ -1907,20 +1943,25 @@ function insertMsg(room, body, after) {
   }
   function save(channel) {
     if (loaded && channel === cur) return;
-    if (!myRec) { setNote('— join your workplace first; the choice saves to your workplace record.'); return; }
+    /* Multi-seat: ONLY the seat record for the business in context is
+       written — preserving that seat's role/entity/tag. With no seat
+       here there is nothing to write (never a clone of another
+       business's record). */
+    if (!mySeat) { setNote('— join your workplace first; the choice saves to your workplace record.'); return; }
     var obj = {};
-    Object.keys(myRec).forEach(function (k) { obj[k] = myRec[k]; });
+    Object.keys(mySeat).forEach(function (k) { obj[k] = mySeat[k]; });
     obj.notify = channel === 'text' ? { byEmail: false, byText: true } : { byEmail: true, byText: false };
     obj.at = Date.now();
     setNote('Saving…');
     insertMsg(DB_ROOM, 'powlogin:' + JSON.stringify(obj), function (row) {
-      if (row) { myRec = obj; cur = channel; loaded = true; render(); setNote('Saved ✓'); }
+      if (row) { myRec = obj; mySeat = obj; cur = channel; loaded = true; render(); setNote('Saved ✓'); }
       else setNote('Could not save — check your connection and try again.');
     });
   }
   function load() {
     var kit = pickKit();
     readLoginsRaw().then(function (rows) {
+      mySeat = rows ? findMineSeat(rows, kit) : null;
       myRec = rows ? findMine(rows, kit) : null;
       cur = myRec ? channelOf(myRec) : 'email';
       loaded = true;
@@ -1936,7 +1977,7 @@ function insertMsg(room, body, after) {
     render();
     load();
   }
-  window.__powAlertPref = { load: load, save: save, channelOf: channelOf, findMine: findMine, state: function () { return { cur: cur, loaded: loaded, hasRec: !!myRec }; } };
+  window.__powAlertPref = { load: load, save: save, channelOf: channelOf, findMine: findMine, findMineSeat: findMineSeat, state: function () { return { cur: cur, loaded: loaded, hasRec: !!myRec, hasSeat: !!mySeat }; } };
   var tries = 0;
   var iv = setInterval(function () {
     tries++;
