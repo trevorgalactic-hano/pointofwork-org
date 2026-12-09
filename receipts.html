@@ -1506,7 +1506,7 @@ function fetchRoom(room, limit) {
     if (body.indexOf('powlogin:') !== 0) return null;
     try {
       var j = JSON.parse(body.slice(9));
-      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role) };
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || '') };
     } catch (e) {}
     return null;
   }
@@ -1638,6 +1638,36 @@ function fetchRoom(room, limit) {
       if (s.role === 'owner' && !s.left && !eodOwnerName) eodOwnerName = s.display || s.hero || '';
     });
   }
+  function eodParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): my account role for the EOD gate is my
+     SEAT at this business (the kit k) — the newest word for (my uid,
+     this slug) among powlogin: / seat-off: decides. A seat elsewhere
+     confers nothing here; an entity-less record confers nothing. */
+  function eodSeatRole(rows, uid, k) {
+    if (!k || !uid) return '';
+    var slugs = {};
+    [k.est, k.channel].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    var role = '', decided = false;
+    (rows || []).forEach(function (r) {
+      if (decided) return;
+      var so = eodParseSeatOff(r.body);
+      if (so && so.uid === String(uid) && slugs[so.entitySlug]) { decided = true; return; }
+      var o = eodParseLogin(r.body);
+      if (!o || o.uid !== String(uid)) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) return;
+      role = o.role; decided = true;
+    });
+    return role;
+  }
   function eodResolveRole() {
     if (!cur || !me) { eodRole = ''; return; }
     var key = ordersRoom(cur);
@@ -1648,7 +1678,7 @@ function fetchRoom(room, limit) {
       seq = seq.then(function () { return fetchRoom(room, 200); }).then(function (rows) { all = all.concat(rows || []); });
     });
     seq.then(function () { return fetchRoom('pow:logins', 800); }).then(function (lrows) {
-      (lrows || []).forEach(function (r) { var o = eodParseLogin(r.body); if (o && me && o.uid === String(me.id) && !eodAcctRole) eodAcctRole = o.role; });
+      eodAcctRole = eodSeatRole(lrows, me && me.id, k);
     }).then(function () {
       if (!cur || ordersRoom(cur) !== key) return;
       eodLeadRows = all;
