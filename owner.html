@@ -1278,18 +1278,46 @@ function insertMsg(room, body, after) {
   function rlSlug(s) { return String(s == null ? '' : s).toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
   function rlEntityOk(o) {
     if (!cur) return false;
-    if (!o.entity && !o.entitySlug) return true; /* a record from before entities — the hero name is all there is */
+    if (!o.entity && !o.entitySlug) return false; /* Multi-seat: an entity-less record is identity-only — it confers no seat at any workplace */
     if (o.entitySlug && (o.entitySlug === rlSlug(cur.est || '') || o.entitySlug === rlSlug(cur.channel || ''))) return true;
     var en = String(o.entity || '').toLowerCase();
     return !!en && (en === String(cur.est || '').toLowerCase() || en === String(cur.channel || '').toLowerCase());
   }
+  function rlParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function rlCurSlugs() {
+    var out = {};
+    if (!cur) return out;
+    [cur.est, cur.channel].forEach(function (n) { var s = rlSlug(n || ''); if (s) out[s] = true; });
+    return out;
+  }
+  /* Multi-seat (Dec 8, 2026): the account-role map folds seat-off —
+     the newest word for (uid, THIS workplace) decides, so a retired
+     seat no longer vouches for a lead seat on this board. */
   function rlByHero(rows) {
-    var map = {};
+    var slugs = rlCurSlugs();
+    var decided = {}, heroOf = {};
     (rows || []).forEach(function (r) {
+      var so = rlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
       var o = rlParseLogin(r.body);
-      if (!o || !rlEntityOk(o)) return;
-      var k = o.hero.toLowerCase();
-      if (k && !map[k]) map[k] = o.role;
+      if (!o) return;
+      if (o.hero) heroOf[o.uid] = o.hero;
+      if (!rlEntityOk(o) || decided[o.uid]) return;
+      decided[o.uid] = o.role;
+    });
+    var map = {};
+    Object.keys(decided).forEach(function (uid) {
+      if (decided[uid] === 'off') return;
+      var h = heroOf[uid];
+      if (h) map[h.toLowerCase()] = decided[uid];
     });
     return map;
   }
@@ -1300,10 +1328,17 @@ function insertMsg(room, body, after) {
   function rlMyRole(cb) {
     if (!me) { cb(''); return; }
     fetchRoom('pow:logins', 800).then(function (rows) {
-      var mine = '';
+      var mine = '', decided = false, slugs = rlCurSlugs();
       (rows || []).forEach(function (r) {
+        if (decided) return;
+        /* Multi-seat (Dec 8, 2026): a seat-off word for THIS workplace
+           retires my role here even though my older login record still
+           stands in the stream. My role is the seat at THIS business
+           only (rlEntityOk) — a seat elsewhere confers nothing here. */
+        var so = rlParseSeatOff(r.body);
+        if (so && so.uid === String(me.id) && slugs[so.entitySlug]) { decided = true; return; }
         var o = rlParseLogin(r.body);
-        if (o && o.uid === String(me.id) && !mine) mine = o.role;
+        if (o && o.uid === String(me.id) && rlEntityOk(o)) { mine = o.role; decided = true; }
       });
       cb(mine);
     });
@@ -1544,15 +1579,54 @@ function insertMsg(room, body, after) {
   }
   /* 🔒 Role lock (Dec 5, 2026): my seat in these settings stands only
      when it is the seat my own account holds — stgLoad reads my
-     powlogin: role by uid, and stgParseSeat honors nothing else. */
+     powlogin: role by uid, and stgParseSeat honors nothing else.
+     Lead-word fallback (Dec 8, 2026 — Parent Ruling 7 completion):
+     when NO standing lead: word names me in this workplace's crew
+     room, the lock has nothing to check against, so my settings seat
+     falls back to that same account seat — the standing seat at THIS
+     business resolved by stgSeatRole (seat-off folded, entity-less
+     confers nothing, no other business consulted). When a lead: word
+     DOES stand for me, the lock above is unchanged: the seat stands
+     only when the lead role equals my account seat's role. */
   function stgRlParseLogin(body) {
     body = String(body == null ? '' : body);
     if (body.indexOf('powlogin:') !== 0) return null;
     try {
       var j = JSON.parse(body.slice(9));
-      if (j && j.uid && j.role) return { uid: String(j.uid), role: String(j.role) };
+      if (j && j.uid && j.role) return { uid: String(j.uid), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || '') };
     } catch (e) {}
     return null;
+  }
+  function stgParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): my settings-gate role is my SEAT at this
+     business — the newest word for (my uid, this workplace's slug)
+     among powlogin: / seat-off: decides. A record naming another
+     business is skipped (never stops the search), an entity-less
+     record confers nothing, and a seat-off here retires the seat. */
+  function stgSeatRole(rows, uid) {
+    if (!cur || !uid) return '';
+    var slugs = {};
+    [kEst(cur), kChannel(cur)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    var role = '', decided = false;
+    (rows || []).forEach(function (r) {
+      if (decided) return;
+      var so = stgParseSeatOff(r.body);
+      if (so && so.uid === String(uid) && slugs[so.entitySlug]) { decided = true; return; }
+      var o = stgRlParseLogin(r.body);
+      if (!o || o.uid !== String(uid)) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) return;
+      role = o.role; decided = true;
+    });
+    return role;
   }
   function stgParseSeat(crows, acctRole) {
     if (!myName) return null;
@@ -1566,7 +1640,8 @@ function insertMsg(room, body, after) {
       if (L.left) return;
       if (k === myName.toLowerCase()) seat = L.role;
     });
-    return (seat && acctRole && seat === acctRole) ? seat : null; /* 🔒 Role lock */
+    if (seat) return (acctRole && seat === acctRole) ? seat : null; /* 🔒 Role lock: a standing lead: word must match my account seat */
+    return acctRole ? acctRole : null; /* No standing lead: word for me — fall back to my seat at this business (stgSeatRole) */
   }
   function stgLoad(after) {
     if (!cur || !me) { stg = { settings: stgDefaults(), raw: null, mySeat: null, reqs: [] }; if (after) after(); return; }
@@ -1577,8 +1652,7 @@ function insertMsg(room, body, after) {
     Promise.all(jobs).then(function (per) {
       var orows = per[per.length - 2], crows = [];
       for (var i = 0; i < per.length - 2; i++) crows = crows.concat(per[i]);
-      var acctRole = '';
-      per[per.length - 1].forEach(function (r) { var o = stgRlParseLogin(r.body); if (o && me && o.uid === String(me.id) && !acctRole) acctRole = o.role; });
+      var acctRole = stgSeatRole(per[per.length - 1], me && me.id);
       var settings = stgParseSettings(orows);
       stg = { settings: settings, raw: stgParseRawSettings(orows), mySeat: stgParseSeat(crows, acctRole), reqs: stgParseReqs(orows) };
       window.__powThemeDefault = settings.themeDefault;
