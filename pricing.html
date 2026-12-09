@@ -422,13 +422,55 @@ function fetchRoom(room, limit) {
     }
     return null;
   }
+  /* ---------- MULTI-SEAT (Dec 8, 2026) — the seat rule, mirrored from
+     the front door (Batch 1): standing is per (person, business) — the
+     newest word for a (uid, entitySlug) pair among powlogin: /
+     seat-off: decides the seat at that business; a seat-off: retires
+     it and a later powlogin: re-stands it. Identity may fall back to
+     the newest record overall; ROLE never crosses businesses. ------ */
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), by: String(o.by || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function seatSlugOf(o) { return o ? String(o.entitySlug || (o.entity ? slug(o.entity) : '')) : ''; }
+  /* rows arrive newest-first: the first word for the pair decides */
+  function foldSeats(rows, uid) {
+    var decided = {}, seats = [], identity = null;
+    (rows || []).forEach(function (r) {
+      var body = r && r.body;
+      var off = parseSeatOff(body);
+      if (off) { if (off.uid === uid && off.entitySlug && !decided[off.entitySlug]) decided[off.entitySlug] = 'off'; return; }
+      var o = parsePowlogin(body);
+      if (!o || o.uid !== uid) return;
+      if (!identity) identity = o;
+      var sl = seatSlugOf(o);
+      if (!sl || decided[sl]) return;
+      decided[sl] = 'seat';
+      seats.push(o);
+    });
+    return {
+      seats: seats,
+      identity: identity,
+      seatOf: function (sl) { for (var i = 0; i < seats.length; i++) if (seatSlugOf(seats[i]) === sl) return seats[i]; return null; }
+    };
+  }
+  /* The standing seat at ONE business, or null — the per-business read
+     resolvePending runs under PARENT RULING 6. */
+  function loginSeatFromLogins(rows, uid, slugWanted) {
+    if (!slugWanted) return null;
+    return foldSeats(rows, uid).seatOf(slugWanted);
+  }
   /* The central member record — Trevor's book (room pow:members): every
      stamp writes one beside the workplace's sub:. price is CENTS
      (3900 = $39.00/mo) — the one unit the ledger ever carries. */
   function buildMember(tier, grace, k, hero, email) {
     return { v: 1, entity: kitEst(k), entitySlug: slug(kitEst(k)), ownerHero: hero || '', ownerEmail: email || '', tier: tier, price: TIERS[tier].priceCents, grace: grace, at: Date.now() };
   }
-  window.__powPricing = { TIERS: TIERS, tierName: tierName, parseWelcome: parseWelcome, parseSub: parseSub, pickSub: pickSub, trialStateOf: trialStateOf, parseLead: parseLead, leadRoleFor: leadRoleFor, heroFromLogins: heroFromLogins, loginRecFromLogins: loginRecFromLogins, ordersRoom: ordersRoom, crewRoomsFor: crewRoomsFor, graceChoice: graceChoice, graceSet: graceSet, buildMember: buildMember };
+  window.__powPricing = { TIERS: TIERS, tierName: tierName, parseWelcome: parseWelcome, parseSub: parseSub, pickSub: pickSub, trialStateOf: trialStateOf, parseLead: parseLead, leadRoleFor: leadRoleFor, heroFromLogins: heroFromLogins, loginRecFromLogins: loginRecFromLogins, loginSeatFromLogins: loginSeatFromLogins, foldSeats: foldSeats, ordersRoom: ordersRoom, crewRoomsFor: crewRoomsFor, graceChoice: graceChoice, graceSet: graceSet, buildMember: buildMember };
 
   /* ===== POWPENDING — the business the front-door gate held ============
      Trevor's gate (Dec 5, 2026): a NEW business makes no account until
@@ -462,18 +504,43 @@ function fetchRoom(room, limit) {
   function resolvePending(done) {
     if (!me) { done(null); return; }
     fetchRoom('pow:logins', 800).then(function (rows) {
-      var mine = loginRecFromLogins(rows, me.id);
-      if (!mine || String(mine.role || '') !== 'owner') { done(null); return; }
-      var es = String(mine.entitySlug || slug(mine.entity || ''));
-      var en = String(mine.entity || '');
-      if (!es || !en) { done(null); return; }
-      if (kitForSlug(es)) { done(null); return; }
+      /* MULTI-SEAT — PARENT RULING 6 (Dec 8, 2026): pending is read from
+         the seat at the PENDING business (the powPendingBizV1 business
+         being established), never from the account's global newest
+         record — an owner whose newest record is an employee seat at
+         another business still resolves their pending business here,
+         and an account with no standing owner seat at the pending
+         business resolves nothing. With no held business named, every
+         standing owner seat is a candidate, newest first (the legacy
+         single-business road, unchanged in outcome). */
+      var stash = null;
+      try { stash = JSON.parse(sessionStorage.getItem('powPendingBizV1') || 'null'); } catch (e) {}
+      var pSlug = '';
+      if (stash) pSlug = String(stash.slug || (stash.name ? slug(String(stash.name)) : ''));
+      var cands = [];
+      if (pSlug) {
+        var ps = loginSeatFromLogins(rows, me.id, pSlug);
+        if (ps && String(ps.role || '') === 'owner') cands.push({ name: String(ps.entity || (stash && stash.name) || ''), slug: pSlug });
+      } else {
+        foldSeats(rows, me.id).seats.forEach(function (seat) {
+          if (String(seat.role || '') === 'owner') cands.push({ name: String(seat.entity || ''), slug: seatSlugOf(seat) });
+        });
+      }
+      if (!cands.length) { done(null); return; }
       fetchRoom('pow:entities', 400).then(function (erows) {
-        var known = false;
-        for (var j = 0; j < erows.length; j++) { var eo = parseEntityRec(erows[j].body); if (eo && eo.slug === es) { known = true; break; } }
-        if (known) { done(null); return; }
-        try { var stash = JSON.parse(sessionStorage.getItem('powPendingBizV1') || 'null'); if (stash && String(stash.slug || '') === es && stash.name) en = String(stash.name); } catch (e) {}
-        done({ name: en, slug: es });
+        var known = {};
+        for (var j = 0; j < erows.length; j++) { var eo = parseEntityRec(erows[j].body); if (eo && eo.slug) known[eo.slug] = true; }
+        for (var c = 0; c < cands.length; c++) {
+          var cand = cands[c];
+          if (!cand.slug || !cand.name) continue;
+          if (kitForSlug(cand.slug)) continue;
+          if (known[cand.slug]) continue;
+          var en = cand.name;
+          if (stash && String(stash.slug || '') === cand.slug && stash.name) en = String(stash.name);
+          done({ name: en, slug: cand.slug });
+          return;
+        }
+        done(null);
       });
     });
   }
@@ -510,6 +577,14 @@ function fetchRoom(room, limit) {
         try { sessionStorage.removeItem('powPaidTierV1'); } catch (e) {}
         try { sessionStorage.removeItem('powPendingBizV1'); } catch (e) {}
         insertMsg('pow:members', 'member:' + JSON.stringify(buildMember(welcomeTier, grace, kit, myName, me && me.email)), function () {});
+        /* MULTI-SEAT §4.5 (Dec 8, 2026): establishment completes the
+           establishing account's OWNER SEAT at the NEW business —
+           exactly one powlogin: record, written with this page's own
+           raw insertMsg pattern, beside the entity:/member: writes.
+           Their seat at any other business is untouched, and no tag
+           rides this write — the front door issues the tag at the
+           member's next entry. */
+        insertMsg('pow:logins', 'powlogin:' + JSON.stringify({ v: 1, uid: me.id, email: (me && me.email) || '', hero: myName, role: 'owner', entity: pb.name, entitySlug: pb.slug, at: Date.now() }), function () {});
         $('prWpLine').textContent = '🏢 ' + kitEst(kit) + ' — this membership belongs to this workplace only.';
         var ns = document.querySelectorAll('.prWpName');
         for (var m = 0; m < ns.length; m++) ns[m].textContent = kitEst(kit);
