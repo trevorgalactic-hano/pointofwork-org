@@ -368,10 +368,54 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || ''), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
     } catch (e) {}
     return null;
   }
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* MULTI-SEAT DISPLAY (Dec 8, 2026, §2.10 polish): the registry's
+     pow:logins read, grouped BY PERSON — one entry per account (uid,
+     falling back to email) listing every standing seat that person
+     holds (business + role per seat). Standing is per (uid, slug):
+     the newest word for the pair — powlogin: or seat-off: — decides,
+     so a retired seat is not listed and a later powlogin: re-stands
+     it. Display only: the gate above is person-global by design and
+     is not touched by this grouping. */
+  function groupSeatsByPerson(rows) {
+    var people = {}, order = [];
+    function personFor(o) {
+      var key = o.uid ? ('uid:' + o.uid) : ('email:' + String(o.email || '').toLowerCase());
+      if (!people[key]) { people[key] = { key: key, uid: o.uid || '', email: o.email || '', hero: o.hero || '', seats: [], decided: {} }; order.push(people[key]); }
+      return people[key];
+    }
+    (rows || []).forEach(function (r) {
+      var so = parseSeatOff(r && r.body);
+      if (so) {
+        var pk = 'uid:' + so.uid;
+        if (people[pk] && so.entitySlug && !people[pk].decided[so.entitySlug]) people[pk].decided[so.entitySlug] = 'off';
+        else if (!people[pk] && so.entitySlug) { var np = { key: pk, uid: so.uid, email: '', hero: '', seats: [], decided: {} }; np.decided[so.entitySlug] = 'off'; people[pk] = np; order.push(np); }
+        return;
+      }
+      var o = parsePowLogin(r && r.body);
+      if (!o) return;
+      var p = personFor(o);
+      if (!p.hero && o.hero) p.hero = o.hero;
+      if (!p.email && o.email) p.email = o.email;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || p.decided[s]) return;
+      p.decided[s] = 'seat';
+      p.seats.push({ slug: s, entity: o.entity || s, role: o.role || '', at: o.at || 0 });
+    });
+    return order;
+  }
+  var peopleGroups = [];
   /* The owner's own seat: the newest owner-role record per business
      slug and per account uid — rows arrive newest-first, first stands. */
   function pickOwnerSeats(rows) {
@@ -475,7 +519,14 @@ function fetchRoom(room, limit) {
     });
     $('regTotals').textContent = registry.length + (registry.length === 1 ? ' business' : ' businesses') + ' · ' + trials + ' on trial · ' + paid + ' paid';
     $('regCounts').textContent = 'Newest sign-up first. The NEW tag marks every business that signed up since you last opened this registry.';
-    $('regList').innerHTML = cards.length ? cards.join('') : '<div class="card"><p class="empty">No businesses have signed up yet — the registry fills the moment the first owner creates a business.</p></div>';
+    var peopleCards = (peopleGroups || []).map(function (p) {
+      var seatLines = p.seats.length ? p.seats.map(function (s) { return '<p style="margin:.2rem 0">🏢 <b>' + esc(s.entity) + '</b> · ' + esc(s.role || 'seat') + ' seat <span class="mono">(' + esc(s.slug) + ')</span></p>'; }).join('') : '<p style="margin:.2rem 0" class="fineprint">No standing seats — identity record only.</p>';
+      return '<div class="card biz"><h2>👤 ' + esc(p.hero || 'Account') + '</h2>' +
+        (p.email ? '<p style="margin:.2rem 0">' + esc(p.email) + '</p>' : '') +
+        seatLines + '</div>';
+    });
+    var peopleHtml = peopleCards.length ? '<div class="card"><h2>👥 PEOPLE — SEATS BY PERSON</h2><p class="fineprint" style="margin:.2rem 0 0">One entry per account, with every standing seat they hold — a person can hold seats at many businesses.</p></div>' + peopleCards.join('') : '';
+    $('regList').innerHTML = (cards.length ? cards.join('') : '<div class="card"><p class="empty">No businesses have signed up yet — the registry fills the moment the first owner creates a business.</p></div>') + peopleHtml;
     try { if (maxAt > wm) localStorage.setItem(WM_KEY, String(maxAt)); } catch (e) {}
   }
 
@@ -483,6 +534,7 @@ function fetchRoom(room, limit) {
   function loadRegistry() {
     Promise.all([fetchRoom(ENT_ROOM, 800), fetchRoom(MEM_ROOM, 800), fetchRoom(LOGIN_ROOM, 800)]).then(function (lists) {
       registry = buildRegistry(pickEntities(lists[0]), pickMembers(lists[1]), pickOwnerSeats(lists[2]));
+      peopleGroups = groupSeatsByPerson(lists[2]);
       Promise.all(registry.map(function (b) {
         return resolveSupportCode(b.slug).then(function (code) { b.code = code; });
       })).then(function () {
@@ -518,7 +570,7 @@ function fetchRoom(room, limit) {
       }, function () { deny(); });
     }, function () { deny(); });
   }
-  window.__powOwners = { book: function () { return registry; } };
+  window.__powOwners = { book: function () { return registry; }, people: function () { return peopleGroups; }, groupSeatsByPerson: groupSeatsByPerson };
 
   document.addEventListener('DOMContentLoaded', function (ev) {
     /* Trevor's client is made first, while the real library stands. */
