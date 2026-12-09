@@ -970,6 +970,14 @@ function insertMsg(room, body, after) {
     var entry = JSON.stringify({ hero: m.hero, display: m.display || '', workplace: wp, left: 1, by: role, via: 'employees' });
     insertMsg(room, entry, function (row) {
       if (!row) { if (st) st.textContent = 'The removal could not be written — check your connection and try again.'; return; }
+      /* Multi-seat (Dec 8, 2026): removing a member retires their SEAT
+         at this business — the seat-off word goes into pow:logins
+         beside the crew retirement (§1.4). Their seats at other
+         businesses are untouched; a name-only line has no account
+         seat to retire. */
+      if (m.login && m.login.uid) {
+        insertMsg('pow:logins', 'seat-off:' + JSON.stringify({ v: 1, uid: String(m.login.uid), entitySlug: slug(kitEst(cur)), by: myName || '', at: Date.now() }), function () {});
+      }
       function done() {
         if (st) st.textContent = '✕ ' + name + ' was removed from ' + wp + '. Their past records stay.';
         refreshRoster();
@@ -1029,12 +1037,18 @@ function insertMsg(room, body, after) {
   function buildLoginMap(rows, k) {
     var slugs = {};
     [kitEst(k), kitChannel(k)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
-    var byUid = {};
+    var byUid = {}, decidedUid = {};
     (rows || []).forEach(function (r) {
+      /* Multi-seat (Dec 8, 2026): a seat-off word for this workplace
+         retires the member's login resolution here — the roster stops
+         treating them as a standing account at this business. */
+      var so = rlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug]) { if (!byUid[so.uid] && !decidedUid[so.uid]) decidedUid[so.uid] = 'off'; return; }
       var o = parsePowLoginFull(r.body);
-      if (!o || byUid[o.uid]) return;
+      if (!o || byUid[o.uid] || decidedUid[o.uid]) return;
       var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
       if (!slugs[s]) return;
+      decidedUid[o.uid] = o;
       byUid[o.uid] = o;
     });
     var byHero = {}, clash = {}, byEmail = {}, eclash = {}, owners = 0;
@@ -1420,13 +1434,41 @@ function insertMsg(room, body, after) {
     var en = String(o.entity || '').toLowerCase();
     return !!en && (en === String(cur.est || '').toLowerCase() || en === String(cur.channel || '').toLowerCase());
   }
+  function rlParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  function rlCurSlugs() {
+    var out = {};
+    if (!cur) return out;
+    [cur.est, cur.channel].forEach(function (n) { var s = rlSlug(n || ''); if (s) out[s] = true; });
+    return out;
+  }
+  /* Multi-seat (Dec 8, 2026): the account-role map folds seat-off —
+     the newest word for (uid, THIS workplace) decides, so a retired
+     seat no longer vouches for a lead seat on this board. */
   function rlByHero(rows) {
-    var map = {};
+    var slugs = rlCurSlugs();
+    var decided = {}, heroOf = {};
     (rows || []).forEach(function (r) {
+      var so = rlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
       var o = rlParseLogin(r.body);
-      if (!o || !rlEntityOk(o)) return;
-      var k = o.hero.toLowerCase();
-      if (k && !map[k]) map[k] = o.role;
+      if (!o) return;
+      if (o.hero) heroOf[o.uid] = o.hero;
+      if (!rlEntityOk(o) || decided[o.uid]) return;
+      decided[o.uid] = o.role;
+    });
+    var map = {};
+    Object.keys(decided).forEach(function (uid) {
+      if (decided[uid] === 'off') return;
+      var h = heroOf[uid];
+      if (h) map[h.toLowerCase()] = decided[uid];
     });
     return map;
   }
@@ -1437,14 +1479,20 @@ function insertMsg(room, body, after) {
   function rlMyRole(cb) {
     if (!me) { cb(''); return; }
     fetchRoom('pow:logins', 800).then(function (rows) {
-      var mine = '';
+      var mine = '', decided = false, slugs = rlCurSlugs();
       (rows || []).forEach(function (r) {
+        if (decided) return;
+        /* Multi-seat (Dec 8, 2026): a seat-off word for THIS workplace
+           retires my role here even though my older login record still
+           stands in the stream. */
+        var so = rlParseSeatOff(r.body);
+        if (so && so.uid === String(me.id) && slugs[so.entitySlug]) { decided = true; return; }
         var o = rlParseLogin(r.body);
         /* ORGANIZATION ISOLATION (Dec 6, 2026): my role is read from
            the login record OF THIS WORKPLACE ONLY (rlEntityOk) — a
            multi-business account is owner where it owns and crew
            where it is crew, never owner everywhere at once */
-        if (o && o.uid === String(me.id) && !mine && rlEntityOk(o)) mine = o.role;
+        if (o && o.uid === String(me.id) && rlEntityOk(o)) { mine = o.role; decided = true; }
       });
       cb(mine);
     });
