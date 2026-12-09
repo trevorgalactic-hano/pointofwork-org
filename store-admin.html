@@ -450,23 +450,34 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function writeRec(room, prefix, rec) { return insertMsg(room, prefix + JSON.stringify(rec)); }
 
   /* ================= ROLE — the fleet's lead: + powlogin: resolution ================= */
+  /* Multi-seat (Dec 8, 2026): the seat-at-context rule replaces the
+     legacy entities[] pick — the old code took my globally-newest
+     record and read a field the current record shape no longer
+     writes. Now: the newest word for (my uid, THIS workplace's slug)
+     among powlogin: / seat-off: decides; a standing seat here counts,
+     a seat elsewhere confers nothing, an entity-less record confers
+     nothing, and a seat-off here retires the seat. */
   async function loginEntityOk(k) {
-    if (!me) return false;
+    if (!me || !k) return false;
     try {
-      var rows = await fetchRoom('pow:logins', 300);
-      var mine = null;
+      var rows = await fetchRoom('pow:logins', 800);
+      var wants = [slug(k.est || ''), slug(k.channel || '')];
+      var decided = false, ok = false;
       for (var i = 0; i < rows.length; i++) {
-        if (rows[i].indexOf('powlogin:') !== 0) continue;
-        try { var r = JSON.parse(rows[i].slice(9)); } catch (e) { continue; }
-        if (r && r.uid === me.id) { mine = r; break; }
+        if (decided) break;
+        var b = String(rows[i] || '');
+        if (b.indexOf('seat-off:') === 0) {
+          try { var so = JSON.parse(b.slice(9)); if (so && String(so.uid) === String(me.id) && wants.indexOf(String(so.entitySlug || '')) >= 0) decided = true; } catch (e) {}
+          continue;
+        }
+        if (b.indexOf('powlogin:') !== 0) continue;
+        try { var r = JSON.parse(b.slice(9)); } catch (e) { continue; }
+        if (!r || String(r.uid) !== String(me.id)) continue;
+        var s = String(r.entitySlug || '') || (r.entity ? slug(String(r.entity)) : '');
+        if (!s || wants.indexOf(s) < 0) continue;
+        ok = true; decided = true;
       }
-      if (!mine || !Array.isArray(mine.entities)) return false;
-      var wantE = String(k.est || '').toLowerCase(), wantC = String(k.channel || '').toLowerCase();
-      for (var j = 0; j < mine.entities.length; j++) {
-        var en = mine.entities[j];
-        if (en && (String(en.est || '').toLowerCase() === wantE || String(en.channel || '').toLowerCase() === wantC)) return true;
-      }
-      return false;
+      return ok;
     } catch (e) { return false; }
   }
   async function myLeadRole(k) {
