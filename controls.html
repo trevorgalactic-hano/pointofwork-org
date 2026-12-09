@@ -892,17 +892,38 @@ function fetchRoom(room, limit) {
     } catch (e) {}
     return null;
   }
+  function ctRlParseSeatOff(body) {
+    body = String(body == null ? '' : body);
+    if (body.indexOf('seat-off:') !== 0) return null;
+    try {
+      var j = JSON.parse(body.slice(9));
+      if (j && j.uid) return { uid: String(j.uid), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): only a standing seat at THIS workplace
+     (the kit k) counts — an entity-less record confers nothing, a
+     record naming another business is not about this one, and a
+     seat-off word for this workplace retires the seat. */
   function ctRlByHero(rows, k) {
     var map = {};
+    var slugs = {};
+    [k.est, k.channel].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = true; });
+    var decided = {}, heroOf = {};
     (rows || []).forEach(function (r) {
+      var so = ctRlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
       var o = ctRlParseLogin(r.body);
       if (!o) return;
-      var ok = (!o.entity && !o.entitySlug)
-        || (o.entitySlug && (o.entitySlug === slug(k.est || '') || o.entitySlug === slug(k.channel || '')))
-        || (o.entity && (o.entity.toLowerCase() === String(k.est || '').toLowerCase() || o.entity.toLowerCase() === String(k.channel || '').toLowerCase()));
-      if (!ok) return;
-      var key = o.hero.toLowerCase();
-      if (key && !map[key]) map[key] = o.role;
+      if (o.hero) heroOf[o.uid] = o.hero;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s] || decided[o.uid]) return;
+      decided[o.uid] = o.role;
+    });
+    Object.keys(decided).forEach(function (uid) {
+      if (decided[uid] === 'off') return;
+      var h = heroOf[uid];
+      if (h) map[h.toLowerCase()] = decided[uid];
     });
     return map;
   }
