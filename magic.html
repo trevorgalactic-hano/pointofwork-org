@@ -216,6 +216,13 @@ html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-colo
 .pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
+<style id="powbuilderStyle">
+/* 🪄 MAGIC BUILDER (Dec 9, 2026): the plan card rides Magic's own answer
+   shell — POW's pure black & white, the page's own variables, no new color. */
+.bplan-lines{margin:.55rem 0 .3rem;padding-left:1.15rem}
+.bplan-lines li{margin:.18rem 0}
+.bplan-who{color:var(--dim);font-size:.86rem;margin-top:.45rem;line-height:1.5}
+</style>
 </head>
 <body>
 <script>
@@ -3174,5 +3181,1059 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 })();
 </script>
 <!-- POW-COMMSLAYER-END -->
+<script id="powbuilderScript">
+/* =====================================================================
+   🪄 MAGIC BUILDER — Magic builds the workplace, on the owner's word.
+   Trevor's order, Dec 9, 2026: "Have it so magic on pointofwork.org can
+   edit and help them build their perfect operating system for what they
+   need."
+
+   What this block is: a satellite script on /magic, in the POWGOV pattern.
+   It changes NOTHING about how Magic answers questions — the Genie, the
+   record reading and the honest don't-know above are untouched. It adds
+   ONE road: when a signed-in seat ASKS Magic to build or edit something
+   (add a menu item, add a table, add a shift…), Magic reads the
+   workplace's own records, shows a plain PLAN CARD — what will change,
+   which record it touches, old → new — and writes ONLY when the seat
+   taps CONFIRM. After writing, Magic reads the record back and reports
+   what actually landed, or the failure, plainly. Every confirmed write
+   leaves one magiclog: line in the workplace's orders room, so the owner
+   can ask "what have you changed?" and hear the truth. We track work,
+   never people: the log records OS changes, nothing else.
+
+   Permissions are an EXACT MIRROR of the live OS (Trevor, Dec 9, 13:53
+   CT: the abilities are "for the owners, management, and employees") —
+   Magic acts with the signed-in seat's OWN rights, resolved the way the
+   family's pages resolve them (the pow:logins seat word first, the
+   crew-room lead: word as the fallback, seat-off: retires a seat):
+     · MENU add / edit price / remove — owner, manager AND employee: the
+       register's own menu editor saves for any signed-in seat (its save
+       path checks only that a workplace stands open), so Magic's does too.
+     · LAYOUT, STORE, SCHEDULE (create), TASKS (add) — owner + manager:
+       the builder, the store desk, the scheduler and the tasks board are
+       lead surfaces; an employee seat is told who CAN ask.
+     · SETTINGS subset (tab limit, ESE on/off, pay-late grace) — owner
+       only, under the owner desk's own role-lock (the seat word and the
+       lead word must agree before settings move).
+   The confirm-first plan card applies to every role equally.
+
+   Hard exclusions — Magic never touches these, for any seat, and says so
+   plainly: the payment link and payment settings (the owner's own hand,
+   Settings → Payments), pay rates (the owner's Earnings desk), anyone's
+   password, account or role (the owner, Tasks → ROLES), deleting orders
+   or financial records, and any other organization's data — cross-org
+   access does not exist for Magic, the master account included. Magic
+   only ever reads and writes the ONE workplace standing open on this
+   page, in that workplace's own rooms.
+
+   Record contracts are the live pages' own, byte for byte: menu: (the
+   POS parse + save), layout: (the Host builder), prod: + prod-move:
+   (the Store desks), shift: (the Scheduler), task: (/tasks), settings:
+   (the owner desk's clone-the-whole-record write), sub:/member:/
+   standing: for the grace (the pricing + owner desks' clone-whole
+   rewrites — the grace lives on the membership records, NOT inside
+   settings:), magiclog: (new, this build). Tax never moves on a menu
+   write. Identity law holds: Magic stays Instant Intelligence — it
+   answers and now builds from the workplace's own records; no call
+   leaves pointofwork.org, nothing is trained, nothing is learned about
+   anyone.
+   ===================================================================== */
+(function () {
+  'use strict';
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function money(n) { var v = round2(n); return '$' + v.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+
+  /* ================= POWBUILDER-CORE-START =================
+     Pure planner core: record folds, seat resolution, the phrase parser
+     and the plan builder. No DOM, no network — the node battery drives
+     this exact code against a mock room. ctx carries now + idgen so
+     every plan is reproducible under test. */
+
+  function pbJ(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  function pbClone(o) { return JSON.parse(JSON.stringify(o)); }
+
+  /* — the menu item cleaning, POS's own rules (pos.html parseMenuRec,
+       cleanIngList, itemOn): a Magic menu write keeps every field the
+       register keeps, so allergen ingredients never fall off a rewrite — */
+  function pbCleanIngList(v) {
+    if (!Array.isArray(v)) return null;
+    var out = [], seen = {};
+    v.forEach(function (x) {
+      var t = trim(String(x == null ? '' : x)).slice(0, 40), k = t.toLowerCase();
+      if (t && !seen[k]) { seen[k] = 1; out.push(t); }
+    });
+    return out.length ? out.slice(0, 24) : null;
+  }
+  function pbItemOn(it, ing) {
+    if (!ing) return [];
+    var named = pbCleanIngList(it && it.on);
+    if (!named) return ing.slice();
+    var low = {}, out = [];
+    ing.forEach(function (g) { low[g.toLowerCase()] = g; });
+    named.forEach(function (g) { var c = low[g.toLowerCase()]; if (c && out.indexOf(c) < 0) out.push(c); });
+    return out;
+  }
+  function pbParseMenu(o) {
+    var items = [];
+    (Array.isArray(o && o.items) ? o.items : []).forEach(function (it) {
+      if (!it || typeof it !== 'object') return;
+      var name = trim(String(it.name || '')).slice(0, 48);
+      if (!name) return;
+      var rec = { name: name, price: Math.max(0, round2(it.price)) };
+      if (typeof it.img === 'string' && it.img.indexOf('data:image/') === 0 && it.img.length <= 300000) rec.img = it.img;
+      var sec = trim(String(it.section || '')).slice(0, 40);
+      if (sec) rec.section = sec;
+      var ing = pbCleanIngList(it.ing);
+      if (ing) { rec.ing = ing; var on = pbItemOn(it, ing); if (on.length) rec.on = on; }
+      items.push(rec);
+    });
+    var tax = Number(o && o.tax);
+    if (!(tax >= 0 && tax <= 30)) tax = 0;
+    return { items: items, tax: tax };
+  }
+
+  /* — the layout cleaning, the Host builder's own rules (layout.html):
+       grid 12 × 8, shapes square/round/booth/stool, seats 1–20 — */
+  var PB_GRID_W = 12, PB_GRID_H = 8;
+  function pbCleanTable(t) {
+    if (!t || typeof t !== 'object') return null;
+    var label = trim(String(t.label || '')).slice(0, 24);
+    if (!label || !t.id) return null;
+    var shape = ['square', 'round', 'booth', 'stool'].indexOf(t.shape) >= 0 ? t.shape : 'square';
+    var seats = Math.round(Number(t.seats) || 4);
+    if (!(seats >= 1 && seats <= 20)) seats = 4;
+    return { id: String(t.id), label: label, x: Math.max(0, Math.min(PB_GRID_W - 1, Math.round(Number(t.x) || 0))), y: Math.max(0, Math.min(PB_GRID_H - 1, Math.round(Number(t.y) || 0))), shape: shape, seats: seats };
+  }
+  function pbParseLayout(o) {
+    if (!o || typeof o !== 'object') return null;
+    var rawFloors = [];
+    if (o.v === 2 && Array.isArray(o.floors) && o.floors.length) rawFloors = o.floors;
+    else if (Array.isArray(o.tables)) rawFloors = [{ id: 'f1', name: 'Floor 1', tables: o.tables }];
+    else return null;
+    var floors = [];
+    rawFloors.forEach(function (f, i) {
+      if (!f || typeof f !== 'object') return;
+      var tables = [];
+      (Array.isArray(f.tables) ? f.tables : []).forEach(function (t) { var c = pbCleanTable(t); if (c) tables.push(c); });
+      floors.push({ id: String(f.id || ('f' + (i + 1))), name: trim(String(f.name || ('Floor ' + (i + 1)))).slice(0, 32) || ('Floor ' + (i + 1)), tables: tables });
+    });
+    return floors.length ? { floors: floors } : null;
+  }
+
+  /* — fold the orders room (rows newest first): the standing menu,
+       layout, products, settings, membership + the Magic audit log — */
+  function pbFoldOrders(rows) {
+    var out = { menu: null, layout: null, prods: {}, settingsRaw: null, subRaw: null, standingRaw: null, magiclog: [], shifts: {}, tasks: {} };
+    var prodDel = {};
+    (rows || []).forEach(function (r) {
+      var b = String((r && r.body) || '');
+      if (b.indexOf('menu:') === 0) {
+        if (!out.menu) { var mo = pbJ(b, 'menu:'); if (mo && Array.isArray(mo.items)) out.menu = pbParseMenu(mo); }
+        return;
+      }
+      if (b.indexOf('layout:') === 0) {
+        if (!out.layout) { var lo = pbJ(b, 'layout:'); var L = lo && pbParseLayout(lo); if (L) out.layout = L; }
+        return;
+      }
+      if (b.indexOf('prod-del:') === 0) { var d = pbJ(b, 'prod-del:'); if (d && d.id) prodDel[String(d.id)] = 1; return; }
+      if (b.indexOf('prod:') === 0) { var p = pbJ(b, 'prod:'); if (p && p.id && !out.prods[p.id]) out.prods[p.id] = p; return; }
+      if (b.indexOf('settings:') === 0) { if (!out.settingsRaw) { var s = pbJ(b, 'settings:'); if (s) out.settingsRaw = s; } return; }
+      if (b.indexOf('sub:') === 0) { if (!out.subRaw) { var sb = pbJ(b, 'sub:'); if (sb) out.subRaw = sb; } return; }
+      if (b.indexOf('standing:') === 0) { if (!out.standingRaw) { var st = pbJ(b, 'standing:'); if (st) out.standingRaw = st; } return; }
+      if (b.indexOf('magiclog:') === 0) { var ml = pbJ(b, 'magiclog:'); if (ml && ml.summary) out.magiclog.push(ml); return; }
+      if (b.indexOf('shift:') === 0) { var sh = pbJ(b, 'shift:'); if (sh && sh.id && !out.shifts[sh.id]) out.shifts[sh.id] = sh; return; }
+      if (b.indexOf('task:') === 0) { var tk = pbJ(b, 'task:'); if (tk && tk.id && !out.tasks[tk.id]) out.tasks[tk.id] = tk; return; }
+    });
+    Object.keys(prodDel).forEach(function (id) { delete out.prods[id]; });
+    return out;
+  }
+  function pbSettingsView(raw) {
+    var s = raw || {};
+    var tl = Number(s.tabLimit);
+    return {
+      tabLimit: (isFinite(tl) && tl > 0) ? round2(tl) : 1000,
+      ese: (s.ese === 1 || s.ese === true) ? 1 : 0
+    };
+  }
+  function pbProdList(fold) {
+    return Object.keys(fold.prods).map(function (id) { return fold.prods[id]; }).filter(function (p) { return p && p.active !== 0; })
+      .sort(function (a, b) { return String(a.name || '').localeCompare(String(b.name || '')); });
+  }
+  function pbFindByName(list, name) {
+    var k = trim(String(name || '')).toLowerCase();
+    for (var i = 0; i < list.length; i++) { if (trim(String(list[i].name || '')).toLowerCase() === k) return list[i]; }
+    return null;
+  }
+
+  /* — the seat words, resolved the family's way: the pow:logins seat
+       record first (newest word for my uid at THIS workplace; seat-off:
+       retires), the crew-room lead: word as the fallback (the /layout
+       rule). The owner desk's settings lock is kept for the settings
+       family: a standing lead word and the seat word must AGREE. — */
+  function pbParseLogin(body) {
+    var o = pbJ(body, 'powlogin:');
+    if (!o || !o.uid) return null;
+    return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || 'employee'), entitySlug: String(o.entitySlug || ''), entity: String(o.entity || '') };
+  }
+  function pbLoginSlug(L) { return L.entitySlug || (L.entity ? slug(L.entity) : ''); }
+  function pbAcctWord(loginRows, uid, slugs) {
+    var decided = null;
+    (loginRows || []).forEach(function (r) {
+      if (decided) return;
+      var b = String((r && r.body) || '');
+      var so = pbJ(b, 'seat-off:');
+      if (so) { if (String(so.uid || '') === String(uid) && slugs.indexOf(String(so.entitySlug || '')) >= 0) decided = { role: '', off: true }; return; }
+      var L = pbParseLogin(b);
+      if (!L || L.uid !== String(uid)) return;
+      var s = pbLoginSlug(L);
+      if (!s || slugs.indexOf(s) < 0) return;
+      decided = { role: (L.role === 'owner' || L.role === 'manager' || L.role === 'employee') ? L.role : 'employee', off: false };
+    });
+    return decided;
+  }
+  function pbParseLead(body) {
+    var o = pbJ(body, 'lead:');
+    return (o && o.display && (o.role === 'owner' || o.role === 'manager')) ? { display: String(o.display), role: o.role, left: !!o.left } : null;
+  }
+  function pbLeadWord(crewRows, heroName) {
+    var seen = {}, found = '';
+    (crewRows || []).forEach(function (r) {
+      var L = pbParseLead(r && r.body);
+      if (!L) return;
+      var k = L.display.toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      if (!found && !L.left && heroName && k === String(heroName).toLowerCase()) found = L.role;
+    });
+    return found;
+  }
+  function pbResolveSeat(loginRows, crewRows, uid, heroName, slugs) {
+    var acct = pbAcctWord(loginRows, uid, slugs);
+    var lead = pbLeadWord(crewRows, heroName);
+    var role = '', source = '';
+    if (acct) { role = acct.off ? '' : acct.role; source = acct.off ? 'seat-off' : 'seat'; }
+    else if (lead) { role = lead; source = 'lead'; }
+    var settingsRole = '';
+    if (lead) settingsRole = (acct && !acct.off && acct.role && lead === acct.role) ? lead : '';
+    else settingsRole = (acct && !acct.off) ? acct.role : '';
+    return { role: role, source: source, leadRole: lead, acctRole: acct ? acct.role : '', settingsRole: settingsRole };
+  }
+  /* — the roster: who a shift or a task may name. Seat holders at this
+       workplace (seat-off folded) + the crew room's lead/crew names —
+       the /tasks rule: a name that isn't on the roster is never written. — */
+  function pbRoster(loginRows, crewRows, slugs) {
+    var out = [], seen = {};
+    function add(name, role) {
+      var n = trim(name);
+      if (!n) return;
+      var k = n.toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push({ name: n, role: role || '' });
+    }
+    var decidedUid = {}, retired = {};
+    (loginRows || []).forEach(function (r) {
+      var b = String((r && r.body) || '');
+      var so = pbJ(b, 'seat-off:');
+      if (so) { if (slugs.indexOf(String(so.entitySlug || '')) >= 0 && !decidedUid[String(so.uid || '')]) { decidedUid[String(so.uid || '')] = 1; retired[String(so.uid || '')] = 1; } return; }
+      var L = pbParseLogin(b);
+      if (!L || decidedUid[L.uid]) return;
+      var s = pbLoginSlug(L);
+      if (!s || slugs.indexOf(s) < 0) return;
+      decidedUid[L.uid] = 1;
+      if (!retired[L.uid]) add(L.hero, L.role);
+    });
+    var seenLead = {};
+    (crewRows || []).forEach(function (r) {
+      var L = pbParseLead(r && r.body);
+      if (!L) return;
+      var k = L.display.toLowerCase();
+      if (seenLead[k]) return;
+      seenLead[k] = 1;
+      if (!L.left) add(L.display, L.role);
+    });
+    (crewRows || []).forEach(function (r) {
+      var b = String((r && r.body) || '');
+      if (b.indexOf('crew:') !== 0) return;
+      var parts = b.split(':');
+      var hero = parts[1] || ''; try { hero = decodeURIComponent(hero); } catch (e) {}
+      var disp = parts[2] || ''; try { disp = decodeURIComponent(disp); } catch (e) {}
+      add(disp || hero, '');
+    });
+    return out;
+  }
+  function pbFindHero(roster, name) {
+    var k = trim(String(name || '')).toLowerCase();
+    for (var i = 0; i < (roster || []).length; i++) { if (roster[i].name.toLowerCase() === k) return roster[i]; }
+    return null;
+  }
+
+  /* ---------- dates, times, small text helpers ---------- */
+  function pbDayStr(ts) { var d = new Date(ts); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  var PB_WEEKDAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+  var PB_MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  var PB_DOWS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  function pbDayLabel(day) {
+    var p = String(day || '').split('-');
+    if (p.length !== 3) return String(day || '');
+    var d = new Date(+p[0], +p[1] - 1, +p[2]);
+    if (isNaN(d.getTime())) return String(day || '');
+    return PB_DOWS[d.getDay()] + ', ' + PB_MONTHS[d.getMonth()] + ' ' + d.getDate();
+  }
+  function pbDayFromText(t, now) {
+    var low = String(t || '').toLowerCase();
+    var m = low.match(/\b(\d{4})-(\d{2})-(\d{2})\b/);
+    if (m) { var dd = new Date(+m[1], +m[2] - 1, +m[3]); if (!isNaN(dd.getTime())) return m[1] + '-' + m[2] + '-' + m[3]; }
+    if (/\btomorrow\b/.test(low)) return pbDayStr(now + 86400000);
+    if (/\btoday\b/.test(low)) return pbDayStr(now);
+    for (var i = 0; i < 7; i++) {
+      if (low.indexOf(PB_WEEKDAYS[i]) >= 0) {
+        var delta = (i - new Date(now).getDay() + 7) % 7;
+        return pbDayStr(now + delta * 86400000);
+      }
+    }
+    return null;
+  }
+  function pbHour24(h, ap) { var v = ((h % 12) + 12) % 12; if (ap === 'pm') v += 12; return v; }
+  function pbTimesFromText(t) {
+    var m = String(t || '').match(/(\d{1,2})(?::(\d{2}))?\s*(am|pm)?\s*(?:to|-|until|till)\s*(\d{1,2})(?::(\d{2}))?\s*(am|pm)?/i);
+    if (!m) return null;
+    var sh = +m[1], sm = +(m[2] || 0), sap = (m[3] || '').toLowerCase(), eh = +m[4], em = +(m[5] || 0), eap = (m[6] || '').toLowerCase();
+    if (sh > 24 || eh > 24 || sm > 59 || em > 59) return null;
+    var s24, e24;
+    if (sap && eap) { s24 = pbHour24(sh, sap); e24 = pbHour24(eh, eap); }
+    else if (eap) { e24 = pbHour24(eh, eap); s24 = pbHour24(sh, eap); if (s24 >= e24) s24 -= 12; }
+    else if (sap) { s24 = pbHour24(sh, sap); e24 = pbHour24(eh, sap); if (e24 <= s24) e24 += 12; }
+    else { s24 = sh; e24 = eh; if (e24 <= s24 && e24 < 12) e24 += 12; }
+    if (s24 < 0 || s24 > 23 || e24 <= s24 || e24 > 24) return null;
+    return { start: pad2(s24) + ':' + pad2(sm), end: (e24 === 24 ? '23:59' : pad2(e24) + ':' + pad2(em)) };
+  }
+  function pbTime12(hhmm) {
+    var p = String(hhmm || '').split(':');
+    var h = +p[0], mi = pad2(+(p[1] || 0));
+    if (isNaN(h)) return String(hhmm || '');
+    var ap = h >= 12 ? 'PM' : 'AM';
+    var h12 = h % 12; if (h12 === 0) h12 = 12;
+    return h12 + ':' + mi + ' ' + ap;
+  }
+  function pbMoneyIn(t) {
+    var m = String(t || '').match(/\$\s*(\d+(?:\.\d{1,2})?)/) || String(t || '').match(/(\d+(?:\.\d{1,2})?)\s*(?:dollars?|bucks)\b/i);
+    return m ? { value: round2(m[1]) } : null;
+  }
+  function pbFirstNumber(t) {
+    var mm = pbMoneyIn(t);
+    if (mm) return mm.value;
+    var m = String(t || '').match(/\b(\d+(?:\.\d{1,2})?)\b/);
+    return m ? round2(m[1]) : null;
+  }
+  function pbCountWord(w) {
+    if (w == null || w === '') return 1;
+    var words = { a: 1, an: 1, one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8 };
+    var k = String(w).toLowerCase();
+    if (words[k] != null) return words[k];
+    var n = parseInt(k, 10);
+    return isNaN(n) ? 1 : n;
+  }
+  function pbCleanName(s) {
+    var n = trim(String(s || '').replace(/\s+/g, ' '));
+    n = n.replace(/\s+please\s*$/i, '').replace(/[.!?,;:\s]+$/, '');
+    n = n.replace(/^(a|an)\s+/i, '');
+    return n.slice(0, 60);
+  }
+  function pbCleanThing(s) {
+    return pbCleanName(s).replace(/^(the\s+)?(product|menu\s+item|item)\s+/i, '');
+  }
+  function pbHeroInText(t, roster) {
+    var low = ' ' + String(t || '').toLowerCase().replace(/\s+/g, ' ') + ' ';
+    var sorted = (roster || []).slice().sort(function (a, b) { return b.name.length - a.name.length; });
+    for (var i = 0; i < sorted.length; i++) {
+      if (low.indexOf(' ' + sorted[i].name.toLowerCase() + ' ') >= 0) return sorted[i];
+    }
+    return null;
+  }
+
+  /* ---------- the phrase parser: a build ask in, a plan request out.
+     Deterministic and on-device, like the Genie above it. Anything that
+     isn't plainly a build ask returns null and Magic's ordinary road
+     (records → Genie → the honest don't-know) runs exactly as before.
+     Questions are never intercepted: the how-to answers stay Genie's. — */
+  var PB_VERB = /\b(add|set|change|update|make|remove|delete|turn|raise|lower|put|give|assign|schedule|create|edit|take|start|stop|enable|disable|connect|reset|restock|receive|clear|void|erase)\b/i;
+  function pbParse(text, ctx) {
+    var t = String(text || '');
+    ctx = ctx || {};
+    /* the audit question — the one question that IS a Builder road */
+    if (/^\s*(what have you changed|what did you change|what has magic changed|what changes have you made|show( me)?( the)? magic log|magic log)\b/i.test(t)) return { type: 'audit' };
+    /* questions belong to Magic's ordinary road, untouched */
+    if (/^\s*(how|what|where|when|why|who|whom|is|are|was|were|can|could|does|do|did|should|would|tell me|show me how)\b/i.test(t)) return null;
+    var hasVerb = PB_VERB.test(t);
+    /* another workplace named in a build ask — Magic works only the
+       workplace standing open on this page */
+    if (hasVerb && ctx.otherNames && ctx.otherNames.length) {
+      var low = ' ' + t.toLowerCase().replace(/\s+/g, ' ') + ' ';
+      for (var oi = 0; oi < ctx.otherNames.length; oi++) {
+        if (low.indexOf(' ' + ctx.otherNames[oi].key + ' ') >= 0) return { type: 'refusal', topic: 'crossorg', other: ctx.otherNames[oi].name };
+      }
+    }
+    /* the hard exclusions — refused for every seat, owner included */
+    if (/\b(payment link|pay link|payment settings|payment system|stripe|square|paypal)\b/i.test(t) && (hasVerb || /\bto\b/i.test(t))) return { type: 'refusal', topic: 'payments' };
+    if (/\b(pay rate|pay rates|hourly rate|salary|wages?)\b/i.test(t) && hasVerb) return { type: 'refusal', topic: 'payrate' };
+    if (/\bpassword\b/i.test(t) && /\b(change|reset|set|update|make|new)\b/i.test(t)) return { type: 'refusal', topic: 'password' };
+    if (/\b(fire|promote|demote)\b/i.test(t) && pbHeroInText(t, ctx.roster)) return { type: 'refusal', topic: 'accounts' };
+    if (/\b(make|promote|set|change|add|create)\b[\s\S]{0,40}?\b(?:as\s+)?(?:a\s+|an\s+)?(manager|owner|employee|admin)\s*[.!]?\s*$/i.test(t) || /\b(change|set|make|assign|give|update)\b[\s\S]{0,40}?\brole\b/i.test(t)) return { type: 'refusal', topic: 'accounts' };
+    if (/\b(delete|erase|void|clear|wipe|remove)\b/i.test(t) && /\b(orders?|receipts?|sales?|payments?|history|financial records?)\b/i.test(t) && !/\bmenu\b/i.test(t)) return { type: 'refusal', topic: 'records' };
+
+    /* SETTINGS — the safe subset */
+    if (/\btab limit\b/i.test(t)) {
+      var tv = pbFirstNumber(t);
+      if (tv == null) return { type: 'incomplete', family: 'settings', missing: 'amount', what: 'the tab limit' };
+      return { type: 'action', family: 'settings', key: 'tabLimit', value: tv };
+    }
+    if (/\bese\b/i.test(t) && hasVerb) {
+      if (/\b(off|disable|stop|deactivate)\b/i.test(t) || /\bturn\b[\s\S]{0,12}?\boff\b/i.test(t)) return { type: 'action', family: 'settings', key: 'ese', value: 0 };
+      if (/\b(on|enable|start|activate)\b/i.test(t) || /\bturn\b[\s\S]{0,12}?\bon\b/i.test(t)) return { type: 'action', family: 'settings', key: 'ese', value: 1 };
+      return { type: 'incomplete', family: 'settings', missing: 'onoff', what: 'ESE Coin' };
+    }
+    if (/\bgrace\b/i.test(t)) {
+      var gv = t.match(/\b(\d{1,3})\b/);
+      if (!gv) return { type: 'incomplete', family: 'settings', missing: 'days', what: 'the pay-late grace' };
+      return { type: 'action', family: 'settings', key: 'grace', value: +gv[1] };
+    }
+
+    /* LAYOUT — a floor, bar seats, tables */
+    if (/\b(add|create|make|build)\b[\s\S]{0,16}?\bfloor\b/i.test(t) || /^\s*new floor\b/i.test(t)) {
+      var fnm = t.match(/\b(?:called|named)\s+([\s\S]+?)\s*$/i);
+      return { type: 'action', family: 'layout', verb: 'floor', name: fnm ? pbCleanName(fnm[1]) : '' };
+    }
+    var mb = t.match(/\b(add|put|create)\s+(?:(\d{1,2}|a|an|one|two|three|four|five|six|seven|eight)\s+)?(bar\s+seats?|stools?|bar\s+stools?)\b/i);
+    if (mb) return { type: 'action', family: 'layout', verb: 'barseats', count: pbCountWord(mb[2]) };
+    var mt = t.match(/\b(add|put|create)\s+(?:(\d{1,2}|a|an|one|two|three|four|five|six|seven|eight)\s+)?(?:dining\s+)?tables?\b/i);
+    if (mt) {
+      var fl = t.match(/\bon\s+(?:the\s+)?([\s\S]+?)\s+floor\b/i);
+      var st = t.match(/\bfor\s+(\d{1,2})\b/i) || t.match(/\b(\d{1,2})\s+seats?\b/i) || t.match(/\bseats?\s+(\d{1,2})\b/i);
+      return { type: 'action', family: 'layout', verb: 'tables', count: pbCountWord(mt[2]), floor: fl ? pbCleanName(fl[1]) : '', seats: st ? +st[1] : 0 };
+    }
+
+    /* STORE — stock first (its verbs are the most specific) */
+    var ms1 = t.match(/\bset\s+(?:the\s+)?stock\s+(?:of|for)\s+([\s\S]+?)\s+to\s+(\d{1,5})\s*[.!]?\s*$/i);
+    var ms2 = t.match(/\bset\s+([\s\S]+?)\s+stock\s+to\s+(\d{1,5})\s*[.!]?\s*$/i);
+    if (ms1 || ms2) { var mss = ms1 || ms2; return { type: 'action', family: 'store', verb: 'stockset', name: pbCleanThing(mss[1]), qty: +mss[2] }; }
+    var mr1 = t.match(/\badd\s+(\d{1,5})\s+(?:more\s+)?([\s\S]+?)\s+to\s+(?:the\s+)?stock\s*[.!]?\s*$/i);
+    var mr2 = t.match(/\brestock\s+([\s\S]+?)\s+with\s+(\d{1,5})\b/i) || t.match(/\brestock\s+([\s\S]+?)\s+(\d{1,5})\s*[.!]?\s*$/i);
+    if (mr1) return { type: 'action', family: 'store', verb: 'restock', name: pbCleanThing(mr1[2]), qty: +mr1[1] };
+    if (mr2) return { type: 'action', family: 'store', verb: 'restock', name: pbCleanThing(mr2[1]), qty: +mr2[2] };
+
+    /* PRICE — menu or store; the planner settles which by the records */
+    var mp = t.match(/\b(?:change|set|update|make|raise|lower)\s+(?:the\s+)?price\s+of\s+([\s\S]+?)\s+to\s+/i) || t.match(/\bprice\s+of\s+([\s\S]+?)\s+(?:to|is)\s+/i);
+    if (mp) {
+      var pm = pbMoneyIn(t);
+      if (!pm) return { type: 'incomplete', family: 'price', missing: 'price', name: pbCleanThing(mp[1]) };
+      var hint = /\bmenu\b/i.test(t) ? 'menu' : (/\b(product|store|shop|shelf)\b/i.test(t) ? 'store' : 'auto');
+      return { type: 'action', family: 'price', name: pbCleanThing(mp[1]), value: pm.value, hint: hint };
+    }
+
+    /* STORE — add a product */
+    var msa = t.match(/\badd\s+(?:a\s+|an\s+|the\s+)?(?:new\s+)?(?:product\s+|item\s+)?([\s\S]+?)\s+to\s+the\s+(?:store|shop|shelf)\b/i) || t.match(/\badd\s+(?:a\s+|an\s+)?(?:new\s+)?product\s+([\s\S]+?)(?:\s+at\s+|\s+for\s+|\s*[.!]?\s*$)/i);
+    if (msa) {
+      var smm = pbMoneyIn(t);
+      var sq = t.match(/\b(\d{1,5})\s+in\s+stock\b/i);
+      if (!smm) return { type: 'incomplete', family: 'store', missing: 'price', name: pbCleanName(msa[1]) };
+      return { type: 'action', family: 'store', verb: 'add', name: pbCleanName(msa[1]), value: smm.value, qty: sq ? +sq[1] : 0 };
+    }
+
+    /* MENU — add / remove */
+    var mrm = t.match(/\b(?:remove|take|delete)\s+(?:the\s+)?(?:menu\s+item\s+)?([\s\S]+?)\s+(?:from|off)\s+the\s+menu\b/i) || t.match(/\bremove\s+menu\s+item\s+([\s\S]+?)\s*[.!]?\s*$/i);
+    if (mrm) return { type: 'action', family: 'menu', verb: 'remove', name: pbCleanName(mrm[1]) };
+    if (/\bmenu\b/i.test(t) && /\b(add|put)\b/i.test(t)) {
+      var ma = t.match(/\badd\s+(?:a\s+|an\s+)?(?:new\s+)?(?:menu\s+item\s+)?([\s\S]+?)\s+to\s+the\s+menu\b/i) || t.match(/\bput\s+([\s\S]+?)\s+on\s+the\s+menu\b/i) || t.match(/\badd\s+(?:a\s+|an\s+)?(?:new\s+)?menu\s+item\s+([\s\S]+?)\s*[.!]?\s*$/i);
+      if (ma) {
+        var aname = pbCleanName(String(ma[1]).replace(/\s+(?:at|for)\s+\$[\s\S]*$/i, ''));
+        var am = pbMoneyIn(t);
+        if (!aname) return { type: 'incomplete', family: 'menu', missing: 'name' };
+        if (!am) return { type: 'incomplete', family: 'menu', missing: 'price', name: aname };
+        return { type: 'action', family: 'menu', verb: 'add', name: aname, value: am.value };
+      }
+      return { type: 'incomplete', family: 'menu', missing: 'detail' };
+    }
+
+    /* SCHEDULE — create a shift for a roster member */
+    if ((/^\s*schedule\b/i.test(t) || /\bshift\b/i.test(t)) && hasVerb) {
+      var heroHit = pbHeroInText(t, ctx.roster);
+      var day = pbDayFromText(t, ctx.now || 0);
+      var times = pbTimesFromText(t);
+      if (!heroHit) return { type: 'incomplete', family: 'schedule', missing: 'hero' };
+      if (!day) return { type: 'incomplete', family: 'schedule', missing: 'day', hero: heroHit.name };
+      if (!times) return { type: 'incomplete', family: 'schedule', missing: 'time', hero: heroHit.name, day: day };
+      return { type: 'action', family: 'schedule', hero: heroHit.name, day: day, start: times.start, end: times.end };
+    }
+
+    /* TASKS — add a task for a roster member */
+    var mtask = t.match(/\bassign\s+([\s\S]+?)\s+to\s+([\s\S]+?)\s*[.!]?\s*$/i)
+      || t.match(/\b(?:add|create)\s+(?:a\s+)?task\s+for\s+([\s\S]+?)\s*[:—–-]\s*([\s\S]+?)\s*[.!]?\s*$/i)
+      || t.match(/\b(?:add|create)\s+(?:a\s+)?task\s+for\s+([\s\S]+?)\s+to\s+([\s\S]+?)\s*[.!]?\s*$/i)
+      || t.match(/\bgive\s+([\s\S]+?)\s+(?:a\s+|the\s+)?task\s+(?:to|of)\s+([\s\S]+?)\s*[.!]?\s*$/i);
+    if (mtask) {
+      var heroPart = pbCleanName(mtask[1]);
+      var heroRec = pbFindHero(ctx.roster || [], heroPart);
+      var textPart = trim(String(mtask[2] || '').replace(/\s+/g, ' ')).replace(/[.!?\s]+$/, '');
+      var tDay = pbDayStr(ctx.now || 0);
+      if (/\btomorrow\b/i.test(textPart)) { tDay = pbDayStr((ctx.now || 0) + 86400000); textPart = trim(textPart.replace(/\btomorrow\b/ig, '').replace(/\s+/g, ' ')); }
+      else if (/\btoday\b/i.test(textPart)) { textPart = trim(textPart.replace(/\btoday\b/ig, '').replace(/\s+/g, ' ')); }
+      if (!heroRec) return { type: 'incomplete', family: 'tasks', missing: 'hero', heroText: heroPart };
+      if (!textPart) return { type: 'incomplete', family: 'tasks', missing: 'text', hero: heroRec.name };
+      return { type: 'action', family: 'tasks', hero: heroRec.name, text: textPart.slice(0, 300), day: tDay };
+    }
+    if (/\btask\b/i.test(t) && hasVerb) return { type: 'incomplete', family: 'tasks', missing: 'form' };
+
+    return null;
+  }
+
+  /* ---------- the planner: a parsed ask + the standing records in, a
+     plan out — the writes (in the live contracts), the plain lines the
+     plan card shows, and the check the read-back runs. Permissions are
+     decided HERE, as an exact mirror of the live UI (see the header). — */
+  function pbNoSeat(ctx) {
+    return { ok: false, message: 'Magic can only build for a seat at ' + ctx.est + ' — this sign-in doesn\'t hold a seat here, so for you Magic answers questions only. The owner of ' + ctx.est + ' can give you a seat from the Employees page; owners and managers can ask Magic to build.' };
+  }
+  function pbGate(ctx, need) {
+    if (need === 'any') { if (!ctx.role) return pbNoSeat(ctx); return null; }
+    if (need === 'lead') {
+      if (ctx.role === 'owner' || ctx.role === 'manager') return null;
+      if (!ctx.role) return pbNoSeat(ctx);
+      return { ok: false, message: 'That\'s a lead\'s job at ' + ctx.est + ' — your ' + ctx.role + ' seat can\'t do it by hand in the OS, so Magic can\'t do it for you either. The owner or a manager of ' + ctx.est + ' can ask Magic to do it.' };
+    }
+    if (need === 'owner') {
+      if (ctx.settingsRole === 'owner') return null;
+      if (!ctx.role) return pbNoSeat(ctx);
+      return { ok: false, message: 'Settings at ' + ctx.est + ' belong to the owner alone — your ' + ctx.role + ' seat can\'t change them by hand, so Magic can\'t change them for you. The owner of ' + ctx.est + ' can ask Magic to do it, or set it at the owner desk.' };
+    }
+    return null;
+  }
+  function pbNextLabel(tables, re, prefix) {
+    var max = 0, used = {};
+    tables.forEach(function (t) { used[String(t.label).toLowerCase()] = 1; var m = String(t.label).match(re); if (m) max = Math.max(max, +m[1]); });
+    var n = max + 1;
+    while (used[(prefix + ' ' + n).toLowerCase()]) n++;
+    return prefix + ' ' + n;
+  }
+  function pbFirstFreeCell(tables) {
+    var occ = {};
+    tables.forEach(function (t) { occ[t.x + ',' + t.y] = 1; if (t.shape === 'booth') occ[(t.x + 1) + ',' + t.y] = 1; });
+    for (var y = 0; y < PB_GRID_H; y++) for (var x = 0; x < PB_GRID_W; x++) if (!occ[x + ',' + y]) return { x: x, y: y };
+    return null;
+  }
+  function pbSettingsNext(ctx) {
+    if (ctx.fold.settingsRaw) return pbClone(ctx.fold.settingsRaw);
+    /* the owner desk's own first-write defaults (owner.html) — the
+       payment fields stand as the empty strings the desk itself writes;
+       Magic never fills them (the hard exclusion). */
+    return { v: 1, themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', provider: '', guestPay: 'after', market: '', tabLimit: 1000, taxState: null, taxFed: null };
+  }
+  function pbSettingsWrite(ctx, next) {
+    next.by = ctx.heroName;
+    next.at = new Date(ctx.now).toISOString();
+    if (!next.bizIcon) delete next.bizIcon;
+    return 'settings:' + JSON.stringify(next);
+  }
+
+  function pbPlan(p, ctx) {
+    var F = ctx.fold;
+    var lines, writes, check, summary, door = null;
+    function fail(message) { return { ok: false, message: message }; }
+
+    /* ————— MENU: add / price / remove — any seat (the register's own
+       menu editor saves for any signed-in seat; mirrored exactly) ————— */
+    if (p.family === 'menu') {
+      var g0 = pbGate(ctx, 'any'); if (g0) return g0;
+      var menu = F.menu || { items: [], tax: 0 };
+      var items = menu.items.map(function (it) { return pbClone(it); });
+      var hit = pbFindByName(items, p.name);
+      if (p.verb === 'add') {
+        if (hit) {
+          lines = ['Menu — "' + hit.name + '" is already on the menu at ' + ctx.est + ': its price changes ' + money(hit.price) + ' → ' + money(p.value) + '.'];
+          hit.price = round2(p.value);
+          summary = 'Changed the price of "' + hit.name + '" on the menu to ' + money(p.value) + '.';
+          check = { kind: 'menu-item', name: hit.name, price: round2(p.value) };
+        } else {
+          items.push({ name: p.name, price: round2(p.value) });
+          lines = ['Menu — add "' + p.name + '" at ' + money(p.value) + '.'];
+          summary = 'Added "' + p.name + '" to the menu at ' + money(p.value) + '.';
+          check = { kind: 'menu-item', name: p.name, price: round2(p.value) };
+        }
+        lines.push('The rest of the menu carries over untouched, and the tax stays ' + menu.tax + '% — Magic never moves the tax.');
+        writes = [{ room: 'orders', body: 'menu:' + JSON.stringify({ v: 2, items: items, tax: menu.tax, by: ctx.heroName, at: new Date(ctx.now).toISOString() }), label: 'the menu record (menu:)' }];
+        door = { href: '/pos', label: 'Open the register' };
+        return { ok: true, lines: lines, writes: writes, check: check, summary: summary, door: door };
+      }
+      if (p.verb === 'remove') {
+        if (!hit) return fail('"' + p.name + '" isn\'t on the menu at ' + ctx.est + (items.length ? ' — the menu holds: ' + items.map(function (i) { return i.name; }).slice(0, 14).join(', ') + '.' : ' — the menu is empty.'));
+        items = items.filter(function (i) { return i !== hit; });
+        lines = ['Menu — take "' + hit.name + '" off the menu (it stood at ' + money(hit.price) + ').', 'The rest of the menu carries over untouched, and the tax stays ' + menu.tax + '%.'];
+        summary = 'Took "' + hit.name + '" off the menu.';
+        writes = [{ room: 'orders', body: 'menu:' + JSON.stringify({ v: 2, items: items, tax: menu.tax, by: ctx.heroName, at: new Date(ctx.now).toISOString() }), label: 'the menu record (menu:)' }];
+        door = { href: '/pos', label: 'Open the register' };
+        return { ok: true, lines: lines, writes: writes, check: { kind: 'menu-absent', name: hit.name }, summary: summary, door: door };
+      }
+    }
+
+    /* ————— PRICE: menu or store, settled by the records ————— */
+    if (p.family === 'price') {
+      var menuHit = F.menu ? pbFindByName(F.menu.items, p.name) : null;
+      var prodHit = pbFindByName(pbProdList(F), p.name);
+      if (p.hint === 'auto' && menuHit && prodHit) return fail('"' + p.name + '" stands in BOTH the menu and the store at ' + ctx.est + ' — say which one: "change the price of ' + p.name + ' on the menu to …" or "change the price of the product ' + p.name + ' to …".');
+      if (p.hint === 'store' || (p.hint === 'auto' && !menuHit && prodHit)) {
+        if (!prodHit) return fail('There\'s no product called "' + p.name + '" in the store at ' + ctx.est + '.');
+        return pbPlanStorePrice(ctx, prodHit, p.value);
+      }
+      if (!menuHit) return fail('"' + p.name + '" isn\'t on the menu at ' + ctx.est + (prodHit ? ' — it IS a store product; say "change the price of the product ' + p.name + ' to …" if that\'s the one.' : '.'));
+      var g1 = pbGate(ctx, 'any'); if (g1) return g1;
+      var items2 = F.menu.items.map(function (it) { return pbClone(it); });
+      var it2 = pbFindByName(items2, p.name);
+      lines = ['Menu — "' + it2.name + '": ' + money(it2.price) + ' → ' + money(p.value) + '.', 'The rest of the menu carries over untouched, and the tax stays ' + F.menu.tax + '%.'];
+      it2.price = round2(p.value);
+      return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'menu:' + JSON.stringify({ v: 2, items: items2, tax: F.menu.tax, by: ctx.heroName, at: new Date(ctx.now).toISOString() }), label: 'the menu record (menu:)' }], check: { kind: 'menu-item', name: it2.name, price: round2(p.value) }, summary: 'Changed the price of "' + it2.name + '" on the menu to ' + money(p.value) + '.', door: { href: '/pos', label: 'Open the register' } };
+    }
+
+    /* ————— LAYOUT: tables / bar seats / a floor — leads ————— */
+    if (p.family === 'layout') {
+      var g2 = pbGate(ctx, 'lead'); if (g2) return g2;
+      var floors = F.layout ? pbClone(F.layout.floors) : [{ id: 'f1', name: 'Floor 1', tables: [] }];
+      if (p.verb === 'floor') {
+        var fname = p.name || '';
+        if (!fname) { var n = floors.length + 1; fname = 'Floor ' + n; while (floors.some(function (f) { return f.name.toLowerCase() === fname.toLowerCase(); })) { n++; fname = 'Floor ' + n; } }
+        if (floors.some(function (f) { return f.name.toLowerCase() === fname.toLowerCase(); })) return fail('A floor called "' + fname + '" already stands at ' + ctx.est + ' — add its tables with "add a table on the ' + fname + ' floor".');
+        floors.push({ id: ctx.idgen('fl'), name: fname.slice(0, 32), tables: [] });
+        return { ok: true, lines: ['Layout — add a new floor, "' + fname + '" (it starts empty — its tables come next).'], writes: [{ room: 'orders', body: 'layout:' + JSON.stringify({ v: 2, floors: floors, by: ctx.heroName, at: ctx.now }), label: 'the layout record (layout:)' }], check: { kind: 'layout-floor', name: fname }, summary: 'Added the "' + fname + '" floor to the layout.', door: { href: '/layout', label: 'Open the Host builder' } };
+      }
+      var target = floors[0];
+      if (p.floor) {
+        var found = null;
+        floors.forEach(function (f) { if (f.name.toLowerCase() === p.floor.toLowerCase()) found = f; });
+        if (!found) return fail('There is no floor called "' + p.floor + '" at ' + ctx.est + ' — the floors standing are: ' + floors.map(function (f) { return '"' + f.name + '"'; }).join(', ') + '.');
+        target = found;
+      }
+      var count = Math.max(1, Math.min(24, p.count || 1));
+      var labels = [];
+      for (var i = 0; i < count; i++) {
+        var cell = pbFirstFreeCell(target.tables);
+        if (!cell) return fail('The "' + target.name + '" floor\'s grid is full — there\'s no free spot for another ' + (p.verb === 'barseats' ? 'bar seat' : 'table') + ' there.');
+        if (p.verb === 'barseats') {
+          var bl = pbNextLabel(target.tables, /^bar (\d+)$/i, 'Bar');
+          target.tables.push({ id: ctx.idgen('tb'), label: bl, x: cell.x, y: cell.y, shape: 'stool', seats: 1 });
+          labels.push(bl);
+        } else {
+          var tlab = pbNextLabel(target.tables, /^table (\d+)$/i, 'Table');
+          var tseats = (p.seats >= 1 && p.seats <= 20) ? p.seats : 4;
+          target.tables.push({ id: ctx.idgen('tb'), label: tlab, x: cell.x, y: cell.y, shape: 'square', seats: tseats });
+          labels.push(tlab);
+        }
+      }
+      var what = p.verb === 'barseats' ? 'bar seat' : 'table';
+      lines = ['Layout — add ' + count + ' ' + what + (count > 1 ? 's' : '') + ' on "' + target.name + '": ' + labels.map(function (l) { return '"' + l + '"'; }).join(', ') + (p.verb === 'tables' ? ' (' + tseats + ' seats each)' : ' (1 seat each)') + '.', 'Every table already standing stays exactly where it is.'];
+      return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'layout:' + JSON.stringify({ v: 2, floors: floors, by: ctx.heroName, at: ctx.now }), label: 'the layout record (layout:)' }], check: { kind: 'layout-count', floorId: target.id, count: target.tables.length }, summary: 'Added ' + count + ' ' + what + (count > 1 ? 's' : '') + ' (' + labels.join(', ') + ') on "' + target.name + '".', door: { href: '/layout', label: 'Open the Host builder' } };
+    }
+
+    /* ————— STORE: add / price / stock — leads ————— */
+    if (p.family === 'store') {
+      var g3 = pbGate(ctx, 'lead'); if (g3) return g3;
+      var allProds = Object.keys(F.prods).map(function (id) { return F.prods[id]; });
+      if (p.verb === 'add') {
+        if (!(p.value > 0)) return fail('A product needs a price above $0 — say "add ' + p.name + ' to the store at $4.50".');
+        if (pbFindByName(allProds, p.name)) return fail('"' + p.name + '" already stands in the store at ' + ctx.est + ' — to change it, say "set the price of ' + p.name + ' to $…" or "set stock of ' + p.name + ' to …".');
+        var rec = { v: 1, id: ctx.idgen('p'), name: p.name, price: round2(p.value), desc: '', active: 1, qty: Math.max(0, Math.floor(p.qty || 0)), lowAt: 3, by: ctx.heroName, at: ctx.now };
+        lines = ['Store — add "' + rec.name + '" at ' + money(rec.price) + (rec.qty ? ', with ' + rec.qty + ' in stock' : ', starting at 0 in stock') + ' (low-stock warning at 3, the shelf\'s standard).'];
+        return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'prod:' + JSON.stringify(rec), label: 'a new product record (prod:)' }], check: { kind: 'prod', id: rec.id, price: rec.price, qty: rec.qty }, summary: 'Added "' + rec.name + '" to the store at ' + money(rec.price) + (rec.qty ? ' with ' + rec.qty + ' in stock' : '') + '.', door: { href: '/store-admin', label: 'Open the Store desk' } };
+      }
+      var prod = pbFindByName(allProds, p.name);
+      if (!prod) return fail('There\'s no product called "' + p.name + '" in the store at ' + ctx.est + (allProds.length ? ' — the shelf holds: ' + pbProdList(F).map(function (x) { return x.name; }).slice(0, 14).join(', ') + '.' : ' — the shelf is empty.'));
+      if (p.verb === 'stockset') {
+        var oldQ = prod.qty | 0, newQ = Math.max(0, Math.floor(p.qty));
+        var recS = pbClone(prod); delete recS.mode; delete recS.supplier;
+        recS.qty = newQ; recS.by = ctx.heroName; recS.at = ctx.now;
+        var moveS = { v: 1, id: ctx.idgen('pm'), prodId: prod.id, kind: 'count', delta: newQ - oldQ, qtyAfter: newQ, by: ctx.heroName, at: ctx.now };
+        lines = ['Store — "' + prod.name + '" count: ' + oldQ + ' → ' + newQ + ' on hand.', 'The count move is recorded too, the way the Store desk records it.'];
+        return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'prod:' + JSON.stringify(recS), label: 'the product record (prod:)' }, { room: 'orders', body: 'prod-move:' + JSON.stringify(moveS), label: 'the stock record (prod-move:)' }], check: { kind: 'prod', id: prod.id, qty: newQ }, summary: 'Set "' + prod.name + '" stock to ' + newQ + ' (was ' + oldQ + ').', door: { href: '/store-admin', label: 'Open the Store desk' } };
+      }
+      if (p.verb === 'restock') {
+        var oldR = prod.qty | 0, addR = Math.max(0, Math.floor(p.qty));
+        if (!(addR > 0)) return fail('Tell me how many arrived — "add 12 ' + prod.name + ' to stock".');
+        var moveR = { v: 1, id: ctx.idgen('pm'), prodId: prod.id, kind: 'restock', delta: addR, qtyAfter: oldR + addR, by: ctx.heroName, at: ctx.now };
+        var recR = pbClone(prod); delete recR.mode; delete recR.supplier;
+        recR.qty = oldR + addR; recR.by = ctx.heroName; recR.at = ctx.now;
+        lines = ['Store — receive ' + addR + ' more "' + prod.name + '": ' + oldR + ' → ' + (oldR + addR) + ' on hand.'];
+        return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'prod-move:' + JSON.stringify(moveR), label: 'the stock record (prod-move:)' }, { room: 'orders', body: 'prod:' + JSON.stringify(recR), label: 'the product record (prod:)' }], check: { kind: 'prod', id: prod.id, qty: oldR + addR }, summary: 'Received ' + addR + ' more "' + prod.name + '" (' + (oldR + addR) + ' on hand).', door: { href: '/store-admin', label: 'Open the Store desk' } };
+      }
+    }
+
+    /* ————— SCHEDULE: create a shift — leads ————— */
+    if (p.family === 'schedule') {
+      var g4 = pbGate(ctx, 'lead'); if (g4) return g4;
+      var hero = pbFindHero(ctx.roster, p.hero);
+      if (!hero) return fail('"' + p.hero + '" isn\'t on the roster at ' + ctx.est + ' — Magic only schedules people who stand on it: ' + ctx.roster.map(function (r) { return r.name; }).slice(0, 16).join(', ') + '.');
+      if (p.start === p.end) return fail('A shift needs a start and an end that differ.');
+      var srec = { v: 1, id: ctx.idgen('sh'), hero: hero.name, day: p.day, start: p.start, end: p.end, by: ctx.heroName, at: ctx.now };
+      lines = ['Schedule — add a shift for ' + hero.name + ': ' + pbDayLabel(p.day) + ', ' + pbTime12(p.start) + ' – ' + pbTime12(p.end) + '.', 'Creating a shift is all this does — shift-CHANGES still go through the owner + manager deciders, exactly as always.'];
+      return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'shift:' + JSON.stringify(srec), label: 'a new shift record (shift:)' }], check: { kind: 'shift', id: srec.id }, summary: 'Scheduled ' + hero.name + ' on ' + pbDayLabel(p.day) + ', ' + pbTime12(p.start) + ' – ' + pbTime12(p.end) + '.', door: { href: '/scheduler', label: 'Open the Scheduler' } };
+    }
+
+    /* ————— TASKS: add a task — leads ————— */
+    if (p.family === 'tasks') {
+      var g5 = pbGate(ctx, 'lead'); if (g5) return g5;
+      var thero = pbFindHero(ctx.roster, p.hero);
+      if (!thero) return fail('"' + p.hero + '" isn\'t on the roster at ' + ctx.est + ' — Magic only tasks people who stand on it.');
+      var trec = { v: 1, id: ctx.idgen('tk'), hero: thero.name, text: p.text, day: p.day, by: ctx.heroName, at: ctx.now };
+      lines = ['Tasks — add for ' + thero.name + ' (' + pbDayLabel(p.day) + '): "' + p.text + '"'];
+      return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'task:' + JSON.stringify(trec), label: 'a new task record (task:)' }], check: { kind: 'task', id: trec.id }, summary: 'Added a task for ' + thero.name + ': "' + p.text + '" (' + pbDayLabel(p.day) + ').', door: { href: '/tasks', label: 'Open the Tasks board' } };
+    }
+
+    /* ————— SETTINGS: the safe subset — owner only ————— */
+    if (p.family === 'settings') {
+      var g6 = pbGate(ctx, 'owner'); if (g6) return g6;
+      var view = pbSettingsView(F.settingsRaw);
+      if (p.key === 'tabLimit') {
+        if (!(p.value > 0)) return fail('The tab limit needs to be above $0.');
+        var nTl = pbSettingsNext(ctx);
+        nTl.tabLimit = round2(p.value);
+        lines = ['Settings — the tab limit: ' + money(view.tabLimit) + ' → ' + money(p.value) + ' (a tab stops growing at the limit, the way the register already reads it).'];
+        return { ok: true, lines: lines, writes: [{ room: 'orders', body: pbSettingsWrite(ctx, nTl), label: 'the settings record (settings:)' }], check: { kind: 'settings-tab', value: round2(p.value) }, summary: 'Set the tab limit to ' + money(p.value) + ' (was ' + money(view.tabLimit) + ').', door: { href: '/owner', label: 'Open Settings' } };
+      }
+      if (p.key === 'ese') {
+        var nEse = pbSettingsNext(ctx);
+        nEse.ese = p.value ? 1 : 0;
+        lines = ['Settings — ESE Coin 🪙: ' + (view.ese ? 'ON' : 'OFF') + ' → ' + (p.value ? 'ON' : 'OFF') + (p.value ? ' (closed tabs start earning ESE for the house, under the standing caps).' : ' (ESE earning stops; balances already earned stay spendable here).')];
+        return { ok: true, lines: lines, writes: [{ room: 'orders', body: pbSettingsWrite(ctx, nEse), label: 'the settings record (settings:)' }], check: { kind: 'settings-ese', value: p.value ? 1 : 0 }, summary: 'Turned ESE Coin ' + (p.value ? 'ON' : 'OFF') + '.', door: { href: '/owner', label: 'Open Settings' } };
+      }
+      if (p.key === 'grace') {
+        if ([7, 14, 30].indexOf(p.value) < 0) return fail('The pay-late grace is one of 7, 14 or 30 days — say "set the grace to 14 days".');
+        if (!F.subRaw) return fail('No membership record stands for ' + ctx.est + ', so there\'s no pay-late grace to set — the house business, founding businesses and government-free businesses never pay, so they carry no grace at all.');
+        var oldG = [7, 14, 30].indexOf(+(F.subRaw.grace || 0)) >= 0 ? +F.subRaw.grace : 14;
+        var gWrites = [];
+        var nSub = pbClone(F.subRaw);
+        nSub.grace = p.value; nSub.by = ctx.heroName; nSub.at = new Date(ctx.now).toISOString();
+        gWrites.push({ room: 'orders', body: 'sub:' + JSON.stringify(nSub), label: 'the membership record (sub:)' });
+        if (F.standingRaw) {
+          var nSt = pbClone(F.standingRaw);
+          nSt.grace = p.value; nSt.by = ctx.heroName; nSt.at = new Date(ctx.now).toISOString();
+          gWrites.push({ room: 'orders', body: 'standing:' + JSON.stringify(nSt), label: 'the standing record (standing:)' });
+        }
+        if (ctx.memberRaw) {
+          var nMem = pbClone(ctx.memberRaw);
+          nMem.grace = p.value; nMem.at = ctx.now;
+          gWrites.push({ room: 'members', body: 'member:' + JSON.stringify(nMem), label: 'the members-book record (member:)' });
+        }
+        lines = ['Membership — the pay-late grace: ' + oldG + ' days → ' + p.value + ' days.', 'The tier, the price and everything else on the membership stay exactly as they stand.'];
+        return { ok: true, lines: lines, writes: gWrites, check: { kind: 'grace', value: p.value }, summary: 'Set the pay-late grace to ' + p.value + ' days (was ' + oldG + ').', door: { href: '/pricing', label: 'See Membership' } };
+      }
+    }
+
+    return fail('Magic can\'t build that yet — v1 builds the menu, the layout, the store, the schedule, tasks, and three settings (tab limit, ESE, pay-late grace).');
+  }
+  function pbPlanStorePrice(ctx, prod, value) {
+    var g = pbGate(ctx, 'lead'); if (g) return g;
+    if (!(value > 0)) return { ok: false, message: 'A product price needs to be above $0.' };
+    var rec = pbClone(prod); delete rec.mode; delete rec.supplier;
+    var lines = ['Store — "' + prod.name + '": ' + money(prod.price) + ' → ' + money(value) + '.'];
+    rec.price = round2(value); rec.by = ctx.heroName; rec.at = ctx.now;
+    return { ok: true, lines: lines, writes: [{ room: 'orders', body: 'prod:' + JSON.stringify(rec), label: 'the product record (prod:)' }], check: { kind: 'prod', id: prod.id, price: round2(value) }, summary: 'Changed the price of "' + prod.name + '" in the store to ' + money(value) + '.', door: { href: '/store-admin', label: 'Open the Store desk' } };
+  }
+
+  /* ---------- the read-back: after a confirmed write, the record is
+     folded again and the change must be standing in it — Magic reports
+     what actually landed, never what it hoped. ---------- */
+  function pbVerify(plan, F2) {
+    var c = plan.check || {};
+    function ok(message) { return { ok: true, message: message }; }
+    function no(message) { return { ok: false, message: message }; }
+    switch (c.kind) {
+      case 'menu-item': { var it = F2.menu && pbFindByName(F2.menu.items, c.name); return (it && round2(it.price) === round2(c.price)) ? ok('"' + c.name + '" stands on the menu at ' + money(c.price) + '.') : no('the menu read back without "' + c.name + '" at ' + money(c.price) + ' — check the register before trusting it.'); }
+      case 'menu-absent': { var it2 = F2.menu && pbFindByName(F2.menu.items, c.name); return !it2 ? ok('"' + c.name + '" is off the menu.') : no('"' + c.name + '" is still on the menu — the write may not have landed.'); }
+      case 'layout-count': { var fl = null; (F2.layout ? F2.layout.floors : []).forEach(function (f) { if (f.id === c.floorId) fl = f; }); return (fl && fl.tables.length === c.count) ? ok('the floor now holds ' + c.count + ' spots.') : no('the layout read back differently than planned.'); }
+      case 'layout-floor': { var has = (F2.layout ? F2.layout.floors : []).some(function (f) { return f.name.toLowerCase() === String(c.name).toLowerCase(); }); return has ? ok('the "' + c.name + '" floor stands in the layout.') : no('the new floor did not read back.'); }
+      case 'prod': { var pr = F2.prods[c.id]; if (!pr) return no('the product did not read back.'); if (c.price != null && round2(pr.price) !== round2(c.price)) return no('the product price read back as ' + money(pr.price) + '.'); if (c.qty != null && (pr.qty | 0) !== c.qty) return no('the product count read back as ' + (pr.qty | 0) + '.'); return ok('"' + pr.name + '" stands in the store' + (c.qty != null ? ' with ' + c.qty + ' on hand' : '') + (c.price != null ? ' at ' + money(c.price) : '') + '.'); }
+      case 'shift': return F2.shifts[c.id] ? ok('the shift stands on the schedule.') : no('the shift did not read back.');
+      case 'task': return F2.tasks[c.id] ? ok('the task stands on the board.') : no('the task did not read back.');
+      case 'settings-tab': { var v = pbSettingsView(F2.settingsRaw); return v.tabLimit === round2(c.value) ? ok('the tab limit reads ' + money(c.value) + '.') : no('the tab limit read back as ' + money(v.tabLimit) + '.'); }
+      case 'settings-ese': { var v2 = pbSettingsView(F2.settingsRaw); return v2.ese === c.value ? ok('ESE Coin reads ' + (c.value ? 'ON' : 'OFF') + '.') : no('the ESE flag read back the other way.'); }
+      case 'grace': return (F2.subRaw && +F2.subRaw.grace === c.value) ? ok('the membership grace reads ' + c.value + ' days.') : no('the membership record read back without the new grace.');
+    }
+    return ok('the record read back as written.');
+  }
+  /* ================= POWBUILDER-CORE-END ================= */
+
+  /* ================= the wiring: session, rooms, the chat surface ====
+     The Builder keeps its OWN client and session, like the comms layer
+     above it — Magic's Q&A internals are closure-private and stay
+     untouched. Interception is conservative: a capture-phase listener
+     runs the parser first; only a text the parser claims is stopped.
+     Everything else flows to Magic's own handlers exactly as before —
+     and if the full parse (with the records read) still says "not
+     mine", the ask is handed back to Magic's own Ask button. */
+  var sb = null, me = null, myName = '';
+  var cur = null;
+  var WP_KEY = 'galaWorkplacesV1';
+  function loadKits() { try { var k = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(k) ? k : []; } catch (e) { return []; } }
+  function kitKey(k) { return String((k && k.channel) || '') + '|' + String((k && k.code) || ''); }
+  function kitEst(k) { return (k && (k.establishment || k.name)) || 'your workplace'; }
+  function kitRoom(k) { return 'orders:' + slug(k.channel) + ':' + String(k.code || '').trim(); }
+  function kitCrewRooms(k) { var a = slug(k.channel), b = slug(kitEst(k)); return a === b ? ['crew:' + a] : ['crew:' + a, 'crew:' + b]; }
+  function kitSlugs(k) { var a = slug(kitEst(k)), b = slug(k.channel); return a === b ? [a] : [a, b]; }
+  function resolveKit() {
+    var kits = loadKits();
+    var params = new URLSearchParams(location.search);
+    var wp = params.get('wp'), ch = params.get('ch'), code = params.get('code');
+    var pick = null;
+    if (wp || ch || code) {
+      for (var i = 0; i < kits.length; i++) {
+        var k = kits[i], ok = true;
+        if (wp && slug(k.establishment || '') !== slug(wp) && slug(k.name || '') !== slug(wp)) ok = false;
+        if (ch && slug(k.channel) !== slug(ch) && k.channel !== ch) ok = false;
+        if (code && String(k.code) !== String(code)) ok = false;
+        if (ok) { pick = k; break; }
+      }
+    }
+    if (!pick) { var sel = $('kitPick'); if (sel && sel.value) { kits.forEach(function (k) { if (kitKey(k) === sel.value) pick = k; }); } }
+    if (!pick && kits.length) pick = kits.slice().sort(function (a, b) { return (b.at || 0) - (a.at || 0); })[0];
+    cur = pick;
+    return cur;
+  }
+  function otherKitNames() {
+    var out = [];
+    loadKits().forEach(function (k) {
+      if (cur && kitKey(k) === kitKey(cur)) return;
+      var n = kitEst(k);
+      if (n && n !== 'your workplace') out.push({ key: n.toLowerCase().replace(/\s+/g, ' '), name: n });
+    });
+    return out;
+  }
+  function fetchRoom(room, limit) {
+    return sb.from('chat_messages').select('body,hero_name,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 400)
+      .then(function (r) { if (r.error) throw r.error; return r.data || []; });
+  }
+  function fetchAll() {
+    var k = cur;
+    var rooms = kitCrewRooms(k);
+    var jobs = [fetchRoom(kitRoom(k), 1500), fetchRoom('pow:logins', 800), fetchRoom('pow:members', 300)];
+    rooms.forEach(function (r) { jobs.push(fetchRoom(r, 400)); });
+    return Promise.all(jobs).then(function (res) {
+      var loginRows = res[1], memberRows = res[2], crewRows = [];
+      for (var i = 3; i < res.length; i++) crewRows = crewRows.concat(res[i]);
+      var slugs = kitSlugs(k);
+      var memberRaw = null, eslug = slug(kitEst(k));
+      memberRows.forEach(function (r) { if (memberRaw) return; var mo = pbJ(r.body, 'member:'); if (mo && String(mo.entitySlug || '') === eslug) memberRaw = mo; });
+      return { fold: pbFoldOrders(res[0]), seat: pbResolveSeat(loginRows, crewRows, me.id, myName, slugs), roster: pbRoster(loginRows, crewRows, slugs), memberRaw: memberRaw };
+    });
+  }
+  function insertMsg(room, body) {
+    var row = { hero_name: myName, body: body, room: room };
+    if (me && me.id) row.user_id = me.id;
+    return sb.from('chat_messages').insert(row).then(function (r) { if (r.error) throw r.error; });
+  }
+  function idgen(prefix) { return prefix + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36); }
+  function planCtx(F) {
+    return { est: kitEst(cur), heroName: myName, role: F.seat.role, settingsRole: F.seat.settingsRole, roster: F.roster, fold: F.fold, memberRaw: F.memberRaw, now: Date.now(), idgen: idgen };
+  }
+
+  function setStatus(s) { var el = $('askStatus'); if (el) el.textContent = s || ''; }
+  function answerShell(q, innerHtml) {
+    var box = $('answerBox');
+    if (!box) return;
+    box.innerHTML = '<div class="answer"><div class="a-q">' + esc(q) + '</div><div class="a-a">' + innerHtml + '</div></div>';
+    try { box.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+  }
+
+  var PB_REFUSALS = {
+    payments: { title: 'That one stays in the owner\'s own hands.', body: 'Magic never touches the payment link or payment settings — not for any seat, not even the owner. Payments are set by the owner\'s own hand at Settings → Payments on the owner desk, so the money road stays exactly where it belongs.', door: { href: '/owner', label: 'Open Settings' } },
+    payrate: { title: 'Pay rates live at the owner\'s desk, not with Magic.', body: 'Magic never changes what anyone is paid. Pay rates are edited by the owner — and by managers the owner has allowed — on the Earnings page, by clicking the rate itself.', door: { href: '/earnings', label: 'Open Earnings' } },
+    password: { title: 'Magic never touches passwords or accounts.', body: 'No seat can ask Magic to change a password or reset an account. Sign-in help lives on the sign-in page; accounts are the owner\'s own hand.', door: null },
+    accounts: { title: 'Roles and accounts are the owner\'s own hand.', body: 'Magic never makes accounts, changes roles or removes people. The owner handles crew roles in the ROLES card on the Tasks page and seats on the Employees page.', door: { href: '/tasks', label: 'Open Tasks (the ROLES card)' } },
+    records: { title: 'Magic never deletes orders or money records.', body: 'Orders, receipts and payment history are the workplace\'s memory — Magic can read them and answer about them, but no seat can ask Magic to erase them.', door: null },
+    crossorg: { title: 'Magic works one workplace at a time.', body: '', door: null }
+  };
+  function renderRefusal(q, parsed) {
+    var r = PB_REFUSALS[parsed.topic] || PB_REFUSALS.records;
+    var body = r.body;
+    if (parsed.topic === 'crossorg') body = 'You named ' + (parsed.other || 'another business') + ' — Magic only ever reads and writes the workplace standing open on this page (' + kitEst(cur) + '), and it has no road into any other organization\'s records, for any seat, the master account included. Open that business\'s Power OS and ask Magic there.';
+    var html = '<strong>' + esc(r.title) + '</strong><br>' + esc(body);
+    if (r.door) html += '<div class="btnrow"><a class="btn ghost small" href="' + r.door.href + '">' + esc(r.door.label) + '</a></div>';
+    answerShell(q, html);
+  }
+  function incompleteText(p, F) {
+    var roster = F.roster.length ? F.roster.map(function (r) { return r.name; }).slice(0, 16).join(', ') : '(the roster is empty)';
+    if (p.family === 'menu' && p.missing === 'price') return 'I can add "' + p.name + '" — I just need its price: "Add ' + p.name + ' to the menu at $12.50".';
+    if (p.family === 'menu') return 'Tell me the item and its price: "Add Fish Tacos to the menu at $12.50".';
+    if (p.family === 'price') return 'I need the new price too: "Change the price of ' + (p.name || 'it') + ' to $12.50".';
+    if (p.family === 'store' && p.missing === 'price') return 'I can add "' + (p.name || 'that') + '" to the store — I just need its price: "Add ' + (p.name || 'it') + ' to the store at $4.50".';
+    if (p.family === 'settings' && p.missing === 'amount') return 'Tell me the amount: "Set the tab limit to $500".';
+    if (p.family === 'settings' && p.missing === 'days') return 'The pay-late grace is one of 7, 14 or 30 days: "Set the grace to 14 days".';
+    if (p.family === 'settings' && p.missing === 'onoff') return 'Say on or off: "Turn ESE on".';
+    if (p.family === 'schedule' && p.missing === 'hero') return 'I can only schedule people who stand on the roster at ' + kitEst(cur) + ': ' + roster + '. Try "Schedule ' + (F.roster[0] ? F.roster[0].name : '…') + ' on Friday 9 to 5".';
+    if (p.family === 'schedule' && p.missing === 'day') return 'Which day? "Schedule ' + p.hero + ' on Friday 9 to 5" — a weekday, today, tomorrow, or a date like 2026-12-11.';
+    if (p.family === 'schedule' && p.missing === 'time') return 'I need the times: "Schedule ' + p.hero + ' on ' + pbDayLabel(p.day) + ' from 9am to 5pm".';
+    if (p.family === 'tasks' && p.missing === 'hero') return '"' + (p.heroText || 'That name') + '" isn\'t on the roster at ' + kitEst(cur) + ' — Magic only tasks people who stand on it: ' + roster + '.';
+    if (p.family === 'tasks' && p.missing === 'text') return 'What\'s the task? "Add a task for ' + p.hero + ': mop the bar area".';
+    if (p.family === 'tasks') return 'Try "Assign ' + (F.roster[0] ? F.roster[0].name : 'Maya') + ' to mop the bar area" or "Add a task for ' + (F.roster[0] ? F.roster[0].name : 'Maya') + ': mop the bar area".';
+    return 'Magic almost has it — say it once more with the name, the amount and the day, and Magic will show you the plan.';
+  }
+
+  function renderAudit(q, F) {
+    var logs = F.fold.magiclog.slice(0, 20);
+    if (!logs.length) { answerShell(q, 'Magic hasn\'t changed anything at ' + esc(kitEst(cur)) + ' yet. Every confirmed change Magic makes is written into the Magic log — ask "what have you changed?" any time.'); return; }
+    var items = logs.map(function (l) {
+      var when = new Date(l.at || 0);
+      var wtxt = isNaN(when.getTime()) ? '' : pbDayLabel(pbDayStr(l.at)) + ', ' + pbTime12(pad2(when.getHours()) + ':' + pad2(when.getMinutes()));
+      return '<li>' + esc(wtxt) + ' — ' + esc(l.by || 'a seat') + (l.role ? ' (' + esc(l.role) + ')' : '') + ': ' + esc(l.summary) + '</li>';
+    }).join('');
+    answerShell(q, '<strong>🪄 What Magic has changed at ' + esc(kitEst(cur)) + '</strong> (newest first):<ul class="bplan-lines">' + items + '</ul><div class="bplan-who">The log records OS changes only — we track work, never people.</div>');
+  }
+
+  var pending = null;
+  function renderPlan(q, parsed, plan, F) {
+    var token = 'pb' + Date.now().toString(36) + Math.floor(Math.random() * 1000000).toString(36);
+    pending = { parsed: parsed, token: token };
+    var touched = plan.writes.map(function (w) { return w.label; }).join(' + ');
+    var html = '<strong>🪄 Here\'s the plan — nothing is written yet.</strong>'
+      + '<ul class="bplan-lines">' + plan.lines.map(function (l) { return '<li>' + esc(l) + '</li>'; }).join('') + '</ul>'
+      + '<div class="bplan-who">Record touched: ' + esc(touched) + ' · Acting as ' + esc(myName) + ' (' + esc(F.seat.role || 'no seat') + ') at ' + esc(kitEst(cur)) + '. Magic writes only when you tap Confirm.</div>'
+      + '<div class="btnrow"><button type="button" class="btn" id="pbConfirm">✓ Confirm — write it</button><button type="button" class="btn ghost" id="pbCancel">Cancel</button></div>'
+      + '<div class="statusline" id="pbStatus"></div>';
+    answerShell(q, html);
+    var cBtn = $('pbConfirm'), xBtn = $('pbCancel');
+    if (xBtn) xBtn.addEventListener('click', function () {
+      if (!pending || pending.token !== token) return;
+      pending = null;
+      answerShell(q, 'Cancelled — nothing was written. Ask any time, and Magic will show you a fresh plan first.');
+    });
+    if (cBtn) cBtn.addEventListener('click', function () { pbConfirm(q, token); });
+  }
+  function pbConfirm(q, token) {
+    if (!pending || pending.token !== token) return;
+    var parsed = pending.parsed;
+    pending = null;
+    var cBtn = $('pbConfirm'); if (cBtn) cBtn.disabled = true;
+    var xBtn = $('pbCancel'); if (xBtn) xBtn.disabled = true;
+    var st = $('pbStatus'); if (st) st.textContent = 'Reading the records fresh…';
+    fetchAll().then(function (F) {
+      var plan = pbPlan(parsed, planCtx(F));
+      if (!plan || !plan.ok) { answerShell(q, esc(plan ? plan.message : 'Magic couldn\'t form that plan.')); setStatus(''); return null; }
+      if (st) st.textContent = 'Writing…';
+      var chain = Promise.resolve();
+      plan.writes.forEach(function (w) {
+        chain = chain.then(function () { return insertMsg(w.room === 'members' ? 'pow:members' : kitRoom(cur), w.body); });
+      });
+      return chain.then(function () {
+        var log = { v: 1, at: Date.now(), by: myName, role: F.seat.role, action: parsed.family, summary: plan.summary };
+        return insertMsg(kitRoom(cur), 'magiclog:' + JSON.stringify(log)).then(function () { return plan; }, function () { return plan; });
+      });
+    }).then(function (plan) {
+      if (!plan) return;
+      return fetchRoom(kitRoom(cur), 1500).then(function (rows) {
+        var v = pbVerify(plan, pbFoldOrders(rows));
+        var html = (v.ok ? '✅ <strong>Done.</strong> ' : '⚠️ <strong>Written — but the read-back disagrees.</strong> ') + esc(plan.summary) + '<br>Read back: ' + esc(v.message);
+        if (plan.door) html += '<div class="btnrow"><a class="btn ghost small" href="' + plan.door.href + '">' + esc(plan.door.label) + '</a></div>';
+        answerShell(q, html);
+        setStatus('');
+      });
+    }).catch(function () {
+      answerShell(q, '⚠️ The write didn\'t land — the workplace database didn\'t answer. Nothing is confirmed written; check the page it belongs to before asking again, so nothing lands twice.');
+      setStatus('');
+    });
+  }
+
+  var pbBypass = false;
+  function releaseToMagic() {
+    pbBypass = true;
+    var b = $('askBtn');
+    if (b) b.click();
+    pbBypass = false;
+  }
+  function pbRun(q) {
+    if (!cur) resolveKit();
+    if (!cur) { answerShell(q, 'Magic needs a workplace standing open to build — open one from your Power OS first, then ask again.'); return; }
+    setStatus('Reading ' + kitEst(cur) + '\'s records…');
+    fetchAll().then(function (F) {
+      var parsed = pbParse(q, { roster: F.roster, otherNames: otherKitNames(), now: Date.now() });
+      setStatus('');
+      if (!parsed) { releaseToMagic(); return; }
+      if (parsed.type === 'audit') { renderAudit(q, F); return; }
+      if (parsed.type === 'refusal') { renderRefusal(q, parsed); return; }
+      if (parsed.type === 'incomplete') { answerShell(q, esc(incompleteText(parsed, F))); return; }
+      var plan = pbPlan(parsed, planCtx(F));
+      if (!plan.ok) { answerShell(q, esc(plan.message)); return; }
+      renderPlan(q, parsed, plan, F);
+    }).catch(function () {
+      setStatus('');
+      answerShell(q, 'Magic couldn\'t reach ' + esc(kitEst(cur)) + '\'s records just now — check your connection and ask again. Nothing was written.');
+    });
+  }
+  document.addEventListener('click', function (ev) {
+    if (pbBypass || !me) return;
+    var b = $('askBtn');
+    if (!b || !ev.target) return;
+    if (ev.target !== b && !(b.contains && b.contains(ev.target))) return;
+    var box = $('askBox');
+    var q = trim(box ? box.value : '');
+    if (!q) return;
+    if (!pbParse(q, { roster: [], otherNames: otherKitNames(), now: Date.now() })) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    pbRun(q);
+  }, true);
+  document.addEventListener('keydown', function (ev) {
+    if (pbBypass || !me) return;
+    if (!ev || ev.key !== 'Enter') return;
+    var box = $('askBox');
+    if (!box || ev.target !== box) return;
+    var q = trim(box.value);
+    if (!q) return;
+    if (!pbParse(q, { roster: [], otherNames: otherKitNames(), now: Date.now() })) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    pbRun(q);
+  }, true);
+
+  function addHint() {
+    var box = $('answerBox');
+    if (!box || $('pbHint')) return;
+    var card = (box.closest && box.closest('.card')) || box.parentElement;
+    if (!card) return;
+    var p = document.createElement('p');
+    p.className = 'fineprint';
+    p.id = 'pbHint';
+    p.style.marginTop = '.7rem';
+    p.textContent = '🪄 Magic can also BUILD here — try "Add Fish Tacos to the menu at $12.50", "Add a table", or "Schedule Maya on Friday 9 to 5". Magic always shows you the plan first and writes only when you tap Confirm, with your own seat\'s permissions.';
+    card.appendChild(p);
+  }
+  function boot() {
+    if (!window.supabase || !window.supabase.createClient) return;
+    try { sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { return; }
+    sb.auth.getSession().then(function (res) {
+      var session = res && res.data ? res.data.session : null;
+      if (!session || !session.user) return; /* signed out — the page's own wall speaks; the Builder stays out of the way */
+      me = session.user;
+      myName = me.email || 'Magic seat';
+      return sb.from('profiles').select('hero_name').eq('id', me.id).maybeSingle().then(function (r) {
+        if (r && r.data && r.data.hero_name) myName = r.data.hero_name;
+      }).catch(function () {}).then(function () {
+        resolveKit();
+        var pick = $('kitPick');
+        if (pick) pick.addEventListener('change', function () { resolveKit(); });
+        addHint();
+      });
+    }).catch(function () {});
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+})();
+</script>
 </body>
 </html>
