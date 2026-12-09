@@ -542,6 +542,35 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || 'employee'), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), phone: String(o.phone || ''),
       notify: { byEmail: !n || n.byEmail !== false, byText: !!(n && n.byText === true) }, at: Number(o.at) || 0 };
   }
+  function parseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 }; } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): filter to THIS workplace FIRST, then
+     dedupe per uid (ruling 3) — the newest word for (uid, this slug)
+     among powlogin: / seat-off: decides the seat here, so a person
+     whose newest record overall is at another business still stands
+     here on their older seat at this business, and a seat-off here
+     retires it. Identity (my hero name) falls back to my newest
+     record overall; role never crosses businesses. */
+  function foldSeatLogins(bodies, k) {
+    var wants = [slug(kitEst(k)), slug(kitChannel(k))];
+    var decided = {}, seats = [], identity = null;
+    (bodies || []).forEach(function (b) {
+      var so = parseSeatOff(b);
+      if (so) { if (wants.indexOf(so.entitySlug) >= 0 && !decided[so.uid]) decided[so.uid] = 'off'; return; }
+      var r = parseLogin(b);
+      if (!r) return;
+      if (!identity && me && r.uid === String(me.id)) identity = r;
+      var s = r.entitySlug || (r.entity ? slug(r.entity) : '');
+      if (wants.indexOf(s) < 0) return;
+      if (decided[r.uid]) return;
+      decided[r.uid] = 'seat';
+      seats.push(r);
+    });
+    return { seats: seats, identity: identity };
+  }
   function loginForWorkplace(recs, k) {
     var wants = [slug(kitEst(k)), slug(kitChannel(k))];
     return (recs || []).filter(function (r) { return r.hero && wants.indexOf(r.entitySlug) >= 0; });
@@ -1202,9 +1231,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     el('dvNoKit').style.display = 'none'; el('dvKitBox').style.display = '';
     leads = await leadMap(k);
     var loginBodies = await fetchRoom('pow:logins', 800);
-    logins = [];
-    var seenUid = {};
-    loginBodies.forEach(function (b) { var r = parseLogin(b); if (r && !seenUid[r.uid]) { seenUid[r.uid] = 1; logins.push(r); } });
+    var foldedLogins = foldSeatLogins(loginBodies, k);
+    logins = foldedLogins.seats;
     roster = loginForWorkplace(logins, k);
     var seenHero = {};
     roster = roster.filter(function (r) { var key = r.hero.toLowerCase(); if (seenHero[key]) return false; seenHero[key] = 1; return true; });
@@ -1216,6 +1244,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var myLogin = null;
     logins.forEach(function (r) { if (r.uid === (me && me.id)) myLogin = r; });
     if (myLogin && myLogin.hero) myName = myLogin.hero;
+    else if (foldedLogins.identity && foldedLogins.identity.hero) myName = foldedLogins.identity.hero; /* identity fallback — name only; myRole below reads the seat at this business only */
     myRole = (myLead && myLead.role) || (myLogin && myLogin.role) || 'employee';
     isLead = (myRole === 'owner' || myRole === 'manager');
     el('dvTabs').style.display = '';
