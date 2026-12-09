@@ -793,19 +793,43 @@ function insertMsg(room, body, after) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), phone: String(o.phone || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null };
+      if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), phone: String(o.phone || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), notify: (o.notify && typeof o.notify === 'object') ? { byEmail: o.notify.byEmail !== false, byText: o.notify.byText === true } : null };
     } catch (e) {}
     return null;
   }
+  function parseSeatOffRow(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || '') };
+    } catch (e) {}
+    return null;
+  }
+  /* Multi-seat (Dec 8, 2026): role/business facts resolve from the
+     person's SEAT at the business in context (the active crew kit) —
+     the newest word for (their uid, this slug) decides, seat-off
+     folded. Contact/identity fields (email, phone, notify) may fall
+     back to the person's newest record overall when no seat stands
+     here. The directory itself (crew + friends + self from kits) is
+     unchanged. */
   function findLoginFor(hero, after) {
     fetchRoomP('pow:logins', 400).then(function (rows) {
-      var pick = null, want = String(hero || '').toLowerCase();
+      var want = String(hero || '').toLowerCase();
+      var slugs = {};
+      if (typeof crewKit !== 'undefined' && crewKit) [kEst(crewKit), kChannel(crewKit)].forEach(function (n) { var s = cSlug(n || ''); if (s) slugs[s] = true; });
+      var identity = null, seat = null, decided = {};
       (rows || []).forEach(function (r) {
-        if (pick) return;
+        var so = parseSeatOffRow(r && r.body);
+        if (so) { if (slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off'; return; }
         var o = parsePowLoginRow(r && r.body);
-        if (o && o.hero.toLowerCase() === want) pick = o;   /* rows arrive newest-first: the first match is the current record */
+        if (!o || o.hero.toLowerCase() !== want) return;
+        if (!identity) identity = o;
+        var s = o.entitySlug || (o.entity ? cSlug(o.entity) : '');
+        if (!s || !slugs[s] || decided[o.uid] || seat) return;
+        decided[o.uid] = 'seat';
+        seat = o;
       });
-      after(pick);
+      after(seat || identity);
     }, function () { after(null); });
   }
   /* the channel the memo may queue for, or null when nothing can
