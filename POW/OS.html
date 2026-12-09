@@ -454,7 +454,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div class="card" id="powEstCard" style="display:none">
     <div class="estline" id="powEstLine"></div>
     <div class="kitmeta" id="powEstMeta" style="margin-top:.35rem"></div>
+    <div class="kitmeta" id="powClockElsewhere" style="margin-top:.35rem;display:none"></div>
     <div id="powSwitchRow" class="switchrow" style="display:none"></div>
+    <div class="kitmeta" id="powSeatNote" style="margin-top:.35rem;display:none"></div>
     <div id="powInvitePanel">
     <h3>🔗 Invite links — one for each seat</h3>
     <p class="fineprint" style="margin:.2rem 0 0">Send each seat its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their seat of your POW, already pointed at your business.</p>
@@ -1035,7 +1037,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var preferredEst = ''; /* follows the desktop's business switcher */
     function resolveKit() {
       var list = loadKits();
-      var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+      /* Multi-seat (Dec 8, 2026): the desktop switcher's follow word
+         (preferredEst) also admits its kit, so a workplace switch
+         re-points this module at the newly active business. */
+      var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug || (preferredEst && (String(kitEst(k)) === preferredEst || String(kitChannel(k)) === preferredEst)); });
       var pick = null, i;
       if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
       if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
@@ -1259,14 +1264,26 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
          membership lives there alone was being refused by a lead-only
          read, and his card never rendered at all. */
       myLeadRole = leadRoleIn(crewRows, myName);
-      if (!myLeadRole && myLogin && cur) {
-        var lr = String(myLogin.role || '');
-        /* ORGANIZATION ISOLATION (Dec 6, 2026): the fallback seat
-           counts only when the login record belongs to THIS
-           workplace — a record with no entitySlug confers no seat
-           anywhere, and a record from another business confers none
-           here */
-        if ((lr === 'owner' || lr === 'manager') && myLogin.entitySlug && (myLogin.entitySlug === slug(kitChannel(cur)) || myLogin.entitySlug === slug(kitEst(cur)))) myLeadRole = lr;
+      if (!myLeadRole && cur && me) {
+        /* Multi-seat (Dec 8, 2026): the fallback seat is my seat at
+           THIS workplace — it stands in loginRows, which the strict,
+           seat-off-folding collectLogins just built from this kit's
+           business only, so a seat at another business is simply not
+           here to read. A manager claim needs only the seat; an
+           owner claim must ALSO be backed by this business's own
+           entity record naming me its owner (the front door's law) —
+           a forged or stale owner word at someone else's business
+           reads as its non-owner role for lead purposes: no lead. */
+        for (var li = 0; li < loginRows.length; li++) {
+          if (String(loginRows[li].uid) !== String(me.id)) continue;
+          var lr2 = String(loginRows[li].role || '');
+          if (lr2 === 'manager') myLeadRole = 'manager';
+          else if (lr2 === 'owner') {
+            var cs = slug(kitEst(cur)) || slug(kitChannel(cur));
+            if (entityOwnerBySlug[cs] && entityOwnerBySlug[cs] === String(me.id)) myLeadRole = 'owner';
+          }
+          break;
+        }
       }
     }
     function leadRoleIn(crewRows, name) {
@@ -1284,14 +1301,42 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
        wins. A record belongs to this workplace when its entitySlug
        matches the kit, or when it is my own record. */
     var loginRows = [];
+    var entityOwnerBySlug = {}; /* slug -> ownerUid, from pow:entities */
     function parsePowLogin(body) { var o = jparse(body, 'powlogin:'); return (o && o.hero) ? o : null; }
+    /* The directory's ownership truth (the front door's own rule):
+       the OLDEST standing entity: record per slug names its owner. */
+    function collectEntities(rows) {
+      var best = {};
+      (rows || []).forEach(function (r) {
+        var o = jparse(r.body, 'entity:');
+        if (!o || !o.slug || !o.ownerUid) return;
+        var s = String(o.slug), t = String(r.created_at || '');
+        if (!best[s] || t < best[s].t) best[s] = { t: t, uid: String(o.ownerUid) };
+      });
+      entityOwnerBySlug = {};
+      Object.keys(best).forEach(function (s) { entityOwnerBySlug[s] = best[s].uid; });
+    }
     function collectLogins(rows) {
       var es = cur ? slug(kitChannel(cur)) : '', ee = cur ? slug(kitEst(cur)) : '';
-      var seen = {}, out = [];
+      var seen = {}, decided = {}, out = [];
       (rows || []).forEach(function (r) {
+        /* Multi-seat (Dec 8, 2026): rows arrive newest first, so the
+           first word per (uid, slug) decides the seat — a seat-off:
+           word retires the pair, a later powlogin: re-stands it. */
+        var so = jparse(r.body, 'seat-off:');
+        if (so && so.uid && so.entitySlug) { var sk0 = String(so.uid) + '|' + String(so.entitySlug); if (!decided[sk0]) decided[sk0] = 'off'; return; }
         var o = parsePowLogin(r.body);
         if (!o) return;
-        if (!(!o.entitySlug || o.entitySlug === es || o.entitySlug === ee || (me && o.uid === me.id))) return;
+        /* The roster is THIS workplace's seats only: the record's seat
+           slug (or its slugged entity name) must be this kit's
+           business. A record with no slug confers no seat anywhere,
+           and my own records for other businesses are not this
+           roster — my line here comes from my seat HERE. */
+        var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (!(os && (os === es || os === ee))) return;
+        var pk = String(o.uid || '') + '|' + os;
+        if (decided[pk]) return;
+        decided[pk] = 'seat';
         var k = String(o.email || o.hero).toLowerCase();
         if (seen[k]) return;
         seen[k] = 1;
@@ -1305,12 +1350,14 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       var r = room;
       var jobs = [fetchRoom(r, 800)];
       crewRooms(cur).forEach(function (cr) { jobs.push(fetchRoom(cr, 300)); });
+      jobs.push(fetchRoom('pow:entities', 200));
       jobs.push(fetchRoom('pow:logins', 400));
       Promise.all(jobs).then(function (lists) {
         if (!cur || room !== r) { if (after) after(false); return; }
         var crewRows = [];
-        for (var i = 1; i < lists.length - 1; i++) crewRows = crewRows.concat(lists[i]);
+        for (var i = 1; i < lists.length - 2; i++) crewRows = crewRows.concat(lists[i]);
         crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+        collectEntities(lists[lists.length - 2]);
         collectLogins(lists[lists.length - 1]);
         collect(lists[0], crewRows);
         loaded = true;
@@ -1371,7 +1418,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         w.forEach(function (f) { try { f(ok); } catch (e) {} });
       });
     }
-    function discoverAccountKit(done) {
+    function discoverAccountKit(done, seatRec) {
       var finish = function (rec) {
         if (!rec) { done(false); return; }
         var est = String(rec.entity || ''), eslug = String(rec.entitySlug || (est ? slug(est) : ''));
@@ -1392,15 +1439,32 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
             done(!!cur);
           }, function () { done(false); });
       };
+      if (seatRec) { finish(seatRec); return; }
       if (myLogin) { finish(myLogin); return; }
-      sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(400).then(function (r) {
-        var rec = null;
-        ((r && r.data) || []).forEach(function (row) {
+      sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(800).then(function (r) {
+        /* the same seat fold resolveHero runs (words compared by
+           their at): the seat at the session's business first, else
+           my newest record overall */
+        var seatCand = {}, offCand = {}, identity = null, identityAt = -1;
+        ((r && r.data) || []).forEach(function (row, idx) {
+          var b = String(row.body || '');
+          if (b.indexOf('seat-off:') === 0) {
+            try { var so = JSON.parse(b.slice(9)); if (so && String(so.uid) === String(me.id) && so.entitySlug) { var oa = Number(so.at) || 0; var oc = offCand[so.entitySlug]; if (!oc || oa > oc.at || (oa === oc.at && idx > oc.i)) offCand[so.entitySlug] = { at: oa, i: idx }; } } catch (e) {}
+            return;
+          }
           var o = parsePowLogin(row.body);
           if (!o) return;
-          if (o.uid === me.id || (me.email && o.email && sameName(o.email, me.email))) { if (!rec || (mySlug && o.entitySlug === mySlug)) rec = o; }
+          if (String(o.uid) !== String(me.id)) return;
+          var at = Number(o.at) || 0;
+          if (!identity || at >= identityAt) { identity = o; identityAt = at; }
+          var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+          if (!os) return;
+          var sc = seatCand[os];
+          if (!sc || at > sc.at || (at === sc.at && idx > sc.i)) seatCand[os] = { o: o, at: at, i: idx };
         });
-        finish(rec);
+        var seats = {};
+        Object.keys(seatCand).forEach(function (s) { var c = seatCand[s], oc2 = offCand[s]; if (!oc2 || c.at > oc2.at || (c.at === oc2.at && c.i > oc2.i)) seats[s] = c.o; });
+        finish((mySlug && seats[mySlug]) || identity);
       }, function () { done(false); });
     }
 
@@ -1567,34 +1631,56 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       } catch (e) { renderAssign(); }
     }, 250);
     function resolveHero() {
-      return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (r) {
+      return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(800).then(function (r) {
         var hero = '';
-        ((r && r.data) || []).forEach(function (row) {
+        /* Multi-seat (Dec 8, 2026): fold my records per business —
+           the newest word per (uid, slug) decides the seat (this
+           read carries no order, so words compare by their at, the
+           later row winning a tie), a newer seat-off: retires it, a
+           later powlogin: re-stands it. My record for THIS desktop
+           is my seat at the session's business first, then at the
+           standing kit's business, then my newest record overall
+           (identity only). The identity map admits this business's
+           members only — a seat elsewhere never names anyone here. */
+        var seatCand = {}, offCand = {}, identity = null, identityAt = -1;
+        ((r && r.data) || []).forEach(function (row, idx) {
           var b = String(row.body || '');
+          if (b.indexOf('seat-off:') === 0) {
+            try { var so = JSON.parse(b.slice(9)); if (so && String(so.uid) === String(me.id) && so.entitySlug) { var oa = Number(so.at) || 0; var oc = offCand[so.entitySlug]; if (!oc || oa > oc.at || (oa === oc.at && idx > oc.i)) offCand[so.entitySlug] = { at: oa, i: idx }; } } catch (e) {}
+            return;
+          }
           if (b.indexOf('powlogin:') !== 0) return;
           try {
             var o = JSON.parse(b.slice(9));
             if (!o || !o.hero) return;
-            var isMe = (o.uid === me.id) || (me.email && o.email && String(o.email).toLowerCase() === String(me.email).toLowerCase());
-            if (isMe) {
-              if (o.uid === me.id && !hero) hero = String(o.hero);
-              if (!myLogin || (mySlug && o.entitySlug === mySlug)) { myLogin = o; if (o.email) myEmail = String(o.email); if (!hero) hero = String(o.hero); }
-            }
-            /* the identity map: this business's members only (an unstamped
-               record, or my own, always counts) — email and hero keys both
-               resolve to the canonical hero */
-            if (!o.entitySlug || !mySlug || o.entitySlug === mySlug || o.uid === me.id) {
+            var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+            if (os && mySlug && os === mySlug) {
               loginCanon[String(o.hero).toLowerCase()] = String(o.hero);
               if (o.email) loginCanon[String(o.email).toLowerCase()] = String(o.hero);
             }
+            if (String(o.uid) !== String(me.id)) return;
+            var at = Number(o.at) || 0;
+            if (!identity || at >= identityAt) { identity = o; identityAt = at; }
+            if (!os) return;
+            var sc = seatCand[os];
+            if (!sc || at > sc.at || (at === sc.at && idx > sc.i)) seatCand[os] = { o: o, at: at, i: idx };
           } catch (e) {}
         });
+        var seats = {};
+        Object.keys(seatCand).forEach(function (s) { var c = seatCand[s], oc2 = offCand[s]; if (!oc2 || c.at > oc2.at || (c.at === oc2.at && c.i > oc2.i)) seats[s] = c.o; });
+        var kitNow = resolveKit();
+        var kitSlug = kitNow ? (slug(kitEst(kitNow)) || slug(kitChannel(kitNow))) : '';
+        myLogin = (mySlug && seats[mySlug]) || (kitSlug && seats[kitSlug]) || identity;
+        if (myLogin) { if (myLogin.email) myEmail = String(myLogin.email); hero = String(myLogin.hero); }
         if (hero) return hero;
         return sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
           return (p && p.data && p.data.hero_name) ? String(p.data.hero_name) : (SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'));
         }, function () { return SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'); });
       }, function () { return me.email || 'Super Human'; });
     }
+
+    /* the harness's door — the same resolvers the card runs on */
+    window.__powAssignSeat = { collectLogins: collectLogins, collect: collect, loginRows: function () { return loginRows; }, myLeadRole: function () { return myLeadRole; }, myLogin: function () { return myLogin; }, entityOwnerBySlug: function () { return entityOwnerBySlug; } };
 
     renderAssign();
   })();
@@ -1831,7 +1917,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       $('powEstMeta').innerHTML = (window.__powRole === 'owner')
         ? 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 its workplace kit, join code and all, stands only on the device that set this business up, so this device can\u2019t open its rooms. Work from that device for now.'
         : 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 open the invite link your owner sent you on this device, and your workplace lands here.';
-      $('powSwitchRow').style.display = 'none';
+      if (!msRenderSeatRow($('powSwitchRow'))) $('powSwitchRow').style.display = 'none';
       var ib = $('powInvites'); if (ib) ib.innerHTML = '';
       applyTiles();
       return;
@@ -1842,7 +1928,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     $('powEstMeta').innerHTML = '';
     var sw = $('powSwitchRow');
     var v = viewKits();
-    if (v.length > 1) {
+    if (!msRenderSeatRow(sw) && v.length > 1) {
       sw.style.display = '';
       sw.innerHTML = '';
       var lab = document.createElement('span');
@@ -2032,7 +2118,253 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     }, 250);
   }
 
+
+  /* ================= MULTI-SEAT (Dec 8, 2026) =================
+     One person, one seat per business. The desktop's switcher reads
+     SEATS (pow:logins, folded per (uid, entitySlug) with seat-off:) —
+     not kits. Kits stay what they always were: this device's cache of
+     room keys. Signing in reconciles the two (§7.7): every standing
+     seat earns its kit on this device, and kits without seats are
+     never deleted. A switch (§7.3) re-reads the seats fresh, re-stamps
+     powSessionV1 in the front door's setSessionFlag shape, re-points
+     the active kit, and re-renders in place — it performs NO database
+     write of any kind, never clocks anyone out, never signs anyone
+     out, and never lists a master visit (a visit is not a seat). */
+  var MS_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var MS_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var msSeats = null;          /* null = seats not resolved yet */
+  var msActiveSlug = mySlug;   /* the seat this desktop is serving */
+  function msKitEst(k) { return k.est || k.name || ''; }
+  function msKitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function msHeaders() { return { apikey: MS_KEY, Authorization: 'Bearer ' + MS_KEY }; }
+  function msRead(room, limit, likeBody) {
+    var u = MS_URL + '/rest/v1/chat_messages?select=room,body,created_at&room=eq.' + encodeURIComponent(room) + '&order=id.desc&limit=' + (limit || 200);
+    if (likeBody) u += '&body=like.' + encodeURIComponent(likeBody);
+    return fetch(u, { headers: msHeaders() }).then(function (r) { return r.json(); }).then(function (rows) { return Array.isArray(rows) ? rows : []; }, function () { return []; });
+  }
+  function msDiscoverCode(slugName) {
+    var u = MS_URL + '/rest/v1/chat_messages?select=room&room=like.' + encodeURIComponent('orders:' + slugName + ':%') + '&order=id.desc&limit=1';
+    return fetch(u, { headers: msHeaders() }).then(function (r) { return r.json(); }).then(function (rows) {
+      var room = rows && rows[0] && rows[0].room;
+      if (!room) return '';
+      var rest = String(room).slice('orders:'.length);
+      var ci = rest.lastIndexOf(':');
+      return ci < 0 ? '' : rest.slice(ci + 1);
+    }, function () { return ''; });
+  }
+  function msParse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); return (o && typeof o === 'object') ? o : null; } catch (e) { return null; }
+  }
+  /* The seat fold (the family's rule, mirrored from the front door's
+     foldSeats): rows arrive newest first; the first word per
+     (uid, slug) decides — a seat-off: retires the pair, a later
+     powlogin: re-stands it. A record with an empty entitySlug is
+     identity-only and confers NO seat anywhere. */
+  function msFoldSeats(rows, uid) {
+    var decided = {}, seats = [];
+    (rows || []).forEach(function (r) {
+      var so = msParse(r.body, 'seat-off:');
+      if (so) { if (String(so.uid) === uid && so.entitySlug && !decided[so.entitySlug]) decided[so.entitySlug] = 'off'; return; }
+      var o = msParse(r.body, 'powlogin:');
+      if (!o || String(o.uid) !== uid) return;
+      var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!s || decided[s]) return;
+      decided[s] = 'seat';
+      seats.push({ slug: s, entity: o.entity || s, role: String(o.role || ''), hero: o.hero || '', tag: o.tag || '' });
+    });
+    return seats;
+  }
+  function msResolveSeats(cb) {
+    if (!SES || !SES.uid) { msSeats = []; cb([]); return; }
+    msRead('pow:logins', 800).then(function (rows) {
+      msSeats = msFoldSeats(rows, String(SES.uid));
+      cb(msSeats);
+    });
+  }
+  function msSeatOf(slugWanted) {
+    if (!msSeats) return null;
+    for (var i = 0; i < msSeats.length; i++) if (msSeats[i].slug === slugWanted) return msSeats[i];
+    return null;
+  }
+  function msKitFor(s) {
+    for (var i = 0; i < kits.length; i++) { if (slug(msKitEst(kits[i])) === s || slug(msKitChannel(kits[i])) === s) return kits[i]; }
+    return null;
+  }
+  function msEnsureKit(seat, cb) {
+    var k = msKitFor(seat.slug);
+    if (k) { cb(k); return; }
+    msDiscoverCode(seat.slug).then(function (code) {
+      if (!code) { cb(null); return; }
+      var kit = { id: 'acct-' + seat.slug, est: seat.entity, name: seat.entity, channel: seat.entity, code: code, room: 'wt:u:' + seat.slug + ':' + code, at: Date.now(), via: 'account' };
+      kits.push(kit); saveKits();
+      cb(kit);
+    });
+  }
+  /* The head role gate, re-applied after a switch: the gate itself
+     (head script) reads powSessionV1 once at parse; a switch changes
+     the seat, so the switcher re-runs the gate's own allow map for
+     the new role and swaps its style — the gate's rules are copied
+     rule-for-rule, never widened. */
+  function msApplyRoleGate(role) {
+    var allow = { '/owner': false, '/manager': false, '/employees': false, '/deep': false, '/database': false, '/reports': false, '/manual': false, '/activity': false, '/accountant': false, '/store-admin': false, '/store-pos': false, '/scheduler': false };
+    if (role === 'owner' || role === 'it') { for (var p in allow) allow[p] = true; }
+    else if (role === 'manager') { allow['/manager'] = allow['/employees'] = allow['/database'] = allow['/reports'] = allow['/activity'] = allow['/accountant'] = allow['/store-admin'] = allow['/store-pos'] = allow['/scheduler'] = true; }
+    else if (role === 'employee') { allow['/reports'] = true; }
+    var styles = document.head.querySelectorAll('style');
+    for (var i = 0; i < styles.length; i++) {
+      if (String(styles[i].textContent || '').indexOf('a.tile[href^=') === 0 && styles[i].parentNode) styles[i].parentNode.removeChild(styles[i]);
+    }
+    var hide = [];
+    for (var p2 in allow) { if (!allow[p2]) hide.push('a.tile[href^="' + p2 + '"]'); }
+    if (hide.length) {
+      var st = document.createElement('style');
+      st.textContent = hide.join(',') + '{display:none!important}';
+      document.head.appendChild(st);
+    }
+  }
+  /* The seat switcher itself (§7.6 copies verbatim): one button per
+     standing seat, "🏢 <business> · <my role there>". The hidden
+     follow button carries the bare business name — the follower
+     modules (assign, tasks, customizer) rebind off clicks inside
+     this row whose text IS the business name, so a switch hands them
+     exactly that, the kit switcher's own pattern. */
+  function msRenderSeatRow(sw) {
+    if (!sw) return false;
+    if (!msSeats || msSeats.length < 2) return false;
+    sw.style.display = '';
+    sw.innerHTML = '';
+    var lab = document.createElement('span');
+    lab.className = 'fineprint'; lab.textContent = 'Your workplaces:';
+    sw.appendChild(lab);
+    msSeats.forEach(function (s) {
+      var b = document.createElement('button');
+      b.type = 'button'; b.textContent = '🏢 ' + s.entity + ' · ' + s.role;
+      b.setAttribute('data-ms-seat', s.slug);
+      if (s.slug === msActiveSlug) { b.style.color = '#fff'; b.style.borderColor = '#fff'; }
+      b.addEventListener('click', function () { msSwitch(s); });
+      sw.appendChild(b);
+      var f = document.createElement('button');
+      f.type = 'button'; f.className = 'seat-follow'; f.setAttribute('data-slug', s.slug); f.style.display = 'none'; f.textContent = s.entity;
+      sw.appendChild(f);
+    });
+    msPaintClockLines();
+    return true;
+  }
+  function msSwitch(seat) {
+    /* A switch re-resolves the seats fresh (§7.3 step 1) — a seat
+       retired since this page opened refuses in plain words (§7.6)
+       and nothing else changes. */
+    msResolveSeats(function (seats) {
+      var fresh = null;
+      seats.forEach(function (s) { if (s.slug === seat.slug) fresh = s; });
+      var note = $('powSeatNote');
+      if (!fresh) {
+        if (note) { note.textContent = 'That seat doesn\'t stand anymore — it was retired at ' + seat.entity + '. Your other workplaces are untouched.'; note.style.display = ''; }
+        renderEstablished();
+        return;
+      }
+      if (note) { note.textContent = ''; note.style.display = 'none'; }
+      msEnsureKit(fresh, function (kit) {
+        /* step 2 — re-stamp the session in the front door's shape */
+        var ses = { uid: String(SES.uid), role: fresh.role, entity: fresh.entity, entitySlug: fresh.slug, at: Date.now() };
+        if (fresh.hero) ses.hero = fresh.hero;
+        try { localStorage.setItem('powSessionV1', JSON.stringify(ses)); } catch (e) {}
+        SES = ses; msActiveSlug = fresh.slug; mySlug = fresh.slug; myBizName = fresh.entity;
+        if (!mySlugs) mySlugs = {};
+        mySlugs[fresh.slug] = true;
+        window.__powRole = fresh.role;
+        msApplyRoleGate(fresh.role);
+        var ib = $('powInvites'); if (ib && fresh.role !== 'owner') ib.innerHTML = '';
+        /* step 3 — re-point the kit, re-render in place, and hand
+           the follower modules the bare business name to rebind by */
+        var v = viewKits();
+        for (var i = 0; i < v.length; i++) {
+          if (slug(msKitEst(v[i])) === fresh.slug || slug(msKitChannel(v[i])) === fresh.slug) { activeIdx = i; break; }
+        }
+        renderEstablished();
+        var f = document.querySelector('#powSwitchRow .seat-follow[data-slug="' + fresh.slug + '"]');
+        if (f) f.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+        msClockElsewhere();
+      });
+    });
+  }
+  /* Clock honesty (§7.5): a seat whose business holds an open clock
+     for me wears the line on its switcher row; and when I am clocked
+     in at a business OTHER than the active one, one quiet line under
+     the business name says so. Reads fold the newest clock: bodies
+     latest per hero|sid, hero = my canonical hero at that business
+     (the seat record's hero). A failed read simply omits the line —
+     it never blocks a switch. */
+  function msOpenClock(seat, cb) {
+    var done = function (found) { cb(found || null); };
+    var read = function (code) {
+      if (!code) { done(null); return; }
+      msRead('orders:' + seat.slug + ':' + code, 200, 'clock:%').then(function (rows) {
+        var latest = {}, found = null;
+        (rows || []).forEach(function (r) {
+          var o = msParse(r.body, 'clock:');
+          if (!o || !o.hero || typeof o.in !== 'number') return;
+          if (String(o.hero).toLowerCase() !== String(seat.hero || '').toLowerCase()) return;
+          var key = String(o.hero) + '|' + (typeof o.sid === 'number' ? o.sid : o.in);
+          if (!latest[key]) latest[key] = o;
+        });
+        Object.keys(latest).forEach(function (key) { var c = latest[key]; if (!found && c.out == null) found = c; });
+        done(found);
+      }, function () { done(null); });
+    };
+    var k = msKitFor(seat.slug);
+    if (k && k.code) read(trim(k.code));
+    else msDiscoverCode(seat.slug).then(read, function () { done(null); });
+  }
+  function msPaintClockLines() {
+    if (!msSeats) return;
+    msSeats.forEach(function (s) {
+      msOpenClock(s, function (c) {
+        if (!c) return;
+        var b = document.querySelector('#powSwitchRow button[data-ms-seat="' + s.slug + '"]');
+        if (!b) return;
+        if (b.getAttribute('data-ms-clock')) return;
+        b.setAttribute('data-ms-clock', '1');
+        b.textContent = '🏢 ' + s.entity + ' · ' + s.role + ' 🕐 On the clock since ' + new Date(c.in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+      });
+    });
+  }
+  function msClockElsewhere() {
+    var el = $('powClockElsewhere');
+    if (!el) return;
+    var show = function (t) { if (t) { el.textContent = t; el.style.display = ''; } else { el.style.display = 'none'; el.textContent = ''; } };
+    if (!msSeats || msSeats.length < 2) { show(''); return; }
+    var others = msSeats.filter(function (s) { return s.slug !== msActiveSlug; });
+    var left = others.length, found = '';
+    if (!left) { show(''); return; }
+    others.forEach(function (s) {
+      msOpenClock(s, function (c) {
+        if (!found && c) found = '🕐 You\'re on the clock at ' + s.entity + ' (since ' + new Date(c.in).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + ') — switching workplaces doesn\'t clock you out.';
+        if (--left <= 0) show(found);
+      });
+    });
+  }
+  /* Sign-in reconciliation (§7.7): every standing seat widens the
+     view to its business and earns its kit on this device. Kits
+     without seats are never deleted. One-seat people see nothing
+     new — the seat row stays hidden below two seats. */
+  function msReconcile() {
+    if (!SES || !SES.uid) return;
+    msResolveSeats(function (seats) {
+      seats.forEach(function (s) { if (mySlugs) mySlugs[s.slug] = true; });
+      var pending = seats.length;
+      if (!pending) { renderEstablished(); msClockElsewhere(); return; }
+      seats.forEach(function (s) {
+        msEnsureKit(s, function () { if (--pending <= 0) { renderEstablished(); msClockElsewhere(); } });
+      });
+    });
+  }
+  /* the harness's door — the same seat fold the switcher runs on */
+  window.__powMs = { foldSeats: msFoldSeats, seats: function () { return msSeats; }, seatOf: msSeatOf, resolve: msResolveSeats, switchTo: msSwitch, reconcile: msReconcile, activeSlug: function () { return msActiveSlug; } };
+
   renderEstablished();
+  msReconcile();
 })();
 </script>
 <script id="pow-theme-toggle">
@@ -2155,7 +2487,10 @@ label();
   var preferredEst = ''; /* follows the desktop's business switcher */
   function resolveKit() {
     var list = loadKits();
-    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+    /* Multi-seat (Dec 8, 2026): the desktop switcher's follow word
+       (preferredEst) also admits its kit, so a workplace switch
+       re-points this module at the newly active business. */
+    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug || (preferredEst && (String(kitEst(k)) === preferredEst || String(kitChannel(k)) === preferredEst)); });
     var pick = null, i;
     if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
     if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
@@ -2788,24 +3123,40 @@ label();
     } catch (e) { loadFailed = true; render(); }
   }, 250);
   function resolveHero() {
-    return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(200).then(function (r) {
+    return sb.from('chat_messages').select('body').eq('room', 'pow:logins').limit(800).then(function (r) {
       var hero = '';
-      ((r && r.data) || []).forEach(function (row) {
+      /* Multi-seat (Dec 8, 2026): my name here is my seat at this
+         workplace first (session slug, seat-off folded by at), then
+         my newest record overall for identity only; the identity
+         map admits this business's members only. */
+      var seatCand = {}, offCand = {}, identity = null, identityAt = -1;
+      ((r && r.data) || []).forEach(function (row, idx) {
         var b = String(row.body || '');
+        if (b.indexOf('seat-off:') === 0) {
+          try { var so = JSON.parse(b.slice(9)); if (so && String(so.uid) === String(me.id) && so.entitySlug) { var oa = Number(so.at) || 0; var oc = offCand[so.entitySlug]; if (!oc || oa > oc.at || (oa === oc.at && idx > oc.i)) offCand[so.entitySlug] = { at: oa, i: idx }; } } catch (e) {}
+          return;
+        }
         if (b.indexOf('powlogin:') !== 0) return;
         try {
           var o = JSON.parse(b.slice(9));
           if (!o || !o.hero) return;
-          if (o.uid === me.id) { hero = String(o.hero); if (o.email) myEmail = String(o.email); }
-          /* the identity map: this business's members only (an unstamped
-             record, or my own, always counts) — email and hero keys both
-             resolve to the canonical hero */
-          if (!o.entitySlug || !mySlug || o.entitySlug === mySlug || o.uid === me.id) {
+          var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+          if (os && mySlug && os === mySlug) {
             loginCanon[String(o.hero).toLowerCase()] = String(o.hero);
             if (o.email) loginCanon[String(o.email).toLowerCase()] = String(o.hero);
           }
+          if (String(o.uid) !== String(me.id)) return;
+          var at = Number(o.at) || 0;
+          if (!identity || at >= identityAt) { identity = o; identityAt = at; }
+          if (!os) return;
+          var sc = seatCand[os];
+          if (!sc || at > sc.at || (at === sc.at && idx > sc.i)) seatCand[os] = { o: o, at: at, i: idx };
         } catch (e) {}
       });
+      var seats = {};
+      Object.keys(seatCand).forEach(function (s) { var c = seatCand[s], oc2 = offCand[s]; if (!oc2 || c.at > oc2.at || (c.at === oc2.at && c.i > oc2.i)) seats[s] = c.o; });
+      var mine = (mySlug && seats[mySlug]) || identity;
+      if (mine) { hero = String(mine.hero); if (mine.email) myEmail = String(mine.email); }
       if (hero) return hero;
       return sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
         return (p && p.data && p.data.hero_name) ? String(p.data.hero_name) : (SES && SES.hero ? String(SES.hero) : (me.email || 'Super Human'));
@@ -2957,7 +3308,10 @@ label();
   var preferredEst = ''; /* follows the desktop's business switcher */
   function resolveKit() {
     var list = loadKits();
-    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug; });
+    /* Multi-seat (Dec 8, 2026): the desktop switcher's follow word
+       (preferredEst) also admits its kit, so a workplace switch
+       re-points this module at the newly active business. */
+    var view = list.filter(function (k) { return !mySlug || slug(kitEst(k)) === mySlug || slug(kitChannel(k)) === mySlug || (preferredEst && (String(kitEst(k)) === preferredEst || String(kitChannel(k)) === preferredEst)); });
     var pick = null, i;
     if (preferredEst) { for (i = 0; i < view.length; i++) { if (String(kitEst(view[i])) === preferredEst) { pick = view[i]; break; } } }
     if (!pick && mySlug) { for (i = 0; i < view.length; i++) { if (slug(kitEst(view[i])) === mySlug || slug(kitChannel(view[i])) === mySlug) { pick = view[i]; break; } } }
@@ -3279,10 +3633,19 @@ label();
   function buildIdentity(rows) {
     var byEmail = {};
     rosterAll = [];
+    /* Multi-seat (Dec 8, 2026): rows arrive newest first — the first
+       word per (uid, this slug) decides the seat, and a seat-off:
+       word retires it, so a retired member never re-enters this
+       workplace's roster or its seat read. */
+    var seatDecided = {};
     (rows || []).forEach(function (r) {
+      var so = jparse(r.body, 'seat-off:');
+      if (so && so.uid && so.entitySlug && String(so.entitySlug) === String(mySlug)) { var sk = String(so.uid); if (!seatDecided[sk]) seatDecided[sk] = 'off'; return; }
       var o = jparse(r.body, 'powlogin:');
       if (!o || !o.hero) return;
       if (!o.entitySlug || o.entitySlug !== mySlug) return;   /* this workplace's members only */
+      if (o.uid && seatDecided[String(o.uid)]) return;
+      if (o.uid) seatDecided[String(o.uid)] = 'seat';
       var email = String(o.email || '').toLowerCase();
       var key = email || ('hero:' + String(o.hero).toLowerCase());
       if (byEmail[key]) return;               /* rows arrive newest first — first word wins */
@@ -3895,8 +4258,36 @@ label();
     });
     return hit;
   }
+  /* Multi-seat (Dec 8, 2026) — the settings family's seat read
+     (Ruling 7): the standing word for a person is per (uid,
+     entitySlug). Rows arrive newest first, so the first word per pair
+     decides; a seat-off: word retires the pair and a later powlogin:
+     re-stands it. A record with an empty entitySlug is identity-only
+     and confers NO seat anywhere. seatAt(slug) is the gate every
+     owner-seat question on this page must ask: a standing owner seat
+     record at the business in context OPENS its owner settings —
+     no crew-room word and no other business's record is consulted. */
+  function seatAt(rows, uid, wantSlug) {
+    var decided = false, seat = null;
+    (rows || []).forEach(function (r) {
+      if (decided) return;
+      var so = jparse(r.body, 'seat-off:');
+      if (so && String(so.uid) === String(uid) && String(so.entitySlug || '') === String(wantSlug)) { decided = true; seat = null; return; }
+      var o = parsePowLogin(r.body);
+      if (!o || String(o.uid) !== String(uid)) return;
+      var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!os || os !== String(wantSlug)) return;
+      decided = true; seat = o;
+    });
+    return seat;
+  }
+  function sessionSlug() {
+    try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); return s ? String(s.entitySlug || (s.entity ? slug(s.entity) : '')) : ''; } catch (e) { return ''; }
+  }
+  var mySeatRec = null;   /* my standing seat at the business in context */
   function collectMine(rows) {
     myRecs = []; myRec = null; myNames = {}; myPlaces = [];
+    mySeatRec = (me && sessionSlug()) ? seatAt(rows, me.id, sessionSlug()) : null;
     var placeSeen = {};
     (rows || []).forEach(function (r) {
       var o = parsePowLogin(r.body);
@@ -3972,7 +4363,7 @@ label();
     var n = myRec.notify || { byEmail: true, byText: false };
     if ($('powSetByEmail')) $('powSetByEmail').checked = n.byEmail !== false;
     if ($('powSetByText')) $('powSetByText').checked = n.byText === true;
-    if (lead) lead.textContent = 'Signed in as ' + (me.email || myRec.email) + ' · ' + myRec.role + (myRec.entity ? (' · ' + myRec.entity) : '') + '. Everything on this card is yours alone — it writes only to your own record.';
+    if (lead) lead.textContent = 'Signed in as ' + (me.email || myRec.email) + ' · ' + (mySeatRec ? (mySeatRec.role + (mySeatRec.entity ? (' · ' + mySeatRec.entity) : '')) : myRec.role + (myRec.entity ? (' · ' + myRec.entity) : '')) + '. Everything on this card is yours alone — it writes only to your own record.';
   }
   /* the front door's own write, mirrored: one fresh record per
      workplace word I hold, so every roster reads the new name */
@@ -4183,7 +4574,7 @@ label();
   }, 250);
 
   /* the harness's door — the same functions the card runs on */
-  window.__powAcctSettings = { findTombstone: findTombstone, buildRecord: buildRecord, parsePowLogin: parsePowLogin, collectDeleteIds: collectDeleteIds, saveProfile: saveProfile, doDelete: doDelete };
+  window.__powAcctSettings = { findTombstone: findTombstone, buildRecord: buildRecord, parsePowLogin: parsePowLogin, collectDeleteIds: collectDeleteIds, saveProfile: saveProfile, doDelete: doDelete, seatAt: seatAt, mySeatRec: function () { return mySeatRec; }, ownerSeatAt: function (slugWanted) { return (me && slugWanted) ? (function () { var s = seatAt(loginRows, me.id, slugWanted); return !!(s && s.role === 'owner'); })() : false; } };
 })();
 </script>
 
