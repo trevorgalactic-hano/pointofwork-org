@@ -200,6 +200,17 @@ html.light.pow-fs body{background:#ffffff}
       <div class="statusline" id="eseGiftStatus"></div>
       <div id="eseGiftResult"></div>
       <div id="eseMyGifts"></div>
+      <div class="balancelab" style="margin-top:1.1rem">🎁 BUY A GIFT CARD</div>
+      <p class="fineprint" style="margin:.1rem 0 0">Buy a gift card with money at a business you've visited. You pay the business directly on its own payment page — POW never sees your card. As soon as the payment lands, the gift card appears in the wallet.</p>
+      <div class="fld" style="margin-top:.4rem"><label for="gcBizSel"><b>Pick the business</b></label><select id="gcBizSel"></select></div>
+      <p class="fineprint" id="gcBizNote" style="margin:.1rem 0 0"></p>
+      <div class="fld"><label><b>Amount</b> — tap a preset, or type a custom amount below</label><div style="display:flex;gap:.5rem;flex-wrap:wrap"><button class="btn small ghost" type="button" id="gcAmt5">$5</button><button class="btn small ghost" type="button" id="gcAmt10">$10</button><button class="btn small ghost" type="button" id="gcAmt25">$25</button></div></div>
+      <div class="fld"><label for="gcAmt"><b>Custom amount (USD)</b> — whole dollars, $5 and up</label><input type="number" id="gcAmt" min="5" step="1" inputmode="numeric" placeholder="25"></div>
+      <div class="fld"><label for="gcTo"><b>Recipient email</b> — leave blank to gift yourself</label><input type="email" id="gcTo" placeholder="friend@example.com"></div>
+      <div class="fld"><label for="gcNote"><b>Note</b> (optional)</label><input type="text" id="gcNote" maxlength="120" placeholder="Happy birthday!"></div>
+      <button class="btn" id="gcBuyBtn" type="button">🎁 BUY GIFT CARD</button>
+      <div class="statusline" id="gcStatus"></div>
+      <div id="gcPayZone"></div>
       <div class="balancelab" style="margin-top:1.1rem">🎟️ OFFERS YOU CAN GET WITH ESE</div>
       <div id="eseOffers"></div>
       <p class="fineprint" style="margin:.9rem 0 0">ESE Coins are rewards inside Point of Work — not money, not tradable, never sold.</p>
@@ -525,7 +536,26 @@ html.light.pow-fs body{background:#ffffff}
       var st = giftStates[K];
       if (st && st.def && typeof st.def.ese === 'number' && myEmail && String(st.def.email || '').toLowerCase() === myEmail) eseGifts.push(giftView(st));
     });
-    return { place: place, receipts: receipts, openTabs: openTabs, gifts: gifts, coupons: coupons, points: points, member: member, eseEnabled: eseEnabled, eseGifts: eseGifts };
+
+    /* 🎁 cards addressed to my email (POW-GIFTBUY) — the wallet
+       collects every gift: record whose email is mine: cards I bought
+       with money for myself, and cards sent to me — not only cards
+       minted against my own orders (gifts) or with ESE (eseGifts) */
+    var mailGifts = [];
+    Object.keys(giftStates).forEach(function (K) {
+      var st = giftStates[K];
+      if (st && st.def && myEmail && String(st.def.email || '').toLowerCase() === myEmail) mailGifts.push(giftView(st));
+    });
+    mailGifts.sort(function (a, b) {
+      var ar = a.redeemed ? 1 : 0, br = b.redeemed ? 1 : 0;
+      if (ar !== br) return ar - br;
+      return String(b.at || '').localeCompare(String(a.at || ''));
+    });
+    /* 🎁 mint-on-paid (POW-GIFTBUY): a gift-card purchase order of
+       mine that now carries a pay: record mints its gift: record —
+       exactly once (see gcMintPaid) */
+    gcMintPaid(place, rows, giftRecsAll);
+    return { place: place, receipts: receipts, openTabs: openTabs, gifts: gifts, coupons: coupons, points: points, member: member, eseEnabled: eseEnabled, eseGifts: eseGifts, mailGifts: mailGifts };
   }
 
   /* ---------- rendering ---------- */
@@ -750,6 +780,7 @@ html.light.pow-fs body{background:#ffffff}
       (eseBuilt || []).forEach(function (b) {
         (b.gifts || []).forEach(function (g) { if (g && g.code && !seenCode[g.code]) { seenCode[g.code] = 1; walletGifts.push({ g: g, est: b.place.est }); } });
         (b.eseGifts || []).forEach(function (g) { if (g && g.code && !seenCode[g.code]) { seenCode[g.code] = 1; walletGifts.push({ g: g, est: b.place.est }); } });
+        (b.mailGifts || []).forEach(function (g) { if (g && g.code && !seenCode[g.code]) { seenCode[g.code] = 1; walletGifts.push({ g: g, est: b.place.est }); } });   /* POW-GIFTBUY: cards addressed to my email ride the same wallet */
       });
       if (!walletGifts.length) mg.innerHTML = '<p class="empty">No gift cards in your wallet yet.</p>';
       walletGifts.forEach(function (wG) {
@@ -783,6 +814,7 @@ html.light.pow-fs body{background:#ffffff}
     }
     eseCostPreview();
     renderPayPref();   /* POW-PAYSENDPREF: the payment-link preference renders with the wallet */
+    gcSyncPicker();   /* POW-GIFTBUY: the money gift-card picker renders with the wallet */
   }
   function eseRefresh(after) {
     fetchRoom(CUSTOMERS_ROOM, 500).then(function (rows) { eseRows = rows || []; renderEse(null); if (after) after(); });
@@ -891,6 +923,193 @@ html.light.pow-fs body{background:#ffffff}
   if (ppTB) ppTB.addEventListener('click', function () { ppSave('text'); });
   window.__powPayPref = { current: ppCurrent, render: renderPayPref, save: ppSave };
   /* POW-ESECOIN-END */
+
+  /* ---------- 🎁 BUY A GIFT CARD WITH MONEY (POW-GIFTBUY, Dec 10, 2026) ----------
+     Trevor's order: a customer can BUY a gift card with money, not
+     only with ESE. The shape follows the family's own laws:
+       · the purchase is an order: v:2 in the business's orders room,
+         via:'giftcard', tax 0 — a gift card is not taxed at purchase;
+       · money moves ONLY through the business's own payment link
+         (its settings: sqLink) — POW never holds money and never
+         sees a card number. No link on file → nothing is written
+         and the guest is told plainly;
+       · the Pay button is built the way /pay builds its settle
+         link: the owner's link as-is, the amount on the button —
+         and the ONE family exception rides along (pos's
+         stlPaypalLink): a bare paypal.me/<name> link takes the
+         amount in the URL; a PayPal link already carrying an amount
+         is never glued and never sent as this payment's link;
+       · the card itself is minted by gcMintPaid (called from
+         buildPlace on every room read): when a pay: record stands
+         for my gift-card order, exactly one gift: record is written
+         with paidOid naming the order — idempotent across reloads,
+         so the card lands in the recipient's wallet through the
+         mailGifts collection above. */
+  var GC_GIFT_MIN_USD = 5;   /* money gift cards start at $5 */
+  var gcBuying = false;
+  var gcMintBusy = {};       /* room|rowId -> a mint write is in flight */
+  var gcMintDone = {};       /* room|rowId -> minted on this page session (a stale re-read can never re-mint) */
+  function gcSetStatus(msg) { var el = $('gcStatus'); if (el) el.textContent = msg || ''; }
+  function gcSetAmt(v) { var inp = $('gcAmt'); if (inp) inp.value = v; }
+  /* the register's parseSettingsRec shape (pos), read through this
+     page's own jparse — sqLink is the ONE link field for every
+     provider; a record from the Square-only era reads as Square */
+  function gcParseSettings(body) {
+    var o = jparse(body, 'settings:');
+    if (!o) return null;
+    var s = { sqApp: typeof o.sqApp === 'string' ? o.sqApp : '', sqLoc: typeof o.sqLoc === 'string' ? o.sqLoc : '', sqLink: typeof o.sqLink === 'string' ? o.sqLink : '', provider: '' };
+    if (typeof o.provider === 'string' && (o.provider === 'square' || o.provider === 'stripe' || o.provider === 'paypal' || o.provider === 'other')) s.provider = o.provider;
+    else if (s.sqApp || s.sqLoc || s.sqLink) s.provider = 'square';
+    return s;
+  }
+  function gcSettingsOf(rows) {
+    for (var i = 0; i < (rows || []).length; i++) { var s = gcParseSettings(rows[i].body); if (s) return s; }
+    return null;
+  }
+  /* the settle-link construction, as /pay + pos build it: the raw
+     owner link; the amount rides the URL ONLY for a bare
+     paypal.me/<name> link (pos stlPaypalLink, mirrored exactly) */
+  function gcPayHref(st, amt) {
+    var link = trim(st && st.sqLink);
+    if (!link) return '';
+    if (String(st.provider || '').toLowerCase() === 'paypal') {
+      var m = link.match(/^https?:\/\/(www\.)?paypal\.me\/([^/?#]+)\/?$/i);
+      if (!m) return '';   /* not a bare paypal.me/<name> link (or an amount already rides it) — never glue */
+      return 'https://paypal.me/' + m[2] + '/' + (Math.round(Number(amt || 0) * 100) / 100).toFixed(2);
+    }
+    return link;
+  }
+  function gcSyncPicker() {
+    var sel = $('gcBizSel'); if (!sel) return;
+    var keep = sel.value;
+    sel.innerHTML = '';
+    var any = false;
+    (eseBuilt || []).forEach(function (b) {
+      if (b && b.place) { var op = document.createElement('option'); op.value = b.place.room; op.textContent = b.place.est; sel.appendChild(op); any = true; }
+    });
+    if (keep) sel.value = keep;
+    sel.disabled = !any;
+    var note = $('gcBizNote');
+    if (note) note.textContent = any ? '' : 'No businesses in your history yet — when you visit a Point of Work business, it shows up here.';
+    var btn = $('gcBuyBtn'); if (btn) btn.disabled = !any;
+  }
+  function gcShowPay(place, rec, href) {
+    var pz = $('gcPayZone'); if (!pz) return;
+    pz.innerHTML = '';
+    var p = document.createElement('p');
+    p.className = 'fineprint'; p.style.margin = '.5rem 0 0';
+    p.textContent = 'Order #' + rec.n + ' at ' + place.est + ' — pay ' + money(rec.total) + ' to ' + place.est + ' directly on their own payment page. POW never sees your card. As soon as the payment lands, the gift card appears in ' + (String(rec.forName).toLowerCase() === myEmail ? 'your wallet below' : rec.forName + '\'s wallet') + '.';
+    pz.appendChild(p);
+    var a = document.createElement('a');
+    a.className = 'btn big'; a.href = href; a.target = '_blank'; a.rel = 'noopener'; a.id = 'gcPayBtn';
+    a.textContent = '💳 PAY ' + money(rec.total);
+    pz.appendChild(a);
+  }
+  function gcBuy() {
+    if (gcBuying) return;
+    var sel = $('gcBizSel'), room = sel ? sel.value : '';
+    var biz = null;
+    (eseBuilt || []).forEach(function (b) { if (b && b.place && b.place.room === room) biz = b; });
+    if (!biz) { gcSetStatus('Pick a business you have visited first.'); return; }
+    var amtInp = $('gcAmt'), amt = Math.floor(Number(amtInp ? amtInp.value : 0) || 0);
+    if (!(amt >= GC_GIFT_MIN_USD)) { gcSetStatus('Gift cards start at ' + money(GC_GIFT_MIN_USD) + ' — whole dollars.'); return; }
+    var toInp = $('gcTo'), to = trim(toInp ? toInp.value : '').toLowerCase();
+    if (to && to.indexOf('@') < 1) { gcSetStatus('That recipient email does not look right — check it, or leave it blank to gift yourself.'); return; }
+    var recip = to || myEmail;
+    var noteInp = $('gcNote'), note = trim(noteInp ? noteInp.value : '').slice(0, 120);
+    var place = biz.place;
+    gcBuying = true;
+    var btn = $('gcBuyBtn'); if (btn) btn.disabled = true;
+    gcSetStatus('Reading ' + place.est + '…');
+    var pz = $('gcPayZone'); if (pz) pz.innerHTML = '';
+    fetchRoom(place.room, 800).then(function (rows) {
+      var st = gcSettingsOf(rows || []);
+      var href = st ? gcPayHref(st, amt) : '';
+      if (!st || !trim(st.sqLink) || !href) {
+        gcBuying = false; if (btn) btn.disabled = false;
+        gcSetStatus('This business hasn\'t connected a way to pay yet — you can still get a gift card at their counter.');
+        return;
+      }
+      /* the order number, the shop's own way: today's order: count + 1 */
+      var nToday = 0, tk = new Date().toDateString();
+      (rows || []).forEach(function (r) { var o = jparse(r.body, 'order:'); if (o && o.at && new Date(o.at).toDateString() === tk) nToday++; });
+      var oid = 'o' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);   /* the shop's own order id shape */
+      var rec = { v: 2, id: oid, n: nToday + 1, items: [{ n: '🎁 Gift card', name: '🎁 Gift card', price: amt, qty: 1 }], subtotal: amt, taxRate: 0, tax: 0, total: amt, forName: recip, note: ('Gift card for ' + recip) + (note ? ' · ' + note : ''), cust: { email: myEmail }, by: myEmail, at: Date.now(), via: 'giftcard' };
+      insertMsg(place.room, 'order:' + JSON.stringify(rec), function (row) {
+        gcBuying = false; if (btn) btn.disabled = false;
+        if (!row) { gcSetStatus('The order could not be written — check your connection and try again. Nothing was charged.'); return; }
+        gcSetStatus('');
+        gcShowPay(place, rec, href);
+        /* the fresh order stands in my open tabs right away */
+        fetchRoom(place.room, 500).then(function (r2) {
+          for (var i = 0; i < eseBuilt.length; i++) if (eseBuilt[i].place.room === place.room) eseBuilt[i] = buildPlace(place, r2 || []);
+          renderHome(eseBuilt.filter(Boolean));
+          renderEse(null);
+        });
+      });
+    }, function () {
+      gcBuying = false; if (btn) btn.disabled = false;
+      gcSetStatus('The business could not be read — check your connection and try again.');
+    });
+  }
+  /* a fresh GIFT- code from the register's own alphabet — the
+     eseGiftCode walk with the manager-minted prefix */
+  function gcGiftCode(taken) {
+    for (var t = 0; t < 40; t++) {
+      var c = '';
+      for (var i = 0; i < 6; i++) c += ESE_GIFT_ALPHABET.charAt(Math.floor(Math.random() * ESE_GIFT_ALPHABET.length));
+      var code = 'GIFT-' + c;
+      if (!taken[code]) return code;
+    }
+    return null;
+  }
+  /* mint-on-paid — called from buildPlace on every room read. For
+     each of MY gift-card purchase orders with a standing pay: record
+     (the pay: oid is the order's room row id — the join buildPlace
+     and the register both use; a pay: naming the order's own id is
+     honored too) and no gift: record yet carrying paidOid for it,
+     write exactly one gift: record. The paidOid check against the
+     room's own records makes it idempotent across reloads; the busy
+     and done marks make it idempotent inside this page session. */
+  function gcMintPaid(place, rows, giftRecs) {
+    if (!me || !myEmail || !place || !rows) return;
+    var payOids = {};
+    (rows || []).forEach(function (r) { var p = parsePay(r.body); if (p) payOids[String(p.oid)] = 1; });
+    var mintedFor = {};
+    (giftRecs || []).forEach(function (g) { if (g && g.paidOid != null) mintedFor[String(g.paidOid)] = 1; });
+    (rows || []).forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o || o.via !== 'giftcard') return;
+      if (String(o.by || '').toLowerCase() !== myEmail) return;
+      var rid = String(r.id);
+      if (!(payOids[rid] || (o.id && payOids[String(o.id)]))) return;   /* no standing pay: — not paid yet, no card */
+      if (mintedFor[rid] || (o.id && mintedFor[String(o.id)])) return;  /* the card already stands */
+      var key = place.room + '|' + rid;
+      if (gcMintBusy[key] || gcMintDone[key]) return;
+      var amt = round2(Number(o.total) || Number(o.subtotal) || 0);
+      if (!(amt > 0)) return;
+      var recip = trim(o.forName || (o.cust && o.cust.email) || '').toLowerCase();
+      if (!recip) return;
+      var taken = {};
+      (giftRecs || []).forEach(function (g) { if (g && g.code) taken[g.code] = 1; });
+      var code = gcGiftCode(taken);
+      if (!code) return;
+      gcMintBusy[key] = 1;
+      var rec = { v: 1, code: code, amt: amt, usd: amt, biz: place.est, wp: slug(place.channel), email: recip, by: myEmail, reason: 'Gift card purchase', paidOid: rid, at: new Date().toISOString(), redeemed: 0 };
+      insertMsg(place.room, 'gift:' + JSON.stringify(rec), function (row) {
+        gcMintBusy[key] = 0;
+        if (!row) return;   /* the write failed — a later room read tries again, nothing was faked */
+        gcMintDone[key] = 1;
+        /* the card stands — rebuild this place so the wallet shows it now */
+        fetchRoom(place.room, 500).then(function (r2) {
+          for (var i = 0; i < eseBuilt.length; i++) if (eseBuilt[i].place.room === place.room) eseBuilt[i] = buildPlace(place, r2 || []);
+          renderEse(null);
+        });
+      });
+    });
+  }
+  window.__powGiftBuy = { buy: gcBuy, syncPicker: gcSyncPicker, payHref: gcPayHref, parseSettings: gcParseSettings, mintPaid: gcMintPaid, setAmt: gcSetAmt };
+  /* POW-GIFTBUY-END */
 
   /* ---------- the profile record — written once, on first sign-in ---------- */
   function ensureProfile(phoneArg, after) {
@@ -1003,6 +1222,10 @@ html.light.pow-fs body{background:#ffffff}
     }, function () { setStatus('cuLoginStatus', 'The reset email did not go out — check your connection and try once more.'); });
   });
   $('eseGiftBtn').addEventListener('click', eseBuyGift);
+  var gcBuyBtnEl = $('gcBuyBtn'); if (gcBuyBtnEl) gcBuyBtnEl.addEventListener('click', gcBuy);
+  var gcAmt5El = $('gcAmt5'); if (gcAmt5El) gcAmt5El.addEventListener('click', function () { gcSetAmt(5); });
+  var gcAmt10El = $('gcAmt10'); if (gcAmt10El) gcAmt10El.addEventListener('click', function () { gcSetAmt(10); });
+  var gcAmt25El = $('gcAmt25'); if (gcAmt25El) gcAmt25El.addEventListener('click', function () { gcSetAmt(25); });
   $('eseUsdAmt').addEventListener('input', eseCostPreview);
   $('cuSignOut').addEventListener('click', function () {
     if (sb) sb.auth.signOut().then(function () { leaveHome(); }, function () { leaveHome(); });
