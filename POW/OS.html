@@ -706,6 +706,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <a class="tile" href="/pager"><div class="ticon">📟</div><div class="tname">Pager</div><div class="tjob">Tasks and pages</div></a>
     <!-- STORE: the desktop's one store door — it opens the Store POS register (migrated Dec 7, 2026, Trevor's order: the store tile IS the store POS; the Store room stands behind the register's own lead door). It stands third-to-last: About POW second-to-last, the Settings tile last (Trevor, Dec 8, 2026, 16:06 CT). -->
     <a class="tile" id="tile-store" href="/store-pos"><div class="ticon">🛍️</div><div class="tname">STORE</div><div class="tjob">Products — in stock, ready to reorder</div></a>
+    <!-- CHECKLISTS (Trevor, Dec 11, 2026): every seat's door — the whole crew checks the day's lists, so no role gate rides the tile; owners and managers edit the lists and assign the runs inside the room, and the Roles Dashboard stands there too. It stands before About POW in the markup: About stays second-to-last and Settings last (Dec 8, 2026, 16:06 CT) — every shaping path on this page only ever REMOVES tiles, and the pin below re-seats only About and Settings, so this seat is the Checklists tile's seat for good. The small script at the foot of the desktop (before the comms layer) speaks for the tile when a run stands assigned to the signed-in seat. -->
+    <a class="tile" id="tile-checklists" href="/checklists"><div class="ticon">📋</div><div class="tname">Checklists</div><div class="tjob">Opening, midday and closing — checked off daily</div></a>
     <!-- ABOUT POW — SECOND-TO-LAST (Trevor, Dec 8, 2026, 16:06 CT): About stood last by the 15:32 word; the 16:06 word seats the Settings tile after it, so About renders second-to-last and Settings last. Every shaping path on this page only ever REMOVES tiles — the workplace doors map, the scope module, the role gates — none reorders them, so this seat in the markup is the render order; and the pin right below the grid re-seats both tiles at the end whenever the desktop settles, whatever a saved doors list says. A desktop whose set does not carry About never gains it from the pin: the pin moves tiles, it never creates one. -->
     <a class="tile" id="tile-about" href="/pointofwork"><div class="ticon">📃</div><div class="tname">About POW</div><div class="tjob">What POW is</div></a>
     <!-- SETTINGS — THE LAST TILE (Trevor, Dec 8, 2026, 16:06 CT): "a settings tile after about pow." It doors to the Owner desk (/owner) — the one page that carries the ⚙️ Settings modal (the POWST desk): payments, taxes and the workplace settings, tiered by the seat that opens it (owner = all settings; manager = manager settings; employee = their own). No second settings surface is built here: the tile is a door, the modal stays where it lives. It rides the 'owner' door key like the Owner tile (doors match by href), and the seat-tile prefill below carries the workplace to it the same way. -->
@@ -1866,6 +1868,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     { id: 'tile-kitchen', path: '/screen?view=kitchen', kitchen: true },
     { id: 'tile-delivery', path: '/delivery' },
     { id: 'tile-schedule', path: '/schedule' },
+    { id: 'tile-checklists', path: '/checklists' },
     { id: 'tile-scheduler', path: '/scheduler' },
     { id: 'tile-menu', path: '/menu', menu: true }
   ];
@@ -3292,6 +3295,7 @@ label();
     ['inventory', '/inventory'],
     ['store', '/store-pos'],
     ['requests', '/requests'],
+    ['checklists', '/checklists'],
     ['manage', '#powManageCard'],
     ['walkietalkie', '/walkietalkie'], ['pager', '/pager'], ['pointofwork', '/pointofwork']
   ];
@@ -3552,14 +3556,14 @@ label();
     ['database', '/database', 'Employee Database'], ['marketing', '/database#marketing', 'Marketing'],
     ['activity', '/activity', 'Activity'], ['accountant', '/accountant', 'Time Clock (Accountant)'],
     ['reports', '/reports', 'Reports'], ['inventory', '/inventory', 'Inventory'], ['store', '/store-pos', 'Store'],
-    ['requests', '/requests', 'Requests'], ['walkietalkie', '/walkietalkie', 'Walkie Talkie'],
+    ['requests', '/requests', 'Requests'], ['checklists', '/checklists', 'Checklists'], ['walkietalkie', '/walkietalkie', 'Walkie Talkie'],
     ['pager', '/pager', 'Pager'], ['pointofwork', '/pointofwork', 'About POW']
   ];
   var BYHREF = {}, BYKEY = {}, ALLKEYS = [];
   CATALOG.forEach(function (d) { BYHREF[d[1]] = d[0]; BYKEY[d[0]] = d; ALLKEYS.push(d[0]); });
   /* Trevor's default employee set — twelve door keys; the thirteenth
      named door, the time clock, rides the Dashboard (see the header). */
-  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'host', 'kitchen', 'delivery', 'schedule', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager', 'settings'];  /* + Settings (Dec 6, 2026): a member's own account door stands in the default set too */
+  var EMP_DEFAULT = ['dashboard', 'taskdash', 'badge', 'earnings', 'pos', 'host', 'kitchen', 'delivery', 'schedule', 'checklists', 'menu', 'pay', 'magic', 'reports', 'inventory', 'requests', 'walkietalkie', 'pager', 'settings'];  /* + Checklists (Dec 11, 2026): every seat checks the day's lists, so the door stands in the default set like Schedule's */  /* + Settings (Dec 6, 2026): a member's own account door stands in the default set too */
 
   /* ---------- the session (the login-scoped identity) ---------- */
   var SES = null;
@@ -5019,6 +5023,134 @@ html.light #powSupportMissing{background:#fff;color:#000}
 })();
 </script>
 
+
+<script>
+/* ===== 📋 CHECKLISTS — the tile's own word (Dec 11, 2026) =====
+   A small read over the signed-in business's checklists room: when
+   one of today's runs stands assigned to this seat — by name, or by
+   a role this seat holds (its position on its powlogin: record, or a
+   station on one of today's shifts) — and is not yet complete, the
+   Checklists tile's job line says so. Fail-silent throughout: any
+   miss leaves the tile's standing words untouched. Nothing here
+   writes; the room itself is /checklists' own. */
+(function () {
+  'use strict';
+  var tile = document.getElementById('tile-checklists');
+  if (!tile) return;
+  var job = tile.querySelector('.tjob');
+  if (!job) return;
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+  function todayKey() {
+    try {
+      var parts = new Intl.DateTimeFormat('en-US', { timeZone: 'America/Chicago', year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(new Date()), y = '', m = '', dd = '';
+      for (var i = 0; i < parts.length; i++) { if (parts[i].type === 'year') y = parts[i].value; else if (parts[i].type === 'month') m = parts[i].value; else if (parts[i].type === 'day') dd = parts[i].value; }
+      if (y) return y + '-' + m + '-' + dd;
+    } catch (e) {}
+    var d = new Date(); return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+  var STARTER_IDS = {
+    opening: ['o1', 'o2', 'o3', 'o4', 'o5'],
+    midday: ['m1', 'm2', 'm3', 'm4', 'm5'],
+    closing: ['c1', 'c2', 'c3', 'c4', 'c5', 'c6']
+  };
+  var SES = null;
+  try { SES = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); } catch (e) {}
+  var mySlug = SES ? (SES.entitySlug || (SES.entity ? slug(SES.entity) : '')) : '';
+  var kits = [];
+  try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(r)) kits = r; } catch (e) {}
+  var kit = null;
+  kits.forEach(function (k) {
+    if (kit) return;
+    var est = k.est || k.name || '', ch = k.channel || k.name || k.est || '';
+    if (!mySlug || slug(est) === mySlug || slug(ch) === mySlug) kit = k;
+  });
+  if (!kit && kits.length) kit = kits[kits.length - 1];
+  if (!kit) return;
+  var channel = kit.channel || kit.name || kit.est || '';
+  var chkRoomName = 'checklists:' + slug(channel) + ':' + trim(kit.code);
+  var ordRoomName = 'orders:' + slug(channel) + ':' + trim(kit.code);
+  if (!(window.supabase && window.supabase.createClient)) return;
+  var sb = null;
+  try { sb = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz'); } catch (e) { return; }
+  if (!sb) return;
+  function fetchRoom(r, limit) {
+    return sb.from('chat_messages').select('body').eq('room', r).order('created_at', { ascending: false }).limit(limit)
+      .then(function (x) { return (x && x.data) || []; }, function () { return []; });
+  }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  sb.auth.getSession().then(function (res) {
+    var sess = res && res.data ? res.data.session : null;
+    if (!sess || !sess.user) return;
+    var me = sess.user;
+    return fetchRoom('pow:logins', 800).then(function (loginRows) {
+      var myHero = '', myRole = '';
+      for (var i = 0; i < loginRows.length; i++) {
+        var o = jparse(loginRows[i].body, 'powlogin:');
+        if (o && String(o.uid) === String(me.id)) {
+          var s = String(o.entitySlug || (o.entity ? slug(o.entity) : ''));
+          if (!myHero) myHero = String(o.hero || '');
+          if (s === slug(kit.est || '') || s === slug(channel)) { myRole = String(o.role || ''); break; }
+        }
+      }
+      if (!myHero) return;
+      return Promise.all([fetchRoom(chkRoomName, 400), fetchRoom(ordRoomName, 400)]).then(function (rs) {
+        var day = todayKey();
+        var myKeys = {};
+        if (myRole) myKeys[myRole] = 1;
+        /* my stations today, from the Schedule's own shift: records */
+        var decided = {}, shifts = {};
+        rs[1].forEach(function (row) {
+          var d = jparse(row.body, 'shift-del:');
+          if (d && d.id && !(d.id in decided)) { decided[d.id] = 1; return; }
+          var s = jparse(row.body, 'shift:');
+          if (s && s.id && !(s.id in decided)) { decided[s.id] = 1; shifts[s.id] = s; }
+        });
+        Object.keys(shifts).forEach(function (id) {
+          var s = shifts[id];
+          if (s.day === day && s.hero && sameName(s.hero, myHero) && trim(s.station)) myKeys[slug(s.station)] = 1;
+        });
+        /* today's assignments + checks + list definitions */
+        var assigns = {}, checks = {}, lists = {}, dels = {};
+        rs[0].forEach(function (row) {
+          var a = jparse(row.body, 'chkassign:');
+          if (a && a.list && a.day === day && !(a.list in assigns)) { assigns[a.list] = a; return; }
+          var c = jparse(row.body, 'chk:');
+          if (c && c.list && c.day === day) { var k = c.list + '|' + c.item; if (!(k in checks)) checks[k] = c; return; }
+          var dl = jparse(row.body, 'chklist-del:');
+          if (dl && dl.id && !(dl.id in lists) && !(dl.id in dels)) { dels[dl.id] = 1; return; }
+          var l = jparse(row.body, 'chklist:');
+          if (l && l.id && Array.isArray(l.items) && !(l.id in lists) && !(l.id in dels)) lists[l.id] = l;
+        });
+        function itemIds(runId) {
+          var phase = runId.split(':').pop();
+          if (lists[runId]) return lists[runId].items.map(function (it) { return it.id; });
+          var gId = 'general:' + phase;
+          if (lists[gId]) return lists[gId].items.map(function (it) { return it.id; });
+          return STARTER_IDS[phase] || [];
+        }
+        var mine = 0, open = 0;
+        Object.keys(assigns).forEach(function (runId) {
+          var a = assigns[runId];
+          var forMe = (a.hero && sameName(a.hero, myHero)) || (a.role && myKeys[a.role]);
+          if (!forMe) return;
+          mine++;
+          var ids = itemIds(runId), done = 0;
+          ids.forEach(function (iid) { var c = checks[runId + '|' + iid]; if (c && c.done) done++; });
+          if (!(ids.length && done === ids.length)) open++;
+        });
+        if (!mine) return;
+        job.textContent = open ? ('⭐ ' + open + (open === 1 ? ' list' : ' lists') + ' assigned to you today') : '✅ Your assigned lists are complete today';
+      });
+    });
+  }).catch(function () {});
+})();
+</script>
 
 <!-- POW-COMMSLAYER-START · POW COMMS LAYER 1.0 · Dec 6, 2026 — Trevor's design (voice, Dec 6, 09:44–09:46 CT):
      the walkie-talkie CARRIES with the signed-in crew member through the whole site on their station —
