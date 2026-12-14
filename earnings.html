@@ -510,22 +510,8 @@ function fetchRoom(room, limit) {
    income-tax percentage (payset:, default 12) — the honesty line rides
    wherever the estimate shows. An employee's browser renders ONLY their
    own lines; the crew table is built only for owner/manager seats.
-   ===== POW-ESE-BONUS (Trevor, Dec 5, 2026): "Option to also pay staff
-   with ESE coin on top of negotiated wage of pay." The owner — and a
-   manager, for employees — may add an OPTIONAL 🪙 ESE bonus on top of a member's negotiated wage — a bonus,
-   never a replacement: the cash wage stays whole, always, and the wage
-   math never sees ESE. The bonus rides the SAME payrate: record as two
-   additive fields (eseBonus in ESE, 3-decimal precision; eseCadence
-   "shift"|"week") — absent or 0 means no bonus and behavior is
-   unchanged. Crediting is the owner's tap ("🪙 Credit ESE bonuses"):
-   one ese: ledger record per employee per period lands in the
-   pow:customers room — {email, delta, why:"staff-bonus", wp, period,
-   hero, by, at} — keyed by a period stamp (shift:<sid> per shift,
-   week:<monday> per week) and scanned before writing, so a second tap
-   for the same period never doubles. ESE is a rewards coin inside
-   Point of Work (ExploreShopEat · "Minted by PointOfWork.org" ·
-   1 ESE = $100 of gift-card redemption value in-house); it is NOT cash
-   pay, and the copy says so wherever the bonus shows. ===== */
+   ===== (The ESE staff-bonus layer described here in the Dec 5, 2026
+   build was removed Dec 13, 2026 — Trevor closed the experiment.)  */
 (function () {
   'use strict';
   function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
@@ -608,10 +594,6 @@ function fetchRoom(room, limit) {
     return round2(g);
   }
   var TIPS_LABEL = 'Tips shown untaxed in this estimate (federal No Tax on Tips).';
-  /* POW-ESE-BONUS: ESE amounts carry 3-decimal precision; the law line
-     rides wherever a bonus is set, shown, or credited. */
-  function fmtEse(n) { return String(Math.round(Number(n || 0) * 1000) / 1000); }
-  var ESE_LAW = 'ESE bonuses are on top of wages — never instead of them. ESE is a rewards coin inside Point of Work, redeemable for gift cards; it is not cash pay.';
   var WP_KEY = 'galaWorkplacesV1';
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
@@ -722,8 +704,7 @@ function fetchRoom(room, limit) {
     try {
       var o = JSON.parse(String(body).slice(8));
       if (o && o.hero && typeof o.rate === 'number' && isFinite(o.rate) && o.rate > 0) {
-        var eb = (typeof o.eseBonus === 'number' && isFinite(o.eseBonus) && o.eseBonus > 0) ? Math.round(o.eseBonus * 1000) / 1000 : 0;
-        return { hero: String(o.hero), kind: (o.kind === 'salary' ? 'salary' : 'hourly'), rate: o.rate, eseBonus: eb, eseCadence: (o.eseCadence === 'shift' ? 'shift' : 'week') };
+        return { hero: String(o.hero), kind: (o.kind === 'salary' ? 'salary' : 'hourly'), rate: o.rate };
       }
     } catch (e) {}
     return null;
@@ -845,7 +826,7 @@ function fetchRoom(room, limit) {
   var seatByUid = {}, seatByKey = {};   /* standing powlogin seats at this workplace, seat-off folded */
   var view = 'week';               /* 'week' | 'month' */
   var people = [], peopleByKey = {};
-  var rateByKey = {};              /* hero key -> {kind, rate, eseBonus, eseCadence} */
+  var rateByKey = {};              /* hero key -> {kind, rate} */
   var rateEditByKey = {};          /* hero key -> true while the owner's rateedit: pick stands */
   var editingIdx = -1;             /* people idx whose rate editor stands open; -1 = none */
   var tagByKey = {};
@@ -972,7 +953,7 @@ function fetchRoom(room, limit) {
       var pr = parsePayRate(r.body);
       if (!pr) return;
       var k = pr.hero.toLowerCase();
-      if (!rateByKey[k]) rateByKey[k] = { kind: pr.kind, rate: pr.rate, eseBonus: pr.eseBonus || 0, eseCadence: pr.eseCadence || 'week' };
+      if (!rateByKey[k]) rateByKey[k] = { kind: pr.kind, rate: pr.rate };
     });
     /* the owner's rate-edit picks: newest rateedit: per hero stands */
     rateEditByKey = {};
@@ -1132,13 +1113,6 @@ function fetchRoom(room, limit) {
         h += '<p class="fineprint" style="margin:.55rem 0 0">' + HONEST + '</p>';
       }
     })();
-    /* POW-ESE-BONUS: my ESE bonus — its own line, apart from wages and
-       apart from tips; the wage estimate above never includes it. */
-    if (f.rate && f.rate.eseBonus > 0) {
-      h += '<h3 style="margin-top:1rem">🪙 ESE bonus</h3>';
-      h += '<p class="shiftline">🪙 ESE bonus: +' + fmtEse(f.rate.eseBonus) + ' ESE ' + (f.rate.eseCadence === 'shift' ? 'per shift' : 'per week') + ' · Minted by PointOfWork.org</p>';
-      h += '<p class="fineprint" style="margin:.35rem 0 0">Worth ' + money(round2(f.rate.eseBonus * 100)) + ' in gift cards — gift-card value, not cash pay. ' + ESE_LAW + '</p>';
-    }
     h += '<h3 style="margin-top:1rem">My shifts in this window</h3>';
     if (!f.lines.length) h += '<p class="empty">No clock records in this window yet.</p>';
     f.lines.forEach(function (s) { h += shiftLineHtml(s, f.rate); });
@@ -1178,8 +1152,7 @@ function fetchRoom(room, limit) {
      anyone on the roster; a manager ONLY while the owner's standing
      rateedit: pick names them, and then for employees only — never
      the owner's rate, never another manager's, never their own row.
-     The ESE bonus fields ride the same permission, since they ride
-     the same form and record. The income-tax estimate % below stays
+     The income-tax estimate % below stays
      the owner's alone. The check runs in the write path itself
      (saveRate / saveRateGrant), not just in what the card renders. */
   function isMyRow(p) {
@@ -1242,17 +1215,9 @@ function fetchRoom(room, limit) {
       h += '<input type="number" id="earnRateInp-' + p.idx + '" class="f-price" min="0" step="0.01" placeholder="' + (rt && rt.kind === 'salary' ? 'Yearly salary $' : 'Rate $ / hour') + '" value="' + (rt ? String(rt.rate) : '') + '">';
       h += '<button class="btn small" type="button" data-earn-save="' + p.idx + '">💾 Save rate</button>';
       h += '<button class="btn small ghost" type="button" data-earn-cancel="1">Cancel</button></div>';
-      h += '<div class="addrow" style="margin:.35rem 0 .8rem"><input type="number" id="earnEseInp-' + p.idx + '" class="f-price" min="0" step="0.001" placeholder="🪙 ESE bonus (optional)" value="' + (rt && rt.eseBonus > 0 ? String(rt.eseBonus) : '') + '">';
-      h += '<select id="earnEseCad-' + p.idx + '" class="f-price"><option value="week"' + (rt && rt.eseCadence === 'week' ? ' selected' : '') + '>🪙 ESE per week</option><option value="shift"' + (rt && rt.eseCadence === 'shift' ? ' selected' : '') + '>🪙 ESE per shift</option></select></div>';
       }
     });
     if (!people.length) h = '<p class="empty">No crew on the roster yet — rates land here once the crew stands up.</p>';
-    if (people.length && mySeat === 'owner') {
-      h += '<h3 style="margin-top:1.1rem">🪙 ESE staff bonuses</h3>';
-      h += '<p class="fineprint" style="margin-top:0">' + ESE_LAW + ' Set a bonus beside a member\'s rate above, then credit it here — one ledger record per member per period (per shift, or per week of the window above), into the ESE ledger at <span class="mono">pow:customers</span>. A member with no email on their POW login cannot be credited and is named, never skipped in silence.</p>';
-      h += '<button class="btn small" type="button" data-earn-ese-credit="1">🪙 Credit ESE bonuses</button>';
-      h += '<div id="earnEseOut" style="margin-top:.35rem"></div>';
-    }
     $('earnRates').innerHTML = h;
     /* the income-tax estimate % stays the owner's alone — Trevor approved
        rates only — so a manager's card never renders the control. */
@@ -1287,22 +1252,12 @@ function fetchRoom(room, limit) {
     var val = inp ? Number(inp.value) : NaN;
     if (!isFinite(val) || val <= 0) { note.textContent = 'Enter the rate as a number above zero — dollars per ' + (kind === 'salary' ? 'year' : 'hour') + '.'; return; }
     val = round2(val);
-    /* POW-ESE-BONUS: the bonus rides the same record — blank means no
-       bonus (0), and the wage above is untouched either way. */
-    var eseInp = $('earnEseInp-' + idx), eseCadEl = $('earnEseCad-' + idx);
-    var eseVal = 0;
-    if (eseInp && trim(eseInp.value) !== '') {
-      eseVal = Number(eseInp.value);
-      if (!isFinite(eseVal) || eseVal < 0) { note.textContent = 'The ESE bonus must be zero or more — a number of ESE, up to 3 decimals (e.g. 0.05).'; return; }
-      eseVal = Math.round(eseVal * 1000) / 1000;
-    }
-    var eseCadence = (eseCadEl && eseCadEl.value === 'shift') ? 'shift' : 'week';
-    var body = 'payrate:' + JSON.stringify({ v: 1, hero: p.hero, kind: kind, rate: val, eseBonus: eseVal, eseCadence: eseCadence, by: myName, at: Date.now() });
+    var body = 'payrate:' + JSON.stringify({ v: 1, hero: p.hero, kind: kind, rate: val, by: myName, at: Date.now() });
     note.textContent = 'Saving…';
     insertMsg(ordersRoom(cur), body, function (row) {
       if (!row) { note.textContent = 'The save did not land — check the connection and try again.'; return; }
       editingIdx = -1;
-      afterWrite(row, body, note, '✓ Rate set: ' + personName(p) + ' — ' + (kind === 'salary' ? money(val) + ' / year (salary)' : money(val) + ' / hour') + (eseVal > 0 ? ' · 🪙 ESE bonus +' + fmtEse(eseVal) + ' ESE ' + (eseCadence === 'shift' ? 'per shift' : 'per week') + ' on top.' : '.'));
+      afterWrite(row, body, note, '✓ Rate set: ' + personName(p) + ' — ' + (kind === 'salary' ? money(val) + ' / year (salary)' : money(val) + ' / hour') + '.');
     });
   }
   function savePayset() {
@@ -1317,93 +1272,6 @@ function fetchRoom(room, limit) {
     insertMsg(ordersRoom(cur), body, function (row) {
       if (!row) { note.textContent = 'The save did not land — check the connection and try again.'; return; }
       afterWrite(row, body, note, '✓ Income-tax estimate set: ' + String(val) + '% for the whole workplace.');
-    });
-  }
-
-  /* ---------- POW-ESE-BONUS crediting (owner's tap only) ----------
-     The ledger is the ese: records in the pow:customers room:
-     {email, delta, why:"staff-bonus", wp, period, hero, by, at}.
-     Every period carries its own key — shift:<sid> for a per-shift
-     bonus, week:<monday> for a per-week bonus — and the room is
-     scanned before writing, so a second tap for the same period is a
-     no-op, never a double. */
-  function parseEse(body) {
-    if (String(body || '').indexOf('ese:') !== 0) return null;
-    try {
-      var o = JSON.parse(String(body).slice(4));
-      if (o && o.email && typeof o.delta === 'number' && isFinite(o.delta)) return o;
-    } catch (e) {}
-    return null;
-  }
-  function mondayOf(dayStr) {
-    var p = String(dayStr || '').split('-');
-    var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
-    d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    return dayKey(d);
-  }
-  function esePeriods(p, rt, r) {
-    var out = [];
-    if (rt.eseCadence === 'shift') {
-      sessionsAll.forEach(function (s) {
-        if (s.key === p.key && s.closed && s.day >= r.from && s.day <= r.to) out.push({ key: 'shift:' + s.sid, label: 'shift ' + fmtDay(s.day) });
-      });
-    } else {
-      var m = mondayOf(r.from);
-      while (m <= r.to) {
-        out.push({ key: 'week:' + m, label: 'week of ' + fmtDay(m) });
-        var p2 = m.split('-');
-        var d = new Date(Number(p2[0]), Number(p2[1]) - 1, Number(p2[2]));
-        d.setDate(d.getDate() + 7);
-        m = dayKey(d);
-      }
-    }
-    return out;
-  }
-  function creditEseBonuses() {
-    if (mySeat !== 'owner' || !cur) return;
-    var out = $('earnEseOut');
-    if (!out) return;
-    var r = viewRange();
-    var targets = people.filter(function (p) { var rt = rateByKey[p.key]; return rt && rt.eseBonus > 0; });
-    if (!targets.length) { out.innerHTML = '<p class="fineprint" style="margin:.25rem 0 0">No ESE bonuses are set yet — add one beside a member\'s rate above, save it, then credit.</p>'; return; }
-    out.innerHTML = '<p class="fineprint" style="margin:.25rem 0 0">Crediting…</p>';
-    fetchRoom('pow:customers', 2000).then(function (rows) {
-      var seen = {};
-      rows.forEach(function (row) {
-        var o = parseEse(row.body);
-        if (o && o.why === 'staff-bonus') seen[String(o.email).toLowerCase() + '|' + String(o.period || '') + '|' + String(o.wp || '')] = true;
-      });
-      var wpSlug = slug(kitChannel(cur));
-      var jobs = [], lines = [];
-      targets.forEach(function (p) {
-        var rt = rateByKey[p.key];
-        var email = emailByKey[p.key] || '';
-        if (!email) { lines.push(esc(personName(p)) + ' — no email on file — bonus not credited.'); return; }
-        var periods = esePeriods(p, rt, r), made = 0, already = 0;
-        periods.forEach(function (per) {
-          var k = email.toLowerCase() + '|' + per.key + '|' + wpSlug;
-          if (seen[k]) { already++; return; }
-          seen[k] = true; made++;
-          jobs.push({ rec: { email: email, delta: rt.eseBonus, why: 'staff-bonus', wp: wpSlug, period: per.key, hero: p.hero, by: myName, at: Date.now() } });
-        });
-        if (made) lines.push(esc(personName(p)) + ' — +' + fmtEse(rt.eseBonus * made) + ' ESE credited (' + made + (made === 1 ? ' period' : ' periods') + ' · ' + (rt.eseCadence === 'shift' ? 'per shift' : 'per week') + ').');
-        if (already && !made) lines.push(esc(personName(p)) + ' — already credited for this period; nothing doubled.');
-        else if (already) lines.push(esc(personName(p)) + ' — ' + already + (already === 1 ? ' period was' : ' periods were') + ' already credited and left alone.');
-        if (!periods.length) lines.push(esc(personName(p)) + ' — no ' + (rt.eseCadence === 'shift' ? 'closed shifts' : 'weeks') + ' in this window to credit.');
-      });
-      var chain = Promise.resolve(1), failed = 0;
-      jobs.forEach(function (j) {
-        chain = chain.then(function () {
-          return new Promise(function (res) {
-            insertMsg('pow:customers', 'ese:' + JSON.stringify(j.rec), function (row) { if (!row) failed++; res(1); });
-          });
-        });
-      });
-      chain.then(function () {
-        var html = lines.map(function (l) { return '<p class="fineprint" style="margin:.25rem 0 0">' + l + '</p>'; }).join('');
-        if (failed) html += '<p class="fineprint" style="margin:.25rem 0 0">' + failed + ' credit(s) did not land — check the connection and tap again; credits already written are never doubled.</p>';
-        out.innerHTML = html || '<p class="fineprint" style="margin:.25rem 0 0">Nothing to credit.</p>';
-      });
     });
   }
 
@@ -1474,7 +1342,6 @@ function fetchRoom(room, limit) {
     var sv = t.getAttribute('data-earn-save');
     if (sv !== null && sv !== undefined && sv !== '') { saveRate(Number(sv)); return; }
     if (t.getAttribute('data-earn-payset')) { savePayset(); return; }
-    if (t.getAttribute('data-earn-ese-credit')) { creditEseBonuses(); }
   });
 
   bootCore(function () { markView(); fillSelect(); });
