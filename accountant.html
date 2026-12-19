@@ -699,7 +699,7 @@ function fetchRoom(room, limit) {
       var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : dayKey(new Date(inMs));
       var sid = Number(o.sid);
       if (isNaN(sid) || !sid) sid = inMs;
-      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid, edit: (o.edit && typeof o.edit === 'object' && o.edit.by) ? { by: String(o.edit.by) } : null };
     } } catch (e) {}
     return null;
   }
@@ -773,11 +773,15 @@ function fetchRoom(room, limit) {
   }
 
   /* Clock records group by shift — (hero, sid): rows arrive newest-first,
-     so the first record seen per shift is its latest state; an earlier
-     record for the same sid can only move the shift's start earlier.
+     so the first record seen per shift is its latest state. The shift's
+     start: when the chain carries a lead's fix (a record with an edit:
+     note), the LATEST fix record's in stands — a lead's fix fully
+     overrides the punch-in (Trevor, Dec 19, 2026). With no fix in the
+     chain, an earlier record for the same sid can only move the shift's
+     start earlier, exactly as before.
      (The /controls derivation, word for word.) */
   function latestClockRecs() {
-    var byKey = {}, out = [];
+    var byKey = {}, fixByKey = {}, out = [];
     roomRows.forEach(function (r) {
       var c = parseClock(r.body);
       if (!c) return;
@@ -787,6 +791,11 @@ function fetchRoom(room, limit) {
       var prev = byKey[key];
       if (!prev) { byKey[key] = c; out.push(c); }
       else if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    Object.keys(byKey).forEach(function (key) {
+      var f = fixByKey[key];
+      if (f) { byKey[key].in = f.in; byKey[key].day = f.day; }
     });
     return out;
   }
@@ -1088,10 +1097,12 @@ function fetchRoom(room, limit) {
   }
   /* The (hero, sid) grouping of latestClockRecs above, word for word —
      rows arrive newest-first, the first record per shift is its latest
-     state, an earlier record can only move the shift's start earlier —
-     keeping the manager-fix edit mark as well. */
+     state; the LATEST fix record's in stands when the chain carries a
+     fix (a lead's fix fully overrides the punch-in, Trevor, Dec 19,
+     2026), and with no fix an earlier record can only move the shift's
+     start earlier — keeping the manager-fix edit mark as well. */
   function tcSessionsAll() {
-    var byKey = {}, out = [];
+    var byKey = {}, fixByKey = {}, out = [];
     roomRows.forEach(function (r) {
       var c = tcParseClockFull(r.body);
       if (!c) return;
@@ -1104,6 +1115,11 @@ function fetchRoom(room, limit) {
         if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
         if (!prev.edit && c.edit) prev.edit = c.edit;
       }
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    Object.keys(byKey).forEach(function (key) {
+      var f = fixByKey[key];
+      if (f) { byKey[key].in = f.in; byKey[key].day = f.day; }
     });
     return out;
   }
@@ -2159,13 +2175,16 @@ function fetchRoom(room, limit) {
            one to fix, not to double.
      Hours pick both writes up with no reader changes: every reader
      groups the chain by hero + sid and takes the newest record's
-     word for the out and the edit mark. The one standing caveat of
-     the family's derivation (the /controls rule, word for word in
-     latestClockRecs above) is that an earlier record can only move
-     a shift's start EARLIER: a fix that moves a punch-in later is
-     written and marked, and the hours keep the earliest recorded
-     in. A forgotten punch-in has no earlier record — the add above
-     is its whole chain, and it counts in full. */
+     word for the out and the edit mark. And the start: on Trevor's
+     Dec 19, 2026 word — "make a lead's fix fully override the
+     punch-in time" — the family's derivation (the /controls rule,
+     word for word in latestClockRecs above) now stands the LATEST
+     fix record's in as the shift's start whenever the chain
+     carries a fix, so a fix that moves a punch-in later counts
+     from the fixed time; with no fix in the chain, an earlier
+     record can only move a shift's start EARLIER, as before. A
+     forgotten punch-in has no earlier record — the add above is
+     its whole chain, and it counts in full. */
   var tcaMsg = '', tcaBusy = false, tcaSig = null;
 
   /* The crew the view assembled, as one list (the rate desk's

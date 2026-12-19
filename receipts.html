@@ -1577,11 +1577,22 @@ function fetchRoom(room, limit) {
       var g = eodParseGift(r.body);
       if (g && rowDay(g.at || r.created_at) === day) { giftCount++; giftTotal = round2(giftTotal + (Number(g.amt) || 0)); }
     });
-    /* crew hours — the time clock's own rule */
-    var latestClock = {};
+    /* crew hours — the time clock's own rule: a lead's fix in the chain
+       fully overrides the punch-in (the LATEST fix record's in); with no
+       fix, the earliest recorded in stands (Trevor, Dec 19, 2026) */
+    var latestClock = {}, fixByKey = {}, baseByKey = {};
     rows.forEach(function (r) {
       var c = eodParseClock(r.body);
-      if (c && c.day === day) { var k = c.hero + '|' + c.sid; if (!latestClock[k]) latestClock[k] = c; }
+      if (c && c.day === day) {
+        var k = c.hero + '|' + c.sid;
+        if (!latestClock[k]) latestClock[k] = c;
+        if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+        if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+      }
+    });
+    Object.keys(latestClock).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latestClock[k].in = w.in; latestClock[k].day = w.day; }
     });
     /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid layers over the base
        record — the corrected times are what the day's crew hours pay on,

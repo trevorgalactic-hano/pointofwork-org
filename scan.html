@@ -636,10 +636,20 @@ function fetchRoom(room, limit) {
      an open shift is on the clock, an open break on that shift is a break. */
   function heroClockState(hero) {
     var today = dayStr(Date.now());
-    var latest = {};
+    var latest = {}, fixBySid = {}, baseBySid = {};
     roomRows.forEach(function (r) {
       var c = parseClock(r.body);
-      if (c && c.hero === hero && c.day === today && !latest[c.sid]) latest[c.sid] = c;
+      if (!c || c.hero !== hero || c.day !== today) return;
+      if (!latest[c.sid]) latest[c.sid] = c;
+      if (!baseBySid[c.sid] || c.in < baseBySid[c.sid].in) baseBySid[c.sid] = { in: c.in, day: c.day };
+      if (c.edit && !fixBySid[c.sid]) fixBySid[c.sid] = { in: c.in, day: c.day };
+    });
+    /* the shift's start follows the family's rule: a lead's fix in the
+       chain fully overrides the punch-in (the latest fix record's in);
+       with no fix, the earliest recorded in (Trevor, Dec 19, 2026) */
+    Object.keys(latest).forEach(function (sid) {
+      var w = fixBySid[sid] || baseBySid[sid];
+      if (w) { latest[sid].in = w.in; latest[sid].day = w.day; }
     });
     var shifts = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
     var open = null, lastOut = null;

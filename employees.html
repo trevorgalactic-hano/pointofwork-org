@@ -1844,8 +1844,10 @@ function insertMsg(room, body, after) {
      it is read from the workplace's own clock: / break: records in the
      orders room — the records /dashboard writes and /accountant reads,
      grouped the same way (hero + sid; rows arrive newest-first, so the
-     first record per shift is its latest state, and an earlier record
-     can only move the shift's start earlier). A member is ON THE CLOCK
+     first record per shift is its latest state; a lead's fix in the
+     chain fully overrides the punch-in (the latest fix record's in
+     stands), and with no fix an earlier record can only move the
+     shift's start earlier). A member is ON THE CLOCK
      when their latest session has an in and no out; ON BREAK when a
      break start has no matching break end. No location is read, no
      device is watched — we track work, never people. Standing is the
@@ -1863,7 +1865,7 @@ function insertMsg(room, body, after) {
       var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : cbDayKey(new Date(inMs));
       var sid = Number(o.sid);
       if (isNaN(sid) || !sid) sid = inMs;
-      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid, edit: (o.edit && typeof o.edit === 'object' && o.edit.by) ? { by: String(o.edit.by) } : null };
     } } catch (e) {}
     return null;
   }
@@ -1879,7 +1881,7 @@ function insertMsg(room, body, after) {
      Returns the open sessions only, longest-working first, each carrying
      onBreak / breakSince from its break: events. */
   function cbSessions(rows) {
-    var byKey = {}, sessions = [];
+    var byKey = {}, fixByKey = {}, sessions = [];
     (rows || []).forEach(function (r) {
       var c = cbParseClock(r.body);
       if (!c) return;
@@ -1889,6 +1891,14 @@ function insertMsg(room, body, after) {
       var prev = byKey[key];
       if (!prev) { byKey[key] = c; sessions.push(c); }
       else if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       when the chain carries a fix, the LATEST fix record's in is the
+       shift's start; with no fix, the earliest recorded in stands. */
+    Object.keys(byKey).forEach(function (key) {
+      var f = fixByKey[key];
+      if (f) { byKey[key].in = f.in; byKey[key].day = f.day; }
     });
     var brk = {};
     (rows || []).forEach(function (r) {

@@ -643,12 +643,22 @@ function fetchRoom(room, limit) {
 
   function analyze() {
     var today = dayStr(Date.now());
-    var latest = {};
+    var latest = {}, fixByKey = {}, baseByKey = {};
     roomRows.forEach(function (r) {
       var c = parseClock(r.body);
       if (!c || c.day !== today) return;
       var key = c.hero + '|' + c.sid;
       if (!latest[key]) latest[key] = c; /* rows arrive newest-first: first seen is the latest word */
+      if (!baseByKey[key] || c.in < baseByKey[key].in) baseByKey[key] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       a chain carrying an edit: note starts at its LATEST fix record's
+       in; a chain with no fix starts at its earliest recorded in — the
+       /controls rule, so this page reads a shift as the books do. */
+    Object.keys(latest).forEach(function (key) {
+      var w = fixByKey[key] || baseByKey[key];
+      if (w) { latest[key].in = w.in; latest[key].day = w.day; }
     });
     allShifts = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
     myShifts = allShifts.filter(function (c) { return c.hero === myName; });
@@ -757,12 +767,22 @@ function fetchRoom(room, limit) {
           kits.forEach(function (k) { if (slug(k.est) === ss || slug(k.channel) === ss) kit = k; });
           if (!kit) return null;
           return fetchRoom(ordersRoom(kit), 200).then(function (crows) {
-            var latest = {};
+            var latest = {}, fixByKey = {}, baseByKey = {};
             (crows || []).forEach(function (r) {
               var c = parseClock(r && r.body);
               if (!c || c.hero !== (seat.hero || myName)) return;
               var key = c.hero + '|' + c.sid;
               if (!latest[key]) latest[key] = c;
+              if (!baseByKey[key] || c.in < baseByKey[key].in) baseByKey[key] = { in: c.in, day: c.day };
+              if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+            });
+            /* the standing start follows the family's rule: a lead's fix
+               in the chain fully overrides the punch-in (the latest fix
+               record's in); with no fix, the earliest recorded in
+               (Trevor, Dec 19, 2026) */
+            Object.keys(latest).forEach(function (key) {
+              var w = fixByKey[key] || baseByKey[key];
+              if (w) { latest[key].in = w.in; latest[key].day = w.day; }
             });
             for (var kk in latest) { if (latest[kk].out == null) return { name: seat.entity || kit.est, since: latest[kk].in }; }
             return null;

@@ -1958,12 +1958,22 @@ function fetchRoom(room, limit) {
   function fmtElapsedC(ms) { if (ms < 0) ms = 0; var s = Math.floor(ms / 1000), h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60; return h + ':' + pad2c(m) + ':' + pad2c(ss); }
   function fmtHrsC(ms) { if (ms < 0) ms = 0; var mins = Math.round(ms / 60000), h = Math.floor(mins / 60), m = mins % 60; return h > 0 ? (h + 'h ' + m + 'm') : (m + 'm'); }
   function analyzeClock(rows) {
-    var today = todayStr(), latest = {};
+    var today = todayStr(), latest = {}, fixByKey = {}, baseByKey = {};
     (rows || []).forEach(function (r) {
       var c = parseClockRec(r.body);
       if (!c || c.day !== today || c.hero !== myName) return;
       var k = c.hero + '|' + c.sid;
       if (!latest[k]) latest[k] = c; /* rows arrive newest-first: the first seen is the latest word */
+      if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       a chain carrying an edit: note starts at its LATEST fix record's
+       in; a chain with no fix starts at its earliest recorded in — the
+       /controls rule, so this page reads a shift as the books do. */
+    Object.keys(latest).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latest[k].in = w.in; latest[k].day = w.day; }
     });
     clkShifts = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
     clkOpen = null;

@@ -581,7 +581,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   function rebuild(rowsIn) {
     shiftsById = {}; pubsByWeek = {}; sessions = []; schedSecs = null; chgById = {}; chgStatus = {};
-    var decided = {}, sessSeen = {};
+    var decided = {}, sessSeen = {}, sessByKey = {}, sessFix = {}, sessBase = {};
     (rowsIn || []).forEach(function (r) {   /* rows arrive newest-first: the first word per key stands */
       var b = r.body || '';
       if (b.indexOf('shift:') === 0) {
@@ -603,10 +603,20 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
             if (typeof c.sid !== 'number') c.sid = c.in;
             if (c.out != null && typeof c.out !== 'number') c.out = null;
             var key = String(c.hero).toLowerCase() + '|' + c.sid;
-            if (!sessSeen[key]) { sessSeen[key] = 1; sessions.push(c); }
+            if (!sessSeen[key]) { sessSeen[key] = 1; sessByKey[key] = c; sessions.push(c); }
+            if (!sessBase[key] || c.in < sessBase[key].in) sessBase[key] = { in: c.in, day: c.day };
+            if (c.edit && !sessFix[key]) sessFix[key] = { in: c.in, day: c.day };
           }
         } catch (e) {}
       }
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       a chain carrying an edit: note starts at its LATEST fix record's
+       in; a chain with no fix starts at its earliest recorded in — the
+       /controls rule, so the clock's word here matches every other page. */
+    Object.keys(sessByKey).forEach(function (key) {
+      var w = sessFix[key] || sessBase[key];
+      if (w) { sessByKey[key].in = w.in; if (typeof w.day === 'string') sessByKey[key].day = w.day; }
     });
   }
 

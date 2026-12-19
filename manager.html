@@ -1563,12 +1563,14 @@ function insertMsg(room, body, after) {
       /* The clock records: rows arrive newest-first, so the first record
          seen per hero + sid is the latest word on that shift — the same
          reading /login's analyze() makes. Breaks keep every event. */
-      var latest = {}, breaks = {};
+      var latest = {}, breaks = {}, ceFixByKey = {}, ceBaseByKey = {};
       orows.forEach(function (r) {
         var c = ceParseClock(r.body);
         if (c) {
           var ck = String(c.hero).toLowerCase() + '|' + c.sid;
           if (!latest[ck]) latest[ck] = c;
+          if (!ceBaseByKey[ck] || c.in < ceBaseByKey[ck].in) ceBaseByKey[ck] = { in: c.in, day: c.day };
+          if (c.edit && !ceFixByKey[ck]) ceFixByKey[ck] = { in: c.in, day: c.day };
           return;
         }
         var b = ceParseBreak(r.body);
@@ -1576,6 +1578,14 @@ function insertMsg(room, body, after) {
           var bk = String(b.hero).toLowerCase() + '|' + b.sid;
           (breaks[bk] = breaks[bk] || []).push(b);
         }
+      });
+      /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+         a chain carrying an edit: note starts at its LATEST fix record's
+         in; a chain with no fix starts at its earliest recorded in — the
+         /controls rule, so this editor reads a shift as the books do. */
+      Object.keys(latest).forEach(function (ck) {
+        var w = ceFixByKey[ck] || ceBaseByKey[ck];
+        if (w) { latest[ck].in = w.in; latest[ck].day = w.day; }
       });
       ceState.latest = latest;
       ceState.breaks = breaks;

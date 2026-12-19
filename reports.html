@@ -694,13 +694,23 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var empByKey = {}, nextNo = 0;
     recs.forEach(function (e) { var k = e.hero.toLowerCase(); if (!empByKey[k]) empByKey[k] = ++nextNo; });
     var tagByKey = cur ? buildTagMap(loginRows, cur) : {};
-    /* clock sessions: latest record per hero + sid wins */
-    var latestClock = {};
+    /* clock sessions: the latest record per hero + sid is the shift's
+       state; its start follows the family's rule — a lead's fix in the
+       chain fully overrides the punch-in (the LATEST fix record's in),
+       and with no fix the earliest recorded in stands (Trevor, Dec 19,
+       2026 — the /controls rule, so every page reads a shift alike) */
+    var latestClock = {}, fixByKey = {}, baseByKey = {};
     ordRows.forEach(function (r) {
       var c = parseClock(r.body);
       if (!c) return;
       var k = String(c.hero).toLowerCase() + '|' + c.sid;
       if (!latestClock[k]) latestClock[k] = c;
+      if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+    });
+    Object.keys(latestClock).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latestClock[k].in = w.in; latestClock[k].day = w.day; }
     });
     var breaksBySid = {};
     ordRows.forEach(function (r) {

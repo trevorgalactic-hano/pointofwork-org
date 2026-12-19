@@ -404,14 +404,27 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ---------- the answers: figured from the room's records, nothing else ---------- */
   function analyze(rows) {
     var today = dayStr(Date.now());
-    var latestClock = {}, breakLatest = {}, statusByOid = {};
+    var latestClock = {}, breakLatest = {}, statusByOid = {}, fixByKey = {}, baseByKey = {};
     rows.forEach(function (r) {
       var c = parseClock(r.body);
-      if (c && c.day === today) { var k = c.hero + '|' + c.sid; if (!latestClock[k]) latestClock[k] = c; }
+      if (c && c.day === today) {
+        var k = c.hero + '|' + c.sid;
+        if (!latestClock[k]) latestClock[k] = c;
+        if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+        if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+      }
       var b = parseBreak(r.body);
       if (b) { var bk = b.hero + '|' + b.sid; if (!breakLatest[bk]) breakLatest[bk] = b; }
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       a chain carrying an edit: note starts at its LATEST fix record's
+       in; a chain with no fix starts at its earliest recorded in — the
+       /controls rule, so Magic reads a shift as the books do. */
+    Object.keys(latestClock).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latestClock[k].in = w.in; latestClock[k].day = w.day; }
     });
     var shifts = Object.keys(latestClock).map(function (k) { return latestClock[k]; }).sort(function (a, b) { return a.in - b.in; });
     var onClock = [], onBreak = [], worked = [], workedSeen = {};

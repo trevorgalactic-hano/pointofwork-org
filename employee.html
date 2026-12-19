@@ -1325,12 +1325,22 @@ boot();
   }
   function clockBody(rec) { return 'clock:' + JSON.stringify(rec); }
   function analyze(rows) {
-    var today = dayStr(Date.now()), latest = {};
+    var today = dayStr(Date.now()), latest = {}, fixByKey = {}, baseByKey = {};
     (rows || []).forEach(function (r) {
       var c = parseClock(r.body);
       if (!c || c.day !== today || c.hero !== clkHero) return;
       var k = c.hero + '|' + c.sid;
       if (!latest[k]) latest[k] = c; /* rows arrive newest-first: the first seen is the latest word */
+      if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       a chain carrying an edit: note starts at its LATEST fix record's
+       in; a chain with no fix starts at its earliest recorded in — the
+       /controls rule, so this page reads a shift as the books do. */
+    Object.keys(latest).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latest[k].in = w.in; latest[k].day = w.day; }
     });
     clkShifts = Object.keys(latest).map(function (k) { return latest[k]; }).sort(function (a, b) { return a.in - b.in; });
     clkOpen = null;

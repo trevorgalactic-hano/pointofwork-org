@@ -562,7 +562,7 @@ var PowActivity = (function () {
 
     /* the clock: latest record per hero+sid is the shift; every record
        carrying edit: is a fix event by the fixer */
-    var latestClock = {};
+    var latestClock = {}, fixByKey = {}, baseByKey = {};
     ordRows.forEach(function (r) {
       var c = parseClock(r.body);
       if (!c) return;
@@ -575,6 +575,15 @@ var PowActivity = (function () {
       }
       var k = keyOf(c.hero) + '|' + c.sid;
       if (!latestClock[k]) latestClock[k] = c;
+      if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+    });
+    /* the derived start follows the family's rule: a lead's fix in the
+       chain fully overrides the punch-in (the latest fix record's in);
+       with no fix, the earliest recorded in (Trevor, Dec 19, 2026) */
+    Object.keys(latestClock).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latestClock[k].in = w.in; latestClock[k].day = w.day; }
     });
     Object.keys(latestClock).forEach(function (k) {
       var c = latestClock[k];

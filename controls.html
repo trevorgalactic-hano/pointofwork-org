@@ -722,7 +722,7 @@ function fetchRoom(room, limit) {
       var day = (typeof o.day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(o.day)) ? o.day : dayKey(new Date(inMs));
       var sid = Number(o.sid);
       if (isNaN(sid) || !sid) sid = inMs; /* records written before sid: the in-time names the shift */
-      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid };
+      return { hero: String(o.hero || ''), day: day, in: inMs, out: outMs, auto: !!o.auto, sid: sid, edit: (o.edit && typeof o.edit === 'object' && o.edit.by) ? { by: String(o.edit.by) } : null };
     } } catch (e) {}
     return null;
   }
@@ -814,11 +814,15 @@ function fetchRoom(room, limit) {
   function fmtClockTime(ms) { try { return new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
   /* Clock records group by shift — (hero, sid). ordRows arrive newest
      first, so the first record seen per (hero, sid) is the LATEST word on
-     that shift — its state; an earlier record for the same sid is the
-     clock-in itself, and can only move the shift's start earlier. A day
-     may hold two shifts for one hero: both stand, and both count. */
+     that shift — its state. The shift's start: when the chain carries a
+     lead's fix (a record with an edit: note), the LATEST fix record's in
+     stands — a lead's fix fully overrides the punch-in (Trevor, Dec 19,
+     2026). With no fix in the chain, an earlier record for the same sid
+     is the clock-in itself, and can only move the shift's start earlier,
+     exactly as before. A day may hold two shifts for one hero: both
+     stand, and both count. */
   function latestClockRecs() {
-    var byKey = {}, out = [];
+    var byKey = {}, fixByKey = {}, out = [];
     ordRows.forEach(function (r) {
       var c = parseClock(r.body);
       if (!c) return;
@@ -834,6 +838,11 @@ function fetchRoom(room, limit) {
         prev.in = c.in;
         prev.day = c.day;
       }
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    Object.keys(byKey).forEach(function (key) {
+      var f = fixByKey[key];
+      if (f) { byKey[key].in = f.in; byKey[key].day = f.day; }
     });
     return out;
   }

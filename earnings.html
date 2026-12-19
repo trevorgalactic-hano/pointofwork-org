@@ -860,7 +860,7 @@ function fetchRoom(room, limit) {
      record for the same sid can only move the shift's start earlier.
      (The /controls derivation, word for word, via /accountant.) */
   function groupSessions() {
-    var byKey = {}, out = [];
+    var byKey = {}, fixByKey = {}, out = [];
     roomRows.forEach(function (r) {
       var c = parseClockFull(r.body);
       if (!c) return;
@@ -873,6 +873,14 @@ function fetchRoom(room, limit) {
         if (c.in < prev.in) { prev.in = c.in; prev.day = c.day; }
         if (!prev.edit && c.edit) prev.edit = c.edit;
       }
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
+       when the chain carries a fix, the LATEST fix record's in is the
+       shift's start; with no fix, the earliest recorded in stands. */
+    Object.keys(byKey).forEach(function (key) {
+      var f = fixByKey[key];
+      if (f) { byKey[key].in = f.in; byKey[key].day = f.day; }
     });
     /* ✏️ POW-CLOCKEDIT: the latest clockedit: per sid layers over the
        grouped session — the corrected in/out are what hours and pay
