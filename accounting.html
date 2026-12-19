@@ -1,0 +1,571 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<!-- TG-AGE-GATE 1.1.0 -->
+<!-- GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 · E-04 part 1: sign-up guard. Every sb.auth.signUp on the site (/signup, /launch, /training, /work)
+     runs only after this tab answered the age question on /signup with 13 or older. Under 13: no account, final. -->
+<script id="gala-signup-guard-script">
+/* GALA♾️ Age Screen rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-04 sign-up guard. Reads the session-only age band set by the /signup age question
+   (sessionStorage galaAgeBandV1 = "u13" | "13to17" | "18plus"; no birth date is kept anywhere).
+   Wraps supabase.createClient() so auth.signUp() refuses — without any network request —
+   unless the band is 13to17 or 18plus. Under-13 accounts are not offered, ever (Trevor, Dec 3 2026). */
+(function(){
+  'use strict';
+  var KEY='galaAgeBandV1';
+  function band(){ try{ return sessionStorage.getItem(KEY); }catch(e){ return null; } }
+  function mayCreate(){ var b=band(); return b==='13to17'||b==='18plus'; }
+  function refuse(){
+    var onSignup=(location.pathname.replace(/\/+$/,'')==='/signup');
+    return Promise.resolve({data:{user:null,session:null},error:{message: onSignup ?
+      'Please answer the question above first.' :
+      'New accounts start on the Sign Up page at /signup.'}});
+  }
+  function wrapClient(c){
+    try{
+      if(c&&c.auth&&typeof c.auth.signUp==='function'&&!c.auth.__galaAgeGuard){
+        var real=c.auth.signUp.bind(c.auth);
+        c.auth.signUp=function(){ return mayCreate()?real.apply(null,arguments):refuse(); };
+        c.auth.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return c;
+  }
+  function wrapLib(lib){
+    try{
+      if(lib&&typeof lib.createClient==='function'&&!lib.__galaAgeGuard){
+        var cc=lib.createClient;
+        lib.createClient=function(){ return wrapClient(cc.apply(this,arguments)); };
+        lib.__galaAgeGuard=true;
+      }
+    }catch(e){}
+    return lib;
+  }
+  var held=wrapLib(window.supabase);
+  try{
+    Object.defineProperty(window,'supabase',{configurable:false,enumerable:true,
+      get:function(){ return held; }, set:function(v){ held=wrapLib(v); }});
+  }catch(e){}
+  window.GALA_AGE_BAND=function(){ return band(); };
+})();
+</script>
+<script id="pow-theme-init">
+/* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
+   shared by every POW page: DARK is white on black, LIGHT is black on
+   white. Resolution, exactly as the desks run it: a personal choice in
+   powThemeV1 wins; else the workplace's settings: themeDefault (kept in
+   window.__powThemeDefault by the desks that read the settings: record);
+   else dark. Applied as .light on <html>; the palette lives in the
+   pow-theme-light style block at the end of this page's head. */
+(function(){'use strict';
+function powThemeEff(){var t=null;try{t=localStorage.getItem('powThemeV1');}catch(e){}
+if(t==='light'||t==='dark')return t;
+return window.__powThemeDefault==='light'?'light':'dark';}
+function powApplyTheme(){document.documentElement.classList.toggle('light',powThemeEff()==='light');}
+window.__powThemeEff=powThemeEff;window.__powApplyTheme=powApplyTheme;
+powApplyTheme();
+document.addEventListener('DOMContentLoaded',powApplyTheme);
+})();
+</script>
+<style id="gala-child-mode-style">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026 — in child mode the newsletter, chat, Fairy messenger and sign-in doors are not shown */
+html.gala-child-mode #tg-list-popup, html.gala-child-mode #tg-list-form, html.gala-child-mode .tg-list,
+html.gala-child-mode #galaChatWidget, html.gala-child-mode #galaChatPanel,
+html.gala-child-mode #fimwStrip, html.gala-child-mode #fimwPanel, html.gala-child-mode #fimwBtn, html.gala-child-mode #fimwGenieBtn, html.gala-child-mode #fimwGeniePanel,
+html.gala-child-mode a[href="/signin"], html.gala-child-mode a[href="/signup"], html.gala-child-mode a[href="/join"],
+html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?"]{display:none!important}
+
+  .statgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:.7rem;margin-top:.8rem}
+  .stat{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem}
+  .sl{font-size:.72rem;font-weight:700;letter-spacing:.06em;color:var(--dim)}
+  .sv{font-size:1.35rem;font-weight:800;margin-top:.25rem}
+  .tenderline{display:flex;flex-wrap:wrap;gap:.5rem;margin-top:.8rem}
+  .dayrow{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin-top:.4rem}
+  .acctable{width:100%;border-collapse:collapse;font-size:.88rem}
+  .acctable th,.acctable td{border-bottom:1px solid var(--line);padding:.4rem .5rem;text-align:left;vertical-align:top}
+  .acctable th{color:var(--dim);font-size:.74rem;letter-spacing:.05em;text-transform:uppercase}
+  @media print{ .noprint{display:none!important} .card{box-shadow:none} }
+  /* 📅 END OF WEEK close-out — the print sheet carries the report only,
+     black on white, no page furniture (the receipts' printer standard). */
+  #wkPrintSheet{display:none}
+  @media print{
+    html.wk-printing .wrap{display:none!important}
+    html.wk-printing #wkPrintSheet{display:block!important;background:#fff!important;color:#000!important;padding:0}
+    html.wk-printing #wkPrintSheet h2,html.wk-printing #wkPrintSheet h3{color:#000!important}
+    html.wk-printing #wkPrintSheet .stat{background:#fff!important;border:1px solid #000!important}
+    html.wk-printing #wkPrintSheet .stat .sl,html.wk-printing #wkPrintSheet .stat .sv{color:#000!important}
+    html.wk-printing #wkPrintSheet .chip{border:1px solid #000!important;color:#000!important;background:#fff!important}
+    html.wk-printing #wkPrintSheet .acctable th,html.wk-printing #wkPrintSheet .acctable td{border-bottom:1px solid #000!important;color:#000!important}
+    html.wk-printing #wkPrintSheet .fineprint{color:#000!important}
+  }
+</style>
+<script id="gala-child-mode-script">
+/* GALA♾️ Child Mode rung 1.0 · Dec 3, 2026 · TNT Legal & Trust fixes, approved by Trevor, Dec 3 2026
+   E-07 child mode. window.GALA_CHILD_MODE is true when this tab answered the /signup age
+   question with under 13 (sessionStorage galaAgeBandV1 = "u13"), or on a page declared kids-only
+   (build-time constant KIDS_PAGE: /school, /family, /cap, /fairy-app). Once on, it stays on for the
+   page; there is no switch to turn it off.
+   In child mode: no request to buttondown.com, to the fairy-ask function, to chat/board/DM/
+   fairy_questions tables, to Supabase sign-in (auth/v1), or to /_vercel analytics; GALA_FAIRY_MODEL_TRY
+   answers null at once, so Fairy answers from her built-in on-device brain; newsletter, chat,
+   Fairy messenger and sign-in links are hidden. */
+(function(){
+  'use strict';
+  var KIDS_PAGE=false;
+  var on=false;
+  var BLOCK=[
+    /^https?:\/\/([a-z0-9-]+\.)*buttondown\.(com|email)\//i,
+    /\.supabase\.co\/functions\/v1\/fairy-ask/i,
+    /\.supabase\.co\/rest\/v1\/(chat_messages|board_posts|messages|fairy_questions|chat_reports|post_reports)\b/i,
+    /\.supabase\.co\/auth\/v1\//i,
+    /\.supabase\.co\/realtime\//i,
+    /\/_vercel\/(insights|speed-insights)\//i
+  ];
+  function blocked(u){
+    if(!on) return false;
+    try{ u=String((u&&u.url)||u||''); u=new URL(u,location.href).href; }catch(e){ return false; }
+    for(var i=0;i<BLOCK.length;i++) if(BLOCK[i].test(u)) return true;
+    return false;
+  }
+  function childTry(q,cb){ try{ if(typeof cb==='function') cb(null); }catch(e){} return null; }
+  var realTry;
+  function engage(){
+    if(on) return; on=true;
+    document.documentElement.classList.add('gala-child-mode');
+    var f=window.fetch;
+    if(typeof f==='function') window.fetch=function(input){
+      if(blocked(input)) return Promise.reject(new TypeError('Not available in child mode'));
+      return f.apply(this,arguments);
+    };
+    var XO=window.XMLHttpRequest&&XMLHttpRequest.prototype.open, XS=XO&&XMLHttpRequest.prototype.send;
+    if(XO){
+      XMLHttpRequest.prototype.open=function(m,u){ this.__galaChildBlock=blocked(u); return XO.apply(this,arguments); };
+      XMLHttpRequest.prototype.send=function(){ if(this.__galaChildBlock){ try{ this.abort(); }catch(e){} return; } return XS.apply(this,arguments); };
+    }
+    if(navigator.sendBeacon){ var sb=navigator.sendBeacon.bind(navigator); navigator.sendBeacon=function(u){ return blocked(u)?false:sb.apply(null,arguments); }; }
+    var WS=window.WebSocket;
+    if(WS){ window.WebSocket=function(u,p){ if(blocked(String(u).replace(/^ws/,'http'))) throw new Error('Not available in child mode'); return p===undefined?new WS(u):new WS(u,p); }; window.WebSocket.prototype=WS.prototype; }
+    window.addEventListener('submit',function(ev){
+      var t=ev.target; if(t&&(t.id==='tg-list-form'||blocked(t.action||''))){ ev.preventDefault(); ev.stopImmediatePropagation(); }
+    },true);
+  }
+  try{
+    Object.defineProperty(window,'GALA_FAIRY_MODEL_TRY',{configurable:false,enumerable:true,
+      get:function(){ return on?childTry:realTry; },
+      set:function(v){ realTry=v; }});
+    Object.defineProperty(window,'GALA_CHILD_MODE',{configurable:false,enumerable:true,get:function(){ return on; }});
+  }catch(e){}
+  window.GALA_CHILD_MODE_ENGAGE=engage;
+  var band=null; try{ band=sessionStorage.getItem('galaAgeBandV1'); }catch(e){}
+  if(KIDS_PAGE||band==='u13') engage();
+})();
+</script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Accounting 🧮 · POW</title>
+<meta name="description" content="ACCOUNTING — every accounting page of POW in one place: the Accountant, Earnings, Reports, Receipts, Receipt, Pay, Payment, Coupons, and Gift Cards — and the desk that sends them to your accountant. POW — the Point of Work system by INSPIRE, created by Totally New Technologies.">
+<style>
+:root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0}
+body{background:#000;color:var(--ink);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;line-height:1.5}
+a{color:var(--ink)}
+.wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
+header.top{text-align:center;padding:1.4rem 0 .4rem}
+h1{font-size:clamp(1.7rem,5vw,2.5rem);margin:.25rem 0 .1rem;color:#fff;font-weight:800}
+.byline{color:var(--dim);font-size:.95rem;margin:.1rem 0}
+.byline b{color:var(--gold);font-weight:600}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.15rem;margin-top:1.1rem}
+.card h2{color:var(--gold);margin:.1em 0 .5em;font-size:1.15rem}
+.btn{display:inline-block;background:var(--gold);color:#000000;font-weight:700;border:1px solid var(--gold);border-radius:999px;padding:.55rem 1.1rem;font:inherit;font-size:.95rem;cursor:pointer;text-decoration:none}
+.btn.ghost{background:transparent;color:var(--ink);border-color:var(--line2)}
+.btn.small{padding:.32rem .75rem;font-size:.86rem}
+.btn:disabled{opacity:.45;cursor:default}
+.btn.bigsend{width:100%;font-size:1.08rem;padding:.8rem 1.1rem;margin-top:.7rem;text-align:center}
+input[type=text],input[type=email],input[type=tel],input[type=number],textarea,select{font:inherit;background:var(--panel2);color:var(--ink);border:1px solid var(--line);border-radius:10px;padding:.55rem .7rem;width:100%}
+input[type=text]:focus,input[type=email]:focus,input[type=number]:focus,textarea:focus,select:focus{outline:none;border-color:var(--gold)}
+.fineprint{color:var(--dim);font-size:.84rem;line-height:1.55}
+.empty{color:var(--dim);font-size:.92rem}
+.fld{margin:.65rem 0}
+.fld label{display:block;color:var(--dim);font-size:.86rem;margin-bottom:.3rem}
+.fld label b{color:var(--ink)}
+.sentnote{color:var(--green);font-size:.85rem;margin-top:.45rem;min-height:1.15em}
+#meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.6}
+.scope{border:1px solid var(--line);border-radius:12px;padding:.7rem .9rem;background:var(--panel);color:var(--ink);font-size:.95rem;line-height:1.55;margin-top:1.1rem}
+.mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.9em}
+.acctlist{margin-top:.2rem}
+.acctrow{display:flex;align-items:center;gap:.7rem;padding:.62rem .2rem;border-bottom:1px solid var(--line);text-decoration:none;color:var(--ink)}
+.acctrow:last-child{border-bottom:none}
+.acctrow .ai{font-size:1.25rem;flex:0 0 auto}
+.acctrow .am{flex:1;min-width:0}
+.acctrow .an{display:block;color:#fff;font-weight:700}
+.acctrow .ad{display:block;color:var(--dim);font-size:.88rem;margin-top:.1rem}
+.acctrow .go{color:var(--dim);font-size:1.15rem;flex:0 0 auto}
+.acctrow:hover .an{color:var(--gold)}
+</style>
+<style id="pow-osd-style">
+/* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
+   the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
+   which takes the screen full screen), the OS tile panels, the OS palette.
+   Values are POW OS's own, lifted from /POW/OS. */
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+.bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
+.bar-os:hover{border-color:#fff}
+.bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
+.bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
+.pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
+.pow-mark:hover{border-color:var(--ink)}
+.pow-mark .pm-big{display:block;font-weight:800;font-size:1.25rem;letter-spacing:.18em}
+.pow-mark .pm-small{display:block;font-size:.58rem;letter-spacing:.28em;color:var(--dim);font-weight:700;margin-top:.1rem}
+html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#000}
+.foot .stamp{color:var(--ink);font-weight:600}
+@media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
+</style>
+<style id="pow-theme-light">
+/* powThemeV1 "light" — black on white, the family's one personal choice.
+   A personal choice wins; else the workplace's settings: themeDefault;
+   else dark. Applied by toggling .light on <html> (pow-theme-init).
+   Palette values are the desks' own (dashboard's light block); the
+   page-specific lines below flip this page's own hardcoded dark
+   rules — nothing here adds a color: pure black & white both ways. */
+html.light{--bg:#ffffff;--panel:#f4f4f4;--panel2:#e9e9e9;--ink:#141414;--dim:#5a5a5a;--line:#c9c9c9;--line2:#a3a3a3;--gold:#000000;--blue:#3d3d3d;--green:#141414;--red:#5a5a5a}
+html.light body{background:#ffffff;color:#141414}
+html.light body{background:#ffffff}
+html.light h1{color:#000000}
+html.light .card h3{color:#000000}
+html.light .statusline{color:#000000}
+html.light .mitem .mn{color:#000000}
+html.light .mgrow .mn{color:#000000}
+html.light .padtotal{color:#000000}
+html.light .ordrow .onum{color:#000000}
+html.light .chip.st-done{color:#000000}
+html.light .tbtn.on{background:rgba(0,0,0,.06)}
+html.light .changeline{color:#000000}
+html.light .shiftstate{color:#000000}
+html.light #sheetPaper{background:#000000;color:#ffffff}
+html.light .stat .sv{color:#000000}
+html.light .sentnote.bad{color:#000000}
+html.light .shiftline{color:#000000}
+html.light header.bar{background:#ffffff}
+html.light.pow-fs body{background:#ffffff}
+html.light .btn:not(.ghost):not(.blue){color:#ffffff}
+.pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
+.pow-theme-btn:active{opacity:.65}
+.pow-theme-btn + .pow-mark{margin-left:0}
+.pow-theme-btn.pow-theme-fixed{position:fixed;top:14px;right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
+.pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
+</style>
+</head>
+<body>
+<script>
+/* POW LOGIN WALL: members only past this door. Front-door lock, fail-open by design. */
+(function(){try{
+var ok=false,raw=localStorage.getItem('powSessionV1');
+if(raw){ok=true;var t=0;
+try{var o=JSON.parse(raw);if(o&&typeof o==='object')t=+(o.ts||o.at||o.time||o.loginAt||0);else if(+o>1e12)t=+o;}
+catch(e){if(/^\d{13}$/.test(raw))t=+raw;}
+if(t&&Date.now()-t>6048e5)ok=false;}
+if(!ok)for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i)||'';
+if(k.indexOf('sb-')===0&&k.slice(-11)==='-auth-token'){ok=true;break;}}
+if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+location.search));
+}catch(e){}})();
+</script>
+<div class="wrap">
+<header class="bar">
+    <a class="bar-os" href="/POW/OS" aria-label="POW OS — back to the desktop">⌂ OS</a>
+    <div class="bar-clock" id="powClock">--:--:--</div>
+    <div class="bar-mid">POINT OF WORK</div>
+    <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
+      <span class="pm-big">POW</span>
+      <span class="pm-small">POINT OF WORK</span>
+    </button>
+  </header>
+  <header class="top">
+    <h1>🧮 ACCOUNTING — POW</h1>
+    <p class="byline">Every accounting page of <b>POW — the Point of Work system</b>, gathered in one place, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <div id="meChip"></div>
+  </header>
+
+  <div class="scope">🧮 <b>All the accounting files live here</b> — the Accountant's books, earnings, reports, receipts, payments, coupons, and gift cards, each one a tap away. The desk at the bottom sends the whole set to your accountant.</div>
+
+  <div class="card">
+    <h2>📂 The accounting files</h2>
+    <div class="acctlist">
+      <a class="acctrow" href="/accountant"><span class="ai">🧮</span><span class="am"><span class="an">Accountant</span><span class="ad">The numbers home — sales, tax, tenders, voids, coupons, pay requests, and labor hours, read from the workplace's own records.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/earnings"><span class="ai">💵</span><span class="am"><span class="an">Earnings</span><span class="ad">Your hours, your pay, and what it comes to after tax (an estimate), figured from the workplace's own time clock.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/reports"><span class="ai">📊</span><span class="am"><span class="an">Reports</span><span class="ad">Sales reports, employee report cards, and inventory reports.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/receipts"><span class="ai">🧾</span><span class="am"><span class="an">Receipts</span><span class="ad">Receipts &amp; Sales — the money desk: send employee receipts, keep track of business sales, and watch the sales ledger.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/receipt"><span class="ai">🧾</span><span class="am"><span class="an">Receipt</span><span class="ad">Your Receipt — one customer's receipt: find the sale, put a name on it, and send it by phone, by email, or on paper.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/pay"><span class="ai">💳</span><span class="am"><span class="an">Pay</span><span class="ad">Card Payment — finish a bill on this phone: the card is taken, the customer signs, and the receipt goes out.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/payment"><span class="ai">💳</span><span class="am"><span class="an">Payment</span><span class="ad">The pay-from-your-phone door — send a payment request by email or text, and the customer pays from their phone.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/coupons"><span class="ai">🎟️</span><span class="am"><span class="an">Coupons</span><span class="ad">The workplace's own coupons — write them, send them to customers, and redeem them at the register.</span></span><span class="go">›</span></a>
+      <a class="acctrow" href="/gift"><span class="ai">🎁</span><span class="am"><span class="an">Gift Cards</span><span class="ad">A gift card from a Point of Work business — its amount, its balance, and its code.</span></span><span class="go">›</span></a>
+    </div>
+  </div>
+
+  <div class="card">
+    <h2>📧 Send to accountant</h2>
+    <p style="margin:.1rem 0 .4rem">Send your accountant the whole set at once. The address below is the workplace's own — the same <b>acctEmail</b> the Accountant page keeps in the workplace settings, so there is one address of record, kept in one place.</p>
+    <div id="hubKitBox" style="display:none">
+      <div class="fld">
+        <label for="hubSelect"><b>Workplace</b> — the kits this device knows</label>
+        <select id="hubSelect"></select>
+      </div>
+      <p class="fineprint" id="hubKitMeta" style="margin:.2rem 0 0"></p>
+    </div>
+    <p class="empty" id="hubNoKit" style="display:none">No workplace kit on this device yet. A kit is built once at Establish — then the address saves with that workplace's books. You can still send below: type the address and tap Send, and your Mail app does the rest.</p>
+    <div class="fld">
+      <label for="hubAcctEmail"><b>Accountant's email</b> — confirm it here, and Save keeps it in the workplace settings</label>
+      <input type="email" id="hubAcctEmail" placeholder="accountant@example.com" autocomplete="email">
+    </div>
+    <p style="margin:.35rem 0 0"><button class="btn small" id="hubSaveEmail" type="button">Save accountant email</button></p>
+    <p class="sentnote" id="hubAcctNote"></p>
+    <a class="btn bigsend" id="hubSendBtn" href="mailto:">📧 Send to Accountant</a>
+    <p class="fineprint" style="margin:.6rem 0 0">Send opens <b>your own Mail app</b> with the message ready — the subject is “Point of Work — Accounting Files” and the body lists the live link to every page above, so your accountant opens each one and signs in where a page asks. POW does not send email itself; nothing leaves this device until you press Send in your Mail app.</p>
+  </div>
+
+  <p class="foot">Point of Work by Totally New Technologies</p>
+</div>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+/* ===== 🧮 ACCOUNTING — the hub (Trevor, Dec 18, 2026) =====
+   One door for every accounting page of POW, and the desk that
+   sends them to the accountant. The accountant's address is the
+   workplace's own: it rides the workplace settings: record as
+   acctEmail — the very field the Accountant page keeps (Dec 5,
+   2026) — read and written the family's way (every known field
+   carried forward, by/at stamped). This page adds no second copy
+   of that address and changes none of the Accountant's math.
+   Sending is a mailto:, composed here and sent from the reader's
+   own Mail app — the site sends nothing itself, and says so. */
+var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+var WP_KEY = 'galaWorkplacesV1';
+var SES_KEY = 'powSessionV1';
+function $(id) { return document.getElementById(id); }
+function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+var ACCT_PAGES = [
+  ['Accountant', 'accountant.html'],
+  ['Earnings', 'earnings.html'],
+  ['Reports', 'reports.html'],
+  ['Receipts', 'receipts.html'],
+  ['Receipt', 'receipt.html'],
+  ['Pay', 'pay.html'],
+  ['Payment', 'payment.html'],
+  ['Coupons', 'coupons.html'],
+  ['Gift Cards', 'gift.html']
+];
+var sb = null, me = null, myName = '';
+var kits = [], cur = null, roomRows = [];
+
+function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''); }
+function myKits() {
+  var all = loadKits(), want = '';
+  try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+  if (!want) return all;
+  var mine = all.filter(function (k) { return slug(kitEst(k)) === want || slug(kitChannel(k)) === want; });
+  return mine.length ? mine : all;
+}
+function insertMsg(room, body, after) {
+  if (!sb || !me) { if (after) after(null); return; }
+  sb.from('chat_messages').insert({ user_id: me.id, hero_name: myName, body: body, room: room }).select('id,user_id,hero_name,body,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+}
+function fetchRoom(room, limit) {
+  return new Promise(function (res) {
+    if (!sb || !me) { res([]); return; }
+    sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
+      .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+  });
+}
+/* settings: read — the family's way, the same parse the Accountant's
+   tcSettings runs (rows arrive newest-first: the first settings:
+   record is the truth). */
+function hubSettings() {
+  var s = { themeDefault: 'dark', radioStyle: 'duck', managerMay: { theme: false, radio: false }, sqApp: '', sqLoc: '', sqLink: '', taxJur: null, taxRate: null, guestPay: null, acctEmail: '', market: '', bizIcon: '' };
+  for (var i = 0; i < roomRows.length; i++) {
+    var b = String(roomRows[i].body || '');
+    if (b.indexOf('settings:') !== 0) continue;
+    try {
+      var j = JSON.parse(b.slice(9));
+      if (j && typeof j === 'object') {
+        if (j.themeDefault === 'light' || j.themeDefault === 'dark') s.themeDefault = j.themeDefault;
+        if (j.radioStyle === 'duck' || j.radioStyle === 'pause' || j.radioStyle === 'off') s.radioStyle = j.radioStyle;
+        if (j.managerMay) { s.managerMay.theme = !!j.managerMay.theme; s.managerMay.radio = !!j.managerMay.radio; }
+        if (typeof j.sqApp === 'string') s.sqApp = trim(j.sqApp);
+        if (typeof j.sqLoc === 'string') s.sqLoc = trim(j.sqLoc);
+        if (typeof j.sqLink === 'string') s.sqLink = trim(j.sqLink);
+        if (j.taxJur && (j.taxJur.country === 'US' || j.taxJur.country === 'CA') && typeof j.taxJur.region === 'string' && j.taxJur.region) s.taxJur = { country: j.taxJur.country, region: j.taxJur.region };
+        if (typeof j.taxRate === 'number' && j.taxRate >= 0) s.taxRate = Math.round(j.taxRate * 1000) / 1000;
+        if (typeof j.guestPay === 'string') s.guestPay = j.guestPay;
+        if (typeof j.acctEmail === 'string') s.acctEmail = trim(j.acctEmail);
+        if (typeof j.market === 'string' && ['greenbay', 'milwaukee', 'madison', 'chicago', 'twincities'].indexOf(j.market) >= 0) s.market = j.market;
+        if (typeof j.bizIcon === 'string' && j.bizIcon.indexOf('data:image/') === 0 && j.bizIcon.length <= 300000) s.bizIcon = j.bizIcon;
+      }
+    } catch (e) {}
+    break;
+  }
+  return s;
+}
+function hubMailBody() {
+  var L = [];
+  L.push('Point of Work — Accounting Files');
+  L.push('');
+  L.push('Here are the accounting pages of our workplace on Point of Work. Each link opens the live page — sign in with a POW account where a page asks.');
+  L.push('');
+  ACCT_PAGES.forEach(function (p) { L.push(p[0] + ' — https://pointofwork.org/' + p[1]); });
+  L.push('');
+  L.push('From POW — Point of Work Systems · Totally New Technologies · HANO');
+  return L.join('\n');
+}
+function hubBuildMail() {
+  var a = $('hubSendBtn'); if (!a) return;
+  var inp = $('hubAcctEmail');
+  var em = inp ? trim(inp.value) : '';
+  a.href = 'mailto:' + (em ? encodeURIComponent(em) : '') + '?subject=' + encodeURIComponent('Point of Work — Accounting Files') + '&body=' + encodeURIComponent(hubMailBody());
+}
+/* settings: write — the family's way, the same record the
+   Accountant's tcSaveAcctEmail writes, acctEmail the only change. */
+function hubSaveEmail() {
+  var inp = $('hubAcctEmail'), note = $('hubAcctNote');
+  if (!inp || !note) return;
+  var val = trim(inp.value);
+  if (val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { note.textContent = 'That does not look like an email address yet — check it and save again.'; return; }
+  if (!sb || !me || !cur) { note.textContent = 'Saving rides your POW sign-in and a workplace kit on this device — the Send button below works either way, from the address you type.'; return; }
+  var s = hubSettings();
+  var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', taxJur: s.taxJur || null, taxRate: (typeof s.taxRate === 'number') ? s.taxRate : null, acctEmail: val, market: s.market || '', by: myName, at: Date.now() };
+  if (s.guestPay) next.guestPay = s.guestPay;
+  if (s.bizIcon) next.bizIcon = s.bizIcon;
+  note.textContent = 'Saving…';
+  insertMsg(ordersRoom(cur), 'settings:' + JSON.stringify(next), function (row) {
+    if (row) {
+      roomRows.unshift(row);
+      note.textContent = val ? ('✓ Accountant email saved: ' + val) : '✓ Accountant email cleared.';
+      hubBuildMail();
+    } else note.textContent = 'The save did not land — check the connection and try again.';
+  });
+}
+function hubPickKit(k) {
+  cur = k;
+  var meta = $('hubKitMeta');
+  if (meta) meta.innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span>';
+  roomRows = [];
+  fetchRoom(ordersRoom(cur), 800).then(function (rows) {
+    roomRows = rows || [];
+    var s = hubSettings();
+    var inp = $('hubAcctEmail');
+    if (inp && document.activeElement !== inp) inp.value = s.acctEmail || '';
+    hubBuildMail();
+  });
+}
+function hubBoot() {
+  var inp = $('hubAcctEmail');
+  if (inp) inp.addEventListener('input', hubBuildMail);
+  var sv = $('hubSaveEmail');
+  if (sv) sv.addEventListener('click', hubSaveEmail);
+  hubBuildMail();
+  var note = $('hubAcctNote');
+  if (!window.supabase || !window.supabase.createClient) { if (note) note.textContent = 'The library could not load — check your connection and refresh. Sending still works: your Mail app does the sending.'; return; }
+  sb = window.supabase.createClient(SB_URL, SB_KEY);
+  sb.auth.getSession().then(function (r) {
+    var sess = r && r.data ? r.data.session : null;
+    if (!sess || !sess.user) { if (note) note.textContent = 'Sign in with your POW account to save the accountant’s address to the workplace settings. Sending works from the address you type.'; return; }
+    me = sess.user;
+    sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
+      kits = myKits();
+      if (!kits.length) { var nk = $('hubNoKit'); if (nk) nk.style.display = 'block'; return; }
+      var box = $('hubKitBox'); if (box) box.style.display = 'block';
+      var sel = $('hubSelect');
+      if (sel) {
+        sel.innerHTML = '';
+        kits.forEach(function (k, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = kitEst(k); sel.appendChild(o); });
+        sel.addEventListener('change', function () { hubPickKit(kits[Number(sel.value) || 0]); });
+        if (kits.length < 2) sel.disabled = true;
+      }
+      hubPickKit(kits[0]);
+    });
+  });
+}
+hubBoot();
+</script>
+<script>
+/* POW OS DESIGN — the OS top bar: the live clock, and the POW wordmark as
+   the full-screen trigger (Fullscreen API first; the fixed-layer fallback
+   where element fullscreen does not exist, e.g. iPhone Safari). */
+(function () {
+  'use strict';
+  var clockEl = document.getElementById('powClock');
+  function tick() {
+    try { clockEl.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' }); } catch (e) {}
+  }
+  tick(); setInterval(tick, 1000);
+
+  var rootEl = document.documentElement;
+  var mark = document.getElementById('powMark');
+  function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  if (mark) {
+    mark.addEventListener('click', function () {
+      if (fsOn()) {
+        var ex = document.exitFullscreen || document.webkitExitFullscreen;
+        if (ex) { try { ex.call(document); } catch (e) {} }
+        rootEl.classList.remove('pow-fs');
+        setPressed();
+        return;
+      }
+      if (rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); return; }
+      var req = rootEl.requestFullscreen || rootEl.webkitRequestFullscreen;
+      if (req) {
+        var p = null;
+        try { p = req.call(rootEl); } catch (e) { p = null; }
+        if (p && typeof p.catch === 'function') { p.catch(function () { rootEl.classList.add('pow-fs'); setPressed(); }); }
+        setPressed();
+      } else {
+        rootEl.classList.add('pow-fs'); setPressed();
+      }
+    });
+  }
+  document.addEventListener('fullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('webkitfullscreenchange', function () { if (!fsOn()) rootEl.classList.remove('pow-fs'); setPressed(); });
+  document.addEventListener('keydown', function (e) {
+    if ((e.key === 'Escape' || e.key === 'Esc') && rootEl.classList.contains('pow-fs')) { rootEl.classList.remove('pow-fs'); setPressed(); }
+  });
+})();
+</script>
+<script id="pow-theme-toggle">
+/* POW Theme toggle · Dec 5, 2026 — the \u2600/\u263e button beside the POW
+   wordmark. Writes the personal powThemeV1 choice and applies it at once,
+   no reload; the choice follows the member to every POW page. The button
+   shows the mode it switches TO, like the desks' takeover button. */
+(function(){'use strict';
+function eff(){return window.__powThemeEff?window.__powThemeEff():'dark';}
+var btn=document.createElement('button');
+btn.type='button';btn.id='powThemeBtn';btn.className='pow-theme-btn';
+function label(){var t=eff();btn.textContent=t==='light'?'\u263e':'\u2600';
+btn.title=t==='light'?'Switch to dark mode':'Switch to light mode';
+btn.setAttribute('aria-label',btn.title);}
+btn.addEventListener('click',function(){
+try{localStorage.setItem('powThemeV1',eff()==='light'?'dark':'light');}catch(e){}
+if(window.__powApplyTheme)window.__powApplyTheme();label();});
+var mark=document.querySelector('.pow-mark,.powmark');
+if(mark&&mark.parentNode){
+if(window.getComputedStyle(mark).position==='fixed')btn.classList.add('pow-theme-fixed');
+mark.parentNode.insertBefore(btn,mark);
+}else{
+btn.classList.add('pow-theme-corner');
+document.body.appendChild(btn);
+}
+label();
+})();
+</script>
+</body>
+</html>
