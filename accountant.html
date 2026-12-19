@@ -372,6 +372,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
 .tcvedit{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin:.4rem 0 .2rem;padding:.55rem;border:1px dashed var(--line2);border-radius:10px}
 .tcvedit label{font-size:.85rem;color:var(--dim);display:flex;flex-direction:column;gap:.2rem}
 .tcvedit input[type="time"]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:.35rem .5rem}
+.tcvedit select,.tcvedit input[type="date"]{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:.35rem .5rem}
 </style>
 </head>
 <body>
@@ -480,6 +481,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="card">
         <h2>🕐 TIME CLOCK — who's on the clock, who's not</h2>
         <p class="fineprint" style="margin-top:0">The whole crew of the picked workplace in two groups, read from the same clock: and break: records as the books below — under each person stand their shifts for the period picked above. Owners and managers can ✏️ fix a punch right here: a fix is a NEW record carrying the corrected times and an edit: note with the original punch underneath, signed by the fixer's name — the same fix the Manager desk writes, so every reader in the family picks it up. The original is never erased, hours count closed shifts only, and no time is ever invented.</p>
+        <div id="tcAddBox"></div>
+        <p class="sentnote" id="tcAddMsg"></p>
         <div id="tcvBox"><p class="empty">Reading the clock…</p></div>
         <p class="sentnote" id="tcvMsg"></p>
       </div>
@@ -2116,6 +2119,208 @@ function fetchRoom(room, limit) {
     tcvRender();
   }, 30000);
   /* POWTCV-END */
+
+  /* ---------- 🕐 TIME CLOCK — WHO A LEAD MAY FIX + ADD A MISSED SHIFT (Trevor, Dec 19, 2026) ----------
+     POWTCA-START · removing this block (and the tcAddBox lines in the
+     TIME CLOCK card + the .tcvedit select/date style line above)
+     restores the base.
+     Trevor's order: "Can you make it so a owner or manager can go in
+     an edit the time clock if an employee forgets to punch in or out."
+     The Fix-a-Punch editor itself already stands in the POWTCV block
+     above — this block adds the two things it did not carry:
+       (1) THE SEAT SCOPE on fixing. The rate desk's seat rule
+           (POWPR's prCanSet), carried to punches: the owner fixes
+           anyone's times; a manager fixes EMPLOYEES only — never the
+           owner's shift, never another manager's, never the IT
+           seat's, never their own. (The rate desk's extra rateedit:
+           pick is a pay grant; it is not borrowed for punches — a
+           manager seat alone carries punch duty, per Trevor's Dec 5
+           order for this view.) The scope is enforced twice: a
+           manager's ✏️ buttons on out-of-scope shifts are lifted out
+           of the rendered view, and the save itself is checked again
+           in the write path standing in front of the standing save —
+           a forced call from a manager's seat on a lead's shift
+           writes nothing.
+       (2) ADD A MISSED SHIFT, at the top of the TIME CLOCK card:
+           pick the crew member (the same tcvPeople() crew the view
+           and the rate desk read), the date, the in time, and the
+           out time — the out may stand empty for a shift still open.
+           The save writes ONE new clock: record in the workplace's
+           orders room: a fresh sid standing on the punch-in itself
+           (the clock's own contract), the day the punch-in names,
+           and the lead's marks — fix:true, addedBy:<the lead's hero
+           name>, at:<ISO time of the add> — plus the family's edit:
+           note {by, at, wasIn:null, wasOut:null}, so the added shift
+           carries the same ✎ fixed-by mark in every reader the
+           family has, exactly like a fix written at the Manager desk.
+           Nothing is ever edited or erased underneath: the store
+           stays append-only, and an add that names a punch-in a
+           shift already stands on is refused — that shift is the
+           one to fix, not to double.
+     Hours pick both writes up with no reader changes: every reader
+     groups the chain by hero + sid and takes the newest record's
+     word for the out and the edit mark. The one standing caveat of
+     the family's derivation (the /controls rule, word for word in
+     latestClockRecs above) is that an earlier record can only move
+     a shift's start EARLIER: a fix that moves a punch-in later is
+     written and marked, and the hours keep the earliest recorded
+     in. A forgotten punch-in has no earlier record — the add above
+     is its whole chain, and it counts in full. */
+  var tcaMsg = '', tcaBusy = false, tcaSig = null;
+
+  /* The crew the view assembled, as one list (the rate desk's
+     prPeople, the same read). */
+  function tcaPeople() {
+    var g = tcvPeople();
+    var all = g.on.concat(g.off);
+    all.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    return all;
+  }
+  function tcaPersonFor(hero) {
+    var k = String(hero || '').toLowerCase();
+    if (!k) return null;
+    var all = tcaPeople(), i;
+    for (i = 0; i < all.length; i++) if (all[i].key === k) return all[i];
+    return null;
+  }
+  /* the rate desk's own-row read, word for word */
+  function tcaIsMyRow(p) {
+    var mk = myName ? String(myName).toLowerCase() : '';
+    if (!mk) return false;
+    return p.key === mk || (!!p.display && String(p.display).toLowerCase() === mk);
+  }
+  /* Who the signed-in seat may fix or add for: the owner, anyone;
+     a manager, employees only. */
+  function tcaCanEdit(p) {
+    if (!cur || !p) return false;
+    if (mySeat === 'owner') return true;
+    if (mySeat === 'manager') return p.role !== 'owner' && p.role !== 'manager' && p.role !== 'it' && !tcaIsMyRow(p);
+    return false;
+  }
+  function tcaRefusal() {
+    return 'A manager fixes employees\' punches — this shift stands on the owner\'s or a lead\'s name, so nothing was saved. The owner can set this one right.';
+  }
+
+  /* (1) the scope on the standing editor — lift a manager's ✏️
+     buttons off the shifts that are not theirs to fix. */
+  function tcaApplyScope() {
+    if (mySeat !== 'manager') return;
+    var box = $('tcvBox');
+    if (!box || !box.querySelector) return;
+    tcvShown.forEach(function (c, idx) {
+      if (tcaCanEdit(tcaPersonFor(c.hero))) return;
+      var btn = box.querySelector('[data-tcv-edit="' + idx + '"]');
+      if (btn && btn.parentNode) btn.parentNode.removeChild(btn);
+      var inp = $('tcvIn' + idx);
+      if (inp) {
+        var w = inp;
+        while (w && w !== box && !(w.className && String(w.className).indexOf('tcvedit') !== -1)) w = w.parentNode;
+        if (w && w !== box && w.parentNode) w.parentNode.removeChild(w);
+      }
+    });
+  }
+  /* the write-path check, standing in front of the standing save:
+     the seat is checked again before a single byte is written. */
+  var tcaSaveBase = tcvSaveFix;
+  tcvSaveFix = function (idx) {
+    if (mySeat === 'manager') {
+      var c = tcvShown[idx];
+      if (c && !tcaCanEdit(tcaPersonFor(c.hero))) {
+        var st = $('tcvSt' + idx);
+        if (st) st.textContent = tcaRefusal();
+        return;
+      }
+    }
+    tcaSaveBase(idx);
+  };
+
+  /* (2) ADD A MISSED SHIFT — the form at the top of the card. It
+     renders only for an owner or manager seat, and its crew list
+     holds only the people that seat may write for. It rebuilds
+     only when that list changes, so a half-filled form is never
+     wiped by a refresh. */
+  function tcaRenderAdd() {
+    var box = $('tcAddBox');
+    if (!box) return;
+    var note = $('tcAddMsg');
+    if (note) note.textContent = tcaMsg;
+    if (!cur || (mySeat !== 'owner' && mySeat !== 'manager')) { box.innerHTML = ''; tcaSig = null; return; }
+    if (!tcvEnsure()) { if (!box.innerHTML) box.innerHTML = '<p class="empty">Reading the crew…</p>'; return; }
+    var people = tcaPeople().filter(function (p) { return tcaCanEdit(p); });
+    var sig = people.map(function (p) { return p.key + ':' + p.role; }).join('|');
+    if (sig === tcaSig && box.innerHTML) return;
+    tcaSig = sig;
+    if (!people.length) { box.innerHTML = '<p class="fineprint" style="margin:.2rem 0 .6rem">No one on the crew stands where your seat can add a shift right now.</p>'; return; }
+    var opts = '';
+    people.forEach(function (p) { opts += '<option value="' + esc(p.name) + '">' + esc(p.name) + ' · ' + esc(tcvPosLabel(p.role)) + '</option>'; });
+    box.innerHTML =
+      '<div class="tcvedit">' +
+      '<label>Crew member<select id="tcaHero">' + opts + '</select></label>' +
+      '<label>Date<input type="date" id="tcaDay" value="' + esc(todayKey()) + '"></label>' +
+      '<label>In<input type="time" id="tcaIn"></label>' +
+      '<label>Out (empty = still open)<input type="time" id="tcaOut"></label>' +
+      '<button class="btn small" type="button" data-tca-add="1">➕ ADD THE SHIFT</button>' +
+      '<span class="fineprint" id="tcaSt"></span></div>' +
+      '<p class="fineprint" style="margin:.35rem 0 .6rem">A shift that never got punched in: the add writes a NEW clock: record signed with your name — the record chain keeps everything, and the shift carries the ✎ mark like any lead\'s fix.</p>';
+  }
+
+  /* The add's save — ONE new clock: record, a fresh sid standing on
+     the punch-in, signed by the lead who wrote it. The record chain
+     is never edited underneath. */
+  function tcaSaveAdd() {
+    function say(t) { tcaMsg = t; var n = $('tcAddMsg'); if (n) n.textContent = t; var st = $('tcaSt'); if (st) st.textContent = t; }
+    if (!cur) return;
+    if (mySeat !== 'owner' && mySeat !== 'manager') { say('Only an owner or a manager can add a shift.'); return; }
+    if (tcaBusy) return;
+    var heroEl = $('tcaHero'), dayEl = $('tcaDay'), inEl = $('tcaIn'), outEl = $('tcaOut');
+    var p = tcaPersonFor(heroEl ? heroEl.value : '');
+    if (!p) { say('Pick the crew member first.'); return; }
+    if (!tcaCanEdit(p)) { say(tcaRefusal()); return; }
+    var day = dayEl ? trim(dayEl.value) : '';
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { say('Pick the shift\'s date first.'); return; }
+    if (!inEl || !inEl.value) { say('Set the punch-in time first — a shift with no in is not a shift.'); return; }
+    var inMs = tcvDayMs(day, inEl.value);
+    if (inMs == null) { say('That punch-in does not read — try again.'); return; }
+    var outMs = null;
+    if (outEl && outEl.value) {
+      outMs = tcvDayMs(day, outEl.value);
+      if (outMs == null) { say('That punch-out does not read — try again.'); return; }
+      if (outMs <= inMs) { say('The out time must be after the in time on the same day — for a shift that runs past midnight, add the in now and fix the out onto it after.'); return; }
+    }
+    var clash = null;
+    tcSessionsAll().forEach(function (c) { if (c.hero.toLowerCase() === p.key && c.sid === inMs) clash = c; });
+    if (clash) { say(p.name + ' already has a shift standing on that punch-in — fix that shift\'s times instead of adding a second one.'); return; }
+    tcaBusy = true;
+    say('Adding the shift…');
+    var rec = { v: 1, hero: p.name, day: day, in: inMs, out: outMs, auto: false, sid: inMs,
+      fix: true, addedBy: myName, at: new Date().toISOString(),
+      edit: { by: myName, at: Date.now(), wasIn: null, wasOut: null } };
+    insertMsg(ordersRoom(cur), 'clock:' + JSON.stringify(rec), function (row) {
+      tcaBusy = false;
+      if (!row) { say('The shift could not be added — check your connection and try again.'); return; }
+      roomRows.unshift(row);
+      tcaSig = null;
+      tcaMsg = '➕ Shift added for ' + p.name + ' — ' + tcvDayLabel(day) + ', ' + tcFmtT(inMs) + ' → ' + (outMs == null ? 'still open' : tcFmtT(outMs)) + ', signed by ' + myName + '.';
+      render();
+    });
+  }
+
+  var tcaBoxEl = $('tcAddBox');
+  if (tcaBoxEl) tcaBoxEl.addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== tcaBoxEl) {
+      if (t.getAttribute) {
+        var a = t.getAttribute('data-tca-add');
+        if (a !== null && a !== undefined) { tcaSaveAdd(); return; }
+      }
+      t = t.parentNode;
+    }
+  });
+  /* ride the view's own refresh point — every render of the crew
+     view settles the scope and the form behind it */
+  var tcaTcvBase = tcvRender;
+  tcvRender = function () { tcaTcvBase(); tcaApplyScope(); tcaRenderAdd(); };
+  /* POWTCA-END */
 
   /* ---------- PAY RATES — the rate desk on this page (Trevor,
      Dec 19, 2026: "set the employees rate of pay from accountant
