@@ -2327,13 +2327,24 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     var read = function (code) {
       if (!code) { done(null); return; }
       msRead('orders:' + seat.slug + ':' + code, 200, 'clock:%').then(function (rows) {
-        var latest = {}, found = null;
+        var latest = {}, fixByKey = {}, baseByKey = {}, found = null;
         (rows || []).forEach(function (r) {
           var o = msParse(r.body, 'clock:');
           if (!o || !o.hero || typeof o.in !== 'number') return;
           if (String(o.hero).toLowerCase() !== String(seat.hero || '').toLowerCase()) return;
           var key = String(o.hero) + '|' + (typeof o.sid === 'number' ? o.sid : o.in);
           if (!latest[key]) latest[key] = o;
+          var oIn = o.in, oDay = o.day;
+          if (!baseByKey[key] || oIn < baseByKey[key].in) baseByKey[key] = { in: oIn, day: oDay };
+          if (o.edit && !fixByKey[key]) fixByKey[key] = { in: oIn, day: oDay };
+        });
+        /* the standing start follows the family's rule: a lead's fix in
+           the chain fully overrides the punch-in (the latest fix
+           record's in); with no fix, the earliest recorded in
+           (Trevor, Dec 19, 2026) */
+        Object.keys(latest).forEach(function (key) {
+          var w = fixByKey[key] || baseByKey[key];
+          if (w) { latest[key].in = w.in; if (typeof w.day === 'string') latest[key].day = w.day; }
         });
         Object.keys(latest).forEach(function (key) { var c = latest[key]; if (!found && c.out == null) found = c; });
         done(found);
