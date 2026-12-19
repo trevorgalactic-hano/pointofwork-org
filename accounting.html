@@ -413,6 +413,27 @@ function parseLead(body) {
   try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
   return null;
 }
+/* powlogin: and seat-off: — the front door's own records, parsed
+   the Accountant's way (its wkParseLogin / wkParseSeatOff, word
+   for word). The owner's seat at a workplace stands on these:
+   Establish writes a powlogin with role 'owner' for the owner's
+   account; no lead: record is ever written for the owner. */
+function hubParseLogin(body) {
+  if (String(body || '').indexOf('powlogin:') !== 0) return null;
+  try {
+    var o = JSON.parse(String(body).slice(9));
+    if (o && o.uid) return { uid: String(o.uid), email: String(o.email || ''), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || '') };
+  } catch (e) {}
+  return null;
+}
+function hubParseSeatOff(body) {
+  if (String(body || '').indexOf('seat-off:') !== 0) return null;
+  try {
+    var o = JSON.parse(String(body).slice(9));
+    if (o && o.uid) return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+  } catch (e) {}
+  return null;
+}
 /* settings: read — the family's way, the same parse the Accountant's
    tcSettings runs (rows arrive newest-first: the first settings:
    record is the truth). */
@@ -490,21 +511,35 @@ function hubPickKit(k) {
   $('hubMain').style.display = 'none';
   hubGate();
 }
-/* The owner's gate — the Accountant's loadAll seat read, copied:
-   the seat is the lead: record that carries the signed-in name in
-   this workplace's crew rooms (rows arrive newest-first, the first
-   record per name wins, a lead who left does not count). Only the
-   'owner' seat opens the desk; every other seat — and no seat on
-   record — meets the refusal card, fail closed as the Accountant. */
+/* The owner's gate — two standing proofs, either one opens it.
+   First, the Accountant's loadAll seat read, copied: the seat is
+   the lead: record that carries the signed-in name in this
+   workplace's crew rooms (rows arrive newest-first, the first
+   record per name wins, a lead who left does not count). Second —
+   the proof the owner's seat actually stands on, the Accountant's
+   own wkOwnerEmails read: the workplace's pow:logins, filtered to
+   THIS workplace first, the newest word per member deciding and a
+   seat-off: word for this workplace retiring the seat; the owner
+   is the login record that names the signed-in account (its uid)
+   with role 'owner' at this workplace — the record the front door
+   wrote when the owner established it. (Fix, Dec 18, 2026: the
+   lead: read alone refused the genuine GSC owner — no lead:
+   record is ever written for an owner, and the hero-name lookup
+   the name match rides on has no table to read in this project,
+   so the name fell back to the email and could never match.)
+   Only the 'owner' seat opens the desk; every other seat — and
+   no seat on record — meets the refusal card, fail closed. */
 function hubGate() {
   if (!cur) return;
   var room = ordersRoom(cur);
   var jobs = [];
   crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+  jobs.push(fetchRoom('pow:logins', 800));
   Promise.all(jobs).then(function (per) {
     if (!cur || ordersRoom(cur) !== room) return;
     var crows = [];
-    for (var i = 0; i < per.length; i++) crows = crows.concat(per[i]);
+    for (var i = 0; i < per.length - 1; i++) crows = crows.concat(per[i]);
+    var lrows = per[per.length - 1] || [];
     mySeat = null;
     if (myName) {
       var seen = {};
@@ -517,6 +552,24 @@ function hubGate() {
         if (L.left) return;
         if (k === myName.toLowerCase()) mySeat = L.role;
       });
+    }
+    if (mySeat !== 'owner' && me && me.id) {
+      var slugs = {};
+      [kitEst(cur), kitChannel(cur)].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+      var decided = {}, byUid = {};
+      lrows.forEach(function (r) {
+        var so = hubParseSeatOff(r.body);
+        if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
+        var o = hubParseLogin(r.body);
+        if (!o) return;
+        var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+        if (!s || !slugs[s]) return;
+        if (decided[o.uid]) return;
+        decided[o.uid] = 'seat';
+        byUid[o.uid] = o;
+      });
+      var mine = byUid[String(me.id)];
+      if (mine && mine.role === 'owner') mySeat = 'owner';
     }
     if (mySeat === 'owner') {
       $('hubRefuse').style.display = 'none';
