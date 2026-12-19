@@ -352,6 +352,13 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
 <style id="pow-timeclockview-style">
 /* POW Time Clock View · Dec 5, 2026 — who's on the clock, who's not, on the
    Accountant, with the fix-a-punch editor riding the manager's one mechanism. */
+.prrow{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;padding:.45rem 0;border-top:1px dashed var(--line)}
+.prrow:first-child{border-top:none}
+.prname{font-weight:700}
+.prrate{margin-left:auto}
+.predit{display:flex;flex-wrap:wrap;gap:.6rem;align-items:flex-end;margin:.4rem 0 .2rem;padding:.55rem;border:1px dashed var(--line2);border-radius:10px}
+.predit label{font-size:.85rem;color:var(--dim);display:flex;flex-direction:column;gap:.2rem}
+.predit input,.predit select{font:inherit;color:var(--ink);background:var(--panel);border:1px solid var(--line2);border-radius:8px;padding:.35rem .5rem}
 .tcvgroup{margin:.7rem 0 .2rem;font-size:1rem}
 .tcvperson{border:1px solid var(--line);border-radius:12px;padding:.7rem .8rem;margin:.55rem 0;background:var(--panel2)}
 .tcvhead{display:flex;flex-wrap:wrap;align-items:baseline;gap:.45rem}
@@ -506,6 +513,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <p><a class="btn bigsend" id="accMailBtn" href="mailto:">📧 EMAIL TIME CLOCK + POS TO THE ACCOUNTANT</a></p>
         <p><button class="btn ghost" id="accCsvBoth" type="button">⬇ DOWNLOAD CSV — timeclock.csv + pos-summary.csv</button></p>
         <p class="fineprint">The CSV files carry the same numbers: timeclock.csv is one row per session; pos-summary.csv is the period's POS totals as line items.</p>
+      </div>
+      <div class="card" id="accRatesCard">
+        <h2>💵 Pay rates — set what each hour pays</h2>
+        <p class="fineprint" style="margin-top:0">Each person's rate of pay, kept on this workplace's own <span class="mono">payrate:</span> records in the orders room — the very records <b>/earnings</b> pays by and the End of Week close-out below figures gross pay with, so a rate set here is the rate the whole family pays with. The latest word per person wins. No rate on record → hours only, never an invented wage. Who may set them (Trevor, Dec 8, 2026): the owner, for anyone on the roster; a manager, for employees only, and only while the owner's standing <span class="mono">rateedit:</span> pick names them — the pick itself is kept on /earnings. A member never sets their own rate.</p>
+        <div id="accRates"><p class="empty">Reading the crew…</p></div>
+        <p class="sentnote" id="accRateNote"></p>
       </div>
       <div class="card" id="accWeekCard">
         <h2>📅 End of Week — the close-out</h2>
@@ -944,11 +957,13 @@ function fetchRoom(room, limit) {
     var room = ordersRoom(cur);
     var jobs = [fetchRoom(room, 1000)];
     crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+    jobs.push(fetchRoom('pow:logins', 800));
     Promise.all(jobs).then(function (per) {
       if (!cur || ordersRoom(cur) !== room) return;
       roomRows = per[0];
       var crows = [];
-      for (var i = 1; i < per.length; i++) crows = crows.concat(per[i]);
+      for (var i = 1; i < per.length - 1; i++) crows = crows.concat(per[i]);
+      var lrows = per[per.length - 1] || [];
       mySeat = null;
       if (myName) {
         var seen = {};
@@ -961,6 +976,39 @@ function fetchRoom(room, limit) {
           if (L.left) return;
           if (k === myName.toLowerCase()) mySeat = L.role;
         });
+      }
+      /* The second standing owner proof (added Dec 18, 2026 — the
+         Accounting hub fix's pattern, this page's own wkParseLogin /
+         wkParseSeatOff / wkOwnerEmails family): the lead: read above
+         is the seat this page was born with, and it stands — but no
+         lead: record is ever written for an owner, and the hero-name
+         lookup the name match rides on reads a profiles table this
+         project does not have, so the genuine owner was refused by
+         his own books. The owner's seat stands on the front door's
+         pow:logins instead: filtered to THIS workplace first, the
+         newest word per member deciding and a seat-off: word for
+         this workplace retiring the seat; the signed-in account
+         (its uid) standing as role 'owner' here is the owner. The
+         lead: path is untouched — an owner or manager it names still
+         opens the books exactly as before; this proof only adds the
+         owner that read could never see. */
+      if (mySeat !== 'owner' && me && me.id) {
+        var slugs = {};
+        [cur.est, cur.channel].forEach(function (n) { var s = slug(n); if (s) slugs[s] = true; });
+        var decided = {}, byUid = {};
+        lrows.forEach(function (r) {
+          var so = wkParseSeatOff(r.body);
+          if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
+          var o = wkParseLogin(r.body);
+          if (!o) return;
+          var s = o.entitySlug || (o.entity ? slug(o.entity) : '');
+          if (!s || !slugs[s]) return;
+          if (decided[o.uid]) return;
+          decided[o.uid] = 'seat';
+          byUid[o.uid] = o;
+        });
+        var mine = byUid[String(me.id)];
+        if (mine && mine.role === 'owner') mySeat = 'owner';
       }
       if (mySeat === 'owner' || mySeat === 'manager') {
         $('accRefuse').style.display = 'none';
@@ -2068,6 +2116,151 @@ function fetchRoom(room, limit) {
     tcvRender();
   }, 30000);
   /* POWTCV-END */
+
+  /* ---------- PAY RATES — the rate desk on this page (Trevor,
+     Dec 19, 2026: "set the employees rate of pay from accountant
+     tab"). The rates are the family's standing payrate: records —
+     {v:1, hero, kind:"hourly"|"salary", rate, by, at} in this
+     workplace's orders room — written by /earnings' own editor and
+     read by /earnings' pay math and by this page's End of Week
+     close-out (wkRates above). This card is the same editor over
+     the same records, so a rate set in either place is the rate
+     both places pay with; nothing is stored anywhere new. The crew
+     list is the time clock's own tcvPeople() — the same roster,
+     seats, and logins the card above assembles. Who may set a rate
+     follows /earnings' standing rule (Dec 6, 2026 — "Let managers
+     set rates too"; narrowed Dec 8, 2026 — "Only owners and
+     selected managers have the ability to edit rate of pay"): the
+     owner for anyone on the roster; a manager for employees only —
+     never the owner's rate, never another manager's or the IT
+     seat's, never their own — and only while the owner's rateedit:
+     pick names them. The check runs in the write path itself, not
+     just in what the card renders. ---------- */
+  var prEditIdx = -1, prMsg = '', prShown = [];
+
+  /* rateedit: {v:1, hero, ok:1|0, by, at} — /earnings' parser, word
+     for word: the owner's standing pick of which managers may edit
+     pay rates; the newest word per hero stands. */
+  function prParseRateEdit(body) {
+    if (String(body || '').indexOf('rateedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(9));
+      if (o && o.hero) return { hero: String(o.hero), ok: (o.ok === 1 || o.ok === true) };
+    } catch (e) {}
+    return null;
+  }
+  function prRateEditByKey() {
+    var map = {};
+    roomRows.forEach(function (r) {
+      var re = prParseRateEdit(r.body);
+      if (!re) return;
+      var k = re.hero.toLowerCase();
+      if (!(k in map)) map[k] = re.ok;
+    });
+    return map;
+  }
+  function prIsMyRow(p) {
+    var mk = myName ? String(myName).toLowerCase() : '';
+    if (!mk) return false;
+    return p.key === mk || (!!p.display && String(p.display).toLowerCase() === mk);
+  }
+  function prGrantMine() {
+    var mk = myName ? String(myName).toLowerCase() : '';
+    return !!mk && prRateEditByKey()[mk] === true;
+  }
+  function prCanSet(p) {
+    if (!cur || !p) return false;
+    if (mySeat === 'owner') return true;
+    if (mySeat === 'manager') return p.role !== 'owner' && p.role !== 'manager' && p.role !== 'it' && !prIsMyRow(p) && prGrantMine();
+    return false;
+  }
+  function prRefusal(p) {
+    if (mySeat === 'manager' && !prGrantMine()) return 'Pay rates here are set by the owner, or by a manager the owner has picked to edit pay rates — you don\'t have that pick standing, so nothing was saved.';
+    if (mySeat === 'manager') return 'With the owner\'s pick, a manager sets employees\' rates — this rate is the owner\'s to set, so nothing was saved.';
+    return 'Pay rates here are set by the owner, or by a manager the owner has picked to edit pay rates — nothing was saved.';
+  }
+  function prPeople() {
+    var g = tcvPeople();
+    var all = g.on.concat(g.off);
+    all.sort(function (a, b) { return a.name.toLowerCase() < b.name.toLowerCase() ? -1 : 1; });
+    return all;
+  }
+  function prRender(force) {
+    var box = $('accRates');
+    if (!box) return;
+    var note = $('accRateNote');
+    if (note) note.textContent = prMsg;
+    if (!cur || !mySeat) { box.innerHTML = '<p class="empty">Pick a workplace above.</p>'; return; }
+    if (!tcvEnsure()) { box.innerHTML = '<p class="empty">Reading the crew…</p>'; return; }
+    if (prEditIdx >= 0 && !force) return; /* never rebuild under an open editor */
+    var rates = wkRates();
+    prShown = prPeople();
+    if (!prShown.length) { box.innerHTML = '<p class="empty">No crew on the record for this workplace yet.</p>'; return; }
+    var h = '';
+    prShown.forEach(function (p, idx) {
+      var rt = rates[p.name.toLowerCase()];
+      var rateTxt = rt ? (rt.kind === 'salary' ? money(rt.rate) + ' / yr (salary)' : money(rt.rate) + ' / hr') : 'Not set';
+      h += '<div class="prrow"><span class="prname">' + esc(p.name) + '</span>' +
+        '<span class="tcvpos">' + esc(tcvPosLabel(p.role)) + '</span>';
+      if (prCanSet(p)) h += '<span class="prrate"><button class="btn small ghost" type="button" data-pr-edit="' + idx + '" title="Tap to set this rate">' + esc(rateTxt) + ' ✎</button></span>';
+      else h += '<span class="prrate">' + esc(rateTxt) + '</span>';
+      h += '</div>';
+      if (prEditIdx === idx && prCanSet(p)) {
+        h += '<div class="predit">' +
+          '<label>Kind<select id="prKind-' + idx + '"><option value="hourly"' + (rt && rt.kind === 'hourly' ? ' selected' : '') + '>Hourly — $ / hour</option><option value="salary"' + (rt && rt.kind === 'salary' ? ' selected' : '') + '>Salary — $ / year</option></select></label>' +
+          '<label>Rate<input type="number" id="prRateInp-' + idx + '" min="0" step="0.01" placeholder="' + (rt && rt.kind === 'salary' ? 'Yearly salary $' : 'Rate $ / hour') + '" value="' + (rt ? String(rt.rate) : '') + '"></label>' +
+          '<button class="btn small" type="button" data-pr-save="' + idx + '">💾 Save rate</button>' +
+          '<button class="btn small ghost" type="button" data-pr-cancel="1">Cancel</button></div>';
+      }
+    });
+    box.innerHTML = h;
+  }
+  /* The save — /earnings' own write, byte for byte in shape: a NEW
+     payrate: record carrying the corrected rate, the standing word
+     until a newer one replaces it. The record chain is never edited
+     underneath. */
+  function prSave(idx) {
+    var p = prShown[idx];
+    function say(t) { prMsg = t; var n = $('accRateNote'); if (n) n.textContent = t; }
+    if (!p || !cur) return;
+    if (!prCanSet(p)) { say(prRefusal(p)); return; }
+    var kindEl = $('prKind-' + idx), inp = $('prRateInp-' + idx);
+    var kind = kindEl && kindEl.value === 'salary' ? 'salary' : 'hourly';
+    var val = inp ? Number(inp.value) : NaN;
+    if (!isFinite(val) || val <= 0) { say('Enter the rate as a number above zero — dollars per ' + (kind === 'salary' ? 'year' : 'hour') + '.'); return; }
+    val = round2(val);
+    var body = 'payrate:' + JSON.stringify({ v: 1, hero: p.name, kind: kind, rate: val, by: myName, at: Date.now() });
+    say('Saving…');
+    insertMsg(ordersRoom(cur), body, function (row) {
+      if (!row) { say('The save did not land — check the connection and try again.'); return; }
+      roomRows.unshift(row);
+      prEditIdx = -1;
+      prMsg = '✓ Rate set: ' + p.name + ' — ' + (kind === 'salary' ? money(val) + ' / year (salary)' : money(val) + ' / hour') + '.';
+      render();
+    });
+  }
+  var prBoxEl = $('accRates');
+  if (prBoxEl) prBoxEl.addEventListener('click', function (ev) {
+    var t = ev.target;
+    while (t && t !== prBoxEl) {
+      if (t.getAttribute) {
+        var e = t.getAttribute('data-pr-edit');
+        if (e !== null && e !== undefined) { var i = Number(e); prEditIdx = (prEditIdx === i ? -1 : i); prRender(true); return; }
+        var s = t.getAttribute('data-pr-save');
+        if (s !== null && s !== undefined) { prSave(Number(s)); return; }
+        var c = t.getAttribute('data-pr-cancel');
+        if (c !== null && c !== undefined) { prEditIdx = -1; prRender(true); return; }
+      }
+      t = t.parentNode;
+    }
+  });
+  /* ride the page's own refresh points, behind the time clock —
+     and follow the crew when its own fetch lands */
+  var prRenderBase = render;
+  render = function () { prRenderBase(); prRender(); };
+  var prTcvBase = tcvRender;
+  tcvRender = function () { prTcvBase(); prRender(); };
+  /* POWPR-END */
 
   /* ---------- boot ---------- */
   $('accDay').value = todayKey();
