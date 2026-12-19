@@ -203,6 +203,17 @@ input[type=text]:focus,input[type=email]:focus,input[type=number]:focus,textarea
 .acctrow .ad{display:block;color:var(--dim);font-size:.88rem;margin-top:.1rem}
 .acctrow .go{color:var(--dim);font-size:1.15rem;flex:0 0 auto}
 .acctrow:hover .an{color:var(--gold)}
+.bk-stats{display:flex;gap:1.4rem;flex-wrap:wrap;margin:.15rem 0 .2rem}
+.bk-stat .bk-num{display:block;font-size:1.3rem;font-weight:800;color:var(--gold);line-height:1.2}
+.bk-stat .bk-lab{display:block;color:var(--dim);font-size:.82rem;margin-top:.1rem}
+.bk-sec{margin-top:.95rem}
+.bk-sec:first-child{margin-top:0}
+.bk-sec h3{margin:.1rem 0 .35rem;font-size:1rem;color:var(--gold)}
+table.bk-days{width:100%;border-collapse:collapse;font-size:.94rem}
+.bk-days th,.bk-days td{padding:.34rem .2rem;border-bottom:1px solid var(--line);text-align:right}
+.bk-days th:first-child,.bk-days td:first-child{text-align:left}
+.bk-days th{color:var(--dim);font-weight:600;font-size:.82rem}
+.bk-days tr.bk-total td{font-weight:800;color:var(--gold);border-bottom:none}
 </style>
 <style id="pow-osd-style">
 /* POW OS DESIGN · Dec 4, 2026 — every POW page is a screen inside POW OS:
@@ -298,6 +309,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <div id="hubMain" style="display:none">
+  <div class="card" id="hubBooks">
+    <h2>📊 The books at a glance</h2>
+    <p class="empty" id="hubBooksWait">Reading the books…</p>
+    <div id="hubBooksBody" style="display:none"></div>
+    <p class="fineprint" id="hubBooksNote" style="margin:.6rem 0 0"></p>
+  </div>
   <div class="card">
     <h2>📂 The accounting files</h2>
     <div class="acctlist">
@@ -509,6 +526,10 @@ function hubPickKit(k) {
   mySeat = null;
   $('hubRefuse').style.display = 'none';
   $('hubMain').style.display = 'none';
+  var bw = $('hubBooksWait'), bb = $('hubBooksBody'), bn = $('hubBooksNote');
+  if (bb) { bb.style.display = 'none'; bb.innerHTML = ''; }
+  if (bw) { bw.style.display = ''; bw.textContent = 'Reading the books…'; }
+  if (bn) bn.textContent = '';
   hubGate();
 }
 /* The owner's gate — two standing proofs, either one opens it.
@@ -589,7 +610,241 @@ function hubLoadSettings() {
     var inp = $('hubAcctEmail');
     if (inp && document.activeElement !== inp) inp.value = s.acctEmail || '';
     hubBuildMail();
+    hubRenderBooks();
   });
+}
+/* 📊 THE BOOKS AT A GLANCE (Trevor, Dec 19, 2026: the Accounting
+   page shows the books themselves, not only the doors to them).
+   The dashboard lives inside the owner's gate and figures live
+   from the current workplace's orders room — the same rows, read
+   the same way hubLoadSettings already fetched for the settings.
+   The math is the Receipts desk's own, copied not re-invented:
+   gross and tips are srBuildReport's (a day's closed tabs are its
+   pay: records; a pay counts when its oid joins an order row; the
+   day is the pay's own day, device-local — America/Chicago on the
+   owner's device), orders are the End of Day card's count (orders
+   rung that day, by the row's day), and gift cards follow the one
+   balance law from the Gift Cards page (gcGiftState: a card's
+   balance is its face minus its appliedAmt draws, and a standing
+   -R remainder card zeroes its parent). */
+function hubRound2(n) { return Math.round(Number(n || 0) * 100) / 100; }
+function hubMoney(n) { return '$' + hubRound2(n).toFixed(2); }
+function hubPad2(n) { return (n < 10 ? '0' : '') + n; }
+function hubDayKey(d) { return d.getFullYear() + '-' + hubPad2(d.getMonth() + 1) + '-' + hubPad2(d.getDate()); }
+function hubRowDay(iso) { try { return hubDayKey(new Date(iso)); } catch (e) { return ''; } }
+function hubDayKeys() {
+  var out = [], base = new Date(); base.setHours(12, 0, 0, 0);
+  for (var i = 6; i >= 0; i--) { var d = new Date(base.getTime()); d.setDate(d.getDate() - i); out.push(hubDayKey(d)); }
+  return out;
+}
+function hubDayLabel(key) {
+  var p = String(key || '').split('-');
+  if (p.length !== 3) return String(key || '');
+  var d = new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]), 12);
+  try { return d.toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' }); } catch (e) { return key; }
+}
+function hubParseOrder(body) {
+  if (String(body || '').indexOf('order:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+  return null;
+}
+function hubParseStatus(body) {
+  if (String(body || '').indexOf('status:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+  return null;
+}
+function hubParsePay(body) {
+  if (String(body || '').indexOf('pay:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid) return o; } catch (e) {}
+  return null;
+}
+function hubParseAdjust(body) {
+  if (String(body || '').indexOf('adjust:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
+  return null;
+}
+function hubParseTransfer(body) {
+  if (String(body || '').indexOf('transfer:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
+  return null;
+}
+function hubParseTablink(body) {
+  if (String(body || '').indexOf('tablink:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+  return null;
+}
+function hubLkStoreOrdersFor(tabOid, rows) {
+  var links = {}, out = [];
+  (rows || []).forEach(function (r) { var lk = hubParseTablink(r.body); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; });
+  (rows || []).forEach(function (r) {
+    var o = hubParseOrder(r.body);
+    if (!o || o.via !== 'shop' || !o.id) return;
+    var lk = links[String(o.id)];
+    if (lk && String(lk.tab) === String(tabOid)) out.push({ row: r, o: o });
+  });
+  return out;
+}
+function hubLkStoreSum(tabOid, rows) {
+  return hubRound2(hubLkStoreOrdersFor(tabOid, rows).reduce(function (sum, e) { return sum + (Number(e.o.total) || 0); }, 0));
+}
+function hubSrEffTotal(o, oid, rows) {
+  var removed = 0, discs = [];
+  (rows || []).forEach(function (r) {
+    var a = hubParseAdjust(r.body);
+    if (!a || String(a.oid) !== String(oid)) return;
+    if (a.kind === 'remove') removed += hubRound2((Number(a.price) || 0) * (Number(a.qty) || 0));
+    else discs.push(a);
+  });
+  removed = hubRound2(removed);
+  var post = hubRound2((Number(o.total) || 0) - removed);
+  if (post < 0) post = 0;
+  var dsum = 0;
+  discs.forEach(function (a) {
+    if (typeof a.amt === 'number') dsum += a.amt;
+    else if (typeof a.pct === 'number') dsum += hubRound2(post * a.pct / 100);
+  });
+  var eff = hubRound2(post - hubRound2(dsum));
+  if (eff < 0) eff = 0;
+  return hubRound2(eff + hubLkStoreSum(oid, rows));
+}
+function hubSrHolderAtClose(e, rows, closeAt) {
+  var chain = [];
+  (rows || []).forEach(function (r, i) {
+    var t = hubParseTransfer(r.body);
+    if (t && String(t.oid) === String(e.row.id)) chain.push({ t: t, i: i });
+  });
+  chain.sort(function (a, b) {
+    var ka = String(a.t.at || ''), kb = String(b.t.at || '');
+    if (ka !== kb) return ka < kb ? -1 : 1;
+    return b.i - a.i;
+  });
+  var h = null;
+  chain.forEach(function (x) { if (String(x.t.at || '') <= String(closeAt || '')) h = x.t.to; });
+  return h;
+}
+function hubSrBuildReport(rows, day) {
+  var payByOid = {}, orders = {};
+  (rows || []).forEach(function (r) {
+    var p = hubParsePay(r.body);
+    if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = { rec: p, row: r };
+    var o = hubParseOrder(r.body);
+    if (o) orders[String(r.id)] = { row: r, o: o };
+  });
+  var byServer = {}, names = [];
+  Object.keys(payByOid).forEach(function (oid) {
+    var pr = payByOid[oid], p = pr.rec, e = orders[oid];
+    if (!e) return;
+    if (hubRowDay(p.at || pr.row.created_at) !== day) return;
+    var heldAtClose = hubSrHolderAtClose(e, rows, p.at || pr.row.created_at);
+    var server = heldAtClose !== null ? heldAtClose : (p.server || p.by || e.o.by || e.row.hero_name || '');
+    var total = (typeof p.total === 'number') ? p.total : hubSrEffTotal(e.o, e.row.id, rows);
+    if (!byServer[server]) { byServer[server] = { server: server, tabs: [], total: 0, tips: 0 }; names.push(server); }
+    byServer[server].tabs.push({ oid: e.row.id, n: e.o.n, total: total, tender: p.tender || e.o.tender || '', at: p.at || pr.row.created_at, forName: e.o.forName || '' });
+    byServer[server].total = hubRound2(byServer[server].total + total);
+    byServer[server].tips = hubRound2(byServer[server].tips + ((typeof p.tip === 'number' && isFinite(p.tip)) ? p.tip : ((typeof e.o.tip === 'number' && isFinite(e.o.tip)) ? e.o.tip : 0)));
+  });
+  names.forEach(function (nm) { byServer[nm].tabs.sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : 1; }); });
+  names.sort(function (a, b) { return byServer[b].total - byServer[a].total; });
+  return names.map(function (nm) { return byServer[nm]; });
+}
+/* the End of Day card's order count for one day: orders rung that
+   day, and how many of them stand DONE (the X-off rule — an
+   order's latest status: record decides). */
+function hubDayOrders(rows, day) {
+  var statusByOid = {};
+  (rows || []).forEach(function (r) { var s = hubParseStatus(r.body); if (s && !statusByOid[String(s.oid)]) statusByOid[String(s.oid)] = s; });
+  var rung = 0, done = 0;
+  (rows || []).forEach(function (r) {
+    var o = hubParseOrder(r.body);
+    if (o && hubRowDay(r.created_at) === day) {
+      rung++;
+      var s = statusByOid[String(r.id)], st = s ? s.st : 'NEW';
+      if (st === 'DONE') done++;
+    }
+  });
+  return { rung: rung, done: done };
+}
+function hubDayTotals(rows, day) {
+  var groups = hubSrBuildReport(rows, day), gross = 0, tips = 0;
+  groups.forEach(function (g) { gross = hubRound2(gross + g.total); tips = hubRound2(tips + (g.tips || 0)); });
+  var o = hubDayOrders(rows, day);
+  return { gross: gross, tips: tips, orders: o.rung, done: o.done };
+}
+function hubParseGift(body) {
+  if (String(body || '').indexOf('gift:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(5)); if (o && o.code) return o; } catch (e) {}
+  return null;
+}
+/* the Gift Cards page's one balance law, copied (gcGiftState). */
+function hubGcGiftState(recs, code) {
+  code = trim(code).toUpperCase();
+  var mine = [], i, g;
+  for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === code) mine.push(g); }
+  if (!mine.length) return null;
+  var def = null;
+  for (i = 0; i < mine.length; i++) { if (!mine[i].redeemed && typeof mine[i].appliedAmt !== 'number') { def = mine[i]; break; } }
+  if (!def) def = mine[0];
+  var face = null;
+  if (typeof def.amt === 'number') face = def.amt; else if (typeof def.usd === 'number') face = def.usd;
+  if (face == null) for (i = 0; i < mine.length; i++) { if (typeof mine[i].amt === 'number') { face = mine[i].amt; break; } if (typeof mine[i].usd === 'number') { face = mine[i].usd; break; } }
+  face = hubRound2(Number(face) || 0);
+  var drawn = 0;
+  for (i = 0; i < mine.length; i++) {
+    if (!mine[i].redeemed) continue;
+    if (typeof mine[i].appliedAmt === 'number') drawn += mine[i].appliedAmt;
+    else drawn += face;
+  }
+  var balance = hubRound2(face - drawn);
+  if (balance < 0) balance = 0;
+  var rCode = code + '-R';
+  for (i = 0; i < (recs || []).length; i++) { g = recs[i]; if (g && trim(g.code).toUpperCase() === rCode && !g.redeemed && typeof g.appliedAmt !== 'number') { balance = 0; break; } }
+  return { code: code, amt: face, drawn: hubRound2(drawn), balance: balance, redeemed: balance <= 0, def: def };
+}
+/* sold = the cards whose standing record is a purchase (it carries
+   its paidOid); redeemed and still-out come from the balance law
+   over every card in the room. */
+function hubGiftBooks(rows) {
+  var recs = [];
+  (rows || []).forEach(function (r) { var g = hubParseGift(r.body); if (g) recs.push(g); });
+  var seen = {}, codes = [];
+  recs.forEach(function (g) { var c = trim(g.code).toUpperCase(); if (c && !seen[c]) { seen[c] = true; codes.push(c); } });
+  var soldCount = 0, soldTotal = 0, redeemed = 0, liability = 0;
+  codes.forEach(function (c) {
+    var st = hubGcGiftState(recs, c);
+    if (!st) return;
+    redeemed = hubRound2(redeemed + st.drawn);
+    liability = hubRound2(liability + st.balance);
+    if (st.def && st.def.paidOid) { soldCount++; soldTotal = hubRound2(soldTotal + st.amt); }
+  });
+  return { soldCount: soldCount, soldTotal: soldTotal, redeemed: redeemed, liability: liability };
+}
+function hubRenderBooks() {
+  var wait = $('hubBooksWait'), body = $('hubBooksBody'), note = $('hubBooksNote');
+  if (!body) return;
+  var rows = roomRows || [];
+  if (!rows.length) { if (wait) { wait.style.display = ''; wait.textContent = 'No books yet — the first sale this workplace rings will open them.'; } return; }
+  var keys = hubDayKeys(), days = [], wk = { gross: 0, orders: 0, tips: 0 };
+  keys.forEach(function (k) {
+    var t = hubDayTotals(rows, k);
+    days.push({ key: k, t: t });
+    wk.gross = hubRound2(wk.gross + t.gross); wk.orders += t.orders; wk.tips = hubRound2(wk.tips + t.tips);
+  });
+  var today = days[days.length - 1], gb = hubGiftBooks(rows), h = '';
+  h += '<div class="bk-sec"><h3>Today — ' + esc(hubDayLabel(today.key)) + '</h3><div class="bk-stats">' +
+    '<span class="bk-stat"><span class="bk-num">' + hubMoney(today.t.gross) + '</span><span class="bk-lab">Gross</span></span>' +
+    '<span class="bk-stat"><span class="bk-num">' + today.t.orders + '</span><span class="bk-lab">Orders</span></span>' +
+    '<span class="bk-stat"><span class="bk-num">' + hubMoney(today.t.tips) + '</span><span class="bk-lab">Tips</span></span></div></div>';
+  h += '<div class="bk-sec"><h3>The last 7 days</h3><table class="bk-days"><tr><th>Day</th><th>Gross</th><th>Orders</th><th>Tips</th></tr>';
+  for (var i = days.length - 1; i >= 0; i--) { var d = days[i]; h += '<tr><td>' + esc(hubDayLabel(d.key)) + '</td><td>' + hubMoney(d.t.gross) + '</td><td>' + d.t.orders + '</td><td>' + hubMoney(d.t.tips) + '</td></tr>'; }
+  h += '<tr class="bk-total"><td>Week total</td><td>' + hubMoney(wk.gross) + '</td><td>' + wk.orders + '</td><td>' + hubMoney(wk.tips) + '</td></tr></table></div>';
+  h += '<div class="bk-sec"><h3>🎁 Gift cards</h3><div class="bk-stats">' +
+    '<span class="bk-stat"><span class="bk-num">' + hubMoney(gb.soldTotal) + '</span><span class="bk-lab">Sold — ' + gb.soldCount + (gb.soldCount === 1 ? ' card' : ' cards') + '</span></span>' +
+    '<span class="bk-stat"><span class="bk-num">' + hubMoney(gb.redeemed) + '</span><span class="bk-lab">Redeemed</span></span>' +
+    '<span class="bk-stat"><span class="bk-num">' + hubMoney(gb.liability) + '</span><span class="bk-lab">Still out on cards</span></span></div></div>';
+  body.innerHTML = h;
+  body.style.display = 'block';
+  if (wait) wait.style.display = 'none';
+  if (note) note.textContent = 'Figured live from this workplace’s own records, the Receipts end-of-day way: gross and tips are the closed tabs’ pay records, and an order counts on the day it was rung. Gift-card sales keep their own ledger, above.';
 }
 function hubBoot() {
   var inp = $('hubAcctEmail');
