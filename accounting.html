@@ -291,6 +291,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   <div class="scope">🧮 <b>All the accounting files live here</b> — the Accountant's books, earnings, reports, receipts, payments, coupons, and gift cards, each one a tap away. The desk at the bottom sends the whole set to your accountant.</div>
 
+  <div class="card" id="hubRefuse" style="display:none">
+    <h2>👑 The owner's desk only</h2>
+    <p>Accounting holds the workplace's books, so it opens for the seat that holds them — the owner alone (Trevor's ruling, Dec 18, 2026: only the owners dashboard gets the accounting tile). Managers keep their own desk at the Manager page; crew see their own day at Earnings, Receipts and Controls.</p>
+    <p class="fineprint" id="hubRefuseNote" style="margin:.4rem 0 0"></p>
+  </div>
+
+  <div id="hubMain" style="display:none">
   <div class="card">
     <h2>📂 The accounting files</h2>
     <div class="acctlist">
@@ -326,6 +333,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <a class="btn bigsend" id="hubSendBtn" href="mailto:">📧 Send to Accountant</a>
     <p class="fineprint" style="margin:.6rem 0 0">Send opens <b>your own Mail app</b> with the message ready — the subject is “Point of Work — Accounting Files” and the body lists the live link to every page above, so your accountant opens each one and signs in where a page asks. POW does not send email itself; nothing leaves this device until you press Send in your Mail app.</p>
   </div>
+  </div>
 
   <p class="foot">Point of Work by Totally New Technologies</p>
 </div>
@@ -340,7 +348,15 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
    carried forward, by/at stamped). This page adds no second copy
    of that address and changes none of the Accountant's math.
    Sending is a mailto:, composed here and sent from the reader's
-   own Mail app — the site sends nothing itself, and says so. */
+   own Mail app — the site sends nothing itself, and says so.
+   THE OWNER'S GATE (Trevor's ruling, Dec 18, 2026: "Only the
+   owners dashboard should get the accounting tile"): this page is
+   the owner's desk alone. The gate below is the Accountant's own
+   gate tightened to the owner — the seat is read from the
+   workplace's lead: records the way the Accountant's loadAll reads
+   them, and unless the seat proves 'owner' the desk never opens:
+   the refusal card stands in its place (the Accountant's accRefuse
+   pattern), fail closed exactly as there. */
 var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
 var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
 var WP_KEY = 'galaWorkplacesV1';
@@ -360,7 +376,7 @@ var ACCT_PAGES = [
   ['Coupons', 'coupons.html'],
   ['Gift Cards', 'gift.html']
 ];
-var sb = null, me = null, myName = '';
+var sb = null, me = null, myName = '', mySeat = null;
 var kits = [], cur = null, roomRows = [];
 
 function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
@@ -384,6 +400,18 @@ function fetchRoom(room, limit) {
     sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 60)
       .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
   });
+}
+/* The gate's own reads, the Accountant's exactly: the crew rooms
+   that carry the workplace's lead: records, and the lead: parse. */
+function crewRooms(k) {
+  var rooms = ['crew:' + slug(kitChannel(k)), 'crew:' + slug(kitEst(k))];
+  return rooms.filter(function (r, i) { return rooms.indexOf(r) === i; });
+}
+function parseLead(body) {
+  body = String(body == null ? '' : body);
+  if (body.indexOf('lead:') !== 0) return null;
+  try { var j = JSON.parse(body.slice(5)); if (j && j.display && (j.role === 'owner' || j.role === 'manager')) return j; } catch (e) {}
+  return null;
 }
 /* settings: read — the family's way, the same parse the Accountant's
    tcSettings runs (rows arrive newest-first: the first settings:
@@ -438,6 +466,7 @@ function hubSaveEmail() {
   if (!inp || !note) return;
   var val = trim(inp.value);
   if (val && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) { note.textContent = 'That does not look like an email address yet — check it and save again.'; return; }
+  if (mySeat !== 'owner') { note.textContent = 'The accountant’s address is the owner’s to keep — this desk opens for the owner alone.'; return; }
   if (!sb || !me || !cur) { note.textContent = 'Saving rides your POW sign-in and a workplace kit on this device — the Send button below works either way, from the address you type.'; return; }
   var s = hubSettings();
   var next = { v: 1, themeDefault: s.themeDefault, radioStyle: s.radioStyle, managerMay: { theme: !!s.managerMay.theme, radio: !!s.managerMay.radio }, sqApp: s.sqApp || '', sqLoc: s.sqLoc || '', sqLink: s.sqLink || '', taxJur: s.taxJur || null, taxRate: (typeof s.taxRate === 'number') ? s.taxRate : null, acctEmail: val, market: s.market || '', by: myName, at: Date.now() };
@@ -456,6 +485,50 @@ function hubPickKit(k) {
   cur = k;
   var meta = $('hubKitMeta');
   if (meta) meta.innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span>';
+  mySeat = null;
+  $('hubRefuse').style.display = 'none';
+  $('hubMain').style.display = 'none';
+  hubGate();
+}
+/* The owner's gate — the Accountant's loadAll seat read, copied:
+   the seat is the lead: record that carries the signed-in name in
+   this workplace's crew rooms (rows arrive newest-first, the first
+   record per name wins, a lead who left does not count). Only the
+   'owner' seat opens the desk; every other seat — and no seat on
+   record — meets the refusal card, fail closed as the Accountant. */
+function hubGate() {
+  if (!cur) return;
+  var room = ordersRoom(cur);
+  var jobs = [];
+  crewRooms(cur).forEach(function (r) { jobs.push(fetchRoom(r, 200)); });
+  Promise.all(jobs).then(function (per) {
+    if (!cur || ordersRoom(cur) !== room) return;
+    var crows = [];
+    for (var i = 0; i < per.length; i++) crows = crows.concat(per[i]);
+    mySeat = null;
+    if (myName) {
+      var seen = {};
+      crows.forEach(function (r) {
+        var L = parseLead(r.body);
+        if (!L) return;
+        var k = String(L.display).toLowerCase();
+        if (seen[k]) return;
+        seen[k] = true;
+        if (L.left) return;
+        if (k === myName.toLowerCase()) mySeat = L.role;
+      });
+    }
+    if (mySeat === 'owner') {
+      $('hubRefuse').style.display = 'none';
+      $('hubMain').style.display = 'block';
+      hubLoadSettings();
+    } else {
+      $('hubMain').style.display = 'none';
+      $('hubRefuse').style.display = 'block';
+    }
+  });
+}
+function hubLoadSettings() {
   roomRows = [];
   fetchRoom(ordersRoom(cur), 800).then(function (rows) {
     roomRows = rows || [];
@@ -471,18 +544,18 @@ function hubBoot() {
   var sv = $('hubSaveEmail');
   if (sv) sv.addEventListener('click', hubSaveEmail);
   hubBuildMail();
-  var note = $('hubAcctNote');
-  if (!window.supabase || !window.supabase.createClient) { if (note) note.textContent = 'The library could not load — check your connection and refresh. Sending still works: your Mail app does the sending.'; return; }
+  var refuse = $('hubRefuse'), rnote = $('hubRefuseNote');
+  if (!window.supabase || !window.supabase.createClient) { if (refuse) refuse.style.display = 'block'; if (rnote) rnote.textContent = 'The library could not load — check your connection and refresh.'; return; }
   sb = window.supabase.createClient(SB_URL, SB_KEY);
   sb.auth.getSession().then(function (r) {
     var sess = r && r.data ? r.data.session : null;
-    if (!sess || !sess.user) { if (note) note.textContent = 'Sign in with your POW account to save the accountant’s address to the workplace settings. Sending works from the address you type.'; return; }
+    if (!sess || !sess.user) { if (refuse) refuse.style.display = 'block'; if (rnote) rnote.textContent = 'Sign in with the owner’s POW account and this desk opens.'; return; }
     me = sess.user;
     sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
       myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
       var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
       kits = myKits();
-      if (!kits.length) { var nk = $('hubNoKit'); if (nk) nk.style.display = 'block'; return; }
+      if (!kits.length) { if (refuse) refuse.style.display = 'block'; if (rnote) rnote.textContent = 'No workplace kit on this device yet — a kit is built once at Establish, at POW OS.'; return; }
       var box = $('hubKitBox'); if (box) box.style.display = 'block';
       var sel = $('hubSelect');
       if (sel) {
