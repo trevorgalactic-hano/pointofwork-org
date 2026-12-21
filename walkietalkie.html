@@ -1558,58 +1558,10 @@ function insertMsg(room, body, after) {
       box.appendChild(row);
     });
   }
-  /* ----- workplace discovery from the network (Trevor, Dec 21, 2026) -----
-     The workplace card used to read only kits planted on THIS device,
-     so a fresh phone showed no workplace channels at all — the iPhone
-     gap in the Dec 21 broadcast tests. When the device holds no kits,
-     the card now builds them from the network directory exactly like
-     the Employee desk: every organization in pow:entities whose
-     workplace stands established (join code found in its orders room)
-     becomes a workplace here, and the kits are planted on the device
-     so they stand from then on. */
-  var wpDiscoverTried = false;
-  function wpDiscoverKits() {
-    if (wpDiscoverTried) return; wpDiscoverTried = true;
-    if (typeof sb === 'undefined' || !sb) return;
-    sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
-      var seen = {}, ents = [];
-      ((r && r.data) || []).forEach(function (row) {
-        var b = String(row.body || '');
-        if (b.indexOf('entity:') !== 0) return;
-        try {
-          var o = JSON.parse(b.slice(7));
-          if (!o || !o.name) return;
-          var s = String(o.slug || slug(o.name));
-          if (!s || seen[s]) return;
-          seen[s] = true; ents.push({ name: String(o.name), slug: s });
-        } catch (e) {}
-      });
-      var pending = 0, found = [];
-      function fin() {
-        if (pending > 0 || !found.length) return;
-        var have = {}, merged = loadWpKits();
-        merged.forEach(function (k) { have[wpMainRoom(k)] = true; });
-        found.forEach(function (k) { if (!have[wpMainRoom(k)]) merged.push(k); });
-        try { localStorage.setItem(WP_KEY, JSON.stringify(merged)); } catch (e) {}
-        renderWp();
-      }
-      ents.forEach(function (en) {
-        pending++;
-        sb.from('chat_messages').select('room').like('room', 'orders:' + en.slug + ':%').order('created_at', { ascending: false }).limit(1).then(function (rr) {
-          var row = (rr && rr.data && rr.data[0]) || null;
-          if (row && row.room) {
-            var code = String(row.room).split(':')[2] || '';
-            if (code) found.push({ est: en.name, channel: en.name, code: code, dir: 1 });
-          }
-          pending--; fin();
-        }, function () { pending--; fin(); });
-      });
-    }, function () {});
-  }
   function renderWp() {
     var sec = $('wpCard'); if (!sec) return;
     wpKits = loadWpKits();
-    if (!wpKits.length) { sec.style.display = 'none'; wpCur = null; wpDiscoverKits(); return; }
+    if (!wpKits.length) { sec.style.display = 'none'; wpCur = null; return; }
     sec.style.display = 'block';
     var sel = $('wpSelect'); sel.innerHTML = '';
     wpKits.forEach(function (k, i) {
@@ -1706,8 +1658,90 @@ function insertMsg(room, body, after) {
   }
   $('wtMic').addEventListener('click', function () { wtToggleDictate($('wtText'), $('wtMic'), $('wtMicHint')); });
 
+
+  /* ----- AUTO WORKPLACE FROM SIGN-IN (Dec 21, 2026) -----
+     Trevor's iPhone test: iPad + computer talked, the phone sat on
+     CH 1 Home because its Safari had never been planted with the
+     workplace kit, and only typing the join code fixed it. The
+     walkie talkie is the main selling point, so a signed-in member's
+     OWN workplaces now arrive from the sign-in alone: seats this
+     account holds (pow:logins, newest word per business, seat-off
+     retires) plus businesses it owns (pow:entities ownerUid) —
+     nobody else's organization ever joins. Each workplace's code is
+     discovered from its orders room, the family's own discovery.
+     Kits merge into galaWorkplacesV1 (existing kits untouched), the
+     main channel joins the channel list, and a FRESH device (no kit
+     before) lands on its workplace main channel — session business
+     first — instead of an empty house channel. Devices that already
+     have kits keep their current channel exactly as before. */
+  function autoWpFold(rows, uid) {
+    var mine = {}, decided = {};
+    (rows || []).forEach(function (r) {
+      var b = String((r && r.body) || '');
+      var pre = b.indexOf('powlogin:') === 0 ? 9 : (b.indexOf('seat-off:') === 0 ? 9 : 0);
+      if (!pre) return;
+      var j = null; try { j = JSON.parse(b.slice(pre)); } catch (e) {}
+      if (!j || String(j.uid || '') !== String(uid)) return;
+      var s = String(j.entitySlug || (j.entity ? slug(j.entity) : ''));
+      if (!s || decided[s]) return;
+      decided[s] = 1;
+      if (b.indexOf('powlogin:') === 0) mine[s] = { slug: s, name: String(j.entity || s) };
+    });
+    return mine;
+  }
+  function autoWpFromSeats() {
+    if (!sb || !me) return;
+    var hadKit = loadWpKits().length > 0;
+    sb.from('chat_messages').select('body').eq('room', 'pow:logins').order('id', { ascending: false }).limit(800).then(function (r) {
+      var mine = autoWpFold((r && r.data) || [], me.id);
+      sb.from('chat_messages').select('body').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (er) {
+        var seenEnt = {};
+        ((er && er.data) || []).forEach(function (row) {
+          var b = String(row.body || '');
+          if (b.indexOf('entity:') !== 0) return;
+          try {
+            var o = JSON.parse(b.slice(7));
+            if (!o || !o.slug || seenEnt[o.slug]) return;
+            seenEnt[o.slug] = 1;
+            if (o.ownerUid === me.id && !mine[o.slug]) mine[o.slug] = { slug: String(o.slug), name: String(o.name || o.slug) };
+            else if (mine[o.slug] && o.name) mine[o.slug].name = String(o.name);
+          } catch (e) {}
+        });
+        var kits = loadWpKits(), pending = 0, added = [];
+        function fin() {
+          if (pending > 0 || !added.length) return;
+          try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {}
+          added.forEach(function (k) {
+            var room = wpMainRoom(k);
+            if (!joined.some(function (c) { return c.room === room; }) && !created.some(function (c) { return c.room === room; })) joined.push({ room: room, label: wpChanName(k), code: k.code });
+          });
+          saveMyChannels(); rebuildChannels(); renderWp();
+          if (!hadKit) {
+            var want = '';
+            try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+            var pick = null;
+            added.forEach(function (k) { if (!pick || slug(wpEst(k)) === want || slug(wpChanName(k)) === want) pick = k; });
+            var idx = channels.findIndex(function (c) { return c.room === wpMainRoom(pick); });
+            if (idx >= 0) { curIdx = idx; enterChannel(); }
+          }
+        }
+        Object.keys(mine).forEach(function (s) {
+          var have = kits.some(function (k) { return slug(wpEst(k)) === s || slug(wpChanName(k)) === s; });
+          if (have) return;
+          pending++;
+          sb.from('chat_messages').select('room').like('room', 'orders:' + s + ':%').order('id', { ascending: false }).limit(1).then(function (rr) {
+            var row = (rr && rr.data && rr.data[0]) || null;
+            var code = row && row.room ? String(row.room).split(':')[2] || '' : '';
+            if (code) { var kit = { est: mine[s].name, channel: mine[s].name, code: code, auto: 1 }; kits.push(kit); added.push(kit); }
+            pending--; fin();
+          }, function () { pending--; fin(); });
+        });
+      }, function () {});
+    }, function () {});
+  }
+
   bootCore(function () {
-    loadMyChannels(function () { rebuildChannels(); renderFriends(); renderWp(); enterChannel(); });
+    loadMyChannels(function () { rebuildChannels(); renderFriends(); renderWp(); enterChannel(); autoWpFromSeats(); });
     setInterval(function () { if (wpCur) loadWpRegs(wpCur); }, 25000);
   });
 })();
