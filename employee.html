@@ -314,6 +314,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <label for="empKit"><b>Your workplace</b> — every owner&rsquo;s organization, ready to join</label>
         <select id="empKit"><option value="">— Type it below instead —</option></select>
       </div>
+      <p class="fineprint" id="empLockNote" style="display:none"></p>
       <div id="empTyped">
         <div class="fld">
           <label for="empEst">Workplace (establishment) name</label>
@@ -879,10 +880,19 @@ function discoverSeatRegs(found, done) {
 }
 
 /* ---------- the form's workplace picker ---------- */
+/* INVITE LOCK at the desk (Dec 21, 2026) — Trevor: a QR code or
+   sign-up link locks the join to the one corporation it names — "It
+   shouldn't even have the option to sign up for a different
+   workplace." When the link's channel + code are in the address, the
+   picker field is hidden behind a plain note naming the workplace,
+   the typed fields stay hidden, and any picker render offers that
+   corporation only. A visit with no link keeps the full list. */
+var inviteLock = null;
 function renderKitPicker() {
   var sel = $('empKit');
   kits.forEach(function (k, i) {
     if (!k.dir && !plsIsMine(k)) return;
+    if (inviteLock && slug(k.est) !== inviteLock.slug && slug(k.channel) !== inviteLock.slug) return;
     var o = document.createElement('option');
     o.value = String(i);
     o.textContent = k.est + ' — channel “' + k.channel + '”';
@@ -901,12 +911,33 @@ function prefillFromInvite() {
   if (!q) return;
   var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || '');
   if (!wp && !ch && !code) return;
-  if (ch || code) {
+  if (ch && code) {
+    /* The link names one corporation: lock the form to it — no other
+       workplace is offered (see the INVITE LOCK note above). */
+    inviteLock = { slug: slug(ch || wp), est: wp || ch };
+    var note = $('empLockNote');
+    if (note) { note.textContent = '🔒 This sign-up link is for ' + inviteLock.est + ' — it signs you up for this workplace only.'; note.style.display = 'block'; }
+    var sel0 = $('empKit'); if (sel0 && sel0.parentNode) sel0.parentNode.style.display = 'none';
+    $('empTyped').style.display = 'none';
+    if (wp) $('empEst').value = wp;
+    if (ch) $('empChan').value = ch;
+    if (code) $('empCode').value = code;
     for (var i = 0; i < kits.length; i++) {
       var k = kits[i];
       if (ch && trim(k.channel).toLowerCase() !== ch.toLowerCase()) continue;
       if (code && trim(k.code) !== code) continue;
       $('empKit').value = String(i);
+      return;
+    }
+    $('empKit').value = '';
+    return;
+  }
+  if (ch || code) {
+    for (var i2 = 0; i2 < kits.length; i2++) {
+      var k2 = kits[i2];
+      if (ch && trim(k2.channel).toLowerCase() !== ch.toLowerCase()) continue;
+      if (code && trim(k2.code) !== code) continue;
+      $('empKit').value = String(i2);
       $('empTyped').style.display = 'none';
       return;
     }
@@ -1734,8 +1765,27 @@ boot();
   var pending = '';     /* a chosen photo, shrunk, waiting for SAVE */
   var els = null;
 
+  function joinFormKit() {
+    /* The organization being signed up for on this page's own join
+       form (Trevor, Dec 21, 2026: the photo card "needs to say the
+       organization signing up for") — the desk's picker selection
+       first (its kits include the directory workplaces), then the
+       typed fields the owner handed over. */
+    try {
+      var sel = document.getElementById('empKit');
+      if (sel && sel.value !== '' && typeof kits !== 'undefined' && kits[Number(sel.value)]) {
+        var k = kits[Number(sel.value)];
+        return { est: k.est || k.channel || '', channel: k.channel || k.est || '', code: k.code || '' };
+      }
+      var est = trim((document.getElementById('empEst') || {}).value || ''), ch = trim((document.getElementById('empChan') || {}).value || ''), code = trim((document.getElementById('empCode') || {}).value || '');
+      if (ch && code) return { est: est || ch, channel: ch, code: code };
+    } catch (e) {}
+    return null;
+  }
   function resolveKit() {
     if (typeof myReg !== 'undefined' && myReg && myReg.channel) return { est: myReg.est || '', channel: myReg.channel, code: myReg.code || '' };
+    var jf = joinFormKit();
+    if (jf) return jf;
     var kits = loadKits();
     if (!kits.length) return null;
     var q = null; try { q = new URLSearchParams(location.search); } catch (e) {}
@@ -1908,6 +1958,14 @@ boot();
         else setStatus('That did not go through — check your connection and try again.');
         paint();
       });
+    });
+    /* Follow the join form: if the organization being signed up for
+       changes, this card re-aims at it — the name it says and the
+       crew room the photo lands in move together. */
+    var empKitSel = document.getElementById('empKit');
+    if (empKitSel) empKitSel.addEventListener('change', function () {
+      var k3 = resolveKit();
+      if (k3 && kit && slug(kitChannel(k3)) !== slug(kitChannel(kit))) { kit = k3; pending = ''; setStatus(''); loadMyPhoto(); paint(); }
     });
     paint();
   }
