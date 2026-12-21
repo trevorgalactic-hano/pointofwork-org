@@ -1196,6 +1196,20 @@ function insertMsg(room, body, after) {
       wtTalkTimer = setTimeout(wtTalkingHide, 65000);
     } catch (e) { wtTalkingHide(); }
   }
+  /* iPhones and Chrome hold a page's sound until the page has been
+     tapped once. The first tap anywhere primes the shared burst
+     player with a silent blip, so a burst that lands later plays
+     on its own (Trevor, Dec 21, 2026: it has to work every time). */
+  var wtPrimed = false;
+  function wtPrimeAudio() {
+    if (wtPrimed) return; wtPrimed = true;
+    try {
+      if (!wtLiveAudio) wtLiveAudio = new Audio();
+      wtLiveAudio.src = 'data:audio/wav;base64,UklGRuwAAABXQVZFZm10IBAAAAABAAEAQB8AAIA+AAACABAAZGF0YcgAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==';
+      var p = wtLiveAudio.play(); if (p && p.catch) p.catch(function () {});
+    } catch (e) {}
+  }
+  document.addEventListener('pointerdown', wtPrimeAudio, true);
 
   /* ----- order clearing -----
      A 📣 ORDER burst carries a ✓ clear control. Tapping it posts an
@@ -1544,10 +1558,58 @@ function insertMsg(room, body, after) {
       box.appendChild(row);
     });
   }
+  /* ----- workplace discovery from the network (Trevor, Dec 21, 2026) -----
+     The workplace card used to read only kits planted on THIS device,
+     so a fresh phone showed no workplace channels at all — the iPhone
+     gap in the Dec 21 broadcast tests. When the device holds no kits,
+     the card now builds them from the network directory exactly like
+     the Employee desk: every organization in pow:entities whose
+     workplace stands established (join code found in its orders room)
+     becomes a workplace here, and the kits are planted on the device
+     so they stand from then on. */
+  var wpDiscoverTried = false;
+  function wpDiscoverKits() {
+    if (wpDiscoverTried) return; wpDiscoverTried = true;
+    if (typeof sb === 'undefined' || !sb) return;
+    sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
+      var seen = {}, ents = [];
+      ((r && r.data) || []).forEach(function (row) {
+        var b = String(row.body || '');
+        if (b.indexOf('entity:') !== 0) return;
+        try {
+          var o = JSON.parse(b.slice(7));
+          if (!o || !o.name) return;
+          var s = String(o.slug || slug(o.name));
+          if (!s || seen[s]) return;
+          seen[s] = true; ents.push({ name: String(o.name), slug: s });
+        } catch (e) {}
+      });
+      var pending = 0, found = [];
+      function fin() {
+        if (pending > 0 || !found.length) return;
+        var have = {}, merged = loadWpKits();
+        merged.forEach(function (k) { have[wpMainRoom(k)] = true; });
+        found.forEach(function (k) { if (!have[wpMainRoom(k)]) merged.push(k); });
+        try { localStorage.setItem(WP_KEY, JSON.stringify(merged)); } catch (e) {}
+        renderWp();
+      }
+      ents.forEach(function (en) {
+        pending++;
+        sb.from('chat_messages').select('room').like('room', 'orders:' + en.slug + ':%').order('created_at', { ascending: false }).limit(1).then(function (rr) {
+          var row = (rr && rr.data && rr.data[0]) || null;
+          if (row && row.room) {
+            var code = String(row.room).split(':')[2] || '';
+            if (code) found.push({ est: en.name, channel: en.name, code: code, dir: 1 });
+          }
+          pending--; fin();
+        }, function () { pending--; fin(); });
+      });
+    }, function () {});
+  }
   function renderWp() {
     var sec = $('wpCard'); if (!sec) return;
     wpKits = loadWpKits();
-    if (!wpKits.length) { sec.style.display = 'none'; wpCur = null; return; }
+    if (!wpKits.length) { sec.style.display = 'none'; wpCur = null; wpDiscoverKits(); return; }
     sec.style.display = 'block';
     var sel = $('wpSelect'); sel.innerHTML = '';
     wpKits.forEach(function (k, i) {
