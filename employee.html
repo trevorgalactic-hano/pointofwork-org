@@ -305,13 +305,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div id="appView">
     <div class="card">
       <h2>📝 Put your name on the roster</h2>
-      <p class="fineprint" style="margin-top:0">Two things, and you are on the crew: <b style="color:var(--ink)">your name</b> and <b style="color:var(--ink)">your workplace</b>. Pick a workplace this device already knows, or type the one your owner handed you — the crew channel name + its join code are the key, the same pair that joins the Walkie Talkie channel.</p>
+      <p class="fineprint" style="margin-top:0">Two things, and you are on the crew: <b style="color:var(--ink)">your name</b> and <b style="color:var(--ink)">your workplace</b>. Pick your workplace from the list — every owner&rsquo;s organization stands there as a workplace to work for — or type the one your owner handed you: the crew channel name + its join code are the key, the same pair that joins the Walkie Talkie channel.</p>
       <div class="fld">
         <label for="empName"><b>Your name</b> — how the roster and your crew will know you</label>
         <input type="text" id="empName" maxlength="40" placeholder="Your name…" autocomplete="name">
       </div>
       <div class="fld">
-        <label for="empKit"><b>Your workplace</b> — one this device knows</label>
+        <label for="empKit"><b>Your workplace</b> — every owner&rsquo;s organization, ready to join</label>
         <select id="empKit"><option value="">— Type it below instead —</option></select>
       </div>
       <div id="empTyped">
@@ -451,7 +451,7 @@ try {
   if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
 } catch (e) {}
 function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(k.est)] || !!plsSlugs[slug(k.channel)]; }
-function plsKits() { return kits.filter(plsIsMine); }
+function plsKits() { return kits.filter(function (k) { return k.dir || plsIsMine(k); }); }
 function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
 /* Widening — an owner of several businesses: when the entity
    directory (pow:entities) lands, the businesses it names as
@@ -483,6 +483,64 @@ if (plsSlugs) {
     }, function () {});
   }, 250);
 }
+/* DIRECTORY WORKPLACES (Dec 21, 2026) — Trevor's order: "Each owners
+   organization should be added as workplaces to work for." The picker
+   starts from this device's kits; this step adds EVERY owner's
+   organization from the directory (pow:entities) whose workplace
+   stands established — its join code discovered from its orders room
+   (orders:<slug>:<code>), the family's own discovery — as a workplace
+   in the picker, on any device, for any signed-in member. An
+   organization whose owner has not established its workplace yet has
+   no code and no crew channel, so it joins the picker the day it is
+   established. Invite links keep their own law (Trevor, Dec 21,
+   2026): a QR code or sign-up link locks the join to the one
+   corporation it names — the front door's invite lock — and this
+   list never widens an invite landing; the prefill re-runs after the
+   list lands so an invite still picks its own corporation. */
+(function () {
+  var dirTries = 0, dirDone = false;
+  var dirTimer = setInterval(function () {
+    dirTries++;
+    if (dirDone || dirTries > 24) { clearInterval(dirTimer); return; }
+    if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
+    dirDone = true; clearInterval(dirTimer);
+    sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
+      var seen = {}, ents = [];
+      ((r && r.data) || []).forEach(function (row) {
+        var b = String(row.body || '');
+        if (b.indexOf('entity:') !== 0) return;
+        try {
+          var o = JSON.parse(b.slice(7));
+          if (!o || !o.name) return;
+          var s = String(o.slug || slug(o.name));
+          if (!s || seen[s]) return;
+          seen[s] = true; ents.push({ name: String(o.name), slug: s });
+        } catch (e) {}
+      });
+      var pending = 0, added = false;
+      function fin() {
+        if (pending > 0 || !added) return;
+        var sel2 = $('empKit'); if (sel2) { while (sel2.options.length > 1) sel2.remove(1); }
+        renderKitPicker();
+        if (typeof prefillFromInvite === 'function') prefillFromInvite();
+      }
+      ents.forEach(function (en) {
+        var have = false;
+        kits.forEach(function (k) { if ((k.dir || plsIsMine(k)) && (slug(k.est) === en.slug || slug(k.channel) === en.slug)) have = true; });
+        if (have) return;
+        pending++;
+        sb.from('chat_messages').select('room').like('room', 'orders:' + en.slug + ':%').order('created_at', { ascending: false }).limit(1).then(function (rr) {
+          var row = (rr && rr.data && rr.data[0]) || null;
+          if (row && row.room) {
+            var code = String(row.room).split(':')[2] || '';
+            if (code) { kits.push({ est: en.name, channel: en.name, code: code, dir: 1 }); added = true; }
+          }
+          pending--; fin();
+        }, function () { pending--; fin(); });
+      });
+    }, function () {});
+  }, 250);
+})();
 var myReg = null;        /* { est, channel, code, display, at } — the workplace whose desk is showing */
 var myRegs = [];         /* every active registration found for me (newest first) */
 
@@ -824,7 +882,7 @@ function discoverSeatRegs(found, done) {
 function renderKitPicker() {
   var sel = $('empKit');
   kits.forEach(function (k, i) {
-    if (!plsIsMine(k)) return;
+    if (!k.dir && !plsIsMine(k)) return;
     var o = document.createElement('option');
     o.value = String(i);
     o.textContent = k.est + ' — channel “' + k.channel + '”';
