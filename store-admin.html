@@ -1522,6 +1522,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   var sb = null, me = null, myName = '';
   var channels = [], station = null;
   var seenIds = {}, wtCh = null, wtPoll = null, lastTs = '';
+  var wtSentBodies = {};   /* bodies of bursts THIS screen sent, fingerprinted at send — its own echo wears one; the same name on another screen is a different sender and broadcasts through (Trevor, Dec 21, 2026) */
   var armed = false, player = null, playQueue = [], playing = null, recent = [], foldTimer = null;
   var missed = [];
   var histRoom = '', histDay = '', histEntries = [], histShown = [], histLoading = false;
@@ -1825,7 +1826,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     if (String(m.created_at || '') > lastTs) lastTs = String(m.created_at || '');
     var body = String(m.body || '');
     if (isPlumbing(body)) return;
-    if (m.hero_name === myName) return; /* my own bursts never echo back to me */
+    if (m.hero_name === myName && wtSentBodies[body]) return; /* this screen's own burst coming back around — the same name on another screen still comes through */
     var entry;
     if (body.indexOf('audio:') === 0) {
       var mp = memoParts(body);
@@ -1852,13 +1853,12 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     renderRecent();
     var btn = $('powcBtn'); if (btn) btn.classList.add('playing');
     if (entry.audioSrc) {
-      if (armed) playSrc(entry.audioSrc); else showReplay();
+      playSrc(entry.audioSrc);   /* a burst plays the moment it lands (Trevor, Dec 21, 2026) — if the browser holds the sound, playSrc's own catch raises the ▶ replay button */
       var guard = setTimeout(function () { finishPlay(); }, 45000);
       var done = function () { clearTimeout(guard); finishPlay(); };
       if (player) {
         player.onended = done;
         player.onerror = function () { clearTimeout(guard); finishPlay(); };
-        if (!armed) { clearTimeout(guard); guard = setTimeout(function () { finishPlay(); }, 30000); /* unarmed: the words stand; the sound waits for their tap (▶ above) */ }
       }
     } else {
       setTimeout(function () { finishPlay(); }, 4200);
@@ -2063,7 +2063,6 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
         missed = [];
         rows.slice().reverse().forEach(function (m) {
           if (String(m.created_at || '') <= iso) return;
-          if (m.hero_name === myName) return;
           var body = String(m.body || '');
           if (isPlumbing(body)) return;
           if (!wtIsToday(m.created_at)) return; /* last night's bursts cleared with the night — gone, not transcribed */
@@ -2338,6 +2337,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     var body = audio;
     var words = trimS(srWords);
     if (words) body += '#txt:' + encodeURIComponent(words.slice(0, 1000));
+    wtSentBodies[body] = Date.now();
     insertMsg(station.room, body, function (row) {
       if (row) {
         seenIds[row.id] = true;
