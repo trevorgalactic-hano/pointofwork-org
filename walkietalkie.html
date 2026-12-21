@@ -183,6 +183,7 @@ input[type=text]:focus,textarea:focus,select:focus{outline:none;border-color:var
 #gateView{text-align:center}
 #appView{display:none}
 #meChip{display:none;margin:.6rem auto 0;background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:.35rem .9rem;font-size:.88rem;color:var(--dim);width:fit-content}
+.talking{margin-top:.5rem;padding:.5rem .75rem;border:2px solid var(--blue);border-radius:12px;color:var(--blue);font-weight:700}
 .statusline{min-height:1.4em;color:var(--blue);font-size:.92rem;margin-top:.5rem}
 audio{max-width:100%;height:36px}
 .msgrow{padding:.45rem .2rem;border-bottom:1px solid var(--line)}
@@ -355,6 +356,7 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
       </div>
       <div class="chanlist" id="wtChanList"></div>
       <div class="statusline" id="wtNotice"></div>
+      <div id="wtTalking" class="talking" style="display:none"></div>
       <div id="wtMsgs"><p class="empty">Tuning in…</p></div>
       <p class="fineprint" style="text-align:left;margin-top:.5rem">📣 Orders post to the whole crew. Once you've seen an order, clear it — it leaves the channel for everyone.</p>
       <div id="wtKbdBar" class="kbdb" style="display:none"><span>⌨️ Your keyboard is open — tap the 🎙️ ON THE KEYBOARD and talk. Your words land in the box. Then tap SEND.</span><button id="wtKbdDismiss" type="button" class="kbdx" aria-label="Dismiss the keyboard instructions">✕</button></div>
@@ -1164,6 +1166,36 @@ function insertMsg(room, body, after) {
       setTimeout(function () { fire(4000); }, 1500);
     } catch (e) { fire(4000); }
   }
+  var wtLiveAudio = null, wtTalkTimer = null;
+  function wtTalkingShow(who) {
+    var b = $('wtTalking'); if (!b) return;
+    b.textContent = '\uD83D\uDCFB ' + (who || 'Someone') + ' is talking\u2026';
+    b.style.display = '';
+  }
+  function wtTalkingHide() {
+    var b = $('wtTalking'); if (b) b.style.display = 'none';
+    if (wtTalkTimer) { clearTimeout(wtTalkTimer); wtTalkTimer = null; }
+  }
+  function wtLiveBurst(audioBody, who, mine) {
+    /* a burst that lands while this screen is tuned in PLAYS, and the
+       screen shows who is talking (Trevor, Dec 21, 2026: "It needs to
+       play the hold to talk segment and show someone is talking") */
+    if (mine) return;
+    var src = String(audioBody || '').slice(6); if (!src) return;
+    wtTalkingShow(who);
+    try {
+      if (!wtLiveAudio) wtLiveAudio = new Audio();
+      wtLiveAudio.src = src;
+      wtLiveAudio.onended = wtTalkingHide;
+      wtLiveAudio.onerror = wtTalkingHide;
+      var p = wtLiveAudio.play();
+      if (p && p.catch) p.catch(function () {
+        wtTalkingHide();
+        var n = $('wtNotice'); if (n) n.textContent = '\uD83D\uDCFB ' + (who || 'A burst') + ' landed \u2014 your browser held the sound; tap \u25B6 on the burst below to hear it.';
+      });
+      wtTalkTimer = setTimeout(wtTalkingHide, 65000);
+    } catch (e) { wtTalkingHide(); }
+  }
 
   /* ----- order clearing -----
      A 📣 ORDER burst carries a ✓ clear control. Tapping it posts an
@@ -1297,7 +1329,7 @@ function insertMsg(room, body, after) {
       what.appendChild(ae);
       /* a memo that carried its words shows them under the player */
       if (mp.text) { var mt = document.createElement('div'); mt.className = 'memotext'; mt.textContent = '📝 ' + mp.text; what.appendChild(mt); }
-      if (liveRender) radioBurstProbe(mp.audio);
+      if (liveRender) { radioBurstProbe(mp.audio); wtLiveBurst(mp.audio, m.hero_name, mine); }
     }
     else what.textContent = body;
     row.appendChild(what);
@@ -3098,13 +3130,12 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
     renderRecent();
     var btn = $('powcBtn'); if (btn) btn.classList.add('playing');
     if (entry.audioSrc) {
-      if (armed) playSrc(entry.audioSrc); else showReplay();
+      playSrc(entry.audioSrc);   /* a burst plays the moment it lands (Trevor, Dec 21, 2026) — if the browser holds the sound, playSrc's own catch raises the ▶ replay button */
       var guard = setTimeout(function () { finishPlay(); }, 45000);
       var done = function () { clearTimeout(guard); finishPlay(); };
       if (player) {
         player.onended = done;
         player.onerror = function () { clearTimeout(guard); finishPlay(); };
-        if (!armed) { clearTimeout(guard); guard = setTimeout(function () { finishPlay(); }, 30000); /* unarmed: the words stand; the sound waits for their tap (▶ above) */ }
       }
     } else {
       setTimeout(function () { finishPlay(); }, 4200);
