@@ -2475,12 +2475,360 @@ label();
 </script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
+/* ===== 🚪 SIGN-OUT GATE (Trevor's rule, Dec 22, 2026) =====
+   "Have it so if they sign out it clocks them out for the shift and
+   doesn't let them sign out till they are closed out in the systems."
+   Before a member sign-out completes, this gate checks the member's
+   own open work in every workplace where they hold a seat (the
+   pow:logins book, folded the pager's way — seat-off: retires a seat,
+   the newest word per seat stands):
+     · TASKS — today's task: records in the workplace's orders room
+       standing on their name, neither done (the latest task-done:
+       word) nor signed off (a task-sign: word) — the /tasks + OS
+       task bar fold, word for word. A task done but awaiting
+       sign-off is the lead's next act, not the member's open work,
+       so it does not hold the door.
+     · ORDERS — today's orders whose server resolves to them (the
+       Work Screen's own resolution: the order's server, else its
+       section's server today, else its taker) whose latest status:
+       word is not DONE or VOID — the board's fold.
+   Anything open → the sign-out is REFUSED, the session stands, no
+   clock word is written, and the line under the button names what
+   is open and where. Nothing open → any open shift of theirs
+   (today's clock: records, the CLOCKGATE fold — a closed word for
+   a shift is always final) is clocked out FIRST, in the dashboard's
+   own record shape, and only when that write lands does the page's
+   own sign-out run. A check that cannot be read refuses with a
+   plain connection line — a refusal is never papered over. And the
+   gate never dead-ends a door it cannot judge: no session, a
+   tombstoned account, no seats, or no client → the page's own
+   sign-out runs untouched. */
+(function () {
+  'use strict';
+  if (window.__powSignOutGate) return;
+
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var CHECK_FAIL = "Sign-out could not check your open work — check your connection and try again. Nothing was signed out.";
+  var CLOCK_FAIL = "Your clock-out didn't go through — check your connection and try signing out again. Nothing was signed out.";
+
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function sameName(a, b) { return String(a || '').toLowerCase() === String(b || '').toLowerCase(); }
+  function pad2(n) { return (n < 10 ? '0' : '') + n; }
+  function todayKey() { var d = new Date(); return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate()); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+  function jparse(body, prefix) {
+    if (String(body || '').indexOf(prefix) !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(prefix.length)); if (o && typeof o === 'object') return o; } catch (e) {}
+    return null;
+  }
+  /* a record stands on the member when it carries their canonical
+     hero at this workplace — or their account email, the legacy
+     alias tasks were once keyed by (the task bar's own canon) */
+  function heroMatch(name, seat, user) {
+    if (!name) return false;
+    if (sameName(name, seat.hero)) return true;
+    var em = seat.email || (user && user.email) || '';
+    return !!(em && sameName(name, em));
+  }
+
+  /* ---------- the book: my seats (the pager's fold) ---------- */
+  function foldBook(rows, user) {
+    var decided = {}, seats = [], deleted = false, myEmail = String((user && user.email) || '').toLowerCase();
+    (rows || []).forEach(function (row) {
+      var s = String((row && row.body) || '');
+      if (s.indexOf('deleted:') === 0) {
+        var d = jparse(s, 'deleted:');
+        if (d && ((d.uid && String(d.uid) === String(user.id)) || (d.email && myEmail && String(d.email).toLowerCase() === myEmail))) deleted = true;
+        return;
+      }
+      if (s.indexOf('seat-off:') === 0) {
+        var so = jparse(s, 'seat-off:');
+        if (so && so.uid && so.entitySlug) { var sk = String(so.uid) + '|' + String(so.entitySlug); if (!decided[sk]) decided[sk] = 'off'; }
+        return;
+      }
+      var o = jparse(s, 'powlogin:');
+      if (!o || !o.uid || !o.hero) return;
+      var os = o.entitySlug ? String(o.entitySlug) : (o.entity ? slug(String(o.entity)) : '');
+      if (!os) return;
+      var pk = String(o.uid) + '|' + os;
+      if (decided[pk]) return;
+      decided[pk] = 'seat';
+      if (String(o.uid) === String(user.id)) seats.push({ slug: os, hero: String(o.hero), entity: String(o.entity || ''), email: String(o.email || '') });
+    });
+    return { deleted: deleted, seats: seats };
+  }
+
+  /* ---------- tasks: the /tasks + OS task bar fold ---------- */
+  function parseTask(body) { var o = jparse(body, 'task:'); return (o && o.id && o.hero && o.text && o.day) ? o : null; }
+  function parseTaskDel(body) { var o = jparse(body, 'task-del:'); return (o && o.id) ? o : null; }
+  function parseTaskDone(body) { var o = jparse(body, 'task-done:'); return (o && o.id) ? o : null; }
+  function parseTaskSign(body) { var o = jparse(body, 'task-sign:'); return (o && o.id && o.by) ? o : null; }
+  function foldTasks(rows, seat, user) {
+    var decided = {}, dones = {}, signs = {}, today = todayKey(), open = 0;
+    (rows || []).forEach(function (r) {
+      var d = parseTaskDel(r.body); if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var t = parseTask(r.body); if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
+      var td = parseTaskDone(r.body); if (td) { if (!(td.id in dones)) dones[td.id] = !!td.done; return; }
+      var ts = parseTaskSign(r.body); if (ts) { if (!(ts.id in signs)) signs[ts.id] = ts; return; }
+    });
+    Object.keys(decided).forEach(function (id) {
+      var t = decided[id];
+      if (!t || t.day !== today) return;
+      if (!heroMatch(t.hero, seat, user)) return;
+      if (dones[id] || signs[id]) return;
+      open++;
+    });
+    return open;
+  }
+
+  /* ---------- orders: the Work Screen's fold + server resolution ---------- */
+  function parseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function parseAssign(body) {
+    if (String(body || '').indexOf('section-assign:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(15)); if (o && typeof o.section === 'string' && o.section && typeof o.day === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function parseLayoutSecs(body) {
+    if (String(body || '').indexOf('layout:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(7));
+      if (!o || (!Array.isArray(o.tables) && !Array.isArray(o.floors))) return null;
+      var labels = {}, byLabel = {};
+      function addTables(tables, floorName) {
+        (tables || []).forEach(function (t) {
+          if (t && t.label) {
+            var key = trim(t.label).toLowerCase();
+            if (!(key in labels)) labels[key] = String(t.label);
+            if (t.section && !(key in byLabel)) byLabel[key] = String(t.section);
+            if (floorName) {
+              var q = floorName + ' · ' + String(t.label);
+              labels[q.toLowerCase()] = q;
+              if (t.section) byLabel[q.toLowerCase()] = String(t.section);
+            }
+          }
+        });
+      }
+      if (Array.isArray(o.floors)) {
+        var multi = o.floors.length > 1;
+        o.floors.forEach(function (f) { if (f) addTables(f.tables, multi ? trim(f.name || '') : ''); });
+      } else addTables(o.tables, '');
+      return { labels: labels, byLabel: byLabel };
+    } catch (e) {}
+    return null;
+  }
+  function orderTable(o, lay) {
+    var by = String((o && o.by) || '');
+    if (by.indexOf('QR · ') === 0) return trim(by.slice(5));
+    if (o && o.forName && lay && lay.labels[trim(o.forName).toLowerCase()]) return String(o.forName);
+    return '';
+  }
+  function resolveServer(rows, o, rowHero) {
+    if (o && o.server && trim(o.server)) return String(o.server);
+    var lay = null, assigns = {}, tk = todayKey();
+    for (var i = 0; i < rows.length; i++) {
+      if (!lay) lay = parseLayoutSecs(rows[i].body);
+      var a = parseAssign(rows[i].body);
+      if (a && a.day === tk) { var k = a.section.toLowerCase(); if (!(k in assigns)) assigns[k] = String(a.hero || ''); }
+    }
+    var table = orderTable(o, lay);
+    if (table && lay) {
+      var sec = lay.byLabel[trim(table).toLowerCase()];
+      if (sec && assigns[sec.toLowerCase()]) return assigns[sec.toLowerCase()];
+    }
+    var taker = String((o && o.by) || rowHero || '');
+    if (taker && taker !== 'QR Guest' && taker.indexOf('QR · ') !== 0 && taker.indexOf('QR ') !== 0) return taker;
+    return '';
+  }
+  function foldOrders(rows, seat, user) {
+    var statusByOid = {}, open = 0;
+    (rows || []).forEach(function (r) {
+      var s = parseStatus(r.body);
+      if (s && !(s.oid in statusByOid)) statusByOid[s.oid] = s;
+    });
+    (rows || []).forEach(function (r) {
+      var o = parseOrder(r.body);
+      if (!o) return;
+      if (!isToday(r.created_at)) return;
+      var server = resolveServer(rows, o, r.hero_name || '');
+      if (!heroMatch(server, seat, user)) return;
+      var st = statusByOid[r.id];
+      if (st && (st.st === 'DONE' || st.st === 'VOID')) return;
+      open++;
+    });
+    return open;
+  }
+
+  /* ---------- the clock: the CLOCKGATE fold + the lead-fix standing start ---------- */
+  function parseClock(body) {
+    var o = jparse(body, 'clock:');
+    if (!o || !o.hero || typeof o.in !== 'number' || !o.day) return null;
+    if (typeof o.sid !== 'number') o.sid = o.in;
+    if (o.out != null && typeof o.out !== 'number') o.out = null;
+    return o;
+  }
+  function foldClock(rows, seat) {
+    var today = todayKey(), latest = {}, closed = {}, fixByKey = {}, baseByKey = {};
+    (rows || []).forEach(function (r) {
+      var c = parseClock(r.body);
+      if (!c || c.day !== today) return;
+      if (!sameName(c.hero, seat.hero)) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c;
+      if (c.out != null) closed[key] = 1;   /* a closed word for a shift is always its final word */
+      if (!baseByKey[key] || c.in < baseByKey[key].in) baseByKey[key] = { in: c.in, day: c.day };
+      if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
+    });
+    var openShift = null;
+    Object.keys(latest).forEach(function (key) {
+      if (openShift) return;
+      var c = latest[key];
+      if (closed[key] || c.out != null) return;
+      var rec = { hero: c.hero, day: c.day, in: c.in, sid: c.sid };
+      var w = fixByKey[key] || baseByKey[key];
+      if (w) { rec.in = w.in; if (typeof w.day === 'string') rec.day = w.day; }
+      openShift = rec;
+    });
+    return openShift;
+  }
+
+  /* ---------- rooms: this device's kits first, the book's own discovery second ---------- */
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function kitRoomFor(kits, seatSlug) {
+    var room = '';
+    (kits || []).forEach(function (k) {
+      if (room || !k) return;
+      var cs = slug(k.channel || k.name || k.est || ''), es = slug(k.est || k.name || '');
+      if (cs !== seatSlug && es !== seatSlug) return;
+      var code = trim(k.code || '');
+      if (cs && code) room = 'orders:' + cs + ':' + code;
+    });
+    return room;
+  }
+  function readRoom(sb, room, limit) {
+    return sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit)
+      .then(function (r) {
+        if (!r || r.error) return null;
+        return (r.data || []);
+      }, function () { return null; });
+  }
+  function discoverRoom(sb, seatSlug) {
+    return sb.from('chat_messages').select('room,created_at').like('room', 'orders:' + seatSlug + ':%').order('created_at', { ascending: false }).limit(1)
+      .then(function (r) {
+        if (!r || r.error) return { room: '', failed: true };
+        var row = (r.data && r.data[0]) || null;
+        return { room: row && row.room ? String(row.room) : '', failed: false };
+      }, function () { return { room: '', failed: true }; });
+  }
+
+  /* ---------- the gate itself ---------- */
+  function writeClockOuts(sb, user, shifts, i, say, finish) {
+    if (i >= shifts.length) { finish(true); return; }
+    var s = shifts[i];
+    var rec = { v: 1, hero: s.shift.hero, day: s.shift.day, in: s.shift.in, out: Date.now(), auto: false, sid: s.shift.sid };
+    var body = 'clock:' + JSON.stringify(rec);
+    try { if (window.__powIsoStampPage) body = window.__powIsoStampPage(s.room, body); } catch (e) {}
+    sb.from('chat_messages').insert({ user_id: user.id, hero_name: s.seat.hero, body: body, room: s.room }).select('id')
+      .then(function (r) {
+        if (!r || r.error || !r.data || !r.data[0]) { say(CLOCK_FAIL); finish(false); return; }
+        writeClockOuts(sb, user, shifts, i + 1, say, finish);
+      }, function () { say(CLOCK_FAIL); finish(false); });
+  }
+  function runChecks(sb, user, say, finish) {
+    readRoom(sb, 'pow:logins', 800).then(function (rows) {
+      if (!rows) { say(CHECK_FAIL); finish(false); return; }
+      var book = foldBook(rows, user);
+      if (book.deleted || !book.seats.length) { finish(true); return; }
+      var kits = loadKits();
+      var jobs = book.seats.map(function (seat) {
+        var room = kitRoomFor(kits, seat.slug);
+        var roomP = room ? Promise.resolve({ room: room, failed: false }) : discoverRoom(sb, seat.slug);
+        return roomP.then(function (rr) {
+          if (rr.failed) return { seat: seat, room: '', failed: true };
+          if (!rr.room) return { seat: seat, room: '', failed: false, tasks: 0, orders: 0, openShift: null };
+          return readRoom(sb, rr.room, 1000).then(function (rws) {
+            if (!rws) return { seat: seat, room: rr.room, failed: true };
+            return { seat: seat, room: rr.room, failed: false, tasks: foldTasks(rws, seat, user), orders: foldOrders(rws, seat, user), openShift: foldClock(rws, seat) };
+          });
+        });
+      });
+      Promise.all(jobs).then(function (res) {
+        for (var i = 0; i < res.length; i++) if (res[i].failed) { say(CHECK_FAIL); finish(false); return; }
+        var parts = [], shifts = [];
+        res.forEach(function (x) {
+          if (x.tasks || x.orders) {
+            var bits = [];
+            if (x.orders) bits.push(x.orders + (x.orders === 1 ? ' open order' : ' open orders') + ' under your name');
+            if (x.tasks) bits.push(x.tasks + (x.tasks === 1 ? ' task' : ' tasks') + ' not done or signed off');
+            parts.push('at ' + (x.seat.entity || x.seat.slug) + ': ' + bits.join(', '));
+          }
+          if (x.openShift) shifts.push({ room: x.room, seat: x.seat, shift: x.openShift });
+        });
+        if (parts.length) {
+          say("You can't sign out yet — " + parts.join(' · ') + '. Close them out first, then sign out.');
+          finish(false);
+          return;
+        }
+        if (!shifts.length) { finish(true); return; }
+        say('Clocking you out for the shift…');
+        writeClockOuts(sb, user, shifts, 0, say, finish);
+      }, function () { say(CHECK_FAIL); finish(false); });
+    });
+  }
+  function gate(opts) {
+    opts = opts || {};
+    var proceed = typeof opts.proceed === 'function' ? opts.proceed : function () {};
+    var btn = opts.btn || null;
+    var st = opts.statusEl || null;
+    if (!st && btn && btn.parentNode) {
+      try {
+        st = document.createElement('p');
+        st.className = 'statusline';
+        st.id = 'powGateStatus';
+        st.style.marginTop = '.5rem';
+        btn.parentNode.insertBefore(st, btn.nextSibling);
+      } catch (e) { st = null; }
+    }
+    function say(t) { if (st) st.textContent = t; }
+    var sb = opts.sb || null;
+    if (!sb) { try { if (window.supabase && window.supabase.createClient) sb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) {} }
+    if (!sb || !sb.auth || !sb.from) { proceed(); return; }
+    if (btn) btn.disabled = true;
+    function finish(ok) { if (btn) btn.disabled = false; if (ok) proceed(); }
+    say('Checking your open work before you sign out…');
+    var sessP = null;
+    try { sessP = sb.auth.getSession(); } catch (e) { finish(true); return; }
+    Promise.resolve(sessP).then(function (r) {
+      var sess = r && r.data ? r.data.session : null;
+      var user = sess && sess.user ? sess.user : null;
+      if (!user) { finish(true); return; }
+      runChecks(sb, user, say, finish);
+    }, function () { finish(true); });
+  }
+  gate.fold = { book: foldBook, tasks: foldTasks, orders: foldOrders, clock: foldClock };
+  window.__powSignOutGate = gate;
+})();
+/* ===== POW-SIGNOUT-GATE-END ===== */
+</script>
+<script>
 /* ===== SIGN OUT (fix pass · Dec 5, 2026) =====
    The desktop gets the front door's own sign-out: clear the POW session
    flag, sign the Supabase session out, and return to the front door.
    The desktop loads the sign-in library for this one job; if it cannot
    load, the stored Supabase session is cleared by hand — the same end
-   state — so signing out never dead-ends. */
+   state — so signing out never dead-ends.
+   The tap first runs the SIGN-OUT GATE (the block above): closed
+   out in the systems, clocked out for the shift, then this road. */
 (function () {
   var btn = document.getElementById('powSignOut');
   if (!btn) return;
@@ -2492,17 +2840,28 @@ label();
     } catch (e) {}
   }
   btn.addEventListener('click', function () {
-    try { localStorage.removeItem('powSessionV1'); } catch (e) {}
     function go() { location.replace('/'); }
-    try {
-      if (window.supabase && window.supabase.createClient) {
-        var sb = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz');
-        sb.auth.signOut().then(go, function () { clearStoredSession(); go(); });
-        return;
-      }
-    } catch (e) {}
-    clearStoredSession();
-    go();
+    function proceed() {
+      try { localStorage.removeItem('powSessionV1'); } catch (e) {}
+      try {
+        if (window.supabase && window.supabase.createClient) {
+          var sb = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz');
+          sb.auth.signOut().then(go, function () { clearStoredSession(); go(); });
+          return;
+        }
+      } catch (e) {}
+      clearStoredSession();
+      go();
+    }
+    /* the sign-out gate decides first (the block above); if it is
+       somehow absent, the door's own road runs untouched */
+    if (window.__powSignOutGate) {
+      var gsb = null;
+      try { if (window.supabase && window.supabase.createClient) gsb = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz'); } catch (e) {}
+      window.__powSignOutGate({ sb: gsb, btn: btn, proceed: proceed });
+      return;
+    }
+    proceed();
   });
 })();
 </script>
