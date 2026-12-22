@@ -7746,5 +7746,191 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
   window.__powInviteQR = { open: openInviteQR, draw: drawInviteQR };
 })();
 </script>
+<script id="pow-dashcfg-os">
+/* ===== 🧭 COMPANY SETUP — the OS honors the business's own setup · Dec 21, 2026 =====
+   The companion to the dashboard's 🧭 COMPANY SETUP card. A business's
+   owner — or a POW master setting the business up on a support visit —
+   saves ONE setup record to the business's own orders room (body
+   "dashcfg:" + JSON {v:1, bizType, tiles, cards, by, at}): which of
+   this company's doors stand, and which dashboard cards stand. The
+   dashboard's block reads the cards half; this block reads the tiles
+   half for the business this OS is standing on — the session's own
+   business normally, the support kit's business during a visit.
+   Trevor's word for it: "Like a restaurant would have a different
+   owner dashboard than a hotel."
+   HARD RULES, which outrank any record:
+     · Role gates stay exactly as they are. This block only ever
+       HIDES a tile a record names off — it never shows, restores or
+       creates one — so a gated tile (Accounting, the owner's door
+       alone since Trevor's Dec 18, 2026 ruling, and every other
+       role-gated door) stays exactly as the gates left it, whatever
+       a record says.
+     · The Dashboard, Login, Manage and IT Editor tiles are not in
+       the toggle set at all: a record naming them off is ignored, so
+       the path back to the setup always stands.
+     · No record, a malformed record, or a business this device
+       cannot resolve = every tile stands (fail open).
+   THE DASHBOARD DOOR ON A VISIT: the support gate restores the
+   account's own session and kits on pagehide, so a same-tab click
+   on the Dashboard tile would end the visit before dashboard.html
+   loads and its support mode would never stand. While a visit is
+   active this block therefore points that one tile at a NEW TAB:
+   the visit stands untouched in this tab, and the dashboard tab
+   reads the visit's session + support kit from shared storage.
+   No visit = the tile is not touched at all. */
+(function () {
+  'use strict';
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var SES_KEY = 'powSessionV1';
+  var WP_KEY = 'galaWorkplacesV1';
+
+  /* every tile on this desktop, keyed the setup card's way: by id
+     where the tile carries one, by its exact href where it does not */
+  var TILE_ID = {
+    login: 'tile-login', dashboard: 'tile-dashboard', taskdash: 'tile-taskdash',
+    workspace: 'tile-workspace', badge: 'tile-badge', host: 'tile-host',
+    menu: 'tile-menu', board: 'tile-board', kitchen: 'tile-kitchen',
+    delivery: 'tile-delivery', schedule: 'tile-schedule', scheduler: 'tile-scheduler',
+    owner: 'tile-owner', membership: 'tile-membership', manager: 'tile-manager',
+    manage: 'tile-manage', iteditor: 'tile-iteditor', employee: 'tile-employee',
+    invite: 'tile-invite', settings: 'tile-settings', marketing: 'tile-marketing',
+    inventory: 'tile-inventory', requests: 'tile-requests', hotel: 'tile-hotel',
+    store: 'tile-store', checklists: 'tile-checklists', about: 'tile-about',
+    settingswp: 'tile-settings-wp'
+  };
+  var TILE_HREF = {
+    earnings: '/earnings', accounting: '/accounting', pos: '/pos', pay: '/pay',
+    screen: '/screen', screens: '/screens', control: '/control', controls: '/controls',
+    receipts: '/receipts', receipt: '/receipt', manual: '/manual', employees: '/employees',
+    deep: '/deep', magic: '/magic', database: '/database', activity: '/activity',
+    accountant: '/accountant', reports: '/reports', walkietalkie: '/walkietalkie', pager: '/pager'
+  };
+  var PROTECTED = { dashboard: true, manage: true, iteditor: true, login: true };
+
+  function $(id) { return document.getElementById(id); }
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
+  function readSession() { try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); return (f && typeof f === 'object') ? f : null; } catch (e) { return null; } }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function kitSlug(k) { return slug(kitChannel(k)) || slug(kitEst(k)); }
+
+  /* the business this OS stands on: the session's business; on a
+     support visit the support kit's business (the same slug, with
+     the code the room needs riding on the kit) */
+  function supportKit(kits) {
+    for (var i = 0; i < (kits || []).length; i++) { if (kits[i] && kits[i].support === true) return kits[i]; }
+    return null;
+  }
+  /* a support visit is standing on this device: the session carries
+     the support flag and a support kit stands beside it — the same
+     detection resolveBiz scopes the config read by */
+  function supportVisitActive(session, kits) {
+    return !!(session && (session.support === 1 || session.support === '1') && supportKit(kits));
+  }
+  function resolveBiz(session, kits) {
+    var s = '';
+    if (session) s = session.entitySlug ? slug(session.entitySlug) : (session.entity ? slug(session.entity) : '');
+    var sup = supportKit(kits);
+    if (session && (session.support === 1 || session.support === '1') && sup) {
+      return { slug: kitSlug(sup) || s, code: trim(sup.code || '') };
+    }
+    if (!s) return null;
+    for (var j = 0; j < (kits || []).length; j++) {
+      if (kits[j] && kitSlug(kits[j]) === s) return { slug: s, code: trim(kits[j].code || '') };
+    }
+    return { slug: s, code: '' };
+  }
+  function ordersRoom(biz) { return 'orders:' + biz.slug + ':' + biz.code; }
+
+  /* rows arrive newest first; the first dashcfg: record is the word;
+     protected keys are forced on whatever the record says */
+  function parseTiles(rows) {
+    var tiles = {};
+    Object.keys(TILE_ID).forEach(function (k) { tiles[k] = true; });
+    Object.keys(TILE_HREF).forEach(function (k) { tiles[k] = true; });
+    var list = rows || [];
+    for (var i = 0; i < list.length; i++) {
+      var b = String((list[i] && list[i].body) || '');
+      if (b.indexOf('dashcfg:') !== 0) continue;
+      var o = null;
+      try { o = JSON.parse(b.slice(8)); } catch (e) {}
+      if (!o || typeof o !== 'object' || o.v !== 1) return tiles;   /* malformed → all stand */
+      if (o.tiles && typeof o.tiles === 'object') {
+        Object.keys(tiles).forEach(function (k) { if (typeof o.tiles[k] === 'boolean') tiles[k] = o.tiles[k]; });
+      }
+      Object.keys(PROTECTED).forEach(function (k) { tiles[k] = true; });
+      return tiles;
+    }
+    return tiles;
+  }
+  function tileEl(key) {
+    if (TILE_ID[key]) { var byId = $(TILE_ID[key]); if (byId) return byId; }
+    var path = TILE_HREF[key];
+    if (!path || !document.querySelectorAll) return null;
+    var all = document.querySelectorAll('a.tile');
+    for (var i = 0; i < all.length; i++) { if ((all[i].getAttribute('href') || '') === path) return all[i]; }
+    return null;
+  }
+  function applyTiles(tiles) {
+    Object.keys(tiles).forEach(function (k) {
+      if (tiles[k] !== false) return;
+      var el = tileEl(k);
+      if (el) { el.style.display = 'none'; el.setAttribute('data-powcfg-off', '1'); }
+    });
+  }
+
+  /* On a support visit, the Dashboard tile opens in a new tab (see
+     the header): this tab keeps the visit — no pagehide, no session
+     restore — and the dashboard tab sees the visit standing. The
+     tile's href and standing never change; off a visit nothing here
+     runs and the tile behaves exactly as it always has. */
+  function armDashboardTile(session, kits) {
+    if (!supportVisitActive(session, kits)) return false;
+    var el = tileEl('dashboard');
+    if (!el || el.tagName !== 'A') return false;
+    el.setAttribute('target', '_blank');
+    el.setAttribute('rel', 'noopener');
+    el.setAttribute('data-powcfg-support-newtab', '1');
+    return true;
+  }
+
+  function boot() {
+    var session = readSession();
+    var kits = loadKits();
+    /* arm the Dashboard door first, before any config-read early
+       return: the visit must carry to the dashboard even if the
+       setup record cannot be read. Re-arm while the desktop settles
+       in case the tile is re-rendered under us; idempotent. */
+    if (armDashboardTile(session, kits)) {
+      var m = 0;
+      var armIv = setInterval(function () { m++; armDashboardTile(session, kits); if (m >= 8) clearInterval(armIv); }, 1500);
+    }
+    var biz = resolveBiz(session, kits);
+    if (!biz || !biz.slug || !biz.code) return;   /* no room to read — every tile stands */
+    if (!window.supabase || !window.supabase.createClient) return;
+    var client = window.supabase.createClient(SB_URL, SB_KEY);
+    client.from('chat_messages').select('id,body,created_at').eq('room', ordersRoom(biz)).order('created_at', { ascending: false }).limit(200)
+      .then(function (r) {
+        var tiles = parseTiles((r && r.data) || []);
+        applyTiles(tiles);
+        /* the desktop settles over the first seconds (gates, consoles) —
+           re-apply the same word a few times; hiding only, never showing */
+        var n = 0;
+        var iv = setInterval(function () { n++; applyTiles(tiles); if (n >= 8) clearInterval(iv); }, 1500);
+      }, function () { /* the read failed — every tile stands */ });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot);
+  else boot();
+
+  window.__powDashCfgOs = {
+    TILE_ID: TILE_ID, TILE_HREF: TILE_HREF, PROTECTED: PROTECTED,
+    resolveBiz: resolveBiz, ordersRoom: ordersRoom, parseTiles: parseTiles, tileEl: tileEl, applyTiles: applyTiles,
+    supportVisitActive: supportVisitActive, armDashboardTile: armDashboardTile
+  };
+})();
+</script>
 </body>
 </html>
