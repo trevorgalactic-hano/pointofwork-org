@@ -411,7 +411,7 @@ function fmtTime(iso) { try { var d = new Date(iso); return d.toLocaleTimeString
 function fmtWhen(ts) { try { var d = new Date(ts); var today = new Date(); var same = d.toDateString() === today.toDateString(); return (same ? '' : d.toLocaleDateString([], { month: 'short', day: 'numeric' }) + ' · ') + fmtTime(d.getTime()); } catch (e) { return ''; } }
 function pairRoom(prefix, a, b) { var pair = [String(a), String(b)].sort(function (x, y) { return x.toLowerCase() < y.toLowerCase() ? -1 : 1; }); return prefix + pair.map(function (n) { return encodeURIComponent(n); }).join(':'); }
 
-var sb = null, me = null, myName = '', friends = [], online = {};
+var sb = null, me = null, myName = '', friends = [], online = {}, onlineUid = {};
 var onFriendsChanged = function () {}, onPresenceChanged = function () {};
 
 function loadFriendsLocal() { try { var r = localStorage.getItem('fairyimFriendsV1'); return r ? JSON.parse(r) : []; } catch (e) { return []; } }
@@ -430,10 +430,23 @@ function markRead(room) { try { var m = JSON.parse(localStorage.getItem('fairyim
 function startPresence() {
   var ch = sb.channel('fairy-im-presence', { config: { presence: { key: myName.toLowerCase() } } });
   ch.on('presence', { event: 'sync' }, function () {
-    var state = ch.presenceState(); online = {};
-    Object.keys(state).forEach(function (k) { var metas = state[k]; if (metas && metas[0] && metas[0].hero_name) online[k] = metas[0].hero_name; });
+    var state = ch.presenceState(); online = {}; onlineUid = {};
+    Object.keys(state).forEach(function (k) {
+      var metas = state[k] || [];
+      metas.forEach(function (m) {
+        if (!m) return;
+        if (m.hero_name && !online[k]) online[k] = m.hero_name;
+        /* ACCOUNTS, NOT NAMES (Dec 22, 2026): every account tracks
+           its uid beside its name, so two accounts that share a name
+           stand in presence as two accounts — the name map above
+           stays for older readers, onlineUid is the account map.
+           A client too old to track a uid simply never lands here,
+           and the name rule covers it, as before. */
+        if (m.uid) onlineUid[String(m.uid)] = m.hero_name || online[k] || '';
+      });
+    });
     onPresenceChanged();
-  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, online_at: new Date().toISOString() }); });
+  }).subscribe(function (status) { if (status === 'SUBSCRIBED') ch.track({ hero_name: myName, uid: me ? String(me.id) : '', online_at: new Date().toISOString() }); });
 }
 
 /* bootCore(ready): the messengers' gate — an existing GALA session signs you in here too.
@@ -733,6 +746,10 @@ function insertMsg(room, body, after) {
   function pgAdmitRow(r) {
     var env = pgEnvelope(r && r.body);
     if (env) {
+      if (env.touid) { /* addressed to ONE account (Dec 22, 2026): only that account's pager admits it — the other account that shares the name never sees a page aimed past it */
+        if (me && String(env.touid) === String(me.id)) { var rt = {}; for (var kt in r) rt[kt] = r[kt]; rt.body = env.body; return rt; }
+        return null;
+      }
       if (env.wp && pgScope.slugs[String(env.wp)]) { var rr = {}; for (var k in r) rr[k] = r[k]; rr.body = env.body; return rr; }
       return null;
     }
@@ -749,7 +766,7 @@ function insertMsg(room, body, after) {
     inbox.forEach(function (e) {
       if (!e || e.src !== 'net') { kept.push(e); return; }
       var env = pgEnvelope(e.body);
-      if (env) { if (env.wp && pgScope.slugs[String(env.wp)]) { e.body = env.body; kept.push(e); } else changed = true; return; }
+      if (env) { if (env.touid) { if (me && String(env.touid) === String(me.id)) { e.body = env.body; kept.push(e); } else changed = true; return; } if (env.wp && pgScope.slugs[String(env.wp)]) { e.body = env.body; kept.push(e); } else changed = true; return; }
       var from = String(e.from || '');
       if ((from && myName && from.toLowerCase() === myName.toLowerCase()) || (from && pgScope.names[from.toLowerCase()])) kept.push(e);
       else changed = true;
@@ -779,8 +796,13 @@ function insertMsg(room, body, after) {
      CLOCKGATE way (latest word per hero|shift; out == null is
      open). The seats, rosters and clock state re-read every minute,
      so the list follows the day; the standing list stays on screen
-     while a refresh lands. */
-  var pgMembers = null;        /* { names:{}, clocked:{}, done:true } once read */
+     while a refresh lands. ACCOUNTS, NOT NAMES (Dec 22, 2026):
+     the fold also keeps the seats by uid (byUid — hero, workplace
+     slug and role per account), because two accounts can share one
+     name: the list and the send path tell them apart by account,
+     never by name alone. */
+  var pgMembers = null;        /* { names:{}, clocked:{}, byUid:{}, done:true } once read */
+  var pgToUid = '', pgToUidName = '';   /* the Workers-online Page button aims at one ACCOUNT when names collide; sendPage stamps the aim (touid) into the page envelope */
   var pgMembersBusy = false;
   /* the clock fold, mirrored from POW CLOCKGATE in this same page:
      today's clock: records, latest word per hero|shift stands */
@@ -812,7 +834,7 @@ function insertMsg(room, body, after) {
   function pgResolveMembers() {
     if (pgMembersBusy || !sb || !me) return;
     pgMembersBusy = true;
-    var fresh = { names: {}, clocked: {}, done: false };
+    var fresh = { names: {}, clocked: {}, byUid: {}, done: false };
     function ready() { fresh.done = true; pgMembers = fresh; pgMembersBusy = false; renderOnline(); }
     sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (r) {
       var decided = {}, seats = [];
@@ -831,11 +853,19 @@ function insertMsg(room, body, after) {
         var pk = String(o.uid) + '|' + os;
         if (decided[pk]) return;
         decided[pk] = 'seat';
-        seats.push({ uid: String(o.uid), hero: String(o.hero), slug: os });
+        seats.push({ uid: String(o.uid), hero: String(o.hero), slug: os, role: o.role ? String(o.role) : '' });
       });
       var mySlugs = {};
       seats.forEach(function (st) { if (st.uid === String(me.id)) mySlugs[st.slug] = 1; });
-      seats.forEach(function (st) { if (mySlugs[st.slug]) fresh.names[st.hero.toLowerCase()] = 1; });
+      var sesSlug = '';
+      try { var sf = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (sf && sf.entitySlug) sesSlug = String(sf.entitySlug); } catch (e) {}
+      seats.forEach(function (st) {
+        if (!mySlugs[st.slug]) return;
+        fresh.names[st.hero.toLowerCase()] = 1;
+        var bu = fresh.byUid[st.uid];
+        if (!bu) fresh.byUid[st.uid] = { name: st.hero, slug: st.slug, role: st.role || '' };
+        else if (sesSlug && st.slug === sesSlug) { bu.slug = st.slug; bu.role = st.role || bu.role; }
+      });
       var slugs = Object.keys(mySlugs);
       /* my workplaces' orders rooms, from this device's kits — the
          clock: records live there (the clockgate's own room) */
@@ -918,17 +948,49 @@ function insertMsg(room, body, after) {
     if (!pgMembers || !pgMembers.done) { box.innerHTML = '<p class="empty">Looking for workers online…</p>'; if (dl) dl.innerHTML = ''; pgResolveMembers(); return; }
     box.innerHTML = '';
     dl.innerHTML = '';
+    /* ACCOUNTS, NOT NAMES (Dec 22, 2026): the list is built per
+       ACCOUNT. Only my own account is ever hidden — a different
+       account that shares my name (my employee account, say) stands
+       here like anyone else, tagged with its role so the two of us
+       are never confused. Membership and the clocked-in rule still
+       fold by name where the fleet's records are name-keyed (crew
+       rosters, clock: records) and by uid where they carry one
+       (pow:logins seats). A presence entry with no uid (an older
+       client) falls back to the name rule it always had: an entry
+       wearing my name counts as me. */
+    var people = [];
+    var myUid = me ? String(me.id) : '';
+    Object.keys(onlineUid).forEach(function (uid) {
+      if (myUid && uid === myUid) return; /* my own account never lists */
+      var n = onlineUid[uid]; if (!n) return;
+      var mem = pgMembers.byUid ? pgMembers.byUid[uid] : null;
+      if (!mem && !pgMembers.names[n.toLowerCase()]) return;
+      if (!pgMembers.clocked[n.toLowerCase()]) return; /* online means clocked in */
+      people.push({ name: mem ? mem.name : n, uid: uid, role: mem ? (mem.role || '') : '' });
+    });
+    Object.keys(online).forEach(function (k) {
+      var n = online[k]; if (!n) return;
+      if (n.toLowerCase() === myName.toLowerCase()) return; /* uid-less and wearing my name: treated as me, as before */
+      if (!pgMembers.names[n.toLowerCase()] || !pgMembers.clocked[n.toLowerCase()]) return;
+      for (var i = 0; i < people.length; i++) if (people[i].name.toLowerCase() === n.toLowerCase()) return; /* a uid entry already stands for this name */
+      people.push({ name: n, uid: '', role: '' });
+    });
     var names = {};
     friends.forEach(function (f) { if (pgMembers.names[f.name.toLowerCase()] && pgMembers.clocked[f.name.toLowerCase()]) names[f.name.toLowerCase()] = f.name; });
-    Object.keys(online).forEach(function (k) { if (online[k] && online[k].toLowerCase() !== myName.toLowerCase() && pgMembers.names[online[k].toLowerCase()] && pgMembers.clocked[online[k].toLowerCase()]) names[k] = online[k]; });
+    people.forEach(function (p) { names[p.name.toLowerCase()] = p.name; });
     Object.keys(names).forEach(function (k) { var o = document.createElement('option'); o.value = names[k]; dl.appendChild(o); });
-    var onNames = Object.keys(online).map(function (k) { return online[k]; }).filter(function (n) { return n && n.toLowerCase() !== myName.toLowerCase() && pgMembers.names[n.toLowerCase()] && pgMembers.clocked[n.toLowerCase()]; });
-    if (!onNames.length) { box.innerHTML = '<p class="empty">No other workers online right now — you can still page a worker; it waits on their pager.</p>'; return; }
-    onNames.sort().forEach(function (n) {
+    if (!people.length) { box.innerHTML = '<p class="empty">No other workers online right now — you can still page a worker; it waits on their pager.</p>'; return; }
+    var tally = {};
+    people.forEach(function (p) { var k = p.name.toLowerCase(); tally[k] = (tally[k] || 0) + 1; });
+    people.sort(function (a, b) { return a.name < b.name ? -1 : (a.name > b.name ? 1 : 0); });
+    people.forEach(function (p) {
+      var st = 'Online now';
+      if (p.uid && p.name.toLowerCase() === myName.toLowerCase()) st = 'Online now · your ' + (p.role ? p.role + ' ' : 'other ') + 'account';
+      else if (p.uid && tally[p.name.toLowerCase()] > 1 && p.role) st = 'Online now · ' + p.role + ' account';
       var row = document.createElement('div'); row.className = 'friend';
-      row.innerHTML = '<span class="avatar">' + esc(initials(n)) + '</span><span class="who"><span class="nm">' + esc(n) + '</span><br><span class="st">Online now</span></span><span class="dot on"></span>';
+      row.innerHTML = '<span class="avatar">' + esc(initials(p.name)) + '</span><span class="who"><span class="nm">' + esc(p.name) + '</span><br><span class="st">' + esc(st) + '</span></span><span class="dot on"></span>';
       var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📟 Page';
-      b.addEventListener('click', function () { $('pgTo').value = n; $('pgText').focus(); });
+      b.addEventListener('click', function () { $('pgTo').value = p.name; pgToUid = p.uid || ''; pgToUidName = p.uid ? p.name : ''; $('pgText').focus(); });
       row.appendChild(b); box.appendChild(row);
     });
   }
@@ -956,10 +1018,31 @@ function insertMsg(room, body, after) {
     var text = $('pgText').value.replace(/^\s+|\s+$/g, '');
     var st = $('pgStatus');
     if (!to) { st.textContent = 'Who are you paging? Pick a name from the menu — or choose Someone else… and type it.'; return; }
-    if (to.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick a worker.'; return; }
+    /* SAME-NAME TARGETING (Dec 22, 2026): one name can stand for two
+       accounts — the owner's and the employee's, both "Trevor
+       Hanold". The old rule refused the name outright ("your own
+       pager"), which made the other account unreachable — and hid
+       him from Workers online besides. Now the aim is an ACCOUNT:
+       the online list's Page button aims at its row's uid, and a
+       typed name matching mine resolves to the one other account of
+       that name standing in my workplaces. The page then travels in
+       an envelope addressed to that uid (touid), which the iso stamp
+       leaves alone (it never re-stamps a 'page:' body), and only
+       that account's pager admits it — the name room both accounts
+       read can no longer deliver it to the wrong one. */
+    var targetUid = '';
+    if (pgToUid && pgToUidName && to.toLowerCase() === pgToUidName.toLowerCase() && (!me || String(pgToUid) !== String(me.id))) targetUid = String(pgToUid);
+    if (!targetUid && pgMembers && pgMembers.byUid && to.toLowerCase() === myName.toLowerCase()) {
+      var others = Object.keys(pgMembers.byUid).filter(function (u) { return (!me || u !== String(me.id)) && pgMembers.byUid[u].name.toLowerCase() === to.toLowerCase(); });
+      if (others.length === 1) targetUid = others[0];
+      else if (others.length > 1) { st.textContent = 'More than one ' + to + ' stands in your workplaces — tap 📟 Page on their line under Workers online, so the page finds the right account.'; return; }
+    }
+    if (to.toLowerCase() === myName.toLowerCase() && !targetUid) { st.textContent = 'That is your own pager — pick a worker.'; return; }
     if (!text) { st.textContent = 'Write a short page first.'; return; }
     st.textContent = 'Sending…';
-    insertMsg('pager:' + encodeURIComponent(to), text, function (row) {
+    var sendBody = text;
+    if (targetUid) sendBody = 'page:' + JSON.stringify({ v: 1, wp: (pgMembers.byUid[targetUid] || {}).slug || '', wpName: '', touid: targetUid, body: text });
+    insertMsg('pager:' + encodeURIComponent(to), sendBody, function (row) {
       if (row) { st.textContent = '📟 Page sent to ' + to + '. It lands on their pager screen.'; $('pgText').value = ''; $('pgCount').textContent = '0 / 160'; if (!isFriend(to)) addFriend(to); if (window.powQueueAlert) window.powQueueAlert(to, 'page', text, location.origin + '/dashboard?page=' + row.id, function (ast) { if (ast === 'nocontact') { var s2 = $('pgStatus'); if (s2 && s2.textContent.indexOf('📟 Page sent') === 0) s2.textContent += ' No alert contact on file for ' + to + ' — no email/text alert was queued.'; } }); }
       else st.textContent = 'The page could not be sent — check your connection and try again.';
     });
@@ -977,6 +1060,7 @@ function insertMsg(room, body, after) {
   }
   $('pgMarkRead').addEventListener('click', function () { inbox.forEach(function (e) { e.read = true; }); saveInbox(); renderPager(); });
   $('pgText').addEventListener('input', function () { $('pgCount').textContent = this.value.length + ' / 160'; });
+  $('pgTo').addEventListener('input', function () { if (pgToUid && $('pgTo').value.replace(/^\s+|\s+$/g, '').toLowerCase() !== pgToUidName.toLowerCase()) { pgToUid = ''; pgToUidName = ''; } });
   $('pgText').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') sendPage(); });
   $('pgSend').addEventListener('click', sendPage);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) loadInbox(), renderPager(); });
