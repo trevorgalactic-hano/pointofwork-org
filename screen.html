@@ -1372,6 +1372,40 @@ function fetchRoom(room, limit) {
       insertMsg('pager:' + encodeURIComponent(hero), '🍽️ ORDER READY — Order #' + n + ' for ' + who + ' is DONE and ready to serve.', function () {});
     }
   }
+  var powExpoLatch = {};
+  function isExpoStation(name) { return trim(name).toLowerCase() === 'expo'; }
+  /* EXPO PAGE (Dec 22, 2026 — Trevor): when an order lands at the
+     Expo station, page its server that the food is ready — and say
+     what table. The server resolves exactly as the DONE page's does
+     (powResolveServer) and the table as the board's own read
+     (powOrderTable); a paged: marker with kind 'expo' stands in the
+     orders room so the page fires once per order, ever. The DONE
+     page's scan already honors any paged: marker for the order, so
+     an order paged at Expo is never paged again with the same news
+     when it completes. */
+  function powPageServerAtExpo(roomStr, oid, n) {
+    if (!roomStr || !oid || powExpoLatch[oid]) return;
+    var o = null, rowHero = '', lay = null;
+    for (var i = 0; i < roomRows.length; i++) {
+      var pg = powParsePaged(roomRows[i].body);
+      if (pg && pg.oid === oid && pg.kind === 'expo') { powExpoLatch[oid] = true; return; }
+      if (!lay) lay = powParseLayoutSecs(roomRows[i].body);
+      if (String(roomRows[i].id) === String(oid)) { o = parseOrder(roomRows[i].body); rowHero = roomRows[i].hero_name || ''; }
+    }
+    powExpoLatch[oid] = true;
+    var hero = powResolveServer(roomRows, o, rowHero);
+    var marker = { v: 1, oid: oid, n: n, to: hero || '', by: myName, at: new Date().toISOString(), kind: 'expo' };
+    if (!hero) marker.note = 'no server on record';
+    insertMsg(roomStr, 'paged:' + JSON.stringify(marker), function () {});
+    if (hero) {
+      var table = powOrderTable(o, lay);
+      var place = table ? (/^\d+$/.test(table) ? 'Table ' + table : table) : '';
+      var msg = place
+        ? '🍽️ FOOD READY — ' + place + ' · Order #' + n + ' is ready at Expo.'
+        : '🍽️ FOOD READY — Order #' + n + ' for ' + ((o && o.forName) ? String(o.forName) : 'the counter') + ' is ready at Expo.';
+      insertMsg('pager:' + encodeURIComponent(hero), msg, function () {});
+    }
+  }
 
   function writeStatus(e, rec, btn, after) {
     insertMsg(ordersRoom(cur), 'status:' + JSON.stringify(rec), function (row) {
@@ -1393,7 +1427,10 @@ function fetchRoom(room, limit) {
       });
     } else {
       var rec2 = { v: 2, n: e.o.n, oid: e.row.id, st: 'MAKING', station: stations[idx + 1].name, sidx: idx + 1, hold: e.hold ? 1 : 0, by: myName, at: new Date().toISOString() };
-      writeStatus(e, rec2, btn, null);
+      writeStatus(e, rec2, btn, function () {
+        /* an order landing at Expo pages its server (Dec 22, 2026) */
+        if (isExpoStation(stations[idx + 1].name)) powPageServerAtExpo(ordersRoom(cur), e.row.id, e.o.n);
+      });
     }
   }
   function sendBack(e, idx, btn) {
