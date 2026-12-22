@@ -860,7 +860,7 @@ function insertMsg(room, body, after) {
         st.textContent = '📣 Broadcast posted to ' + kChannel(cur) + ' — every crew phone on the channel hears it.';
         pendingPageText = t;
         $('mgPageBtn').disabled = false;
-        $('mgPageBtn').textContent = '📟 Page the whole crew (' + crewNames().length + ')';
+        $('mgPageBtn').textContent = '📟 Page the whole crew (' + mgCrewNames().length + ')';
         $('mgCastText').value = '';
         fetchRoom(curRoom, 80).then(function (rows) { lastWtRows = rows; seedMembers(); renderHistory(); renderCrewPreview(); renderBoard(); });
       } else st.textContent = 'The broadcast could not be posted — check your connection and try again.';
@@ -872,7 +872,7 @@ function insertMsg(room, body, after) {
   /* ---------- page the whole crew ---------- */
   function renderCrewPreview() {
     var box = $('mgCrewPreview');
-    var names = crewNames();
+    var names = mgCrewNames();
     if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace and the crew list wakes up.</p>'; return; }
     if (!names.length) { box.innerHTML = '<p class="empty">No crew known yet for this workplace. Crew appear here when they register at /employee, join the channel, or are added to the board below.</p>'; return; }
     box.innerHTML = '<p class="fineprint" style="margin:0">Paging reaches exactly these ' + names.length + ' — the crew this console knows by name:</p>' +
@@ -885,7 +885,7 @@ function insertMsg(room, body, after) {
     var st = $('mgPageStatus'), list = $('mgPagedList');
     if (!cur) { st.textContent = 'Pick a workplace first.'; return; }
     if (!pendingPageText) { st.textContent = 'Broadcast the announcement first — paging sends that same announcement.'; return; }
-    var names = crewNames();
+    var names = mgCrewNames();
     if (!names.length) { st.textContent = 'No crew known yet for this workplace — nobody to page.'; return; }
     var btn = $('mgPageBtn'); btn.disabled = true;
     st.textContent = 'Paging the crew…'; list.innerHTML = '';
@@ -1093,6 +1093,8 @@ function insertMsg(room, body, after) {
     jobs.push(fetchRoom('pow:logins', 800)); /* 🔒 Role lock: the account roles ride along */
     Promise.all(jobs).then(function (perRoom) {
       var acctRoles = rlByHero(perRoom[perRoom.length - 1]);
+      var profFold = rlProfFold(perRoom[perRoom.length - 1]);   /* ✎ Profiles: the department scope rides along (Profiles patch) */
+      mgProfByHero = profFold.byHero; mgMyDepts = profFold.mine;
       perRoom = perRoom.slice(0, perRoom.length - 1);
       var seen = {}, seats = {}, roster = [];
       perRoom.forEach(function (rows) {
@@ -1163,7 +1165,7 @@ function insertMsg(room, body, after) {
     if (body.indexOf('powlogin:') !== 0) return null;
     try {
       var j = JSON.parse(body.slice(9));
-      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), at: j.at || 0 };
+      if (j && j.uid && j.role) return { uid: String(j.uid), hero: String(j.hero || ''), role: String(j.role), entity: String(j.entity || ''), entitySlug: String(j.entitySlug || ''), dept: String(j.dept || ''), depts: (Array.isArray(j.depts) ? j.depts.map(function (x) { return String(x); }) : []), at: j.at || 0 };
     } catch (e) {}
     return null;
   }
@@ -1212,6 +1214,51 @@ function insertMsg(room, body, after) {
       if (h) map[h.toLowerCase()] = decided[uid];
     });
     return map;
+  }
+
+  /* ---------- ✎ Profiles: department scope (Profiles patch · Dec 22, 2026) ----------
+     A manager whose profile names departments (the depts array on
+     their own powlogin: record, set by the owner at /employees) runs
+     only those departments: this hub's crew list and contact menu
+     show them only the crew whose own profile carries one of those
+     departments. GRANDFATHER: a manager whose record names none
+     manages every department — the standing crews keep working
+     until the owner assigns. The owner is never scoped. The fold
+     below is rlByHero's discipline, carrying the profile fields:
+     seat-off retires, entity matched, newest word per member. */
+  var mgProfByHero = {};   /* hero lowercase -> { dept, role, depts } at this workplace */
+  var mgMyDepts = null;    /* my departments when I am a scoped manager — null = every department */
+  function rlProfFold(rows) {
+    var slugs = rlCurSlugs();
+    var decided = {}, heroOf = {}, profOf = {};
+    (rows || []).forEach(function (r) {
+      var so = rlParseSeatOff(r.body);
+      if (so && slugs[so.entitySlug] && !decided[so.uid]) decided[so.uid] = 'off';
+      var o = rlParseLogin(r.body);
+      if (!o) return;
+      if (o.hero) heroOf[o.uid] = o.hero;
+      if (!rlEntityOk(o) || decided[o.uid]) return;
+      decided[o.uid] = 'seat';
+      profOf[o.uid] = { dept: o.dept || '', role: o.role || '', depts: o.depts || [] };
+    });
+    var byHero = {}, mine = null;
+    Object.keys(decided).forEach(function (uid) {
+      if (decided[uid] === 'off') return;
+      var h = heroOf[uid];
+      if (h) byHero[h.toLowerCase()] = profOf[uid];
+      if (me && uid === String(me.id)) mine = profOf[uid];
+    });
+    var myDepts = null;
+    if (mine && mine.role === 'manager' && mine.depts && mine.depts.length) myDepts = mine.depts.slice();
+    return { byHero: byHero, mine: myDepts };
+  }
+  function mgInScope(name) {
+    if (!mgMyDepts) return true;
+    var p = mgProfByHero[String(name || '').toLowerCase()];
+    return !!p && mgMyDepts.indexOf(p.dept || '') !== -1;
+  }
+  function mgCrewNames() {
+    return crewNames().filter(function (n) { return mgInScope(n); });
   }
   function rlSeatOk(acctRoles, display, role) {
     var ar = acctRoles[String(display == null ? '' : display).toLowerCase()];
@@ -1276,6 +1323,7 @@ function insertMsg(room, body, after) {
     if (ownerSeat) push(ownerSeat.name, ownerSeat.name, '👑 Owner');
     leadManagerSeats().forEach(function (m) { push(m.name, m.name, '🗂️ Manager'); });
     leadRoster.slice().sort(function (a, b) { return a.hero.toLowerCase() < b.hero.toLowerCase() ? -1 : 1; }).forEach(function (m) {
+      if (!mgInScope(m.hero)) return;   /* ✎ department scope — a scoped manager contacts only their own departments (Profiles patch) */
       push(m.hero, (m.display && m.display.toLowerCase() !== m.hero.toLowerCase()) ? m.display + ' (' + m.hero + ')' : m.hero, '');
     });
     leadNames = names;
