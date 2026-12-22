@@ -333,11 +333,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div class="card">
     <h2>📥 Your pages</h2>
     <p class="lawline">📟 <strong>Pages land here — and you can answer.</strong> Write a reply in the Reply card below and it rides back to the manager who paged you. Pages from your training appear here too, on this same screen. Deleting a page clears it from your screen only.</p>
-    <div id="pgList"><p class="empty">No pages yet. When HQ, training, or a friend pages you, it lands here.</p></div>
+    <div id="pgList"><p class="empty">No pages yet. When HQ, training, or a worker pages you, it lands here.</p></div>
   </div>
 
   <div class="card" id="gateView">
-    <h2>Page a friend</h2>
+    <h2>Page a worker</h2>
     <p style="color:var(--dim);max-width:540px">Sending pages rides on your POW account — the same sign-in as every POW desk. One account, every POW door.</p>
     <a class="btn" href="/signup">Join your workplace</a>
     <a class="btn blue" href="/signin">Sign In</a>
@@ -349,7 +349,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>📤 Send a page</h2>
       <div class="sendgrid">
         <select id="pgToPick" aria-label="Who to page"><option value="">Reading your workplace…</option></select>
-        <input type="text" id="pgTo" list="pgFriends" maxlength="40" placeholder="Hero name to page…" autocomplete="off" style="display:none">
+        <input type="text" id="pgTo" list="pgFriends" maxlength="40" placeholder="Worker name to page…" autocomplete="off" style="display:none">
         <datalist id="pgFriends"></datalist>
         <input type="text" id="pgText" maxlength="160" placeholder="Your page — short, like a real pager (160 max)">
         <button class="btn" id="pgSend" type="button">Send Page 📟</button>
@@ -357,8 +357,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="fineprint" style="margin-top:.45rem"><span id="pgCount">0 / 160</span> · Your page lands on their pager screen — at /pager, and nowhere else.</div>
       <div class="statusline" id="pgStatus"></div>
       <div class="fineprint" id="pgAlertPref" style="margin-top:.45rem">Page alerts reach me by: <button class="btn small ghost" id="pgPrefEmail" type="button">Email</button> <button class="btn small ghost" id="pgPrefText" type="button">Text</button><span id="pgPrefNote"></span></div>
-      <h3>🦸 Friends &amp; supers online</h3>
-      <div id="pgOnline"><p class="empty">Looking for supers online…</p></div>
+      <h3>Workers online</h3>
+      <div id="pgOnline"><p class="empty">Looking for workers online…</p></div>
     </div>
     <div class="card" id="pgAskCard">
       <h2>↩️ Reply · 💬 Ask</h2>
@@ -387,7 +387,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
   </div>
 
-  <p class="fineprint" style="margin-top:1.1rem">Privacy: pages ride POW's own network, and your on-device inbox lives in your browser only. Nothing about you is collected, tracked, or shared. Ever. Hero names only · Be kind · Family-safe.</p>
+  <p class="fineprint" style="margin-top:1.1rem">Privacy: pages ride POW's own network, and your on-device inbox lives in your browser only. Nothing about you is collected, tracked, or shared. Ever. Worker names only · Be kind · Family-safe.</p>
   <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
 
@@ -446,7 +446,7 @@ function bootCore(ready) {
     if (!sess || !sess.user) return; /* gate stays visible */
     me = sess.user;
     sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
-      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+      myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Worker');
       var g = $('gateView'); if (g) g.style.display = 'none';
       var a = $('appView'); if (a) a.style.display = 'block';
       var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
@@ -632,7 +632,7 @@ function insertMsg(room, body, after) {
     var u = unreadCount();
     $('pgUnread').innerHTML = u ? '<span class="badge">' + u + ' new</span>' : '';
     var box = $('pgList'); box.innerHTML = '';
-    if (!list.length) { box.innerHTML = '<p class="empty">No pages yet. When HQ, training, or a friend pages you, it lands here.</p>'; return; }
+    if (!list.length) { box.innerHTML = '<p class="empty">No pages yet. When HQ, training, or a worker pages you, it lands here.</p>'; return; }
     list.forEach(function (e) {
       var row = document.createElement('div'); row.className = 'msgrow';
       row.innerHTML = '<span class="who">📟 ' + esc(e.from) + '</span><span class="when">' + esc(fmtWhen(e.ts)) + '</span>' + (e.read ? '' : ' <span class="badge">new</span>');
@@ -761,6 +761,66 @@ function insertMsg(room, body, after) {
     var rows = pgPending; pgPending = [];
     mergeRows(rows, true);
   }
+  /* WORKPLACE MEMBERSHIP (Dec 22, 2026 — Trevor): the workers-online
+     list shows only the people of the workplaces where the signed-in
+     member holds a seat. One job or three, the rule is the same —
+     my seats in pow:logins (seat-off honored, newest word per seat
+     decides) name my businesses; the workers of those businesses —
+     their login seats plus their crew rosters — are the only names
+     the list may show. Presence itself is POW-wide, so the list is
+     filtered here, by name, before it renders (a name shared by my
+     coworker and a stranger elsewhere cannot be told apart by
+     presence — the same name-based limit the Dec 6 isolation law
+     accepts for crew names). Until the member read lands, the list
+     holds on its looking line rather than flash another business's
+     people. */
+  var pgMembers = null;
+  function pgMembersReady() { if (pgMembers) pgMembers.done = true; renderOnline(); }
+  function pgResolveMembers() {
+    if (pgMembers) return;
+    pgMembers = { names: {}, done: false };
+    if (!sb || !me) { pgMembers.done = true; return; }
+    sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (r) {
+      var decided = {}, seats = [];
+      ((r && r.data) || []).forEach(function (row) {
+        var s = String(row.body || '');
+        if (s.indexOf('seat-off:') === 0) {
+          try { var so = JSON.parse(s.slice(9)); if (so && so.uid && so.entitySlug) { var sk = String(so.uid) + '|' + String(so.entitySlug); if (!decided[sk]) decided[sk] = 'off'; } } catch (e) {}
+          return;
+        }
+        if (s.indexOf('powlogin:') !== 0) return;
+        var o = null;
+        try { o = JSON.parse(s.slice(9)); } catch (e) {}
+        if (!o || !o.uid || !o.hero) return;
+        var os = o.entitySlug ? String(o.entitySlug) : (o.entity ? pgSlug(String(o.entity)) : '');
+        if (!os) return;
+        var pk = String(o.uid) + '|' + os;
+        if (decided[pk]) return;
+        decided[pk] = 'seat';
+        seats.push({ uid: String(o.uid), hero: String(o.hero), slug: os });
+      });
+      var mySlugs = {};
+      seats.forEach(function (st) { if (st.uid === String(me.id)) mySlugs[st.slug] = 1; });
+      seats.forEach(function (st) { if (mySlugs[st.slug]) pgMembers.names[st.hero.toLowerCase()] = 1; });
+      var slugs = Object.keys(mySlugs);
+      if (!slugs.length) { pgMembersReady(); return; }
+      var left = slugs.length;
+      slugs.forEach(function (sl) {
+        sb.from('chat_messages').select('hero_name,body,created_at').eq('room', 'crew:' + sl).order('created_at', { ascending: false }).limit(400).then(function (rr) {
+          var seen = {};
+          ((rr && rr.data) || []).forEach(function (row) {
+            var c = pgCrewName(row.body, row.hero_name);
+            if (!c || !c.name) return;
+            var key = c.name.toLowerCase();
+            if (seen[key]) return;
+            seen[key] = 1;
+            if (!c.left) pgMembers.names[key] = 1;
+          });
+          if (--left === 0) pgMembersReady();
+        }, function () { if (--left === 0) pgMembersReady(); });
+      });
+    }, function () { pgMembersReady(); });
+  }
   function mergeRows(rows, flashNew) {
     if (!rows || !rows.length) return;
     if (!pgScope || !pgScope.ready) { pgPending = pgPending.concat(rows); pgResolveScope(); return; }
@@ -772,7 +832,7 @@ function insertMsg(room, body, after) {
       var id = 'srv' + r.id;
       if (have[id]) return;
       if (rowExpired(r)) return; /* past 24 hours — it never lands in the inbox */
-      var entry = { id: id, from: r.hero_name || 'A Super', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
+      var entry = { id: id, from: r.hero_name || 'A worker', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
       inbox.push(entry);
       addedList.push(entry);
       added++;
@@ -794,14 +854,19 @@ function insertMsg(room, body, after) {
 
   function renderOnline() {
     var box = $('pgOnline'); if (!box) return;
+    var dl = $('pgFriends');
+    /* membership first (Dec 22, 2026): until my workplaces' workers
+       are read, the list holds on its looking line — it never shows
+       another business's people, not even for a moment. */
+    if (!pgMembers || !pgMembers.done) { box.innerHTML = '<p class="empty">Looking for workers online…</p>'; if (dl) dl.innerHTML = ''; pgResolveMembers(); return; }
     box.innerHTML = '';
-    var dl = $('pgFriends'); dl.innerHTML = '';
+    dl.innerHTML = '';
     var names = {};
-    friends.forEach(function (f) { names[f.name.toLowerCase()] = f.name; });
-    Object.keys(online).forEach(function (k) { if (online[k] && online[k].toLowerCase() !== myName.toLowerCase()) names[k] = online[k]; });
+    friends.forEach(function (f) { if (pgMembers.names[f.name.toLowerCase()]) names[f.name.toLowerCase()] = f.name; });
+    Object.keys(online).forEach(function (k) { if (online[k] && online[k].toLowerCase() !== myName.toLowerCase() && pgMembers.names[online[k].toLowerCase()]) names[k] = online[k]; });
     Object.keys(names).forEach(function (k) { var o = document.createElement('option'); o.value = names[k]; dl.appendChild(o); });
-    var onNames = Object.keys(online).map(function (k) { return online[k]; }).filter(function (n) { return n && n.toLowerCase() !== myName.toLowerCase(); });
-    if (!onNames.length) { box.innerHTML = '<p class="empty">No other supers online right now — you can still page a friend; it waits on their pager.</p>'; return; }
+    var onNames = Object.keys(online).map(function (k) { return online[k]; }).filter(function (n) { return n && n.toLowerCase() !== myName.toLowerCase() && pgMembers.names[n.toLowerCase()]; });
+    if (!onNames.length) { box.innerHTML = '<p class="empty">No other workers online right now — you can still page a worker; it waits on their pager.</p>'; return; }
     onNames.sort().forEach(function (n) {
       var row = document.createElement('div'); row.className = 'friend';
       row.innerHTML = '<span class="avatar">' + esc(initials(n)) + '</span><span class="who"><span class="nm">' + esc(n) + '</span><br><span class="st">Online now</span></span><span class="dot on"></span>';
@@ -834,7 +899,7 @@ function insertMsg(room, body, after) {
     var text = $('pgText').value.replace(/^\s+|\s+$/g, '');
     var st = $('pgStatus');
     if (!to) { st.textContent = 'Who are you paging? Pick a name from the menu — or choose Someone else… and type it.'; return; }
-    if (to.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick a friend.'; return; }
+    if (to.toLowerCase() === myName.toLowerCase()) { st.textContent = 'That is your own pager — pick a worker.'; return; }
     if (!text) { st.textContent = 'Write a short page first.'; return; }
     st.textContent = 'Sending…';
     insertMsg('pager:' + encodeURIComponent(to), text, function (row) {
@@ -2514,7 +2579,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       return null;
     }
     if (!found) {
-      found = { id: id, from: r.hero_name || 'A Super', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
+      found = { id: id, from: r.hero_name || 'A worker', body: String(r.body || ''), ts: Date.parse(r.created_at) || Date.now(), read: false, hidden: false, src: 'net' };
       box.push(found);
     }
     if (markRead && !found.read) found.read = true;
@@ -4316,7 +4381,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       if (!sess || !sess.user) return; /* not signed in → the layer stays dark */
       me = sess.user;
       sb.from('profiles').select('hero_name').eq('id', me.id).single().then(function (p) {
-        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
+        myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Worker');
         crewGate(function () { resolveChannels(function () {
           var saved = loadStation();
           station = saved || null;
