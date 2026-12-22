@@ -2784,8 +2784,10 @@ label();
     });
     roster = list;
 
-    /* my own seat: the newest lead word on my name decides */
-    myLeadRole = leadRoleIn(crewRows, myName);
+    /* my own seat: the newest lead word on my name decides — and when
+       the crew room holds no word for me, my seat record decides
+       instead (seatRoleIn, below) */
+    myLeadRole = seatRoleIn(crewRows);
   }
   function leadRoleIn(crewRows, name) {
     for (var i = 0; i < crewRows.length; i++) {
@@ -2797,16 +2799,88 @@ label();
     return '';
   }
 
+  /* this workplace's own member records (pow:logins) and the entity
+     directory (pow:entities) — the seat evidence the assign desk has
+     read since its Dec 6, 2026 repair, mirrored here Dec 22, 2026:
+     a workplace whose crew room holds no lead: word yet (Point Of
+     Work's crew room was empty) left even its owner with no sign-off
+     at all — no button, and the write refused. The task desk now
+     reads the same truth the assign desk and /tasks read. */
+  var loginRows = [];
+  var entityOwnerBySlug = {}; /* slug -> ownerUid, from pow:entities */
+  function parsePowLogin(body) { var o = jparse(body, 'powlogin:'); return (o && o.hero) ? o : null; }
+  /* The directory's ownership truth (the front door's own rule):
+     the OLDEST standing entity: record per slug names its owner. */
+  function collectEntities(rows) {
+    var best = {};
+    (rows || []).forEach(function (r) {
+      var o = jparse(r.body, 'entity:');
+      if (!o || !o.slug || !o.ownerUid) return;
+      var s = String(o.slug), t = String(r.created_at || '');
+      if (!best[s] || t < best[s].t) best[s] = { t: t, uid: String(o.ownerUid) };
+    });
+    entityOwnerBySlug = {};
+    Object.keys(best).forEach(function (s) { entityOwnerBySlug[s] = best[s].uid; });
+  }
+  function collectLogins(rows) {
+    var es = cur ? slug(kitChannel(cur)) : '', ee = cur ? slug(kitEst(cur)) : '';
+    var seen = {}, decided = {}, out = [];
+    (rows || []).forEach(function (r) {
+      /* rows arrive newest first: the first word per (uid, slug)
+         decides the seat — a seat-off: word retires the pair, a
+         later powlogin: re-stands it (the assign desk's read). */
+      var so = jparse(r.body, 'seat-off:');
+      if (so && so.uid && so.entitySlug) { var sk0 = String(so.uid) + '|' + String(so.entitySlug); if (!decided[sk0]) decided[sk0] = 'off'; return; }
+      var o = parsePowLogin(r.body);
+      if (!o) return;
+      var os = o.entitySlug || (o.entity ? slug(o.entity) : '');
+      if (!(os && (os === es || os === ee))) return;
+      var pk = String(o.uid || '') + '|' + os;
+      if (decided[pk]) return;
+      decided[pk] = 'seat';
+      var k = String(o.email || o.hero).toLowerCase();
+      if (seen[k]) return;
+      seen[k] = 1;
+      out.push(o);
+    });
+    loginRows = out;
+  }
+  /* my seat at this workplace: the newest lead word on my name
+     decides; when the crew room holds no word for me, my own
+     powlogin: record decides — a manager claim needs only the seat;
+     an owner claim must ALSO be backed by this business's own
+     entity record naming me its owner (the assign desk's law). */
+  function seatRoleIn(crewRows) {
+    var role = leadRoleIn(crewRows, myName);
+    if (role) return role;
+    if (!cur || !me) return '';
+    for (var li = 0; li < loginRows.length; li++) {
+      if (String(loginRows[li].uid) !== String(me.id)) continue;
+      var lr = String(loginRows[li].role || '');
+      if (lr === 'manager') return 'manager';
+      if (lr === 'owner') {
+        var cs = slug(kitEst(cur)) || slug(kitChannel(cur));
+        if (entityOwnerBySlug[cs] && entityOwnerBySlug[cs] === String(me.id)) return 'owner';
+      }
+      break;
+    }
+    return '';
+  }
+
   function loadAll() {
     if (!cur || !me) { render(); return; }
     var r = room;
     var jobs = [fetchRoom(r, 800)];
     crewRooms(cur).forEach(function (cr) { jobs.push(fetchRoom(cr, 300)); });
+    jobs.push(fetchRoom('pow:entities', 200));
+    jobs.push(fetchRoom('pow:logins', 400));
     Promise.all(jobs).then(function (lists) {
       if (!cur || room !== r) return;
       var crewRows = [];
-      for (var i = 1; i < lists.length; i++) crewRows = crewRows.concat(lists[i]);
+      for (var i = 1; i < lists.length - 2; i++) crewRows = crewRows.concat(lists[i]);
       crewRows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
+      collectEntities(lists[lists.length - 2]);
+      collectLogins(lists[lists.length - 1]);
       collect(lists[0], crewRows);
       loaded = true;
       render();
@@ -3031,11 +3105,15 @@ label();
     if (!cur) return;
     /* the seat is re-read at write time — render alone never grants it */
     var jobs = crewRooms(cur).map(function (cr) { return fetchRoom(cr, 300); });
+    jobs.push(fetchRoom('pow:entities', 200));
+    jobs.push(fetchRoom('pow:logins', 400));
     Promise.all(jobs).then(function (lists) {
       var rows = [];
-      lists.forEach(function (l) { rows = rows.concat(l); });
+      for (var li2 = 0; li2 < lists.length - 2; li2++) rows = rows.concat(lists[li2]);
       rows.sort(function (a, b) { return String(b.created_at).localeCompare(String(a.created_at)); });
-      var role = leadRoleIn(rows, myName);
+      collectEntities(lists[lists.length - 2]);
+      collectLogins(lists[lists.length - 1]);
+      var role = seatRoleIn(rows);
       if (!role) { setStatus('Only the owner or a manager of this workplace can sign off a task.'); return; }
       if (sameName(t.hero, myName) && role !== 'owner') { setStatus('You can\u2019t sign off your own task — your assigner signs it.'); return; }
       writeRec('task-sign:', { v: 1, id: id, by: myName, at: Date.now() }, function (row) {
