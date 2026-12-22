@@ -1838,7 +1838,7 @@ function fetchRoom(room, limit) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || '') };
+      if (o && o.uid) return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || ''), entity: String(o.entity || ''), entitySlug: String(o.entitySlug || ''), tag: String(o.tag || ''), dept: String(o.dept || ''), depts: (Array.isArray(o.depts) ? o.depts.map(function (x) { return String(x); }) : []) };
     } catch (e) {}
     return null;
   }
@@ -1917,10 +1917,10 @@ function fetchRoom(room, limit) {
   function tcvPeople() {
     var tags = tcvTagMap();
     var byUid = tcvLoginMap();
-    var loginRole = {}, loginName = {};
+    var loginRole = {}, loginName = {}, loginDept = {};
     Object.keys(byUid).forEach(function (uid) {
       var o = byUid[uid], k = o.hero.toLowerCase();
-      if (k && !loginRole[k]) { loginRole[k] = o.role; loginName[k] = o.hero; }
+      if (k && !loginRole[k]) { loginRole[k] = o.role; loginName[k] = o.hero; loginDept[k] = o.dept || ''; }
     });
     /* seats — the Leads contract: latest lead: record per hero
        stands, "left" retires it (rows arrive newest-first). */
@@ -1939,7 +1939,7 @@ function fetchRoom(room, limit) {
       var n = trim(name);
       if (!n) return null;
       var k = n.toLowerCase();
-      if (!people[k]) { people[k] = { key: k, name: n, display: '', role: '', tag: '', sessions: [], open: null, lastDone: null }; order.push(k); }
+      if (!people[k]) { people[k] = { key: k, name: n, display: '', role: '', tag: '', dept: '', sessions: [], open: null, lastDone: null }; order.push(k); }
       if (display && !people[k].display) people[k].display = String(display);
       return people[k];
     }
@@ -1971,6 +1971,7 @@ function fetchRoom(room, limit) {
       var p = people[k];
       p.role = seats[k] || loginRole[k] || '';
       p.tag = tags[k] || '';
+      p.dept = loginDept[k] || '';
     });
     var on = [], off = [];
     order.forEach(function (k) { (people[k].open ? on : off).push(people[k]); });
@@ -2208,16 +2209,40 @@ function fetchRoom(room, limit) {
     if (!mk) return false;
     return p.key === mk || (!!p.display && String(p.display).toLowerCase() === mk);
   }
+  /* ✎ Department scope (Profiles patch · Dec 22, 2026): a manager
+     whose profile names departments fixes punches only inside
+     them; a manager whose profile names none keeps every
+     department — the standing crews work until the owner assigns.
+     The owner's hand is unchanged. */
+  function tcaMyDepts() {
+    if (!me || !me.id) return null;
+    var mine = tcvLoginMap()[String(me.id)];
+    if (!mine || mine.role !== 'manager') return null;
+    var d = (mine.depts || []).filter(function (x) { return !!x; });
+    return d.length ? d : null;
+  }
+  function tcaDeptOk(p) {
+    var d = tcaMyDepts();
+    if (!d) return true;
+    return !!p && d.indexOf(String(p.dept || '')) !== -1;
+  }
   /* Who the signed-in seat may fix or add for: the owner, anyone;
-     a manager, employees only. */
+     a manager, employees only — and only in the departments
+     their profile names (grandfathered: none named, all). */
   function tcaCanEdit(p) {
     if (!cur || !p) return false;
     if (mySeat === 'owner') return true;
-    if (mySeat === 'manager') return p.role !== 'owner' && p.role !== 'manager' && p.role !== 'it' && !tcaIsMyRow(p);
+    if (mySeat === 'manager') return p.role !== 'owner' && p.role !== 'manager' && p.role !== 'it' && !tcaIsMyRow(p) && tcaDeptOk(p);
     return false;
   }
   function tcaRefusal() {
     return 'A manager fixes employees\' punches — this shift stands on the owner\'s or a lead\'s name, so nothing was saved. The owner can set this one right.';
+  }
+  function tcaRefusalFor(p) {
+    if (mySeat === 'manager' && p && p.role !== 'owner' && p.role !== 'manager' && p.role !== 'it' && !tcaIsMyRow(p) && !tcaDeptOk(p)) {
+      return 'That shift belongs to a department you do not manage — nothing was saved. The owner, or a manager of that department, can set this one right.';
+    }
+    return tcaRefusal();
   }
 
   /* (1) the scope on the standing editor — lift a manager's ✏️
@@ -2246,7 +2271,7 @@ function fetchRoom(room, limit) {
       var c = tcvShown[idx];
       if (c && !tcaCanEdit(tcaPersonFor(c.hero))) {
         var st = $('tcvSt' + idx);
-        if (st) st.textContent = tcaRefusal();
+        if (st) st.textContent = tcaRefusalFor(tcaPersonFor(c.hero));
         return;
       }
     }
@@ -2294,7 +2319,7 @@ function fetchRoom(room, limit) {
     var heroEl = $('tcaHero'), dayEl = $('tcaDay'), inEl = $('tcaIn'), outEl = $('tcaOut');
     var p = tcaPersonFor(heroEl ? heroEl.value : '');
     if (!p) { say('Pick the crew member first.'); return; }
-    if (!tcaCanEdit(p)) { say(tcaRefusal()); return; }
+    if (!tcaCanEdit(p)) { say(tcaRefusalFor(p)); return; }
     var day = dayEl ? trim(dayEl.value) : '';
     if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) { say('Pick the shift\'s date first.'); return; }
     if (!inEl || !inEl.value) { say('Set the punch-in time first — a shift with no in is not a shift.'); return; }
