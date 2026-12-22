@@ -2128,6 +2128,11 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
             var vv = viewKits();
             activeIdx = vv.length - 1;
             for (var i = 0; i < vv.length; i++) { if (keep && vv[i].id === keep.id) activeIdx = i; }
+            /* the active business outranks the kept index: growth must
+               never move the desktop off the business the member
+               signed into (Trevor, Dec 22, 2026) */
+            var wantW = (typeof msActiveSlug === 'string' && msActiveSlug) ? msActiveSlug : mySlug;
+            if (wantW) { for (var j = 0; j < vv.length; j++) { if (slug(vv[j].est) === wantW || slug(vv[j].channel) === wantW) activeIdx = j; } }
             renderEstablished();
           }
         }, function () {});
@@ -2429,14 +2434,34 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
      view to its business and earns its kit on this device. Kits
      without seats are never deleted. One-seat people see nothing
      new — the seat row stays hidden below two seats. */
+  /* The active kit is an INDEX into the view — and this reconciliation
+     is what grows the view (every seat's business joins it, and a seat
+     without a kit here earns one appended). An index seated on the
+     sign-in business before the growth lands on whatever kit now
+     stands at that number, which is how a member who signed in at one
+     business watched this desktop flip to another business's OS
+     (Trevor, Dec 22, 2026: signed in at Galactic Super Corporation,
+     landed in Point Of Work). Re-seat the index on the ACTIVE
+     business — the one the member signed into, or the one a switch
+     chose — after the growth, before any render reads it. The
+     sign-in business wins; a stored kit never outranks it. */
+  function msSeatOnActive() {
+    var want = msActiveSlug || mySlug;
+    if (!want) return;
+    var v = viewKits();
+    for (var i = 0; i < v.length; i++) {
+      if (slug(msKitEst(v[i])) === want || slug(msKitChannel(v[i])) === want) activeIdx = i;
+    }
+  }
   function msReconcile() {
     if (!SES || !SES.uid) return;
     msResolveSeats(function (seats) {
       seats.forEach(function (s) { if (mySlugs) mySlugs[s.slug] = true; });
+      msSeatOnActive();
       var pending = seats.length;
       if (!pending) { renderEstablished(); msClockElsewhere(); return; }
       seats.forEach(function (s) {
-        msEnsureKit(s, function () { if (--pending <= 0) { renderEstablished(); msClockElsewhere(); } });
+        msEnsureKit(s, function () { if (--pending <= 0) { msSeatOnActive(); renderEstablished(); msClockElsewhere(); } });
       });
     });
   }
