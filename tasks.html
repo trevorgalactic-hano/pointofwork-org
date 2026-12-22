@@ -312,6 +312,16 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="tkBoard"><p class="empty">Reading the board…</p></div>
     </div>
+
+    <div class="card" id="tkHistCard" style="display:none">
+      <h2>📚 TASK HISTORY</h2>
+      <p class="fineprint" id="tkHistLine" style="margin-top:0"></p>
+      <div class="fld">
+        <label for="tkHistWho"><b>Employee</b> — whose signed-off work to read</label>
+        <select id="tkHistWho"></select>
+      </div>
+      <div id="tkHistBody"><p class="empty">Reading the history…</p></div>
+    </div>
   </div>
 
   <p class="fineprint" style="margin-top:1.1rem">Privacy: Shift Tasks rides POW's own network. Workplace kits live in your browser only; the task lists live in your workplace's own records. Nothing about you is collected, tracked, or shared. Ever.</p>
@@ -862,6 +872,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       collect(lists[0], crewRows);
       loaded = true;
       render();
+      histMaybeRefresh();
       if (after) after(true);
     });
   }
@@ -942,14 +953,19 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       '</div>';
   }
   function heroBlockHTML(hero, day) {
-    var list = tasksFor(hero, day);
+    /* the board is the ACTIVE list: a signed-off task has moved to
+       the Task History (Trevor's order, Dec 22, 2026) — it leaves
+       this list the moment its task-sign: stands */
+    var all = tasksFor(hero, day);
+    var list = all.filter(function (t) { return !signById[t.id]; });
+    var signedN = all.length - list.length;
     var role = '';
     roster.forEach(function (r) { if (sameName(r.name, hero)) role = r.role; });
     var doneN = 0;
     list.forEach(function (t) { if (isDone(t)) doneN++; });
     var h = '<div class="heroblock"><div class="herohead"><span>' + esc(hero) + (role ? ' · ' + (role === 'owner' ? '👑 owner' : '🗂️ manager') : '') + '</span>' +
-      '<span class="hcount">' + (list.length ? (doneN + '/' + list.length + ' done') : 'no tasks this day') + '</span></div>';
-    if (!list.length) h += '<div class="tkrow"><span class="empty">No tasks on this list.</span></div>';
+      '<span class="hcount">' + (list.length ? (doneN + '/' + list.length + ' done') : (signedN ? 'all signed off' : 'no tasks this day')) + (signedN ? ' · ✔ ' + signedN + ' signed off' : '') + '</span></div>';
+    if (!list.length) h += '<div class="tkrow"><span class="empty">' + (signedN ? '✔ Every task signed off — off the board, on the record in the Task History.' : 'No tasks on this list.') + '</span></div>';
     list.forEach(function (t) { h += taskRowHTML(t); });
     h += '</div>';
     return h;
@@ -992,16 +1008,22 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     head.textContent = myName ? ('🙋 MY TASKS — ' + myName) : '🙋 MY TASKS';
     if (!cur) { box.innerHTML = '<p class="empty">Pick a workplace and your list stands here.</p>'; return; }
     if (!loaded) { box.innerHTML = '<p class="empty">Reading your list…</p>'; return; }
-    var mine = tasksForMine(viewDay);
-    if (!mine.length) {
+    var mineAll = tasksForMine(viewDay);
+    var mine = mineAll.filter(function (t) { return !signById[t.id]; });
+    var mineSignedN = mineAll.length - mine.length;
+    if (!mineAll.length) {
       box.innerHTML = '<p class="empty">' + (viewDay === todayKey()
         ? 'No tasks on your list for today yet. When your manager writes your shift list, it lands here — and on /login the moment you clock in.'
         : 'No tasks on your list for this day.') + '</p>';
       return;
     }
+    if (!mine.length) {
+      box.innerHTML = '<p class="empty">✔ Every one of your tasks for this day was signed off — off the board, on the record. Your lead keeps the history.</p>';
+      return;
+    }
     var doneN = 0;
     mine.forEach(function (t) { if (isDone(t)) doneN++; });
-    box.innerHTML = '<p class="fineprint" style="margin-top:0">' + doneN + '/' + mine.length + ' done — check a task off as you finish it; your manager watches the list fill in.</p>' +
+    box.innerHTML = '<p class="fineprint" style="margin-top:0">' + doneN + '/' + mine.length + ' done — check a task off as you finish it; your manager watches the list fill in.' + (mineSignedN ? ' ✔ ' + mineSignedN + ' signed off — moved to the Task History.' : '') + '</p>' +
       mine.map(function (t) { return taskRowHTML(t); }).join('');
     bindTaskControls(box);
   }
@@ -1011,7 +1033,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   var tkReadBtn = $('tkReadBtn');
   if (tkReadBtn) tkReadBtn.addEventListener('click', function () {
     if (!window.powRA) return;
-    var lines = window.powRA.taskLines(tasksForMine(todayKey()).map(function (t) {
+    var lines = window.powRA.taskLines(tasksForMine(todayKey()).filter(function (t) { return !signById[t.id]; }).map(function (t) {
       var sg = signById[t.id];
       return { text: t.text, by: t.by || '', state: sg ? ('signed off by ' + (sg.by || 'your manager')) : (isDone(t) ? 'done — awaiting sign-off' : 'open') };
     }));
@@ -1050,8 +1072,12 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (signById[t.id] || !isDone(t)) return;
     if (!myLeadRole) return;
     if (sameName(t.hero, myName) && myLeadRole !== 'owner') return;
-    writeRec('task-sign:', { v: 1, id: id, by: myName, at: Date.now() }, function (row) {
-      if (row) loadAll();
+    var signRec = { v: 1, id: id, by: myName, at: Date.now() };
+    var hu = seatUidFor(t.hero);
+    if (hu) signRec.heroUid = hu;
+    if (me && me.id) signRec.byUid = String(me.id);
+    writeRec('task-sign:', signRec, function (row) {
+      if (row) { loadAll(); histLoad(true); }
     });
   }
   var winId = '';
@@ -1471,12 +1497,275 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
 
   /* ---------- render ---------- */
+  /* ---------- 📚 TASK HISTORY — the signed-off record (Trevor's
+     order, Dec 22, 2026): "After a task is signed off on it should
+     just move to a database of the employees task they did for
+     manager or owner to see what employees are doing what task."
+     THE MOVE: the renders above filter signed tasks out of the day
+     board and MY TASKS the moment a task-sign: stands — and the task
+     stands HERE instead. The database is the workplace's own orders
+     room, folded deeper than the board's read (2,500 rows against
+     the board's 800): the task:, its latest task-done:, and its
+     task-sign:, joined per employee. This card writes NOTHING and
+     deletes NOTHING — the history IS the record, and a task-del:
+     still retires a task out of both the board and the history.
+     WHO SEES IT: leads only — the card is out of the DOM for crew
+     seats, the editor card's own way. An owner reads everyone's. A
+     manager reads the employees of the departments they manage —
+     their own powlogin: record's depts, the profile gate's rule
+     from /employees (Dec 22, 2026) — never the owner's record, and
+     a manager whose record names no departments is grandfathered
+     to everyone's. A lead always reads their own.
+     WHO A RECORD BELONGS TO: sign-offs written from today carry the
+     assignee's account uid — heroUid on the task-sign: record,
+     stamped by signOff when the hero resolves to exactly one
+     account in this workplace (seatUidFor) — so two accounts that
+     share one name never merge, the pager lesson of Dec 22, 2026.
+     Older sign-offs resolve by the canonical hero; a name two
+     accounts share keeps its unstamped records in the Everyone view
+     only, under the name — never guessed into one account's list. */
+  var histEl = null, histSlot = null;
+  var histWho = '';              /* '' = everyone in scope; else a person key (uid:… / name:…) */
+  var histState = { room: '', at: 0, entries: [], loaded: false, loading: false };
+  function histCard(show) {
+    if (!histEl) {
+      histEl = $('tkHistCard');
+      if (!histEl || !histEl.parentNode) return;
+      histSlot = document.createComment('tkHistCard');
+      histEl.parentNode.insertBefore(histSlot, histEl);
+    }
+    if (show) {
+      if (!histEl.parentNode) histSlot.parentNode.insertBefore(histEl, histSlot);
+      histEl.style.display = '';
+    } else if (histEl.parentNode) {
+      histEl.parentNode.removeChild(histEl);
+    }
+  }
+  /* the assignee's account uid, when their hero names exactly one
+     standing login record of this workplace — two accounts under
+     one name, or none, stamp nothing: no stamp beats a wrong stamp */
+  function seatUidFor(hero) {
+    var found = '';
+    for (var i = 0; i < loginRows.length; i++) {
+      var o = loginRows[i];
+      if (!o || !o.uid) continue;
+      if (sameName(o.hero, hero) || (o.email && sameName(o.email, hero))) {
+        if (found && found !== String(o.uid)) return '';
+        found = String(o.uid);
+      }
+    }
+    return found;
+  }
+  /* my own standing powlogin: record at THIS workplace — the seat
+     fold's walk over the raw rows (newest word stands, a seat-off:
+     retires, records naming other businesses are skipped) */
+  function histMySeat() {
+    if (!cur || !me) return null;
+    var slugs = {};
+    [kitChannel(cur), kitEst(cur)].forEach(function (n) { var s = slug(n || ''); if (s) slugs[s] = 1; });
+    for (var i = 0; i < loginRawRows.length; i++) {
+      var body = loginRawRows[i] && loginRawRows[i].body;
+      var off = parseSeatOff(body);
+      if (off) { if (off.uid === String(me.id) && off.entitySlug && slugs[off.entitySlug]) return null; continue; }
+      var o = jparse(body, 'powlogin:');
+      if (!o || !o.uid || String(o.uid) !== String(me.id)) continue;
+      var s = o.entitySlug ? String(o.entitySlug) : (o.entity ? slug(o.entity) : '');
+      if (!s || !slugs[s]) continue;
+      return o;
+    }
+    return null;
+  }
+  /* the viewer's scope — the profile gate's shape (/employees):
+     {all:true} for the owner and for a grandfathered manager (a
+     record naming no departments); {depts:[…]} for a manager of
+     named departments */
+  function histScope() {
+    if (myLeadRole === 'owner') return { all: true, depts: null };
+    var rec = histMySeat();
+    var d = (rec && Array.isArray(rec.depts)) ? rec.depts.map(function (x) { return String(x); }).filter(function (x) { return !!x; }) : [];
+    return { all: !d.length, depts: d.length ? d : null };
+  }
+  function histCanSee(p) {
+    if (!p) return false;
+    if (me && p.uid && p.uid === String(me.id)) return true;   /* your own record is always yours to read */
+    if (!p.uid && sameName(p.name, myName)) return true;
+    var sc = histScope();
+    if (myLeadRole !== 'owner' && p.role === 'owner') return false;   /* a manager never reads the owner's record — the profile gate's rule */
+    if (sc.all) return true;
+    if (!p.login) return false;   /* no account record: owner + grandfathered managers only, as at the profile gate */
+    return sc.depts.indexOf(String(p.dept || '')) !== -1;
+  }
+  /* the people of this workplace: one entry per standing account
+     (login records first, so two accounts sharing a name stay two
+     people), then roster + history names with no account of their
+     own. Each person: {name, role, uid, dept, login, key} */
+  function histPeople(entries) {
+    var list = [], byUid = {}, byName = {};
+    function reg(p) {
+      list.push(p);
+      if (p.uid) byUid[p.uid] = p;
+      var k = p.name.toLowerCase();
+      (byName[k] = byName[k] || []).push(p);
+      return p;
+    }
+    var seenUid = {};
+    loginRows.forEach(function (o) {
+      if (!o || !o.uid || !o.hero) return;
+      var u = String(o.uid);
+      if (seenUid[u]) return;
+      seenUid[u] = 1;
+      reg({ name: String(o.hero), role: (o.role === 'owner' || o.role === 'manager') ? o.role : '', uid: u, dept: String(o.dept || ''), login: o, key: 'uid:' + u });
+    });
+    function addName(name, role) {
+      var k = String(name || '').toLowerCase();
+      if (!k) return;
+      var ps = byName[k];
+      if (ps && ps.length) { ps.forEach(function (p) { if (!p.role && role) p.role = role; }); return; }
+      reg({ name: String(name), role: role || '', uid: '', dept: '', login: null, key: 'name:' + k });
+    }
+    roster.forEach(function (r) { addName(r.name, r.role); });
+    (entries || []).forEach(function (e) { addName(e.hero, ''); });
+    return { list: list, byUid: byUid, byName: byName };
+  }
+  /* the person a signed-off task belongs to: the sign record's
+     heroUid first; else the one account standing under its hero;
+     two accounts under one name -> null (the shared bucket: the
+     Everyone view, under the name, in neither account's list) */
+  function histOwner(e, people) {
+    if (e.heroUid && people.byUid[e.heroUid]) return people.byUid[e.heroUid];
+    var ps = people.byName[String(e.hero).toLowerCase()] || [];
+    return ps.length === 1 ? ps[0] : null;
+  }
+  function histFold(rows) {
+    var decided = {}, dones = {}, signs = {};
+    (rows || []).forEach(function (r) {
+      var d = parseTaskDel(r.body);
+      if (d) { if (!(d.id in decided)) decided[d.id] = null; return; }
+      var t = parseTask(r.body);
+      if (t) { if (!(t.id in decided)) decided[t.id] = t; return; }
+      var td = parseTaskDone(r.body);
+      if (td) { if (!(td.id in dones)) dones[td.id] = td; return; }
+      var ts = parseTaskSign(r.body);
+      if (ts) { if (!(ts.id in signs)) signs[ts.id] = ts; return; }
+    });
+    var out = [];
+    Object.keys(decided).forEach(function (id) {
+      var t = decided[id], sg = signs[id];
+      if (!t || !sg) return;
+      var dn = dones[id];
+      out.push({
+        id: id, hero: String(t.hero), text: String(t.text), day: String(t.day),
+        station: t.station ? String(t.station) : '', by: t.by ? String(t.by) : '',
+        doneAt: dn ? tms(dn.at) : 0, doneBy: dn ? String(dn.by || '') : '',
+        signBy: String(sg.by || ''), signAt: tms(sg.at),
+        heroUid: sg.heroUid ? String(sg.heroUid) : '', byUid: sg.byUid ? String(sg.byUid) : ''
+      });
+    });
+    /* canonical hero, the board's own re-key, so a legacy email-keyed
+       task stands under its owner's name here too */
+    out.forEach(function (e) { var c = canonOf(e.hero); if (c && !sameName(c, e.hero)) e.hero = c; });
+    out.sort(function (a, b) { var d = b.signAt - a.signAt; if (d) return d; return String(a.id) < String(b.id) ? -1 : 1; });
+    return out;
+  }
+  function histLoad(force) {
+    if (!cur || !myLeadRole) return;
+    var room = ordersRoom(cur);
+    if (!force && histState.room === room && (histState.loaded || histState.loading)) return;
+    histState.loading = true;
+    fetchRoom(room, 2500).then(function (rows) {
+      histState.loading = false;
+      if (!cur || ordersRoom(cur) !== room) return;
+      histState = { room: room, at: Date.now(), entries: histFold(rows), loaded: true, loading: false };
+      renderHistory();
+    });
+  }
+  function histMaybeRefresh() {
+    if (!cur || !myLeadRole || !histEl || !histEl.parentNode) return;
+    if (histState.room !== ordersRoom(cur) || Date.now() - histState.at > 15000) histLoad(true);
+  }
+  function histWhen(ms) {
+    try { return new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; }
+  }
+  function histRowHTML(e, showHero) {
+    var h = '<div class="tkrow"><span>' + esc(e.text) + '</span>';
+    if (showHero) h += '<span class="tkby">👤 ' + esc(e.hero) + '</span>';
+    if (e.station) h += '<span class="chip">' + esc(e.station) + '</span>';
+    h += '<span class="tkby">📅 ' + esc(fmtDayFull(parseKey(e.day))) + '</span>';
+    if (e.by) h += '<span class="tkby">set by ' + esc(e.by) + '</span>';
+    if (e.doneAt) h += '<span class="tkby">✔ done ' + esc(histWhen(e.doneAt)) + (e.doneBy && !sameName(e.doneBy, e.hero) ? ' by ' + esc(e.doneBy) : '') + '</span>';
+    h += '<span class="tkby">✍️ signed off by ' + esc(e.signBy || 'a lead') + (e.signAt ? ' · ' + esc(histWhen(e.signAt)) : '') + '</span>';
+    return h + '</div>';
+  }
+  function renderHistory() {
+    if (!cur || !myLeadRole) { histCard(false); return; }
+    histCard(true);
+    var line = $('tkHistLine');
+    if (line) line.innerHTML = '✔ A task that is <b>signed off</b> leaves the day board and stands here — who did the work, what it was, and who signed it off. Nothing is deleted; the history is this workplace\'s own records, read deep.';
+    var box = $('tkHistBody'), sel = $('tkHistWho');
+    if (!box || !sel) return;
+    if (histState.room !== ordersRoom(cur) || !histState.loaded) {
+      histLoad();
+      if (!histState.loaded) box.innerHTML = '<p class="empty">Reading the history…</p>';
+      return;
+    }
+    var people = histPeople(histState.entries);
+    var visible = people.list.filter(function (p) { return histCanSee(p); });
+    var counts = {}, sharedN = 0;
+    histState.entries.forEach(function (e) {
+      var o = histOwner(e, people);
+      if (o) counts[o.key] = (counts[o.key] || 0) + 1;
+      else sharedN++;
+    });
+    if (histWho && !visible.some(function (p) { return p.key === histWho; })) histWho = '';
+    var opts = '<option value="">🌐 Everyone — most recent sign-offs</option>';
+    visible.forEach(function (p) {
+      opts += '<option value="' + esc(p.key) + '"' + (histWho === p.key ? ' selected' : '') + '>' + esc(p.name) +
+        (p.role === 'owner' ? ' · 👑 owner' : (p.role === 'manager' ? ' · 🗂️ manager' : '')) +
+        (p.dept ? ' · ' + esc(p.dept) : '') + ' — ' + (counts[p.key] || 0) + ' signed off</option>';
+    });
+    sel.innerHTML = opts;
+    sel.value = histWho;
+    function entryInScope(e) {
+      var o = histOwner(e, people);
+      if (o) return histCanSee(o);
+      var ps = people.byName[String(e.hero).toLowerCase()] || [];
+      return ps.some(function (p) { return histCanSee(p); });
+    }
+    if (histWho) {
+      var person = null;
+      visible.forEach(function (p) { if (p.key === histWho) person = p; });
+      if (!person) { box.innerHTML = '<p class="empty">That record is not in your scope.</p>'; return; }
+      var mine = histState.entries.filter(function (e) { var o = histOwner(e, people); return o && o.key === person.key; });
+      var h = '<div class="heroblock"><div class="herohead"><span>' + esc(person.name) +
+        (person.role === 'owner' ? ' · 👑 owner' : (person.role === 'manager' ? ' · 🗂️ manager' : '')) +
+        (person.dept ? ' · ' + esc(person.dept) : '') + '</span>' +
+        '<span class="hcount">📚 ' + mine.length + (mine.length === 1 ? ' task' : ' tasks') + ' signed off</span></div>';
+      if (!mine.length) h += '<div class="tkrow"><span class="empty">No signed-off tasks on this record yet — when a lead signs off their work, it lands here.</span></div>';
+      mine.forEach(function (e) { h += histRowHTML(e, false); });
+      box.innerHTML = h + '</div>';
+      return;
+    }
+    var recent = histState.entries.filter(entryInScope);
+    var hh = '';
+    if (!recent.length) hh = '<p class="empty">No sign-offs on the record yet — when a lead signs off a finished task, it moves off the board and lands here.</p>';
+    else {
+      hh = '<p class="fineprint" style="margin-top:0">' + recent.length + (recent.length === 1 ? ' signed-off task' : ' signed-off tasks') + ' in your scope — the most recent first. Pick an employee above for their whole record.</p>';
+      recent.slice(0, 30).forEach(function (e) { hh += histRowHTML(e, true); });
+      if (recent.length > 30) hh += '<p class="fineprint">Showing the 30 most recent — pick an employee above for their whole record.</p>';
+    }
+    if (sharedN) hh += '<p class="fineprint">Some older sign-offs stand under a name two accounts share — they show here, under the name, and in neither account\'s own list, so no one\'s record borrows another\'s work.</p>';
+    box.innerHTML = hh;
+  }
+  var tkHistWhoEl = $('tkHistWho');
+  if (tkHistWhoEl) tkHistWhoEl.addEventListener('change', function () { histWho = tkHistWhoEl.value; renderHistory(); });
+
   function render() {
     renderPicker();
     if (cur) $('tkPurpose').textContent = '✅ TASK MANAGER — the shift\'s lists at ' + kitEst(cur) + ', waiting at clock-in.';
     renderEditor();
     renderMine();
     renderBoard();
+    renderHistory();
     winSync();
   }
 
