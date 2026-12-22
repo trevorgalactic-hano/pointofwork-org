@@ -293,6 +293,50 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
   #badgeCard .badge-qr canvas{width:.55in;height:.55in}
 }
 </style>
+<style id="pow-idcard-style">
+/* POW EMPLOYEE ID CARD · Dec 22, 2026 — a rectangular CR80 card (85.6 × 54 mm)
+   for an ID printer: the signed-in member's OWN front and back faces, built
+   from the same read-only seat data as the badge — name, the POW tag /
+   employee number, department + position off their own powlogin: record,
+   the headshot off the crew-room photo: record. No email stands on the card.
+   Print is opt-in per print: the buttons stand the pow-id-print class on
+   <body> and the @page rule rides along for that print only (added and
+   removed by printIdCard), so the badge's own printing is untouched. */
+.pow-id-face{width:85.6mm;height:54mm;background:#fff;color:#000;border:1px solid #000;margin:0 auto;padding:4mm 5mm;box-sizing:border-box;display:flex;flex-direction:column;text-align:left}
+.pow-id-face + .pow-id-face{margin-top:6mm}
+.pow-id-top{font-weight:800;letter-spacing:.22em;font-size:8.5pt;border-bottom:.35mm solid #000;padding-bottom:1.6mm}
+.pow-id-main{display:flex;gap:4.5mm;flex:1;min-height:0;padding-top:3mm}
+.pow-id-photo{flex:0 0 auto;width:20mm;height:26mm;border:1px solid #000;display:flex;align-items:center;justify-content:center;overflow:hidden;background:#fff}
+.pow-id-photo img{width:100%;height:100%;object-fit:cover;display:block}
+.pow-id-initials{font-size:20pt;font-weight:800;letter-spacing:.03em;color:#000}
+.pow-id-info{flex:1;min-width:0}
+.pow-id-name{font-size:14.5pt;font-weight:800;line-height:1.15;word-break:break-word;color:#000}
+.pow-id-pos{font-size:10.5pt;font-weight:700;margin-top:1.4mm}
+.pow-id-dept{font-size:9.5pt;margin-top:.9mm}
+.pow-id-wp{font-size:9.5pt;margin-top:.9mm}
+.pow-id-emp{font-size:12pt;font-weight:800;letter-spacing:.12em;border-top:.35mm solid #000;padding-top:1.6mm}
+.pow-id-back{align-items:center;text-align:center}
+.pow-id-bmark{font-weight:800;letter-spacing:.22em;font-size:9.5pt}
+.pow-id-qr{background:#fff;line-height:0;margin-top:2.4mm}
+.pow-id-qr canvas{display:block;width:19mm;height:19mm}
+.pow-id-bline{font-size:8pt;margin-top:2.2mm;max-width:70mm;line-height:1.4}
+.pow-id-bwp{font-size:9pt;font-weight:700;margin-top:1.1mm}
+.pow-id-bemp{font-size:10pt;font-weight:800;letter-spacing:.12em;margin-top:.9mm}
+.pow-id-actions{text-align:center;margin-top:.8rem}
+@media print{
+  body.pow-id-print{margin:0;background:#fff}
+  body.pow-id-print > *:not(.wrap){display:none!important}
+  body.pow-id-print .wrap{max-width:none;margin:0;padding:0}
+  body.pow-id-print .wrap > *:not(#appView){display:none!important}
+  body.pow-id-print #appView > *:not(#powIdCardWrap){display:none!important}
+  body.pow-id-print #powIdCardWrap{display:block!important;max-width:none;margin:0;padding:0;border:none;border-radius:0;background:none;box-shadow:none}
+  body.pow-id-print .pow-id-nonprint{display:none!important}
+  body.pow-id-print .pow-id-face{visibility:visible;margin:0;page-break-after:always;page-break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.pow-id-print .pow-id-face *{visibility:visible}
+  body.pow-id-print .pow-id-back{page-break-after:auto}
+  body.pow-id-front-only .pow-id-back{display:none!important}
+}
+</style>
 <style id="pow-theme-light">
 /* powThemeV1 "light" — black on white, the family's one personal choice.
    A personal choice wins; else the workplace's settings: themeDefault;
@@ -401,6 +445,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <h2>🪪 Your employee badge</h2>
       <div id="badgeBody"><p class="empty">Pick your workplace above and your badge wakes up.</p></div>
       <p class="badge-boundary">🔒 <b>Yours only.</b> Your badge shows your own name, number, and email — the email comes from your own signed-in account, and nobody else's badge or email can be looked up here. Badges are read from the workplace's database, never written from this page.</p>
+    </div>
+
+    <div class="card" id="powIdCardWrap">
+      <h2 class="pow-id-nonprint">🖨️ Employee ID card — for your ID printer</h2>
+      <div id="powIdBody"><p class="empty">Pick your workplace above and your ID card wakes up.</p></div>
     </div>
 
     <div class="card" id="badgeTplCard" style="display:none">
@@ -1032,22 +1081,26 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
      by the signed-in member's own uid, latest record first — and shows it
      under the name. No record or no tag → no line, never a guessed number. */
   var myTag = '';           /* my POW login tag ('' = none on my record) */
+  var myDept = '';          /* my department at the picked workplace, off my own powlogin: record */
+  var myPos = '';           /* my position (job title) at the picked workplace, off the same record */
   function parsePowLogin(body) {
     if (String(body || '').indexOf('powlogin:') !== 0) return null;
     try {
       var o = JSON.parse(String(body).slice(9));
-      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || ''), role: String(o.role || ''), entitySlug: String(o.entitySlug || '') };
+      if (o && o.uid) return { uid: String(o.uid), tag: String(o.tag || ''), role: String(o.role || ''), entitySlug: String(o.entitySlug || ''), dept: String(o.dept || ''), position: String(o.position || '') };
     } catch (e) {}
     return null;
   }
   var myLogins = null;      /* my own powlogin: records, newest first (null = not read yet) */
   function applyMyLogins() {
     if (!myLogins) return;
-    var cands = bizSlugCands(), role = '';
+    var cands = bizSlugCands(), role = '', dept = '', pos = '';
     for (var i = 0; i < myLogins.length; i++) {
-      if (cands.indexOf(myLogins[i].entitySlug) >= 0) { role = myLogins[i].role; break; }
+      if (cands.indexOf(myLogins[i].entitySlug) >= 0) { role = myLogins[i].role; dept = myLogins[i].dept || ''; pos = myLogins[i].position || ''; break; }
     }
     myRoleHere = role;
+    myDept = dept;
+    myPos = pos;
   }
   function loadMyTag() {
     if (!me) return;
@@ -1119,6 +1172,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
 
   /* ---------- the badge card ---------- */
   function renderBadge() {
+    renderIdCard();
     var box = $('badgeBody');
     if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your badge wakes up.</p>'; return; }
     if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
@@ -1153,6 +1207,100 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     box.innerHTML = html;
     $('printBadgeBtn').addEventListener('click', function () { window.print(); });
     if (t.qr) drawBadgeQr();
+  }
+
+  /* ---------- the employee ID card: CR80, front + back, for an ID printer ----------
+     Trevor's order, Dec 22, 2026: "Make a rectangular employee id that could
+     be printed on an id printer." The card stands under the badge and is
+     built from the member's OWN seat alone — the same reads the badge makes
+     (name, myTag / empno rank, the headshot) plus the department + position
+     the profile editor stores on their own powlogin: record. Nobody can
+     print another member's card: this page holds no lookup of anyone else.
+     No email stands on the printed card. The back carries the member's
+     pager QR for this workplace, drawn by the vendored GALAQR the badge
+     template already carries. */
+  function idEmpNo() { return myTag ? myTag : (myBadge ? fmtEmpNo(myBadge.rank) : ''); }
+  function idPhotoHtml() {
+    if (myPhoto) return '<div class="pow-id-photo"><img alt="Your headshot" src="' + myPhoto + '"></div>';
+    var words = String(myName || '').replace(/^\s+|\s+$/g, '').split(/\s+/);
+    var ini = '';
+    if (words[0]) ini += words[0].charAt(0);
+    if (words.length > 1 && words[words.length - 1]) ini += words[words.length - 1].charAt(0);
+    ini = ini.toUpperCase() || 'P';
+    return '<div class="pow-id-photo"><span class="pow-id-initials">' + esc(ini) + '</span></div>';
+  }
+  function idPagerLink() { return 'https://pointofwork.org/pager' + seatQs(); }
+  function drawIdQr() {
+    var cv = $('powIdQrCv');
+    if (!cv || typeof GALAQR === 'undefined') return;
+    window.__powQrPayloads = window.__powQrPayloads || [];
+    window.__powQrPayloads.push(idPagerLink());
+    cv.setAttribute('data-payload', idPagerLink());
+    try {
+      var qr = GALAQR.make(idPagerLink()), n = qr.size, quiet = 4, cells = n + quiet * 2, cell = Math.max(2, Math.floor(264 / cells)), size = cell * cells;
+      cv.width = size; cv.height = size;
+      var ctx = cv.getContext('2d');
+      if (!ctx) return;
+      ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, size, size);
+      ctx.fillStyle = '#000000';
+      for (var r = 0; r < n; r++) for (var c = 0; c < n; c++) if (qr.modules[r][c]) ctx.fillRect((c + quiet) * cell, (r + quiet) * cell, cell, cell);
+    } catch (e) { var w = cv.parentNode; if (w) w.style.display = 'none'; }
+  }
+  function renderIdCard() {
+    var box = $('powIdBody');
+    if (!box) return;
+    if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your ID card wakes up.</p>'; return; }
+    if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
+    var empNo = idEmpNo();
+    if (!empNo) {
+      box.innerHTML = '<p class="empty">No employee number yet at ' + esc(cur.est) + ' — once your number stands, your printable ID card stands here with it.</p>';
+      return;
+    }
+    var html = '<div class="pow-id-face pow-id-front">' +
+      '<div class="pow-id-top">POW — POINT OF WORK</div>' +
+      '<div class="pow-id-main">' + idPhotoHtml() +
+      '<div class="pow-id-info">' +
+      '<div class="pow-id-name">' + esc(myName) + '</div>' +
+      (myPos ? '<div class="pow-id-pos">' + esc(myPos) + '</div>' : '') +
+      (myDept ? '<div class="pow-id-dept">' + esc(myDept) + '</div>' : '') +
+      '<div class="pow-id-wp">' + esc(cur.est) + '</div>' +
+      '</div></div>' +
+      '<div class="pow-id-emp">' + esc(empNo) + '</div>' +
+      '</div>' +
+      '<div class="pow-id-face pow-id-back">' +
+      '<div class="pow-id-bmark">POW — POINT OF WORK</div>' +
+      '<div class="pow-id-qr"><canvas id="powIdQrCv" aria-label="QR code for your pager at this workplace"></canvas></div>' +
+      '<div class="pow-id-bline">This card identifies a member of the workplace named above.</div>' +
+      '<div class="pow-id-bwp">' + esc(cur.est) + '</div>' +
+      '<div class="pow-id-bemp">' + esc(empNo) + '</div>' +
+      '</div>' +
+      '<div class="pow-id-actions pow-id-nonprint">' +
+      '<button class="btn" id="printIdBtn" type="button">🖨️ PRINT ID CARD</button> ' +
+      '<button class="btn" id="printIdFrontBtn" type="button">🖨️ PRINT FRONT ONLY</button>' +
+      '</div>' +
+      '<p class="fineprint pow-id-nonprint" style="text-align:center">CR80 — 85.6 × 54 mm, the standard ID-card size. The printout is the card faces only, one per page, at exact size.</p>';
+    box.innerHTML = html;
+    $('printIdBtn').addEventListener('click', function () { printIdCard(false); });
+    $('printIdFrontBtn').addEventListener('click', function () { printIdCard(true); });
+    drawIdQr();
+  }
+  function powIdPrintCleanup() {
+    document.body.classList.remove('pow-id-print');
+    document.body.classList.remove('pow-id-front-only');
+    var st = $('powIdPageStyle');
+    if (st && st.parentNode) st.parentNode.removeChild(st);
+  }
+  function printIdCard(frontOnly) {
+    powIdPrintCleanup();
+    var st = document.createElement('style');
+    st.id = 'powIdPageStyle';
+    st.textContent = '@page{size:85.6mm 54mm;margin:0}';
+    document.head.appendChild(st);
+    document.body.classList.add('pow-id-print');
+    if (frontOnly) document.body.classList.add('pow-id-front-only');
+    window.addEventListener('afterprint', powIdPrintCleanup);
+    window.print();
+    setTimeout(powIdPrintCleanup, 1500);
   }
 
   /* ---------- the template card: the owner of this business, and only the owner ---------- */
