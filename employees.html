@@ -449,6 +449,25 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <button class="btn ghost small" id="emProfCancel" type="button">Cancel</button>
         </div>
         <div class="statusline" id="emProfStatus"></div>
+        <div id="emSkillWrap" style="display:none;margin-top:.7rem;border-top:1px solid var(--line);padding-top:.7rem">
+          <div class="leadwho">🛂 Skills Passport</div>
+          <p class="fineprint" style="margin:0 0 .5rem">The skills this member has been trained on, stamped by the owner or a manager of their department. Stamps ride in this workplace's own room, and they show on the member's badge page as their skills passport.</p>
+          <div id="emSkillList"></div>
+          <div id="emSkillAddWrap" style="margin-top:.5rem">
+            <div class="row2">
+              <input type="text" id="emSkillName" list="emSkillNames" maxlength="60" placeholder="Skill — e.g. Front Desk" autocomplete="off">
+              <select id="emSkillLevel">
+                <option value="Trained">Trained</option>
+                <option value="Certified">Certified</option>
+              </select>
+            </div>
+            <datalist id="emSkillNames"></datalist>
+            <div class="leadbtns" style="margin-top:.5rem">
+              <button class="btn small" id="emSkillAdd" type="button">🛂 Stamp skill</button>
+            </div>
+          </div>
+          <div class="statusline" id="emSkillStatus"></div>
+        </div>
       </div>
       <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emRosterRefresh" type="button">↻ Refresh roster</button></p>
     </div>
@@ -864,7 +883,7 @@ function insertMsg(room, body, after) {
           '<span class="who"><span class="nm">' + esc(m.display || m.hero) + '</span>' +
           (m.tag ? ' <span class="st">' + esc(m.tag) + '</span>' : '') +
           (m.display && m.display.toLowerCase() !== m.hero.toLowerCase() ? ' <span class="st">(' + esc(m.hero) + ')</span>' : '') +
-          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + (m.dept || m.position ? ' · ' + esc([m.dept, m.position].filter(function (x) { return !!x; }).join(' · ')) : '') + '</span></span>' +
+          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + (m.dept || m.position ? ' · ' + esc([m.dept, m.position].filter(function (x) { return !!x; }).join(' · ')) : '') + skChip(m) + '</span></span>' +
           '<span class="dot' + (isOnline(m.hero) ? ' on' : '') + '"></span>';
         var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📟 Page';
         b.addEventListener('click', function () {
@@ -932,6 +951,7 @@ function insertMsg(room, body, after) {
       var loginRows = all[rooms.length] || [];
       var ordRows = all[rooms.length + 1] || [];
       pfFoldDepts(ordRows);
+      skFoldSkills(ordRows);
       /* Rows arrive newest-first: the first entry seen per hero is the latest. */
       var seen = {}, leftSet = {}, photos = {};
       perRoom.forEach(function (rows) {
@@ -1353,6 +1373,7 @@ function insertMsg(room, body, after) {
     var box = $('emProfBox'), st = $('emProfStatus');
     if (!box) return;
     profTarget = null;
+    skRender();
     if (!pfCanEdit(m)) {
       $('emProfWho').textContent = '✎ A profile is edited by the owner, by a manager of the member\'s department, or by the member themselves.';
       if (st) st.textContent = '';
@@ -1372,6 +1393,7 @@ function insertMsg(room, body, after) {
     $('emProfPos').value = m.position || '';
     pfFillLists();
     pfRenderMgrDepts(m);
+    skRender();
     if (st) st.textContent = '';
     box.style.display = '';
   }
@@ -1514,6 +1536,159 @@ function insertMsg(room, body, after) {
   $('emDeptAdd').addEventListener('click', function () { pfDeptAdd(null); });
   $('emDeptNew').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pfDeptAdd(null); });
   /* ---------- /✎ profiles ---------- */
+
+  /* ---------- 🛂 Skills Passport: the skills a member is trained on (Skills patch · Dec 22, 2026) ----------
+     Trevor's order: "give employees a skills passport — the skills they
+     have been trained on, on their employee profiles." A stamp is a
+     record in the workplace's ORDERS room (the same room the
+     departments: record rides in), the house append-only law
+     throughout — records are never edited underneath:
+       skill:     {v:1, id, seat, name, skill, level, by, at, note?} —
+                  one stamp on one member's passport. seat is the
+                  member's seat uid on their powlogin: record; name is
+                  their display name the day the stamp was written;
+                  level is 'Trained' or 'Certified'; by is the trainer
+                  or verifier who stamped it; at is the stamp's ISO time.
+       skill-del: {v:1, id, by, at} — lifts that stamp; the newest word
+                  per id stands and a lifted stamp is gone for good.
+     WHO MAY STAMP follows the profile gate to the letter (pfCanEdit):
+     the owner stamps anyone; a manager stamps only members of the
+     departments they manage — never the owner, and the grandfather
+     rule stands (a manager with no departments manages every one).
+     Nobody stamps their OWN passport: a member opening their own
+     profile sees every stamp standing, read-only — the stamp is
+     always someone else's word about their training. The gate is
+     checked again inside the write itself (skCanWrite), not just at
+     render, exactly as pfSave checks pfCanEdit. */
+  var skillsBySeat = {};   /* seat uid -> [standing stamps, oldest first] for this workplace */
+  var SKILL_SUGGESTIONS = ['Front Desk', 'Guest Check-In', 'Housekeeping', 'Walkie Talkie', 'Food Safety', 'Register & Payments', 'Inventory Counts', 'Room Turnover', 'Night Audit', 'Customer Service'];
+
+  function skParseSkill(body) {
+    if (String(body || '').indexOf('skill:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (!o || !o.id || !o.seat || !o.skill) return null;
+      return { id: String(o.id), seat: String(o.seat), name: String(o.name || ''), skill: String(o.skill), level: (o.level === 'Certified' ? 'Certified' : 'Trained'), by: String(o.by || ''), at: (o.at == null ? '' : o.at), note: String(o.note || '') };
+    } catch (e) {}
+    return null;
+  }
+  function skParseDel(body) {
+    if (String(body || '').indexOf('skill-del:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(10)); if (o && o.id) return String(o.id); } catch (e) {}
+    return null;
+  }
+  function skTime(s) { var t = (typeof s.at === 'number') ? s.at : Date.parse(s.at); return isNaN(t) ? 0 : t; }
+  /* Rows arrive newest first: the first word per skill id stands, and a
+     skill-del: word retires its id wherever it stands. */
+  function skFoldSkills(rows) {
+    var byId = {}, dels = {}, order = [];
+    (rows || []).forEach(function (r) {
+      var d = skParseDel(r && r.body); if (d) { dels[d] = true; return; }
+      var s = skParseSkill(r && r.body); if (!s || byId[s.id]) return;
+      byId[s.id] = s; order.push(s);
+    });
+    var map = {};
+    order.forEach(function (s) { if (dels[s.id]) return; (map[s.seat] = map[s.seat] || []).push(s); });
+    Object.keys(map).forEach(function (k) { map[k].sort(function (a, b) { return skTime(a) - skTime(b); }); });
+    skillsBySeat = map;
+    return skillsBySeat;
+  }
+  function skFor(m) {
+    if (!m || !m.login || !m.login.uid) return [];
+    return skillsBySeat[String(m.login.uid)] || [];
+  }
+  function skChip(m) {
+    var n = skFor(m).length;
+    return n ? ' · 🛂 ' + n + (n === 1 ? ' skill' : ' skills') : '';
+  }
+  /* The stamp gate — pfCanEdit, plus the one passport rule: your own
+     passport is read-only to you (the owner, who edits anyone, is the
+     one exception — the owner's word is the house's final word). */
+  function skCanWrite(m) {
+    if (!pfCanEdit(m)) return false;
+    if (pfScope().owner) return true;
+    if (m.login && me && String(m.login.uid) === String(me.id)) return false;
+    return true;
+  }
+  function skFmtDate(at) {
+    if (at == null || at === '') return '';
+    try { var d = new Date(at); if (isNaN(d.getTime())) return ''; return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; }
+  }
+  function skRender() {
+    var wrap = $('emSkillWrap'); if (!wrap) return;
+    var m = profTarget;
+    if (!m || !m.login) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    var list = $('emSkillList'); if (!list) return;
+    var mine = skFor(m), canW = skCanWrite(m);
+    list.innerHTML = '';
+    if (!mine.length) list.innerHTML = '<p class="empty">No skills stamped yet' + (canW ? ' — stamp the first one below.' : '.') + '</p>';
+    mine.forEach(function (s) {
+      var row = document.createElement('div'); row.className = 'friend';
+      var who = document.createElement('span'); who.className = 'who';
+      who.innerHTML = '<span class="nm">' + esc(s.skill) + '</span> <span class="st">' + esc(s.level) + (skFmtDate(s.at) ? ' · ' + esc(skFmtDate(s.at)) : '') + (s.by ? ' · by ' + esc(s.by) : '') + (s.note ? ' · ' + esc(s.note) : '') + '</span>';
+      row.appendChild(who);
+      if (canW) {
+        var x = document.createElement('button'); x.type = 'button'; x.className = 'btn ghost small'; x.textContent = '✕ Revoke';
+        x.addEventListener('click', function () { skRevoke(s); });
+        row.appendChild(x);
+      }
+      list.appendChild(row);
+    });
+    var addWrap = $('emSkillAddWrap');
+    if (addWrap) addWrap.style.display = canW ? '' : 'none';
+    var dl = $('emSkillNames');
+    if (dl) {
+      dl.innerHTML = '';
+      var seen = {};
+      SKILL_SUGGESTIONS.forEach(function (n) { seen[n.toLowerCase()] = true; var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+      Object.keys(skillsBySeat).forEach(function (uid) {
+        skillsBySeat[uid].forEach(function (s) {
+          var k = s.skill.toLowerCase(); if (seen[k]) return; seen[k] = true;
+          var o = document.createElement('option'); o.value = s.skill; dl.appendChild(o);
+        });
+      });
+    }
+    var st = $('emSkillStatus');
+    if (st) st.textContent = canW ? '' : '🛂 Your passport is stamped by the owner or a manager of your department — every stamp shows here, and on your badge page.';
+  }
+  function skNewId() { return 'sk' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8); }
+  function skAdd() {
+    var st = $('emSkillStatus'), m = profTarget;
+    if (!m || !m.login) { if (st) st.textContent = 'Pick a crew member with an account first — then stamp their skills.'; return; }
+    if (!skCanWrite(m)) { if (st) st.textContent = 'This passport stands outside the departments you manage — nothing was written.'; return; }
+    var nameEl = $('emSkillName'), name = trim(nameEl ? nameEl.value : '');
+    if (!name) { if (st) st.textContent = 'Name the skill first.'; return; }
+    var lvlEl = $('emSkillLevel');
+    var lvl = (lvlEl && lvlEl.value === 'Certified') ? 'Certified' : 'Trained';
+    var rec = { v: 1, id: skNewId(), seat: String(m.login.uid), name: String(m.display || m.hero || ''), skill: name, level: lvl, by: myName || '', at: new Date().toISOString() };
+    if (st) st.textContent = 'Stamping…';
+    insertMsg(invOrdersRoom(), 'skill:' + JSON.stringify(rec), function (row) {
+      if (!row) { if (st) st.textContent = 'The stamp could not be written — check your connection and try again.'; return; }
+      (skillsBySeat[rec.seat] = skillsBySeat[rec.seat] || []).push({ id: rec.id, seat: rec.seat, name: rec.name, skill: rec.skill, level: rec.level, by: rec.by, at: rec.at, note: '' });
+      if (nameEl) nameEl.value = '';
+      skRender();
+      renderRoster();
+      var st2 = $('emSkillStatus');
+      if (st2) st2.textContent = '🛂 ' + name + ' (' + lvl + ') is stamped on ' + (m.display || m.hero) + '\'s passport.';
+    });
+  }
+  function skRevoke(s) {
+    var st = $('emSkillStatus'), m = profTarget;
+    if (!m || !skCanWrite(m)) { if (st) st.textContent = 'This passport stands outside the departments you manage — nothing was written.'; return; }
+    insertMsg(invOrdersRoom(), 'skill-del:' + JSON.stringify({ v: 1, id: s.id, by: myName || '', at: new Date().toISOString() }), function (row) {
+      if (!row) { if (st) st.textContent = 'That stamp could not be lifted — check your connection and try again.'; return; }
+      var arr = skillsBySeat[s.seat] || [];
+      skillsBySeat[s.seat] = arr.filter(function (x) { return x.id !== s.id; });
+      skRender();
+      renderRoster();
+      var st2 = $('emSkillStatus');
+      if (st2) st2.textContent = '🛂 ' + s.skill + ' is off ' + (m.display || m.hero) + '\'s passport.';
+    });
+  }
+  $('emSkillAdd').addEventListener('click', skAdd);
+  $('emSkillName').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') skAdd(); });
+  /* ---------- /🛂 skills passport ---------- */
 
   /* ---------- add an employee ---------- */
   function addEmployee() {

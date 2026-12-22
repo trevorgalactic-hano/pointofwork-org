@@ -337,6 +337,40 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
   body.pow-id-front-only .pow-id-back{display:none!important}
 }
 </style>
+<style id="pow-passport-style">
+/* POW SKILLS PASSPORT · Dec 22, 2026 — the signed-in member's OWN training
+   stamps (skill: records in this workplace's orders room, folded by the
+   badge's own room read) stood up as a passport page under the ID card:
+   POW wordmark, the member's name, workplace and EMP #, and every stamp —
+   skill, level, trained date, verified by. It prints on its OWN page:
+   the PRINT PASSPORT button stands the pow-pass-print class on <body> and
+   the letter @page rule rides along for that print only (added and
+   removed by printPassport), so the badge's and the ID card's own
+   printing are untouched. */
+.pow-pass{max-width:640px;margin:0 auto;background:#fff;color:#000;border:2px solid #000;border-radius:12px;padding:22px 26px;box-sizing:border-box;text-align:left}
+.pow-pass-top{display:flex;justify-content:space-between;gap:12px;font-weight:800;letter-spacing:.22em;font-size:11pt;border-bottom:2.5px solid #000;padding-bottom:8px}
+.pow-pass-name{font-size:18pt;font-weight:800;line-height:1.2;margin-top:12px;word-break:break-word;color:#000}
+.pow-pass-meta{font-size:10.5pt;margin-top:3px}
+.pow-pass-stamps{margin-top:14px;border-top:1px solid #000}
+.pow-pass-stamp{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:9px 2px;border-bottom:1px dashed #777}
+.pow-pass-skill{font-weight:700;font-size:12pt}
+.pow-pass-sub{font-size:9.5pt;margin-top:2px;line-height:1.45}
+.pow-pass-lvl{flex:0 0 auto;font-size:9pt;font-weight:800;letter-spacing:.14em;border:2px solid #000;border-radius:5px;padding:2px 7px;white-space:nowrap;transform:rotate(-2deg);margin-top:2px}
+.pow-pass-empty{padding:14px 2px 6px;font-size:10.5pt}
+.pow-pass-foot{font-size:8.5pt;margin-top:12px;line-height:1.45}
+.pow-pass-actions{text-align:center;margin-top:.8rem}
+@media print{
+  body.pow-pass-print{margin:0;background:#fff}
+  body.pow-pass-print > *:not(.wrap){display:none!important}
+  body.pow-pass-print .wrap{max-width:none;margin:0;padding:0}
+  body.pow-pass-print .wrap > *:not(#appView){display:none!important}
+  body.pow-pass-print #appView > *:not(#powPassportWrap){display:none!important}
+  body.pow-pass-print #powPassportWrap{display:block!important;max-width:none;margin:0;padding:0;border:none;border-radius:0;background:none;box-shadow:none}
+  body.pow-pass-print .pow-pass-nonprint{display:none!important}
+  body.pow-pass-print .pow-pass{visibility:visible;margin:0;max-width:none;page-break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  body.pow-pass-print .pow-pass *{visibility:visible}
+}
+</style>
 <style id="pow-theme-light">
 /* powThemeV1 "light" — black on white, the family's one personal choice.
    A personal choice wins; else the workplace's settings: themeDefault;
@@ -450,6 +484,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="card" id="powIdCardWrap">
       <h2 class="pow-id-nonprint">🖨️ Employee ID card — for your ID printer</h2>
       <div id="powIdBody"><p class="empty">Pick your workplace above and your ID card wakes up.</p></div>
+    </div>
+
+    <div class="card" id="powPassportWrap">
+      <h2 class="pow-pass-nonprint">🛂 Skills Passport</h2>
+      <div id="powPassportBody"><p class="empty">Pick your workplace above and your passport wakes up.</p></div>
     </div>
 
     <div class="card" id="badgeTplCard" style="display:none">
@@ -1152,6 +1191,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     fetchRoom(room, 500).then(function (rows) {
       if (!cur || ordersRoom(cur) !== room) return;
       analyze(rows);
+      skpFold(rows);
       badgeLoaded = true;
       renderBadge();
       loadTemplate();
@@ -1173,6 +1213,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- the badge card ---------- */
   function renderBadge() {
     renderIdCard();
+    renderPassport();
     var box = $('badgeBody');
     if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your badge wakes up.</p>'; return; }
     if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
@@ -1301,6 +1342,98 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     window.addEventListener('afterprint', powIdPrintCleanup);
     window.print();
     setTimeout(powIdPrintCleanup, 1500);
+  }
+
+  /* ---------- 🛂 the Skills Passport: my training stamps as a passport page ----------
+     Trevor's order, Dec 22, 2026: "give employees a skills passport that
+     gives them the skills trained on for their employee profiles." The
+     passport stands under the ID card and is built from the member's OWN
+     stamps alone: skill: records in this workplace's orders room whose
+     seat is the signed-in member's own uid, folded by the badge's own
+     room read (loadRoom) with the house law — the newest word per stamp
+     id stands, and a skill-del: word lifts its stamp for good. Stamps
+     are written on the Employees page by the owner or a manager of the
+     member's department; this page writes nothing, exactly like the
+     badge itself. The passport prints on its own page (letter), apart
+     from both the badge and the CR80 ID card. */
+  var mySkills = [];          /* my standing stamps at the picked workplace, oldest first */
+  function skpParseSkill(body) {
+    if (String(body || '').indexOf('skill:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (!o || !o.id || !o.seat || !o.skill) return null;
+      return { id: String(o.id), seat: String(o.seat), name: String(o.name || ''), skill: String(o.skill), level: (o.level === 'Certified' ? 'Certified' : 'Trained'), by: String(o.by || ''), at: (o.at == null ? '' : o.at), note: String(o.note || '') };
+    } catch (e) {}
+    return null;
+  }
+  function skpParseDel(body) {
+    if (String(body || '').indexOf('skill-del:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(10)); if (o && o.id) return String(o.id); } catch (e) {}
+    return null;
+  }
+  function skpTime(s) { var t = (typeof s.at === 'number') ? s.at : Date.parse(s.at); return isNaN(t) ? 0 : t; }
+  function skpFold(rows) {
+    var byId = {}, dels = {}, order = [];
+    (rows || []).forEach(function (r) {
+      var d = skpParseDel(r && r.body); if (d) { dels[d] = true; return; }
+      var s = skpParseSkill(r && r.body); if (!s || byId[s.id]) return;
+      byId[s.id] = s; order.push(s);
+    });
+    mySkills = order.filter(function (s) { return !dels[s.id] && me && s.seat === String(me.id); });
+    mySkills.sort(function (a, b) { return skpTime(a) - skpTime(b); });
+    return mySkills;
+  }
+  function skpFmtDate(at) {
+    if (at == null || at === '') return '';
+    try { var d = new Date(at); if (isNaN(d.getTime())) return ''; return d.toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' }); } catch (e) { return ''; }
+  }
+  function renderPassport() {
+    var box = $('powPassportBody');
+    if (!box) return;
+    if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your passport wakes up.</p>'; return; }
+    if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
+    var empNo = idEmpNo();
+    var meta = [cur.est, empNo, [myDept, myPos].filter(function (x) { return !!x; }).join(' · ')].filter(function (x) { return !!x; }).join(' · ');
+    var html = '<div class="pow-pass">' +
+      '<div class="pow-pass-top"><span>POW — POINT OF WORK</span><span>🛂 SKILLS PASSPORT</span></div>' +
+      '<div class="pow-pass-name">' + esc(myName) + '</div>' +
+      '<div class="pow-pass-meta">' + esc(meta) + '</div>' +
+      '<div class="pow-pass-stamps">';
+    if (!mySkills.length) {
+      html += '<p class="pow-pass-empty">No skills yet — training you complete will be stamped here.</p>';
+    } else {
+      mySkills.forEach(function (s) {
+        var sub = [skpFmtDate(s.at) ? 'Trained ' + skpFmtDate(s.at) : '', s.by ? 'Verified by ' + s.by : '', s.note || ''].filter(function (x) { return !!x; }).join(' · ');
+        html += '<div class="pow-pass-stamp"><div><div class="pow-pass-skill">' + esc(s.skill) + '</div>' +
+          (sub ? '<div class="pow-pass-sub">' + esc(sub) + '</div>' : '') +
+          '</div><span class="pow-pass-lvl">' + esc(s.level.toUpperCase()) + '</span></div>';
+      });
+    }
+    html += '</div>' +
+      '<p class="pow-pass-foot">Stamps are written by the owner or a manager of the member\'s department, and they stand in this workplace\'s own records.</p>' +
+      '</div>' +
+      '<div class="pow-pass-actions pow-pass-nonprint">' +
+      '<button class="btn" id="printPassBtn" type="button">🖨️ PRINT PASSPORT</button>' +
+      '</div>' +
+      '<p class="fineprint pow-pass-nonprint" style="text-align:center">Your passport prints on its own page — every skill your owner or manager has stamped for you at this workplace.</p>';
+    box.innerHTML = html;
+    $('printPassBtn').addEventListener('click', printPassport);
+  }
+  function powPassPrintCleanup() {
+    document.body.classList.remove('pow-pass-print');
+    var st = $('powPassPageStyle');
+    if (st && st.parentNode) st.parentNode.removeChild(st);
+  }
+  function printPassport() {
+    powPassPrintCleanup();
+    var st = document.createElement('style');
+    st.id = 'powPassPageStyle';
+    st.textContent = '@page{size:letter;margin:12mm}';
+    document.head.appendChild(st);
+    document.body.classList.add('pow-pass-print');
+    window.addEventListener('afterprint', powPassPrintCleanup);
+    window.print();
+    setTimeout(powPassPrintCleanup, 1500);
   }
 
   /* ---------- the template card: the owner of this business, and only the owner ---------- */
