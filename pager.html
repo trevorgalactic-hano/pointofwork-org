@@ -773,13 +773,47 @@ function insertMsg(room, body, after) {
      presence — the same name-based limit the Dec 6 isolation law
      accepts for crew names). Until the member read lands, the list
      holds on its looking line rather than flash another business's
-     people. */
-  var pgMembers = null;
-  function pgMembersReady() { if (pgMembers) pgMembers.done = true; renderOnline(); }
+     people. ONLINE MEANS CLOCKED IN (Trevor, same day): a worker
+     shows on the list only while their shift stands open — today's
+     clock: records in my workplaces' orders rooms, folded the
+     CLOCKGATE way (latest word per hero|shift; out == null is
+     open). The seats, rosters and clock state re-read every minute,
+     so the list follows the day; the standing list stays on screen
+     while a refresh lands. */
+  var pgMembers = null;        /* { names:{}, clocked:{}, done:true } once read */
+  var pgMembersBusy = false;
+  /* the clock fold, mirrored from POW CLOCKGATE in this same page:
+     today's clock: records, latest word per hero|shift stands */
+  function pgParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function pgTodayStr() { var d = new Date(); function p(x) { return (x < 10 ? '0' : '') + x; } return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
+  function pgClockedIn(rows) {
+    var today = pgTodayStr(), latest = {}, closed = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var c = pgParseClock(r.body);
+      if (!c || c.day !== today) return;
+      var key = String(c.hero) + '|' + c.sid;
+      if (!latest[key]) latest[key] = c; /* newest first: the first seen is the latest word */
+      if (c.out != null) closed[key] = 1; /* a closed word for a shift is always its final word — it stands even when bulk-written rows share one timestamp and sort in either order */
+    });
+    Object.keys(latest).forEach(function (k) { if (!closed[k] && latest[k].out == null) out[String(latest[k].hero).toLowerCase()] = 1; });
+    return out;
+  }
   function pgResolveMembers() {
-    if (pgMembers) return;
-    pgMembers = { names: {}, done: false };
-    if (!sb || !me) { pgMembers.done = true; return; }
+    if (pgMembersBusy || !sb || !me) return;
+    pgMembersBusy = true;
+    var fresh = { names: {}, clocked: {}, done: false };
+    function ready() { fresh.done = true; pgMembers = fresh; pgMembersBusy = false; renderOnline(); }
     sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (r) {
       var decided = {}, seats = [];
       ((r && r.data) || []).forEach(function (row) {
@@ -801,10 +835,22 @@ function insertMsg(room, body, after) {
       });
       var mySlugs = {};
       seats.forEach(function (st) { if (st.uid === String(me.id)) mySlugs[st.slug] = 1; });
-      seats.forEach(function (st) { if (mySlugs[st.slug]) pgMembers.names[st.hero.toLowerCase()] = 1; });
+      seats.forEach(function (st) { if (mySlugs[st.slug]) fresh.names[st.hero.toLowerCase()] = 1; });
       var slugs = Object.keys(mySlugs);
-      if (!slugs.length) { pgMembersReady(); return; }
-      var left = slugs.length;
+      /* my workplaces' orders rooms, from this device's kits — the
+         clock: records live there (the clockgate's own room) */
+      var kits = [];
+      try { var kr = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(kr)) kits = kr; } catch (e) {}
+      var roomSet = {};
+      kits.forEach(function (k) {
+        var cs = pgSlug(k.channel || k.name || k.est || ''), es = pgSlug(k.est || k.name || '');
+        if (!cs || !(mySlugs[cs] || mySlugs[es])) return;
+        roomSet['orders:' + cs + ':' + String(k.code || '').replace(/^\s+|\s+$/g, '')] = 1;
+      });
+      var rooms = Object.keys(roomSet);
+      var pending = slugs.length + rooms.length;
+      if (!pending) { ready(); return; }
+      function step() { if (--pending === 0) ready(); }
       slugs.forEach(function (sl) {
         sb.from('chat_messages').select('hero_name,body,created_at').eq('room', 'crew:' + sl).order('created_at', { ascending: false }).limit(400).then(function (rr) {
           var seen = {};
@@ -814,13 +860,24 @@ function insertMsg(room, body, after) {
             var key = c.name.toLowerCase();
             if (seen[key]) return;
             seen[key] = 1;
-            if (!c.left) pgMembers.names[key] = 1;
+            if (!c.left) fresh.names[key] = 1;
           });
-          if (--left === 0) pgMembersReady();
-        }, function () { if (--left === 0) pgMembersReady(); });
+          step();
+        }, step);
       });
-    }, function () { pgMembersReady(); });
+      rooms.forEach(function (rm) {
+        sb.from('chat_messages').select('body,created_at').eq('room', rm).order('created_at', { ascending: false }).limit(400).then(function (rr) {
+          var got = pgClockedIn((rr && rr.data) || []);
+          Object.keys(got).forEach(function (nm) { fresh.clocked[nm] = 1; });
+          step();
+        }, step);
+      });
+    }, function () { pgMembersBusy = false; if (!pgMembers) ready(); });
   }
+  /* the clock moves all day — re-read seats, rosters and clock
+     state every minute; the standing list stays on screen while a
+     refresh lands */
+  setInterval(function () { pgResolveMembers(); }, 60000);
   function mergeRows(rows, flashNew) {
     if (!rows || !rows.length) return;
     if (!pgScope || !pgScope.ready) { pgPending = pgPending.concat(rows); pgResolveScope(); return; }
@@ -862,10 +919,10 @@ function insertMsg(room, body, after) {
     box.innerHTML = '';
     dl.innerHTML = '';
     var names = {};
-    friends.forEach(function (f) { if (pgMembers.names[f.name.toLowerCase()]) names[f.name.toLowerCase()] = f.name; });
-    Object.keys(online).forEach(function (k) { if (online[k] && online[k].toLowerCase() !== myName.toLowerCase() && pgMembers.names[online[k].toLowerCase()]) names[k] = online[k]; });
+    friends.forEach(function (f) { if (pgMembers.names[f.name.toLowerCase()] && pgMembers.clocked[f.name.toLowerCase()]) names[f.name.toLowerCase()] = f.name; });
+    Object.keys(online).forEach(function (k) { if (online[k] && online[k].toLowerCase() !== myName.toLowerCase() && pgMembers.names[online[k].toLowerCase()] && pgMembers.clocked[online[k].toLowerCase()]) names[k] = online[k]; });
     Object.keys(names).forEach(function (k) { var o = document.createElement('option'); o.value = names[k]; dl.appendChild(o); });
-    var onNames = Object.keys(online).map(function (k) { return online[k]; }).filter(function (n) { return n && n.toLowerCase() !== myName.toLowerCase() && pgMembers.names[n.toLowerCase()]; });
+    var onNames = Object.keys(online).map(function (k) { return online[k]; }).filter(function (n) { return n && n.toLowerCase() !== myName.toLowerCase() && pgMembers.names[n.toLowerCase()] && pgMembers.clocked[n.toLowerCase()]; });
     if (!onNames.length) { box.innerHTML = '<p class="empty">No other workers online right now — you can still page a worker; it waits on their pager.</p>'; return; }
     onNames.sort().forEach(function (n) {
       var row = document.createElement('div'); row.className = 'friend';
