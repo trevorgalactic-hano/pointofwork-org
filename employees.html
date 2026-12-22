@@ -431,7 +431,38 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         </div>
         <div class="statusline" id="emPosStatus"></div>
       </div>
+      <div id="emProfBox" style="display:none;margin-top:.7rem;border-top:1px solid var(--line);padding-top:.7rem">
+        <div class="leadwho" id="emProfWho"></div>
+        <p class="fineprint" style="margin:0 0 .5rem">Department and position ride on the member's own account record — a save writes a new record carrying everything their last one carried, with these fields updated. It takes hold at their next sign-in.</p>
+        <div class="row2">
+          <input type="text" id="emProfDept" list="emProfDeptList" maxlength="40" placeholder="Department — e.g. Kitchen" autocomplete="off">
+          <input type="text" id="emProfPos" list="emProfPosList" maxlength="40" placeholder="Position — e.g. Cook" autocomplete="off">
+        </div>
+        <datalist id="emProfDeptList"></datalist>
+        <datalist id="emProfPosList"></datalist>
+        <div id="emProfDeptsWrap" style="display:none;margin-top:.5rem">
+          <p class="fineprint" style="margin:0 0 .3rem">🗂️ Departments this manager runs — tick the ones they manage. None ticked = every department: the standing rule until the owner assigns.</p>
+          <div id="emProfDepts"></div>
+        </div>
+        <div class="leadbtns" style="margin-top:.5rem">
+          <button class="btn small" id="emProfSave" type="button">💾 Save profile</button>
+          <button class="btn ghost small" id="emProfCancel" type="button">Cancel</button>
+        </div>
+        <div class="statusline" id="emProfStatus"></div>
+      </div>
       <p style="margin:.6rem 0 0"><button class="btn small ghost" id="emRosterRefresh" type="button">↻ Refresh roster</button></p>
+    </div>
+
+    <div class="card" id="emDeptCard" style="display:none">
+      <h2>🏢 Departments</h2>
+      <p class="fineprint" style="margin-top:0">The departments of <b id="emDeptWp"></b> — the owner keeps this list. A member's profile picks from it, and a manager can be set to run one or more of them from their own profile. Renaming a department carries the new name onto every profile that carries the old one; removing one leaves it standing on profiles that already carry it until those profiles are edited.</p>
+      <div id="emDeptList"></div>
+      <div class="row2" style="margin-top:.5rem">
+        <input type="text" id="emDeptNew" maxlength="40" placeholder="New department — e.g. Kitchen" autocomplete="off">
+        <button class="btn small" id="emDeptAdd" type="button">➕ Add department</button>
+      </div>
+      <div id="emDeptSuggest" style="margin-top:.5rem"></div>
+      <div class="statusline" id="emDeptStatus"></div>
     </div>
 
     <div class="card">
@@ -833,7 +864,7 @@ function insertMsg(room, body, after) {
           '<span class="who"><span class="nm">' + esc(m.display || m.hero) + '</span>' +
           (m.tag ? ' <span class="st">' + esc(m.tag) + '</span>' : '') +
           (m.display && m.display.toLowerCase() !== m.hero.toLowerCase() ? ' <span class="st">(' + esc(m.hero) + ')</span>' : '') +
-          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + '</span></span>' +
+          '<br><span class="st">' + (isOnline(m.hero) ? 'Online now' : 'Away') + ' · ' + esc(kitEst(cur)) + (m.role ? ' · ' + esc(posLabel(m.role)) : '') + (m.dept || m.position ? ' · ' + esc([m.dept, m.position].filter(function (x) { return !!x; }).join(' · ')) : '') + '</span></span>' +
           '<span class="dot' + (isOnline(m.hero) ? ' on' : '') + '"></span>';
         var b = document.createElement('button'); b.type = 'button'; b.className = 'btn small'; b.textContent = '📟 Page';
         b.addEventListener('click', function () {
@@ -852,10 +883,16 @@ function insertMsg(room, body, after) {
           pb.addEventListener('click', function () { openPosition(m); });
           row.appendChild(pb);
         }
+        if (pfCanEdit(m)) {
+          var eb = document.createElement('button'); eb.type = 'button'; eb.className = 'btn ghost small'; eb.textContent = '✎ Profile';
+          eb.addEventListener('click', function () { pfOpen(m); });
+          row.appendChild(eb);
+        }
         box.appendChild(row);
       });
     }
     renderTaskTargets();
+    pfRenderDeptCard();
   }
   function renderTaskTargets() {
     var sel = $('emTaskTo'); if (!sel) return;
@@ -889,9 +926,12 @@ function insertMsg(room, body, after) {
     var rooms = crewRooms(cur);
     var jobs = rooms.map(function (r) { return fetchRoom(r, 100); });
     jobs.push(fetchRoom('pow:logins', 500));   /* the login database rides along — POW tags for the roster */
+    jobs.push(fetchRoom(invOrdersRoom(), 200));   /* the departments record rides along too (Profiles patch) */
     Promise.all(jobs).then(function (all) {
       var perRoom = all.slice(0, rooms.length);
       var loginRows = all[rooms.length] || [];
+      var ordRows = all[rooms.length + 1] || [];
+      pfFoldDepts(ordRows);
       /* Rows arrive newest-first: the first entry seen per hero is the latest. */
       var seen = {}, leftSet = {}, photos = {};
       perRoom.forEach(function (rows) {
@@ -924,7 +964,7 @@ function insertMsg(room, body, after) {
          Dec 5, 2026): both maps are built from the same entity-filtered,
          ambiguity-dropped records, so a tag can only ever land on its
          own member's row. */
-      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagMap.byHero[m.hero.toLowerCase()] || (m.display ? tagMap.byHero[m.display.toLowerCase()] : '') || tagMap.byEmail[m.hero.toLowerCase()] || (m.display ? tagMap.byEmail[m.display.toLowerCase()] : '') || ''; var lr = loginByHero[m.hero.toLowerCase()] || (m.display ? loginByHero[m.display.toLowerCase()] : null) || loginByEmail[m.hero.toLowerCase()] || (m.display ? loginByEmail[m.display.toLowerCase()] : null) || null; m.login = lr; m.role = lr ? String(lr.role || '') : ''; });
+      roster.forEach(function (m) { m.photo = photos[m.hero.toLowerCase()] || ''; m.tag = tagMap.byHero[m.hero.toLowerCase()] || (m.display ? tagMap.byHero[m.display.toLowerCase()] : '') || tagMap.byEmail[m.hero.toLowerCase()] || (m.display ? tagMap.byEmail[m.display.toLowerCase()] : '') || ''; var lr = loginByHero[m.hero.toLowerCase()] || (m.display ? loginByHero[m.display.toLowerCase()] : null) || loginByEmail[m.hero.toLowerCase()] || (m.display ? loginByEmail[m.display.toLowerCase()] : null) || null; m.login = lr; m.role = lr ? String(lr.role || '') : ''; m.dept = lr ? String(lr.dept || '') : ''; m.position = lr ? String(lr.position || '') : ''; });
       renderRoster();
     });
   }
@@ -1181,8 +1221,299 @@ function insertMsg(room, body, after) {
   $('emPosManager').addEventListener('click', function () { changePosition('manager'); });
   $('emPosIt').addEventListener('click', function () { changePosition('it'); });
   $('emPosCancel').addEventListener('click', function () { closePosition(); });
-  $('emSelect').addEventListener('change', function () { closePosition(); });
+  $('emSelect').addEventListener('change', function () { closePosition(); pfClose(); });
   /* ---------- /🔁 position ---------- */
+  /* ---------- ✎ Employee profiles: departments + positions + manager scope (Profiles patch · Dec 22, 2026) ----------
+     Trevor's order: employee profiles that take the member's name and
+     assign their department and position — and different managers
+     manage different departments. The fields ride the member's own
+     record in the POW LOGIN DATABASE (room pow:logins, body
+     "powlogin:" + JSON — the same record the Position patch above
+     rewrites, and the same write shape: a NEW record carrying every
+     field of their latest one, with only the profile fields and at
+     changed; records are never edited underneath). Three new fields:
+       dept     — the member's department (string, may be '')
+       position — the member's position (string, may be '')
+       depts    — a MANAGER's departments (array of names); only the
+                  owner sets it, and only on a manager's profile.
+     The workplace's department list is the owner's to keep, stored as
+     ONE record in the workplace's orders room: body "departments:" +
+     JSON {v:1, list:[names]} — the newest word stands.
+     WHO MAY EDIT a profile, checked at render and again at the write:
+       · the owner — anyone's;
+       · a manager — only members of the departments they manage, and
+         never the owner's profile. GRANDFATHER: a manager whose
+         record names no departments manages EVERY department, so the
+         standing crews keep working until the owner assigns;
+       · a member — their own profile (department + position only);
+       · anyone else — nobody's.
+     A name-only crew line has no account record to carry a profile —
+     the panel says so plainly, exactly as the Position panel does. */
+  var deptList = [];        /* this workplace's departments — the newest departments: record in its orders room */
+  var profTarget = null;    /* the roster member whose profile is open in the editor */
+  var deptRename = '';      /* the department whose name is being retyped in the Departments card */
+
+  function pfParseDepts(body) {
+    if (String(body || '').indexOf('departments:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(12));
+      if (o && Array.isArray(o.list)) return o.list.map(function (n) { return trim(String(n == null ? '' : n)); }).filter(function (n) { return !!n; });
+    } catch (e) {}
+    return null;
+  }
+  /* Rows arrive newest first — the first departments: record is the list. */
+  function pfFoldDepts(rows) {
+    var list = null;
+    (rows || []).forEach(function (r) { if (list) return; var l = pfParseDepts(r.body); if (l) list = l; });
+    deptList = list || [];
+    return deptList;
+  }
+  function pfSaveDepts(list, after) {
+    insertMsg(invOrdersRoom(), 'departments:' + JSON.stringify({ v: 1, list: list, by: myName || '', at: Date.now() }), function (row) {
+      if (row) deptList = list.slice();
+      if (after) after(row);
+    });
+  }
+  function pfMyLogin() {
+    if (!myName) return null;
+    return loginByHero[myName.toLowerCase()] || loginByEmail[myName.toLowerCase()] || null;
+  }
+  /* The signed-in seat's scope: { owner:true } for the owner;
+     { depts:[…] } for a manager with departments assigned;
+     { depts:null } for a grandfathered manager (every department);
+     { none:true } for anyone else. */
+  function pfScope() {
+    if (isOwnerSeat()) return { owner: true, depts: null };
+    var rec = pfMyLogin();
+    var role = String((rec && rec.role) || '') || myLeadRole();
+    if (role !== 'manager') return { owner: false, none: true, depts: null };
+    var d = (rec && Array.isArray(rec.depts)) ? rec.depts.map(function (x) { return String(x); }).filter(function (x) { return !!x; }) : [];
+    return { owner: false, none: false, depts: d.length ? d : null };
+  }
+  function pfCanEdit(m) {
+    if (!m || !cur) return false;
+    var sc = pfScope();
+    if (sc.owner) return true;
+    if (m.login && me && String(m.login.uid) === String(me.id)) return true;   /* your own profile */
+    if (sc.none || !m.login) return false;
+    if (String(m.login.role || '') === 'owner') return false;   /* a manager never edits the owner */
+    if (!sc.depts) return true;   /* grandfathered manager — every department */
+    return sc.depts.indexOf(String(m.login.dept || '')) !== -1;
+  }
+  function pfLineOf(dept, pos) { return [dept || '', pos || ''].filter(function (x) { return !!x; }).join(' · '); }
+  /* Department suggestions by the kind of place this is — they only
+     ever seed the picker; the list stores what the owner keeps. */
+  function pfSuggestions() {
+    var hay = (kitEst(cur) + ' ' + kitChannel(cur)).toLowerCase();
+    if (/hotel|inn|motel|suites|lodge/.test(hay)) return ['Front Desk', 'Housekeeping', 'Kitchen', 'Maintenance', 'Concierge'];
+    if (/pizza|cafe|coffee|restaurant|grill|diner|bakery|bbq|kitchen|food/.test(hay)) return ['Kitchen', 'Expo', 'Front Counter', 'Drive-Thru', 'Delivery', 'Dining Room'];
+    return ['Front Desk', 'Operations', 'Sales', 'Support', 'Management'];
+  }
+  function pfFillLists() {
+    var dl = $('emProfDeptList');
+    if (dl) {
+      dl.innerHTML = '';
+      var seenD = {};
+      deptList.concat(pfSuggestions()).forEach(function (n) {
+        var k = n.toLowerCase(); if (seenD[k]) return; seenD[k] = true;
+        var o = document.createElement('option'); o.value = n; dl.appendChild(o);
+      });
+    }
+    var pl = $('emProfPosList');
+    if (pl) {
+      pl.innerHTML = '';
+      var seenP = {};
+      roster.forEach(function (m) {
+        if (!m.position) return;
+        var k = m.position.toLowerCase(); if (seenP[k]) return; seenP[k] = true;
+        var o = document.createElement('option'); o.value = m.position; pl.appendChild(o);
+      });
+    }
+  }
+  function pfRenderMgrDepts(m) {
+    var wrap = $('emProfDeptsWrap'), box = $('emProfDepts');
+    if (!wrap || !box) return;
+    var show = pfScope().owner && !!m.login && String(m.login.role || '') === 'manager';
+    wrap.style.display = show ? '' : 'none';
+    if (!show) { box.innerHTML = ''; return; }
+    box.innerHTML = '';
+    if (!deptList.length) { box.innerHTML = '<p class="fineprint" style="margin:0">No departments stand yet — add them in the Departments card and they can be assigned here.</p>'; return; }
+    var has = Array.isArray(m.login.depts) ? m.login.depts.map(function (x) { return String(x); }) : [];
+    deptList.forEach(function (n) {
+      var lab = document.createElement('label');
+      lab.style.cssText = 'display:inline-block;margin:0 .7rem .3rem 0';
+      var cb = document.createElement('input');
+      cb.type = 'checkbox'; cb.value = n; cb.checked = has.indexOf(n) !== -1;
+      lab.appendChild(cb);
+      lab.appendChild(document.createTextNode(' ' + n));
+      box.appendChild(lab);
+    });
+  }
+  function pfOpen(m) {
+    var box = $('emProfBox'), st = $('emProfStatus');
+    if (!box) return;
+    profTarget = null;
+    if (!pfCanEdit(m)) {
+      $('emProfWho').textContent = '✎ A profile is edited by the owner, by a manager of the member\'s department, or by the member themselves.';
+      if (st) st.textContent = '';
+      box.style.display = '';
+      return;
+    }
+    if (!m.login) {
+      $('emProfWho').textContent = '✎ ' + (m.display || m.hero) + ' — no account on file at ' + kitEst(cur) + '.';
+      if (st) st.textContent = 'No account yet — their department and position are set on their profile once they sign up.';
+      box.style.display = '';
+      return;
+    }
+    profTarget = m;
+    var dp = pfLineOf(m.dept, m.position);
+    $('emProfWho').innerHTML = '✎ <b>' + esc(m.display || m.hero) + '</b>\'s profile' + (dp ? ' — now: <b>' + esc(dp) + '</b>' : '') + '. Set the department and position:';
+    $('emProfDept').value = m.dept || '';
+    $('emProfPos').value = m.position || '';
+    pfFillLists();
+    pfRenderMgrDepts(m);
+    if (st) st.textContent = '';
+    box.style.display = '';
+  }
+  function pfClose() { profTarget = null; var b = $('emProfBox'); if (b) b.style.display = 'none'; }
+  /* The one profile write — the Position patch's shape, word for word:
+     a NEW powlogin record carrying every field of the member's latest
+     record, with only the patched profile fields and at changed. */
+  function pfWriteProfile(m, patch, after) {
+    var rec = m.login, out = {};
+    Object.keys(rec).forEach(function (k) { out[k] = rec[k]; });
+    if ('dept' in patch) out.dept = patch.dept;
+    if ('position' in patch) out.position = patch.position;
+    if ('depts' in patch) out.depts = patch.depts;
+    out.at = Date.now();
+    if ('dept' in patch) { rec.dept = patch.dept; m.dept = patch.dept; }
+    if ('position' in patch) { rec.position = patch.position; m.position = patch.position; }
+    if ('depts' in patch) rec.depts = patch.depts;
+    insertMsg('pow:logins', 'powlogin:' + JSON.stringify(out), after);
+  }
+  function pfSave() {
+    var st = $('emProfStatus'), m = profTarget;
+    if (!m || !cur) { if (st && !st.textContent) st.textContent = 'Pick a crew member first — tap their ✎ Profile button, then set the fields.'; return; }
+    if (!pfCanEdit(m)) { if (st) st.textContent = 'That profile stands outside the departments you manage — nothing was written.'; return; }
+    if (!m.login) { if (st) st.textContent = 'No account yet — nothing was written.'; return; }
+    var dept = trim($('emProfDept').value), pos = trim($('emProfPos').value);
+    var patch = { dept: dept, position: pos };
+    if (pfScope().owner && String(m.login.role || '') === 'manager') {
+      var ds = [];
+      $('emProfDepts').querySelectorAll('input[type="checkbox"]').forEach(function (b) { if (b.checked) ds.push(b.value); });
+      patch.depts = ds;
+    }
+    if (st) st.textContent = 'Saving…';
+    pfWriteProfile(m, patch, function (row) {
+      if (!row) { if (st) st.textContent = 'The profile could not be written — check your connection and try again.'; return; }
+      var dp = pfLineOf(dept, pos);
+      if (st) st.textContent = '✎ ' + (m.display || m.hero) + '\'s profile is saved' + (dp ? ' — ' + dp : ' — no department or position') + '. It takes hold at their next sign-in.';
+      profTarget = null;
+      refreshRoster();   /* read back — the roster re-renders from the fresh record */
+    });
+  }
+  $('emProfSave').addEventListener('click', pfSave);
+  $('emProfCancel').addEventListener('click', pfClose);
+
+  /* ---------- 🏢 the Departments card — the owner's list ---------- */
+  function pfRenderDeptCard() {
+    var card = $('emDeptCard'); if (!card) return;
+    if (!cur || !isOwnerSeat()) { card.style.display = 'none'; return; }
+    card.style.display = '';
+    var wp = $('emDeptWp'); if (wp) wp.textContent = kitEst(cur);
+    var box = $('emDeptList'); if (!box) return;
+    box.innerHTML = '';
+    if (!deptList.length) box.innerHTML = '<p class="empty">No departments yet — add the first one below, or tap a suggestion.</p>';
+    deptList.forEach(function (n) {
+      var row = document.createElement('div'); row.className = 'friend';
+      if (deptRename === n) {
+        var inp = document.createElement('input'); inp.type = 'text'; inp.value = n; inp.maxLength = 40; inp.id = 'emDeptRenameInp';
+        row.appendChild(inp);
+        var sv = document.createElement('button'); sv.type = 'button'; sv.className = 'btn small'; sv.textContent = '💾 Save name';
+        sv.addEventListener('click', function () { pfDeptRenameGo(n); });
+        row.appendChild(sv);
+        var cx = document.createElement('button'); cx.type = 'button'; cx.className = 'btn ghost small'; cx.textContent = 'Cancel';
+        cx.addEventListener('click', function () { deptRename = ''; pfRenderDeptCard(); });
+        row.appendChild(cx);
+      } else {
+        var nm = document.createElement('span'); nm.className = 'who'; nm.innerHTML = '<span class="nm">' + esc(n) + '</span>';
+        row.appendChild(nm);
+        var rn = document.createElement('button'); rn.type = 'button'; rn.className = 'btn ghost small'; rn.textContent = '✎ Rename';
+        rn.addEventListener('click', function () { deptRename = n; pfRenderDeptCard(); var i2 = $('emDeptRenameInp'); if (i2) i2.focus(); });
+        row.appendChild(rn);
+        var rm = document.createElement('button'); rm.type = 'button'; rm.className = 'btn ghost small'; rm.textContent = '✕ Remove';
+        rm.addEventListener('click', function () { pfDeptRemove(n); });
+        row.appendChild(rm);
+      }
+      box.appendChild(row);
+    });
+    var sg = $('emDeptSuggest');
+    if (sg) {
+      sg.innerHTML = '';
+      var extra = pfSuggestions().filter(function (n) { return deptList.indexOf(n) === -1; });
+      if (extra.length) {
+        var lab = document.createElement('span'); lab.className = 'fineprint'; lab.textContent = 'Suggestions for a place like this: ';
+        sg.appendChild(lab);
+        extra.forEach(function (n) {
+          var c = document.createElement('button'); c.type = 'button'; c.className = 'btn ghost small'; c.textContent = '➕ ' + n;
+          c.addEventListener('click', function () { pfDeptAdd(n); });
+          sg.appendChild(c);
+        });
+      }
+    }
+  }
+  function pfDeptAdd(name) {
+    var st = $('emDeptStatus');
+    if (name == null) name = $('emDeptNew') ? $('emDeptNew').value : '';
+    name = trim(name);
+    if (!isOwnerSeat()) { if (st) st.textContent = 'Departments are the owner\'s to keep.'; return; }
+    if (!name) { if (st) st.textContent = 'Name the department first.'; return; }
+    if (deptList.indexOf(name) !== -1) { if (st) st.textContent = name + ' already stands.'; return; }
+    pfSaveDepts(deptList.concat([name]), function (row) {
+      if (!row) { if (st) st.textContent = 'The department could not be written — check your connection and try again.'; return; }
+      var inp = $('emDeptNew'); if (inp) inp.value = '';
+      if (st) st.textContent = '🏢 ' + name + ' stands at ' + kitEst(cur) + '.';
+      pfRenderDeptCard();
+    });
+  }
+  function pfDeptRemove(name) {
+    var st = $('emDeptStatus');
+    if (!isOwnerSeat()) return;
+    pfSaveDepts(deptList.filter(function (n) { return n !== name; }), function (row) {
+      if (!row) { if (st) st.textContent = 'That could not be written — check your connection and try again.'; return; }
+      if (deptRename === name) deptRename = '';
+      if (st) st.textContent = '🏢 ' + name + ' is off the list. A member who already carries it keeps it on their profile until that profile is edited.';
+      pfRenderDeptCard();
+    });
+  }
+  function pfDeptRenameGo(oldName) {
+    var st = $('emDeptStatus'), inp = $('emDeptRenameInp');
+    var newName = inp ? trim(inp.value) : '';
+    if (!isOwnerSeat()) return;
+    if (!newName || newName === oldName) { deptRename = ''; pfRenderDeptCard(); return; }
+    if (deptList.indexOf(newName) !== -1) { if (st) st.textContent = newName + ' already stands — pick another name.'; return; }
+    var list = deptList.map(function (n) { return n === oldName ? newName : n; });
+    pfSaveDepts(list, function (row) {
+      if (!row) { if (st) st.textContent = 'The rename could not be written — check your connection and try again.'; return; }
+      deptRename = '';
+      /* Members carrying the old name carry the new one — each profile
+         is rewritten by the same write the editor uses. */
+      var affected = roster.filter(function (m) { return m.login && String(m.login.dept || '') === oldName; });
+      var i = 0;
+      (function next() {
+        if (i >= affected.length) {
+          if (st) st.textContent = '🏢 ' + oldName + ' is now ' + newName + (affected.length ? ' — ' + affected.length + ' profile' + (affected.length === 1 ? '' : 's') + ' carried over.' : '.');
+          pfRenderDeptCard();
+          refreshRoster();
+          return;
+        }
+        pfWriteProfile(affected[i++], { dept: newName }, function () { next(); });
+      })();
+    });
+  }
+  $('emDeptAdd').addEventListener('click', function () { pfDeptAdd(null); });
+  $('emDeptNew').addEventListener('keydown', function (ev) { if (ev.key === 'Enter') pfDeptAdd(null); });
+  /* ---------- /✎ profiles ---------- */
 
   /* ---------- add an employee ---------- */
   function addEmployee() {
