@@ -96,6 +96,14 @@ input.linkbox{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem
 .switchrow{display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.7rem}
 .switchrow button{background:transparent;color:var(--dim);border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font:inherit;font-size:.85rem;cursor:pointer}
 .switchrow button:hover{color:var(--ink);border-color:var(--ink)}
+/* ===== invite links — the window starts shrunk (Trevor, Dec 22, 2026) =====
+   The panel stands as its header bar alone until a lead opens it:
+   for an owner or a manager the header is the .invhead button below;
+   every other seat keeps the plain h3 the card has always worn. */
+.invhead{display:flex;align-items:center;justify-content:space-between;gap:.8rem;width:100%;background:transparent;border:0;color:var(--ink);font:inherit;text-align:left;padding:0;margin:1em 0 .35em;cursor:pointer}
+.invhead .invtitle{color:#fff;font-size:1rem;font-weight:700}
+html.light .invhead .invtitle{color:#000}
+.invhead .invchev{color:var(--dim);font-size:.88rem;font-weight:700;white-space:nowrap}
 .foot{text-align:center;color:var(--dim);font-size:.88rem;margin-top:2.2rem;line-height:1.7}
 .foot .stamp{color:var(--ink);font-weight:600}
 @media (max-width:560px){.bar-mid{display:none}.bar-clock{min-width:0}}
@@ -500,22 +508,48 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div id="powSwitchRow" class="switchrow" style="display:none"></div>
     <div class="kitmeta" id="powSeatNote" style="margin-top:.35rem;display:none"></div>
     <div id="powInvitePanel">
-    <h3>🔗 Invite links — one for each seat</h3>
+    <button type="button" class="invhead" id="powInviteHead" aria-expanded="false" style="display:none">
+      <span class="invtitle">🔗 Invite links — one for each seat</span>
+      <span class="invchev" id="powInviteChev">▸ Open</span>
+    </button>
+    <h3 id="powInviteTitle">🔗 Invite links — one for each seat</h3>
+    <p class="fineprint" id="powInviteNote" style="margin:.2rem 0 0;display:none">Ask an owner or manager for an invite link — they open this window to send one out.</p>
+    <div id="powInviteBody" style="display:none">
     <p class="fineprint" style="margin:.2rem 0 0">Send each seat its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their seat of your POW, already pointed at your business.</p>
     <div id="powInvites"></div>
     <p class="fineprint" style="margin:.8rem 0 0">Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the seat it belongs to.</p>
     </div>
+    </div>
     <script>
-    /* ===== INVITE LINKS — OWNERS ONLY (Trevor, Dec 5, 2026) =====
-       The role gate in the head resolved the viewer's role from
-       powSessionV1 into window.__powRole. Anyone but the owner loses the
-       whole invite panel here — removed from the page as it parses, not
-       hidden — and the desktop script below builds the links only when
-       the owner is looking, so the links are never built for other seats. */
+    /* ===== INVITE LINKS — THE WINDOW STARTS SHRUNK (Trevor, Dec 22, 2026) =====
+       "Have it so the invite links Window shrinks until a manager or
+       owner opens it so send out a link." The window stands as its
+       header bar alone. A lead of the workplace the OS is standing
+       in — the OWNER or a MANAGER, the seat the head role gate
+       resolved from powSessionV1 into window.__powRole — gets the
+       header as a working toggle: open it and the desktop script
+       below builds the seat links inside; shrink it and they are
+       gone. A POW master on a support visit (__powMasterArmed) opens
+       it the same way — the OS already works a visiting master as a
+       lead of the house. Every other seat (employee, IT) keeps the
+       plain header and the short note under it, with no control at
+       all — and the links are never built for them, the fail-closed
+       rule the Dec 5, 2026 owners-only panel kept by removing
+       itself, kept here by building only while a lead holds the
+       window open. This script only dresses the header as the page
+       parses; the desktop script repaints it on every render, so a
+       workplace switch re-judges the seat standing there. */
     (function () {
-      if (window.__powRole === 'owner') return;
-      var p = document.getElementById('powInvitePanel');
-      if (p && p.parentNode) p.parentNode.removeChild(p);
+      var lead = window.__powRole === 'owner' || window.__powRole === 'manager' || window.__powMasterArmed === true;
+      var head = document.getElementById('powInviteHead');
+      var title = document.getElementById('powInviteTitle');
+      var note = document.getElementById('powInviteNote');
+      if (lead) {
+        if (head) head.style.display = '';
+        if (title) title.style.display = 'none';
+      } else if (note) {
+        note.style.display = '';
+      }
     })();
     </script>
   </div>
@@ -1995,6 +2029,73 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     });
   }
 
+  /* ===== INVITE LINKS — the shrunk window (Trevor, Dec 22, 2026) =====
+     The window stands on its header alone until a lead opens it. A
+     lead here is the seat the OS is standing in: the owner or a
+     manager of the ACTIVE workplace — window.__powRole, which the
+     head gate stamps from the session and the seat switcher
+     re-stamps from the seat fold (msSwitch) on every switch — or a
+     POW master on a support visit (__powMasterArmed), whom the OS
+     already works as a lead of the house. The links are built only
+     while the window stands open in a lead's hands, for the kit the
+     OS is standing on, and they are cleared the moment it shrinks,
+     the seat changes, or the workplace does — an employee or IT
+     seat never has a link built for it, the fail-closed rule this
+     panel has always kept. */
+  var inviteOpen = false;
+  function inviteLead() {
+    return window.__powRole === 'owner' || window.__powRole === 'manager' || window.__powMasterArmed === true;
+  }
+  function paintInvites(k) {
+    var head = $('powInviteHead'), title = $('powInviteTitle'), note = $('powInviteNote'),
+        body = $('powInviteBody'), box = $('powInvites'), chev = $('powInviteChev');
+    if (!body || !box) return;
+    var lead = inviteLead();
+    if (head) head.style.display = lead ? '' : 'none';
+    if (title) title.style.display = lead ? 'none' : '';
+    if (note) note.style.display = lead ? 'none' : '';
+    if (!lead) inviteOpen = false;
+    if (!lead || !inviteOpen || !k) {
+      body.style.display = 'none';
+      box.innerHTML = '';
+      if (head) head.setAttribute('aria-expanded', 'false');
+      if (chev) chev.textContent = '▸ Open';
+      return;
+    }
+    body.style.display = '';
+    if (head) head.setAttribute('aria-expanded', 'true');
+    if (chev) chev.textContent = '▾ Shrink';
+    box.innerHTML = '';
+    LEVELS.forEach(function (lv) {
+      var link = inviteLink(k, lv);
+      var lc = document.createElement('div'); lc.className = 'lvlcard';
+      lc.innerHTML = '<div><span class="lvlbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
+        '<p class="lvldesc">' + esc(lv.desc) + '</p>';
+      var inp = document.createElement('input');
+      inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = link;
+      inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
+      lc.appendChild(inp);
+      var row = document.createElement('div'); row.className = 'btnrow';
+      var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
+      cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
+      row.appendChild(cp);
+      var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
+      em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
+      row.appendChild(em);
+      var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
+      sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv));
+      row.appendChild(sm);
+      lc.appendChild(row);
+      box.appendChild(lc);
+    });
+  }
+  var inviteHeadBtn = $('powInviteHead');
+  if (inviteHeadBtn) inviteHeadBtn.addEventListener('click', function () {
+    if (!inviteLead()) return;
+    inviteOpen = !inviteOpen;
+    renderEstablished();
+  });
+
   function renderEstablished() {
     var k = activeKit();
     var card = $('powEstCard');
@@ -2008,7 +2109,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         ? 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 its workplace kit, join code and all, stands only on the device that set this business up, so this device can\u2019t open its rooms. Work from that device for now.'
         : 'This device isn\u2019t set up for ' + esc(myBizName) + ' yet \u2014 open the invite link your owner sent you on this device, and your workplace lands here.';
       if (!msRenderSeatRow($('powSwitchRow'))) $('powSwitchRow').style.display = 'none';
-      var ib = $('powInvites'); if (ib) ib.innerHTML = '';
+      paintInvites(null);
       applyTiles();
       return;
     }
@@ -2032,31 +2133,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
         sw.appendChild(b);
       });
     } else { sw.style.display = 'none'; }
-    var box = $('powInvites');
-    if (box && window.__powRole === 'owner') { box.innerHTML = '';
-    LEVELS.forEach(function (lv) {
-      var link = inviteLink(k, lv);
-      var lc = document.createElement('div'); lc.className = 'lvlcard';
-      lc.innerHTML = '<div><span class="lvlbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
-        '<p class="lvldesc">' + esc(lv.desc) + '</p>';
-      var inp = document.createElement('input');
-      inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = link;
-      inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
-      lc.appendChild(inp);
-      var row = document.createElement('div'); row.className = 'btnrow';
-      var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
-      cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
-      row.appendChild(cp);
-      var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
-      em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
-      row.appendChild(em);
-      var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
-      sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv));
-      row.appendChild(sm);
-      lc.appendChild(row);
-      box.appendChild(lc);
-    });
-    }
+    paintInvites(k);
     var estHead = $('powEstablishHead'); if (estHead) estHead.textContent = '🏢 Establish another business';
     applyTiles();
   }
