@@ -322,6 +322,12 @@ html.pow-fs body{position:fixed;inset:0;width:100%;overflow-y:auto;background:#0
 .pow-id-bline{font-size:8pt;margin-top:2.2mm;max-width:70mm;line-height:1.4}
 .pow-id-bwp{font-size:9pt;font-weight:700;margin-top:1.1mm}
 .pow-id-bemp{font-size:10pt;font-weight:800;letter-spacing:.12em;margin-top:.9mm}
+.pow-id-logo{float:right;height:5.2mm;max-width:24mm;object-fit:contain;margin-left:3mm}
+.pow-id-cline{font-size:8pt;margin-top:1mm;max-width:70mm;line-height:1.35}
+.pow-id-face{overflow:hidden}
+.pow-id-back.has-line .pow-id-qr{margin-top:1.6mm}
+.pow-id-back.has-line .pow-id-qr canvas{width:16mm;height:16mm}
+.pow-id-back.has-line .pow-id-bline{margin-top:1.5mm}
 .pow-id-actions{text-align:center;margin-top:.8rem}
 @media print{
   body.pow-id-print{margin:0;background:#fff}
@@ -493,7 +499,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="badgeTplCard" style="display:none">
       <h2>🎨 Badge template</h2>
-      <p class="fineprint" style="margin-top:0">Owners only — this template sets the face of every badge at <b id="btWpName" style="color:var(--ink)"></b>. Every member keeps printing their own badge; the template shapes what stands on it.</p>
+      <p class="fineprint" style="margin-top:0">Owners and managers — this template sets the face of every badge at <b id="btWpName" style="color:var(--ink)"></b>. Every member keeps printing their own badge; the template shapes what stands on it.</p>
       <div class="fld">
         <label for="btSub"><b>Org line</b> — the line under POW — POINT OF WORK</label>
         <input type="text" id="btSub" maxlength="48" placeholder="Point of Work Systems" autocomplete="off">
@@ -502,8 +508,21 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div class="bt-tog"><input type="checkbox" id="btPhoto"><label for="btPhoto"><b>Photo</b><span class="bt-note">The member’s headshot, or their initials when they have none.</span></label></div>
       <div class="bt-tog"><input type="checkbox" id="btRole"><label for="btRole"><b>Role</b><span class="bt-note">Owner, Manager, Employee — the member’s role at this business.</span></label></div>
       <div class="bt-tog"><input type="checkbox" id="btEmpno"><label for="btEmpno"><b>Employee number</b><span class="bt-note">The big number — the member’s POW tag.</span></label></div>
-      <div class="bt-tog"><input type="checkbox" id="btOrg"><label for="btOrg"><b>Organization name</b><span class="bt-note">The 🏢 line naming this business.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btOrg"><label for="btOrg"><b>Organization name</b><span class="bt-note">The 🏢 line naming this business — and the business line on the printed ID card’s front.</span></label></div>
       <div class="bt-tog"><input type="checkbox" id="btQr"><label for="btQr"><b>QR code</b><span class="bt-note">A QR of this business’s guest menu link, so anyone can scan straight to it.</span></label></div>
+      <p class="fineprint" style="margin:.85rem 0 .3rem"><b style="color:var(--ink)">🖨️ The printed ID card</b> — the CR80 card wears this same template, so it fits your business: the name and short line below stand on it, and these switches choose which fields print. The member’s own name, photo, and facts never change — this is the frame, not the person.</p>
+      <div class="fld">
+        <label for="btCname"><b>Business name on the card</b> — blank wears the workplace’s own name</label>
+        <input type="text" id="btCname" maxlength="48" placeholder="The workplace’s own name" autocomplete="off">
+      </div>
+      <div class="fld">
+        <label for="btCline"><b>Short line</b> — optional, on the card’s back: an address, a phone, a word of welcome</label>
+        <input type="text" id="btCline" maxlength="64" placeholder="123 Main St · (555) 010-2030" autocomplete="off">
+      </div>
+      <div class="bt-tog"><input type="checkbox" id="btCpos"><label for="btCpos"><b>Position on the card</b><span class="bt-note">The member’s job title, under their name.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btCdept"><label for="btCdept"><b>Department on the card</b><span class="bt-note">The member’s department, under their position.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btCemp"><label for="btCemp"><b>Employee number on the card</b><span class="bt-note">The big number across the front, and the number on the back.</span></label></div>
+      <div class="bt-tog"><input type="checkbox" id="btCqr"><label for="btCqr"><b>QR code on the card</b><span class="bt-note">The member’s pager QR, on the card’s back.</span></label></div>
       <p style="margin:.7rem 0 .2rem">
         <button class="btn small" id="btSave" type="button">Save badge template</button>
         <button class="btn small blue" id="btReset" type="button">Back to the standard badge</button>
@@ -942,21 +961,47 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
      their badge template; his ruling: the OWNER of the business edits it.
      The newest badgetpl: record in the badge's OWN orders room shapes the
      badge face. No record → the standard badge, byte for byte the badge
-     this page has always printed. The badge-foot line is never templated. */
+     this page has always printed. The badge-foot line is never templated.
+     Dec 22, 2026 — the template grows to fit the printed ID card too, and
+     the editor opens to managers standing at the workplace (canEditTpl):
+     the record now also carries the card's business name, short line, and
+     field switches, all folded by tplEff below. */
   var tpl = null;            /* the standing template for the picked workplace (null = standard badge) */
   var bizLogo = '';          /* the business logo on its settings: record ('' = none on file) */
   var myRoleHere = '';       /* my role at the picked workplace, off my own powlogin: record */
   var isOwnerHere = false;   /* the picked workplace's entity: record names me its owner */
   var btDirty = false;       /* the owner has unsaved edits in the template card */
-  function tplDefault() { return { v: 1, sub: 'Point of Work Systems', logo: 0, photo: 1, role: 0, empno: 1, org: 1, qr: 0 }; }
+  function tplDefault() { return { v: 1, sub: 'Point of Work Systems', logo: 0, photo: 1, role: 0, empno: 1, org: 1, qr: 0, cname: '', cline: '', cpos: 1, cdept: 1, cemp: 1, cqr: 1 }; }
   function tplEff() {
     var t = tplDefault();
     if (tpl) {
       if (typeof tpl.sub === 'string') t.sub = tpl.sub;
-      ['logo', 'photo', 'role', 'empno', 'org', 'qr'].forEach(function (k) { if (tpl[k] != null) t[k] = tpl[k] ? 1 : 0; });
+      if (typeof tpl.cname === 'string') t.cname = tpl.cname;
+      if (typeof tpl.cline === 'string') t.cline = tpl.cline;
+      ['logo', 'photo', 'role', 'empno', 'org', 'qr', 'cpos', 'cdept', 'cemp', 'cqr'].forEach(function (k) { if (tpl[k] != null) t[k] = tpl[k] ? 1 : 0; });
     }
     return t;
   }
+  /* ---------- the printed ID card wears the same template (Dec 22, 2026) ----------
+     Trevor's order: "Have it so they can edit employees badge so it fits
+     their organization or business." The badgetpl: record now also carries
+     the card's frame: cname (the business name printed on the card — blank
+     wears the workplace's own name), cline (one short line for the card's
+     back — an address or a phone), and the cpos / cdept / cemp / cqr
+     switches for the fields that print. The logo switch above tops the
+     card too, with the same settings: logo. A workplace with no record —
+     or a record written before these fields stood — gets exactly the card
+     this page has always printed: tplEff()'s defaults ARE today's card. */
+  function cardBizName() { var n = trim(tplEff().cname || ''); return n || (cur ? cur.est : ''); }
+  function cardLine() { return trim(tplEff().cline || ''); }
+  /* Who may shape the template: the business's owner (the entity: verdict),
+     or a manager standing at this workplace (their own powlogin: seat).
+     The departments rule scopes which employee PROFILES a manager edits;
+     the template is one frame for the whole workplace — there is no
+     department slice of it — so any standing manager here may shape it.
+     Employees and IT seats never see the editor, and saveTpl refuses them
+     at the write path itself. */
+  function canEditTpl() { return !!(isOwnerHere || myRoleHere === 'manager' || myRoleHere === 'owner'); }
   function parseTpl(body) {
     if (String(body || '').indexOf('badgetpl:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(9)); if (o && typeof o === 'object') return o; } catch (e) {}
@@ -1139,6 +1184,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     myRoleHere = role;
     myDept = dept;
     myPos = pos;
+    renderTplCard();   /* the template editor's gate reads my seat — wake it when the seat lands */
   }
   function loadMyTag() {
     if (!me) return;
@@ -1287,32 +1333,48 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     } catch (e) { var w = cv.parentNode; if (w) w.style.display = 'none'; }
   }
   function renderIdCard() {
+    /* Dec 22, 2026 — the card wears the workplace's badge template (see
+       cardBizName): the business name printed on it is the template's
+       cname or the workplace's own name; the logo switch tops the front
+       with the business's settings: logo; cline stands on the back (the
+       has-line class makes its room — a smaller QR, tighter margins — so
+       even a two-line line stays inside the card); the
+       cpos / cdept / cemp / cqr switches choose the fields, and the org
+       switch governs the front's business line (the back always names
+       the business — naming it is the back's job). tplEff()'s defaults
+       ARE today's card, so a workplace with no template — or a template
+       written before these fields stood — prints exactly the card this
+       page has always printed. */
     var box = $('powIdBody');
     if (!box) return;
     if (!cur) { box.innerHTML = '<p class="empty">Pick your workplace above and your ID card wakes up.</p>'; return; }
     if (!badgeLoaded) { box.innerHTML = '<p class="empty">Reading ' + esc(cur.est) + '\'s database…</p>'; return; }
+    var t = tplEff();
     var empNo = idEmpNo();
-    if (!empNo) {
+    if (!empNo && !(t.cemp === 0 && (myPos || myDept || myRoleHere))) {
       box.innerHTML = '<p class="empty">No employee number yet at ' + esc(cur.est) + ' — once your number stands, your printable ID card stands here with it.</p>';
       return;
     }
+    var biz = cardBizName();
+    var cline = cardLine();
     var html = '<div class="pow-id-face pow-id-front">' +
-      '<div class="pow-id-top">POW — POINT OF WORK</div>' +
+      '<div class="pow-id-top">' + ((t.logo && bizLogo) ? '<img class="pow-id-logo" alt="" src="' + esc(bizLogo) + '">' : '') + 'POW — POINT OF WORK</div>' +
       '<div class="pow-id-main">' + idPhotoHtml() +
       '<div class="pow-id-info">' +
       '<div class="pow-id-name">' + esc(myName) + '</div>' +
-      (myPos ? '<div class="pow-id-pos">' + esc(myPos) + '</div>' : '') +
-      (myDept ? '<div class="pow-id-dept">' + esc(myDept) + '</div>' : '') +
-      '<div class="pow-id-wp">' + esc(cur.est) + '</div>' +
+      (t.cpos && myPos ? '<div class="pow-id-pos">' + esc(myPos) + '</div>' : '') +
+      (t.cdept && myDept ? '<div class="pow-id-dept">' + esc(myDept) + '</div>' : '') +
+      (t.org ? '<div class="pow-id-wp">' + esc(biz) + '</div>' : '') +
       '</div></div>' +
-      '<div class="pow-id-emp">' + esc(empNo) + '</div>' +
+      (t.cemp && empNo ? '<div class="pow-id-emp">' + esc(empNo) + '</div>' : '') +
       '</div>' +
-      '<div class="pow-id-face pow-id-back">' +
+      '<div class="pow-id-face pow-id-back' + (cline ? ' has-line' : '') + '">' +
       '<div class="pow-id-bmark">POW — POINT OF WORK</div>' +
-      '<div class="pow-id-qr"><canvas id="powIdQrCv" aria-label="QR code for your pager at this workplace"></canvas></div>' +
+      (t.cqr ? '<div class="pow-id-qr"><canvas id="powIdQrCv" aria-label="QR code for your pager at this workplace"></canvas></div>' : '') +
       '<div class="pow-id-bline">This card identifies a member of the workplace named above.</div>' +
-      '<div class="pow-id-bwp">' + esc(cur.est) + '</div>' +
-      '<div class="pow-id-bemp">' + esc(empNo) + '</div>' +
+      '<div class="pow-id-bwp">' + esc(biz) + '</div>' +
+      (cline ? '<div class="pow-id-cline">' + esc(cline) + '</div>' : '') +
+      (t.cemp && empNo ? '<div class="pow-id-bemp">' + esc(empNo) + '</div>' : '') +
       '</div>' +
       '<div class="pow-id-actions pow-id-nonprint">' +
       '<button class="btn" id="printIdBtn" type="button">🖨️ PRINT ID CARD</button> ' +
@@ -1322,7 +1384,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     box.innerHTML = html;
     $('printIdBtn').addEventListener('click', function () { printIdCard(false); });
     $('printIdFrontBtn').addEventListener('click', function () { printIdCard(true); });
-    drawIdQr();
+    if (t.cqr) drawIdQr();
   }
   function powIdPrintCleanup() {
     document.body.classList.remove('pow-id-print');
@@ -1435,11 +1497,11 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     setTimeout(powPassPrintCleanup, 1500);
   }
 
-  /* ---------- the template card: the owner of this business, and only the owner ---------- */
+  /* ---------- the template card: the owner of this business, or a manager standing here ---------- */
   function renderTplCard() {
     var card = $('badgeTplCard');
     if (!card) return;
-    if (!cur || !isOwnerHere) { card.style.display = 'none'; return; }
+    if (!cur || !canEditTpl()) { card.style.display = 'none'; return; }
     card.style.display = 'block';
     $('btWpName').textContent = cur.est;
     var t = tplEff();
@@ -1451,17 +1513,23 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       $('btEmpno').checked = !!t.empno;
       $('btOrg').checked = !!t.org;
       $('btQr').checked = !!t.qr;
+      $('btCname').value = (tpl && typeof tpl.cname === 'string') ? tpl.cname : '';
+      $('btCline').value = (tpl && typeof tpl.cline === 'string') ? tpl.cline : '';
+      $('btCpos').checked = !!t.cpos;
+      $('btCdept').checked = !!t.cdept;
+      $('btCemp').checked = !!t.cemp;
+      $('btCqr').checked = !!t.cqr;
     }
     $('btLogo').disabled = !bizLogo;
     $('btLogoNote').textContent = bizLogo
-      ? 'The logo from your business settings, at the top of the badge.'
-      : 'No logo on file for this business — the badge uses the logo from your business settings once one stands there.';
+      ? 'The logo from your business settings, at the top of the badge and the ID card.'
+      : 'No logo on file for this business — the badge and the ID card use the logo from your business settings once one stands there.';
   }
   function saveTpl(reset) {
     var st = $('btStatus');
-    if (!cur || !isOwnerHere) {
+    if (!cur || !canEditTpl()) {
       /* the write path itself refuses — a hidden card is not the lock, this is */
-      if (st) st.textContent = 'Only the owner of this business can change its badge template.';
+      if (st) st.textContent = 'Only the owner or a manager of this business can change its badge template.';
       return;
     }
     var rec;
@@ -1476,7 +1544,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
         role: $('btRole').checked ? 1 : 0,
         empno: $('btEmpno').checked ? 1 : 0,
         org: $('btOrg').checked ? 1 : 0,
-        qr: $('btQr').checked ? 1 : 0
+        qr: $('btQr').checked ? 1 : 0,
+        cname: trim($('btCname').value).slice(0, 48),
+        cline: trim($('btCline').value).slice(0, 64),
+        cpos: $('btCpos').checked ? 1 : 0,
+        cdept: $('btCdept').checked ? 1 : 0,
+        cemp: $('btCemp').checked ? 1 : 0,
+        cqr: $('btCqr').checked ? 1 : 0
       };
     }
     rec.by = myName;
@@ -1490,7 +1564,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       renderTplCard();
     });
   }
-  ['btSub', 'btLogo', 'btPhoto', 'btRole', 'btEmpno', 'btOrg', 'btQr'].forEach(function (id) {
+  ['btSub', 'btLogo', 'btPhoto', 'btRole', 'btEmpno', 'btOrg', 'btQr', 'btCname', 'btCline', 'btCpos', 'btCdept', 'btCemp', 'btCqr'].forEach(function (id) {
     var el = $(id);
     if (el) { el.addEventListener('input', function () { btDirty = true; }); el.addEventListener('change', function () { btDirty = true; }); }
   });
