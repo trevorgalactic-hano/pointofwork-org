@@ -422,7 +422,7 @@ function fetchRoom(room, limit) {
    Anything open → the sign-out is REFUSED, the session stands, no
    clock word is written, and the line under the button names what
    is open and where. Nothing open → any open shift of theirs
-   (today's clock: records, the CLOCKGATE fold — a closed word for
+   (every open clock: record of theirs, whatever day the shift started — the CLOCKGATE fold — a closed word for
    a shift is always final) is clocked out FIRST, in the dashboard's
    own record shape, and only when that write lands does the page's
    own sign-out run. A check that cannot be read refuses with a
@@ -605,10 +605,14 @@ function fetchRoom(room, limit) {
     return o;
   }
   function foldClock(rows, seat) {
-    var today = todayKey(), latest = {}, closed = {}, fixByKey = {}, baseByKey = {};
+    /* EVERY open shift of theirs, whatever day it started (Trevor,
+       Dec 23, 2026: "When they log out it should clock them out" —
+       a shift left open from yesterday is still clocked in today,
+       so the gate must see it and close it on sign-out). */
+    var latest = {}, closed = {}, fixByKey = {}, baseByKey = {};
     (rows || []).forEach(function (r) {
       var c = parseClock(r.body);
-      if (!c || c.day !== today) return;
+      if (!c) return;
       if (!sameName(c.hero, seat.hero)) return;
       var key = String(c.hero) + '|' + c.sid;
       if (!latest[key]) latest[key] = c;
@@ -616,17 +620,16 @@ function fetchRoom(room, limit) {
       if (!baseByKey[key] || c.in < baseByKey[key].in) baseByKey[key] = { in: c.in, day: c.day };
       if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
     });
-    var openShift = null;
+    var openShifts = [];
     Object.keys(latest).forEach(function (key) {
-      if (openShift) return;
       var c = latest[key];
       if (closed[key] || c.out != null) return;
       var rec = { hero: c.hero, day: c.day, in: c.in, sid: c.sid };
       var w = fixByKey[key] || baseByKey[key];
       if (w) { rec.in = w.in; if (typeof w.day === 'string') rec.day = w.day; }
-      openShift = rec;
+      openShifts.push(rec);
     });
-    return openShift;
+    return openShifts;
   }
 
   /* ---------- rooms: this device's kits first, the book's own discovery second ---------- */
@@ -699,7 +702,7 @@ function fetchRoom(room, limit) {
             if (x.tasks) bits.push(x.tasks + (x.tasks === 1 ? ' task' : ' tasks') + ' not done or signed off');
             parts.push('at ' + (x.seat.entity || x.seat.slug) + ': ' + bits.join(', '));
           }
-          if (x.openShift) shifts.push({ room: x.room, seat: x.seat, shift: x.openShift });
+          (x.openShift || []).forEach(function (sh) { shifts.push({ room: x.room, seat: x.seat, shift: sh }); });
         });
         if (parts.length) {
           say("You can't sign out yet — " + parts.join(' · ') + '. Close them out first, then sign out.');
