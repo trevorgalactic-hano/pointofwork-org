@@ -138,7 +138,30 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
   if(KIDS_PAGE||band==='u13') engage();
 })();
 </script>
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<script>
+/* POW in-app detection (Trevor, Dec 23, 2026): inside the POW app the
+   top banner stages below the phone status bar and the wordmark is
+   not a full-screen click. Signals: the Capacitor bridge the app
+   injects, its iOS message handler, an installed home-screen app,
+   or the app launcher's powapp stamp. */
+(function(){
+  function mark(){
+    try{
+      if(window.Capacitor || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bridge) || navigator.standalone || /[?&]powapp=/.test(location.search)){
+        document.documentElement.classList.add('pow-inapp');
+        return true;
+      }
+    }catch(e){}
+    return false;
+  }
+  if(!mark()){
+    document.addEventListener('DOMContentLoaded', mark);
+    window.addEventListener('load', mark);
+    setTimeout(mark, 600);
+  }
+})();
+</script>
 <meta name="theme-color" content="#000000">
 <title>Your Receipt 🧾 · POW</title>
 <meta name="description" content="Your Receipt — the customer side of POW POS. Find your sale, put your name on the receipt, and send it by phone, by email, or on paper. POW — the Point of Work system by INSPIRE, created by Totally New Technologies.">
@@ -209,7 +232,12 @@ input[type=text]:focus,input[type=tel]:focus,input[type=email]:focus,input[type=
    the OS top bar (⌂ OS door + live clock · POINT OF WORK · the POW wordmark,
    which takes the screen full screen), the OS tile panels, the OS palette.
    Values are POW OS's own, lifted from /POW/OS. */
-header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+header.bar{position:sticky;top:0;z-index:50;background:#000;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:calc(.55rem + env(safe-area-inset-top, 0px)) 0 .55rem}
+html.pow-inapp #getAppPill{display:none}
+/* In the app it is already full screen (Trevor, Dec 23, 2026): the wordmark
+   just says POW, and it is no longer a full-screen click. */
+html.pow-inapp .pow-mark{cursor:default;pointer-events:none}
+html.pow-inapp .pow-mark:hover{border-color:var(--line2)}
 .bar-os{flex:0 0 auto;color:var(--ink);text-decoration:none;border:1px solid var(--line);border-radius:999px;padding:.3rem .75rem;font-size:.85rem;font-weight:700;white-space:nowrap;line-height:1.2}
 .bar-os:hover{border-color:#fff}
 .bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
@@ -239,14 +267,14 @@ html.light .salrow.on{background:rgba(0,0,0,.06)}
 html.light .salrow .snum{color:#000000}
 html.light .chip.st-done{color:#000000}
 html.light #rcPaper{background:#000000;color:#ffffff}
-html.light header.bar{background:#ffffff}
+html.light header.bar{background:#ffffff;padding-top:env(safe-area-inset-top, 0px)}
 html.light.pow-fs body{background:#ffffff}
 .pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
 .pow-theme-btn:active{opacity:.65}
 .pow-theme-btn + .pow-mark{margin-left:0}
-.pow-theme-btn.pow-theme-fixed{position:fixed;top:14px;right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+.pow-theme-btn.pow-theme-fixed{position:fixed;top:calc(14px + env(safe-area-inset-top, 0px));right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
-.pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+.pow-theme-btn.pow-theme-corner{position:fixed;top:calc(14px + env(safe-area-inset-top, 0px));right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
 </head>
@@ -271,7 +299,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="bar-mid">POINT OF WORK</div>
     <button class="pow-mark" id="powMark" type="button" aria-pressed="false" aria-label="POW — Point of Work — full screen" title="POW — full screen">
       <span class="pm-big">POW</span>
-      <span class="pm-small">POINT OF WORK</span>
     </button>
   </header>
   <header class="top">
@@ -785,9 +812,12 @@ function fetchRoom(room, limit) {
   var rootEl = document.documentElement;
   var mark = document.getElementById('powMark');
   function fsOn() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
-  function setPressed() { if (mark) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  function setPressed() { if (mark && !rootEl.classList.contains('pow-inapp')) mark.setAttribute('aria-pressed', (fsOn() || rootEl.classList.contains('pow-fs')) ? 'true' : 'false'); }
+  function settleMark() { if (mark && rootEl.classList.contains('pow-inapp')) { mark.setAttribute('tabindex', '-1'); mark.setAttribute('aria-label', 'POW \u2014 Point of Work'); mark.removeAttribute('title'); mark.removeAttribute('aria-pressed'); } }
+  settleMark(); document.addEventListener('DOMContentLoaded', settleMark); window.addEventListener('load', settleMark); setTimeout(settleMark, 700);
   if (mark) {
     mark.addEventListener('click', function () {
+    if (rootEl.classList.contains('pow-inapp')) return; /* already full screen in the app */
       if (fsOn()) {
         var ex = document.exitFullscreen || document.webkitExitFullscreen;
         if (ex) { try { ex.call(document); } catch (e) {} }
