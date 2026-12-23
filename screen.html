@@ -389,10 +389,17 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
     <div class="card" id="scrSelectView">
       <h2>🎯 Pick your station</h2>
       <p class="fineprint" style="margin-top:0">This screen works one station on the line. Tap your station — its board opens, and this screen remembers it for next time.</p>
+      <!-- POW-SCRASSIGN-START · 📌 Station-screen assignment notes (Trevor's order, Dec 22, 2026) — removing this block restores the base -->
+      <p class="fineprint" id="scrAssignOrphan" style="display:none;color:var(--gold);font-weight:700">📌 This screen's station is no longer on the line — ask a manager to reassign it.</p>
+      <p class="fineprint" id="scrAssignLockNote" style="display:none">📌 This screen is <b style="color:var(--ink)" id="scrAssignLockStation"></b> — assigned by an owner or manager. It opens on that station, and only an owner or manager can release it.</p>
+      <!-- POW-SCRASSIGN-END -->
       <div id="scrStationList"><p class="empty">Your workplace's stations land here.</p></div>
     </div>
     <div id="scrBoardWrap" style="display:none">
     <div class="scrbackrow"><button class="btn small ghost" id="scrStationsBtn" type="button">← Stations</button></div>
+    <!-- POW-SCRASSIGN-START · 📌 The dedicated screen's release, one tap from its own board (Trevor's order, Dec 22, 2026) — removing this block restores the base -->
+    <div class="scrbackrow" id="scrAssignBoardRow" style="display:none;margin-top:.4rem"><button class="btn small ghost" id="scrAssignBoardRelease" type="button">📌 This screen is a station — release it</button> <span class="statusline" id="scrAssignBoardStatus"></span></div>
+    <!-- POW-SCRASSIGN-END -->
     <div class="boardhead">
       <span class="bstation" id="scrBoardStation">—</span>
       <span class="baction" id="scrBoardAction"></span>
@@ -497,6 +504,33 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
         </div>
         <p class="fineprint" id="scrRegLine" style="margin:.3rem 0 0"></p>
         <div class="statusline" id="scrSetupStatus"></div>
+        <!-- POW-SCRASSIGN-START · 📌 Station-screen assignment (Trevor's order, Dec 22, 2026) — removing this block and the POW-SCRASSIGN script block restores the base -->
+        <div id="scrAssignCard" style="display:none;border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem">
+          <h3 style="color:#fff;margin:.1em 0 .4em;font-size:1.05rem">📌 Make this screen a station</h3>
+          <p class="fineprint" style="margin-top:0">Owners and managers only. Assign this screen to one station and it <b style="color:var(--ink)">is</b> that station for the whole workplace: it opens straight onto that station's board, stays there through reloads and sign-outs, and only an owner or manager can release it. The assignment is written into the workplace's own record, so every lead can see it below.</p>
+          <div id="scrAssignForm">
+            <div class="fld">
+              <label for="scrAssignStation"><b>Station</b> — the station this screen becomes</label>
+              <select id="scrAssignStation"></select>
+            </div>
+            <div class="fld">
+              <label for="scrAssignLabel"><b>Screen label</b> — the name the crew knows this screen by (optional)</label>
+              <input type="text" id="scrAssignLabel" maxlength="40" placeholder="e.g. Kitchen Tablet" autocomplete="off">
+            </div>
+            <button class="btn small" id="scrAssignBtn" type="button">📌 Assign this screen</button>
+          </div>
+          <div id="scrAssignMine" style="display:none">
+            <p class="fineprint" id="scrAssignMineLine" style="margin-top:0"></p>
+            <button class="btn small ghost" id="scrAssignReleaseBtn" type="button">Release this screen</button>
+          </div>
+          <div class="statusline" id="scrAssignStatus"></div>
+        </div>
+        <div id="scrAssignListCard" style="display:none;border-top:1px solid var(--line);margin-top:1rem;padding-top:1rem">
+          <h3 style="color:#fff;margin:.1em 0 .4em;font-size:1.05rem">📺 Station screens at this workplace</h3>
+          <p class="fineprint" style="margin-top:0">Every screen an owner or manager has assigned at this workplace, folded from the workplace's own record. Release one and it goes back to picking its station like any other screen — on its next check of the record, no reinstall, no fuss.</p>
+          <div id="scrAssignList"><p class="empty">No screens assigned yet.</p></div>
+        </div>
+        <!-- POW-SCRASSIGN-END -->
       </div>
     </div>
 
@@ -875,6 +909,7 @@ function fetchRoom(room, limit) {
       cfg.room = ordersRoom(cur); cfg.station = homeStation; cfg.picked = true; saveCfg(cfg);
       registeredKey = ''; /* force a fresh registration at the new station */
     }
+    saApplyAssignment();   /* POW-SCRASSIGN hook — the standing assignment outranks the pick and Control's word while it stands */
     /* the Kitchen door's word: a ?station= link opens that station's
        board (a pick, remembered like a tap on the picker); ?station=all
        opens the whole line. Honored once per workplace. */
@@ -892,6 +927,7 @@ function fetchRoom(room, limit) {
     if (!manageDirty) renderManage();
     dailyOnRoom();
     renderMagic();
+    saRender();   /* POW-SCRASSIGN hook — the assignment card, the list, the notes */
   }
 
   /* the screen: record — latest per id wins on the Control registry */
@@ -906,6 +942,306 @@ function fetchRoom(room, limit) {
     insertMsg(room, 'screen:' + JSON.stringify(rec), function () {});
   }
 
+  /* ================= 📌 POW-SCRASSIGN — STATION-SCREEN ASSIGNMENT (Trevor's order, Dec 22, 2026) =================
+     "Assign a screen a station as a manager or owner and allow the screen
+     to just be that station for the organization." An owner or manager of
+     the ACTIVE workplace assigns THIS screen (the device in hand) to one
+     station on the workplace's own line. From then on the screen boots
+     straight onto that station's board and just IS that station — through
+     reloads and sign-outs (sign-out clears powSessionV1 only; the stance
+     below is a device key) — until a lead releases it.
+     THE RECORD: screenstation:{v:1, id, deviceId, act:'assign'|'release',
+     station, sidx, label, by, at} in the workplace's orders room —
+     append-only; the fold takes the latest record per deviceId, so an
+     assignment stands until a release record stands after it. deviceId is
+     this device's own screen id (powScreenV1's cfg.id — minted once per
+     device and kept). THE STANCE: localStorage powScreenStationV1
+     {room, slug, station, sidx, label, deviceId, by, at} — the device's
+     fast local copy; the room fold is the truth and re-syncs it on every
+     applyRoom (the page's realtime + 20-second poll are the watcher, and
+     a storage event covers another tab of the same device). The
+     assignment OUTRANKS the ordinary station pick and Control's
+     screen-set on this device while it stands; picks are locked with a
+     plain note. Per-workplace by construction: the fold reads only the
+     active workplace's room, and the stance names its one room — a
+     screen assigned at one business carries nothing of it into another.
+     FALLBACK: an assignment whose station leaves the line falls back to
+     the station picker with a plain note; the stance stands harmless
+     until a lead reassigns or releases the screen. Removing this block
+     and the POW-SCRASSIGN hooks restores the base page. */
+  var SA_KEY = 'powScreenStationV1';
+  var saFold = {};          /* deviceId -> latest screenstation: record in the active room */
+  var saNames = {};         /* deviceId -> latest screen: registration (its registry name) */
+  var saMine = null;        /* this device's standing assignment for the active room, or null */
+  var saMyLatest = null;    /* this device's latest screenstation: record of either act */
+  var saOrphan = false;     /* an assignment stands but its station is no longer on the line */
+  var saWasActive = false;  /* this session has applied saMine (watches the release transition) */
+  var saRole = null;        /* the signed-in member's role at the active workplace; null = unread */
+  var saRoleRoom = '', saRolePending = false;
+  var saLineSig = '';       /* the station-line signature the assign <select> was built from */
+  var saBusy = false;
+
+  function saParseAssign(body) {
+    if (String(body || '').indexOf('screenstation:') !== 0) return null;
+    var o = null;
+    try { o = JSON.parse(String(body).slice(14)); } catch (e) { return null; }
+    if (!o || !o.deviceId || (o.act !== 'assign' && o.act !== 'release')) return null;
+    if (o.act === 'assign' && typeof o.station !== 'string') return null;
+    return o;
+  }
+  function saParseScreenReg(body) {
+    if (String(body || '').indexOf('screen:') !== 0) return null;
+    var o = null;
+    try { o = JSON.parse(String(body).slice(7)); } catch (e) { return null; }
+    return (o && o.id) ? o : null;
+  }
+  function saParseLogin(body) {   /* the pow:logins shape, the shift-change layer's own parser */
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    var o = null;
+    try { o = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    if (!o || !o.uid) return null;
+    return { uid: String(o.uid), hero: String(o.hero || ''), role: String(o.role || 'employee'), entitySlug: String(o.entitySlug || '') };
+  }
+  function saLoadStance() {
+    try { var s = JSON.parse(localStorage.getItem(SA_KEY) || 'null'); return (s && typeof s === 'object' && s.room && s.deviceId) ? s : null; } catch (e) { return null; }
+  }
+  function saSaveStance(o) { try { localStorage.setItem(SA_KEY, JSON.stringify(o)); } catch (e) {} }
+  function saClearStance() { try { localStorage.removeItem(SA_KEY); } catch (e) {} }
+  function saLockActive() { return !!(cur && saMine && saMine._room === ordersRoom(cur) && !saOrphan); }
+  function saStatus(t) { var n = $('scrAssignStatus'); if (n) n.textContent = t || ''; }
+  function saLockNote() {
+    var n = $('scrSetupStatus');
+    if (n && saMine) n.textContent = '📌 This screen is assigned to ' + saMine.station + ' — only an owner or manager can release it (📌 Make this screen a station, in 🏢 Set up this screen).';
+  }
+
+  /* ---------- the fold: the active room's word on every screen ---------- */
+  function saFoldRoom() {
+    saFold = {}; saNames = {};
+    var i, r;
+    for (i = 0; i < roomRows.length; i++) {           /* newest first: the first word per device wins */
+      r = saParseAssign(roomRows[i].body);
+      if (r && !saFold[r.deviceId]) saFold[r.deviceId] = r;
+    }
+    for (i = 0; i < roomRows.length; i++) {
+      r = saParseScreenReg(roomRows[i].body);
+      if (r && !saNames[r.id]) saNames[r.id] = r;
+    }
+    saMyLatest = saFold[cfg.id] || null;
+    saMine = (saMyLatest && saMyLatest.act === 'assign') ? saMyLatest : null;
+    if (saMine) saMine._room = ordersRoom(cur);
+  }
+
+  /* ---------- applying the fold (the applyRoom hook, after Control's word) ---------- */
+  function saApplyAssignment() {
+    if (!cur) { saMine = null; saMyLatest = null; saOrphan = false; return; }
+    saFoldRoom();
+    var room = ordersRoom(cur);
+    var stance = saLoadStance();
+    if (saMine) {
+      saOrphan = stationIndex(saMine.station) < 0;
+      if (!saOrphan) {
+        var changed = !(cfg.room === room && cfg.station === saMine.station && cfg.picked);
+        homeStation = saMine.station;
+        viewStation = '';
+        allView = false;
+        if (changed) { cfg.room = room; cfg.station = saMine.station; cfg.picked = true; saveCfg(cfg); registeredKey = ''; }
+        var want = { room: room, slug: slug(cur.channel || ''), station: saMine.station, sidx: stationIndex(saMine.station), label: saMine.label || '', deviceId: cfg.id, by: saMine.by || '', at: saMine.at || '' };
+        if (!stance || stance.room !== want.room || stance.station !== want.station || stance.deviceId !== want.deviceId || stance.label !== want.label) saSaveStance(want);
+        if (!saWasActive && viewDecided && scrView === 'select') showBoard();
+        saWasActive = true;
+      } else if (saWasActive && viewDecided && scrView === 'board') {
+        showSelect();   /* the station left the line mid-session: fall back to the picker + the note */
+      }
+      return;
+    }
+    /* no assignment stands for this device in this room */
+    saOrphan = false;
+    if (saMyLatest && saMyLatest.act === 'release') {
+      /* the room's explicit word — the watcher honors it: the stance clears.
+         Mere silence (the record scrolled out of the read window) never
+         unassigns a screen: the owner's standing word stands. */
+      if (stance && stance.room === room && stance.deviceId === cfg.id) saClearStance();
+      if (saWasActive) {
+        saWasActive = false;
+        if (cfg.room === room && cfg.picked) { cfg.picked = false; saveCfg(cfg); }
+        if (viewDecided && scrView === 'board') showSelect();
+        var n = $('scrSetupStatus');
+        if (n) n.textContent = '📌 This screen was released — it is a regular screen again. Pick any station.';
+      }
+    }
+  }
+
+  /* ---------- the role: the seat at THIS workplace, folded from pow:logins ---------- */
+  function saRefreshRole() {
+    if (!cur || !me) return;
+    var room = ordersRoom(cur);
+    if (saRoleRoom === room && (saRole !== null || saRolePending)) return;
+    saRoleRoom = room; saRolePending = true;
+    var wants = [slug(cur.est || ''), slug(cur.channel || '')];
+    fetchRoom('pow:logins', 800).then(function (rows) {
+      saRolePending = false;
+      if (!cur || ordersRoom(cur) !== room) { saRefreshRole(); return; }   /* the workplace moved while reading */
+      var role = '', any = '';
+      (rows || []).forEach(function (row) {
+        var L = saParseLogin(row && row.body);
+        if (!L || String(L.uid) !== String(me.id)) return;
+        if (wants.indexOf(L.entitySlug) >= 0 && !role) role = L.role;
+        if (!any) any = L.role;
+      });
+      saRole = role || any || 'employee';
+      saRender();
+    }, function () { saRolePending = false; if (cur && ordersRoom(cur) === room) { saRole = 'employee'; saRender(); } });
+  }
+  function saDecider() { return saRole === 'owner' || saRole === 'manager'; }
+
+  /* ---------- the writes: assign + release (append-only, the room is the record) ---------- */
+  function saDoAssign() {
+    if (saBusy || !cur) return;
+    if (saRole === null) { saRefreshRole(); saStatus('Checking your seat…'); return; }
+    if (!saDecider()) { saStatus('Only an owner or manager of this workplace can assign a screen.'); return; }
+    var sel = $('scrAssignStation');
+    var station = sel ? sel.value : '';
+    if (stationIndex(station) < 0) { saStatus('Pick a station on the line first.'); return; }
+    var label = trim($('scrAssignLabel').value).slice(0, 40) || trim(cfg.name).slice(0, 40) || (station + ' Tablet');
+    saBusy = true; saStatus('Assigning this screen…');
+    var rec = { v: 1, id: 'ssa' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), deviceId: cfg.id, act: 'assign', station: station, sidx: stationIndex(station), label: label, by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'screenstation:' + JSON.stringify(rec), function (row) {
+      saBusy = false;
+      if (!row) { saStatus('The assignment could not be written — check the connection and try again.'); return; }
+      saSaveStance({ room: ordersRoom(cur), slug: slug(cur.channel || ''), station: station, sidx: rec.sidx, label: label, deviceId: cfg.id, by: myName, at: rec.at });
+      saStatus('📌 This screen is now ' + station + '.');
+      loadRoom();
+    });
+  }
+  function saDoRelease(deviceId) {
+    if (saBusy || !cur) return;
+    var boardNote = $('scrAssignBoardStatus');
+    if (saRole === null) { saRefreshRole(); if (boardNote) boardNote.textContent = 'Checking your seat…'; saStatus('Checking your seat…'); return; }
+    if (!saDecider()) {
+      saStatus('Only an owner or manager of this workplace can release a screen.');
+      if (boardNote) boardNote.textContent = 'Only an owner or manager signed in on this screen can release it.';
+      return;
+    }
+    var room = ordersRoom(cur);
+    saBusy = true; saStatus('Releasing…');
+    var rec = { v: 1, id: 'ssr' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7), deviceId: deviceId, act: 'release', by: myName, at: new Date().toISOString() };
+    insertMsg(room, 'screenstation:' + JSON.stringify(rec), function (row) {
+      saBusy = false;
+      if (!row) { saStatus('The release could not be written — check the connection and try again.'); return; }
+      if (boardNote) boardNote.textContent = '';
+      if (deviceId === cfg.id) {
+        saClearStance();
+        saWasActive = false;
+        if (cfg.room === room && cfg.picked) { cfg.picked = false; saveCfg(cfg); }
+        if (viewDecided) showSelect();
+        saStatus('Released — this screen picks its station like any other screen.');
+      } else {
+        saStatus('Released — that screen returns to the picker on its next check.');
+      }
+      loadRoom();
+    });
+  }
+
+  /* ---------- rendering: the card, the standing banner, the list, the notes ---------- */
+  function saRender() {
+    var card = $('scrAssignCard'), listCard = $('scrAssignListCard');
+    if (!card || !listCard) return;
+    saRefreshRole();
+    var orphan = $('scrAssignOrphan'), lock = $('scrAssignLockNote'), lockSt = $('scrAssignLockStation');
+    if (orphan) orphan.style.display = (cur && saMine && saOrphan) ? '' : 'none';
+    if (lock) lock.style.display = (cur && saMine && !saOrphan) ? '' : 'none';
+    if (lockSt && saMine) lockSt.textContent = saMine.station;
+    var brow = $('scrAssignBoardRow'), brel = $('scrAssignBoardRelease');
+    if (brow) brow.style.display = (cur && saMine && !saOrphan) ? '' : 'none';
+    if (brel && saMine) brel.textContent = '📌 This screen is ' + saMine.station + ' — release it';
+    var decider = saDecider();
+    card.style.display = (cur && decider) ? '' : 'none';
+    listCard.style.display = (cur && decider) ? '' : 'none';
+    if (!cur || !decider) return;
+    /* the standing assignment on THIS screen */
+    var form = $('scrAssignForm'), mine = $('scrAssignMine'), mineLine = $('scrAssignMineLine');
+    if (saMine) {
+      form.style.display = 'none';
+      mine.style.display = '';
+      mineLine.innerHTML = '📌 This screen is <b style="color:var(--ink)">' + esc(saMine.station) + '</b>' +
+        (saMine.label ? ' — “' + esc(saMine.label) + '”' : '') +
+        '<br>Assigned by ' + esc(saMine.by || 'a lead') + (saMine.at ? ' · ' + esc(fmtWhen(saMine.at)) : '') +
+        (saOrphan ? '<br><span style="color:var(--gold);font-weight:700">That station is no longer on the line — release this screen, or put the station back, to set it right.</span>' : '');
+    } else {
+      mine.style.display = 'none';
+      form.style.display = '';
+      var sel = $('scrAssignStation');
+      var sig = stations.map(function (s) { return s.name; }).join('|');
+      if (sel && sig !== saLineSig) {
+        saLineSig = sig;
+        var keep = sel.value;
+        sel.innerHTML = '';
+        stations.forEach(function (s) {
+          var o = document.createElement('option');
+          o.value = s.name; o.textContent = s.name + (s.action ? ' — ' + s.action : '');
+          sel.appendChild(o);
+        });
+        if (stationIndex(keep) >= 0) sel.value = keep;
+        else if (stationIndex(homeStation) >= 0) sel.value = homeStation;
+      }
+      var lab = $('scrAssignLabel');
+      if (lab && sel) lab.placeholder = 'e.g. ' + (sel.value || 'Kitchen') + ' Tablet';
+    }
+    /* the workplace's station screens, folded from the record */
+    var list = $('scrAssignList');
+    list.innerHTML = '';
+    var ids = Object.keys(saFold).filter(function (id) { return saFold[id].act === 'assign'; });
+    ids.sort(function (a, b) { return String(saFold[a].label || '').localeCompare(String(saFold[b].label || '')); });
+    if (!ids.length) { list.innerHTML = '<p class="empty">No screens assigned yet.</p>'; return; }
+    ids.forEach(function (id) {
+      var a = saFold[id], reg = saNames[id];
+      var name = a.label || (reg && reg.name) || ('Screen ' + id.slice(-4));
+      var row = document.createElement('div');
+      row.style.cssText = 'display:flex;flex-wrap:wrap;align-items:center;gap:.6rem;padding:.55rem 0;border-bottom:1px solid var(--line)';
+      var tx = document.createElement('span');
+      tx.style.flex = '1';
+      tx.innerHTML = '📺 <b style="color:var(--ink)">' + esc(name) + '</b> — ' + esc(a.station) +
+        (id === cfg.id ? ' <span class="mono">(this screen)</span>' : '') +
+        '<br><span class="fineprint">Assigned by ' + esc(a.by || 'a lead') + (a.at ? ' · ' + esc(fmtWhen(a.at)) : '') + '</span>';
+      row.appendChild(tx);
+      var rb = document.createElement('button');
+      rb.type = 'button';
+      rb.className = 'btn small ghost';
+      rb.textContent = 'Release';
+      rb.addEventListener('click', function () { saDoRelease(id); });
+      row.appendChild(rb);
+      list.appendChild(row);
+    });
+  }
+
+  /* picks are locked while an assignment stands: the setup row and the
+     station list answer to the assignment, not to a tap (capture phase,
+     so the note lands before the pick's own handler; pickStation itself
+     is guarded too, for the ?station= door) */
+  document.addEventListener('click', function (ev) {
+    if (!saLockActive()) return;
+    var t = ev.target;
+    while (t && t !== document.body) {
+      if (t.id === 'scrPickRow' || t.id === 'scrStationList') { ev.preventDefault(); ev.stopPropagation(); saLockNote(); return; }
+      t = t.parentNode;
+    }
+  }, true);
+
+  /* another tab of this same device released the screen: follow it */
+  window.addEventListener('storage', function (ev) {
+    if (!ev || ev.key !== SA_KEY) return;
+    if (!saLoadStance() && saWasActive) {
+      saWasActive = false; saMine = null; saMyLatest = null;
+      if (cfg.picked) { cfg.picked = false; saveCfg(cfg); }
+      if (viewDecided && scrView === 'board') showSelect();
+      renderSetup(); renderStrip(); renderBoard(); renderSelect(); saRender();
+    } else if (saLoadStance()) { loadRoom(); }
+  });
+
+  var saBtn = $('scrAssignBtn'); if (saBtn) saBtn.addEventListener('click', saDoAssign);
+  var saRel = $('scrAssignReleaseBtn'); if (saRel) saRel.addEventListener('click', function () { saDoRelease(cfg.id); });
+  var saBRel = $('scrAssignBoardRelease'); if (saBRel) saBRel.addEventListener('click', function () { saDoRelease(cfg.id); });
+  /* ================= 📌 POW-SCRASSIGN END ================= */
   /* ---------- workplace ---------- */
   function renderWorkplace() {
     var sel = $('scrSelect');
@@ -1061,6 +1397,7 @@ function fetchRoom(room, limit) {
     });
   }
   function pickStation(name) {
+    if (saLockActive()) { saLockNote(); return; }   /* POW-SCRASSIGN hook — an assignment outranks the ordinary pick */
     if (stationIndex(name) < 0) return;
     homeStation = name;
     viewStation = '';
@@ -1080,6 +1417,7 @@ function fetchRoom(room, limit) {
     if (bw) bw.style.display = scrView === 'board' ? '' : 'none';
   }
   function decideView() {
+    if (saOrphan) { viewDecided = true; scrView = 'select'; }   /* POW-SCRASSIGN hook — the station left the line: the picker + the note */
     if (!viewDecided) {
       viewDecided = true;
       scrView = (cfg.picked && cfg.room === ordersRoom(cur) && stationIndex(cfg.station) >= 0) ? 'board' : 'select';
