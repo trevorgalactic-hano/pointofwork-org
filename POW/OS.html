@@ -2,7 +2,30 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+<script>
+/* POW in-app detection (Trevor, Dec 23, 2026): inside the POW app the
+   top banner stages below the phone status bar and the wordmark is
+   not a full-screen click. Signals: the Capacitor bridge the app
+   injects, its iOS message handler, an installed home-screen app,
+   or the app launcher's powapp stamp. */
+(function(){
+  function mark(){
+    try{
+      if(window.Capacitor || (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bridge) || navigator.standalone || /[?&]powapp=/.test(location.search)){
+        document.documentElement.classList.add('pow-inapp');
+        return true;
+      }
+    }catch(e){}
+    return false;
+  }
+  if(!mark()){
+    document.addEventListener('DOMContentLoaded', mark);
+    window.addEventListener('load', mark);
+    setTimeout(mark, 600);
+  }
+})();
+</script>
 <meta name="theme-color" content="#000000">
 <title>POW OS — Point of Work</title>
 <meta name="description" content="POW OS — the minimal operating system of the Point of Work system, by INSPIRE, created by Totally New Technologies. For corporations and small businesses: establish your business on a membership, and every POW app stands on one desktop.">
@@ -48,7 +71,12 @@ body{background:var(--bg);color:var(--ink);font-family:-apple-system,BlinkMacSys
 a{color:var(--ink)}
 .wrap{max-width:1060px;margin:0 auto;padding:0 1rem 3rem}
 /* ===== top bar ===== */
-header.bar{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:.55rem 0}
+header.bar{position:sticky;top:0;z-index:50;background:var(--bg);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:1rem;padding:calc(.55rem + env(safe-area-inset-top, 0px)) 0 .55rem}
+html.pow-inapp #getAppPill{display:none}
+/* In the app it is already full screen (Trevor, Dec 23, 2026): the wordmark
+   just says POW, and it is no longer a full-screen click. */
+html.pow-inapp .pow-mark{cursor:default;pointer-events:none}
+html.pow-inapp .pow-mark:hover{border-color:var(--line2)}
 .bar-clock{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:1rem;color:var(--ink);min-width:7.5em}
 .bar-mid{flex:1;text-align:center;color:var(--dim);letter-spacing:.35em;font-size:.78rem;font-weight:700}
 .pow-mark{margin-left:auto;background:transparent;border:1px solid var(--line2);border-radius:10px;color:var(--ink);cursor:pointer;font:inherit;padding:.3rem .7rem .38rem;text-align:center;line-height:1.1}
@@ -426,9 +454,9 @@ html.light .lvlbadge{background:#000000;color:#ffffff}
 .pow-theme-btn{background:transparent;color:var(--ink);border:1px solid var(--line2);border-radius:10px;padding:.3rem .6rem;font:inherit;font-size:1.02rem;line-height:1.1;cursor:pointer;margin-left:auto;flex:0 0 auto}
 .pow-theme-btn:active{opacity:.65}
 .pow-theme-btn + .pow-mark{margin-left:0}
-.pow-theme-btn.pow-theme-fixed{position:fixed;top:14px;right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+.pow-theme-btn.pow-theme-fixed{position:fixed;top:calc(14px + env(safe-area-inset-top, 0px));right:124px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-fixed{background:#fff;color:#000;border-color:#000}
-.pow-theme-btn.pow-theme-corner{position:fixed;top:14px;right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
+.pow-theme-btn.pow-theme-corner{position:fixed;top:calc(14px + env(safe-area-inset-top, 0px));right:14px;z-index:2147483500;margin-left:0;background:#000;color:#fff;border:1px solid #fff;padding:.5rem .7rem;box-shadow:0 2px 14px rgba(0,0,0,.5)}
 html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-color:#000}
 </style>
 <style id="pow-task-css">
@@ -494,7 +522,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="bar-mid">POINT OF WORK</div>
     <button class="pow-mark" id="powMark" type="button" aria-label="POW — Point of Work — full screen" title="POW — full screen">
       <span class="pm-big">POW</span>
-      <span class="pm-small">POINT OF WORK</span>
     </button>
   </header>
 
@@ -2618,7 +2645,7 @@ label();
    Anything open → the sign-out is REFUSED, the session stands, no
    clock word is written, and the line under the button names what
    is open and where. Nothing open → any open shift of theirs
-   (today's clock: records, the CLOCKGATE fold — a closed word for
+   (every open clock: record of theirs, whatever day the shift started — the CLOCKGATE fold — a closed word for
    a shift is always final) is clocked out FIRST, in the dashboard's
    own record shape, and only when that write lands does the page's
    own sign-out run. A check that cannot be read refuses with a
@@ -2801,10 +2828,14 @@ label();
     return o;
   }
   function foldClock(rows, seat) {
-    var today = todayKey(), latest = {}, closed = {}, fixByKey = {}, baseByKey = {};
+    /* EVERY open shift of theirs, whatever day it started (Trevor,
+       Dec 23, 2026: "When they log out it should clock them out" —
+       a shift left open from yesterday is still clocked in today,
+       so the gate must see it and close it on sign-out). */
+    var latest = {}, closed = {}, fixByKey = {}, baseByKey = {};
     (rows || []).forEach(function (r) {
       var c = parseClock(r.body);
-      if (!c || c.day !== today) return;
+      if (!c) return;
       if (!sameName(c.hero, seat.hero)) return;
       var key = String(c.hero) + '|' + c.sid;
       if (!latest[key]) latest[key] = c;
@@ -2812,17 +2843,16 @@ label();
       if (!baseByKey[key] || c.in < baseByKey[key].in) baseByKey[key] = { in: c.in, day: c.day };
       if (c.edit && !fixByKey[key]) fixByKey[key] = { in: c.in, day: c.day };
     });
-    var openShift = null;
+    var openShifts = [];
     Object.keys(latest).forEach(function (key) {
-      if (openShift) return;
       var c = latest[key];
       if (closed[key] || c.out != null) return;
       var rec = { hero: c.hero, day: c.day, in: c.in, sid: c.sid };
       var w = fixByKey[key] || baseByKey[key];
       if (w) { rec.in = w.in; if (typeof w.day === 'string') rec.day = w.day; }
-      openShift = rec;
+      openShifts.push(rec);
     });
-    return openShift;
+    return openShifts;
   }
 
   /* ---------- rooms: this device's kits first, the book's own discovery second ---------- */
@@ -2895,7 +2925,7 @@ label();
             if (x.tasks) bits.push(x.tasks + (x.tasks === 1 ? ' task' : ' tasks') + ' not done or signed off');
             parts.push('at ' + (x.seat.entity || x.seat.slug) + ': ' + bits.join(', '));
           }
-          if (x.openShift) shifts.push({ room: x.room, seat: x.seat, shift: x.openShift });
+          (x.openShift || []).forEach(function (sh) { shifts.push({ room: x.room, seat: x.seat, shift: sh }); });
         });
         if (parts.length) {
           say("You can't sign out yet — " + parts.join(' · ') + '. Close them out first, then sign out.');
