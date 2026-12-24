@@ -8524,5 +8524,235 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
   };
 })();
 </script>
+<!-- POW-WT-KEEPALIVE-START · POW WALKIE-TALKIE KEEP-ALIVE 1.0 · Dec 24, 2026 — Trevor's order:
+     "make it so the walkie talkie works with the screen off or on to receive audio."
+     One additive block, identical on every page it rides. It changes NO channel routing,
+     NO push-to-talk behavior and NO other feature — it only keeps the RECEIVE side awake:
+       1. THE SILENT SESSION — once the member has tapped the page (browsers hold a page's
+          sound until it is touched) and their station is ON, a silent loop plays through a
+          small audio element that belongs to this block alone, and a Web Audio context is
+          held open and resumed whenever it slips. A page that is playing media is the last
+          page a phone puts to sleep, so a burst that lands with the screen dark still
+          reaches the radio's own player and plays. The comms layer's player and the
+          walkie-talkie page's own player are untouched and stay the only voices.
+       2. THE LOCK-SCREEN NAME — the Media Session carries "POW Walkie Talkie — listening
+          on <channel>" with playbackState kept honest (playing while listening, none when
+          the station is off), so the phone treats the page as the media player it is.
+       3. FAST RECOVERY — the moment the page is seen again, the network returns, or the
+          page is restored, the session is re-armed and the comms layer's own refresh is
+          called at once (window.powComms.refresh — its poll and held-page sweep), instead
+          of waiting for the layer's next 15-second poll to notice.
+       4. KEEP SCREEN ON — an optional switch, OFF by default and never forced, standing in
+          the walkie-talkie bubble (and under the channel name on /walkietalkie): while it
+          is on and the station is listening, the Screen Wake Lock API holds the display
+          awake. The system itself takes the lock back whenever the page is hidden; the
+          block asks for it again on return, only while the member's switch is on.
+     HONEST LIMITS, written down so nobody overclaims: on Android Chrome and on desktop
+     browsers the silent session keeps the page alive and receiving with the screen off.
+     On iPhone Safari a locked web page can still be paused by iOS after a while — no
+     website can fully remove that limit; the native POW app build is what removes it.
+     This block takes the website as far as the web platform allows, and no further. -->
+<style id="powWtKaStyle">
+#powWtKaRow{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:9px;border-top:1px solid rgba(127,127,127,.5);padding-top:7px;font-size:12.5px}
+#powWtKaBtn{background:none;border:1px solid currentColor;color:inherit;border-radius:999px;padding:4px 10px;font-family:inherit;font-size:11.5px;font-weight:700;cursor:pointer;white-space:nowrap}
+</style>
+<script id="powWtKaScript">
+(function () {
+  'use strict';
+  if (window.powWtKeepAlive) return;
+
+  var ST_KEY = 'powWtStationV1';     /* the comms layer's carried station: {room,label,tag,on,offSince,at} */
+  var WL_KEY = 'powWtWakeLockV1';    /* this block's own record of the member's switch: 'on' | 'off' */
+  var path = location.pathname.replace(/\/+$/, '');
+  var IS_WT = (path === '/walkietalkie');
+
+  /* a half-second of true silence (8 kHz mono WAV, zero samples), looped —
+     the page is playing media, and the media says nothing */
+  var SILENCE = 'data:audio/wav;base64,UklGRsQPAABXQVZFZm10IBAAAAABAAEAQB8AAEAfAAABAAgAZGF0YaAPAACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICA';
+
+  var kaAudio = null;        /* this block's own silent-session element — never the radio's player */
+  var kaCtx = null;          /* this block's own Web Audio context, held open while listening */
+  var kaOn = false;          /* the silent session is running */
+  var wakeLock = null;       /* the held Screen Wake Lock, while the member's switch earns one */
+  var wlWanted = false;      /* the member's switch: off by default, never forced */
+  var msLabel = null;        /* the channel label the lock screen currently carries */
+  try { wlWanted = localStorage.getItem(WL_KEY) === 'on'; } catch (e) {}
+
+  function station() {
+    try { var s = JSON.parse(localStorage.getItem(ST_KEY) || 'null'); return (s && s.room) ? s : null; } catch (e) { return null; }
+  }
+  function chanLabel() {
+    if (IS_WT) {
+      var n = document.getElementById('wtChName'), d = document.getElementById('wtChDisp');
+      var label = n ? String(n.textContent || '').replace(/\s*·\s*(your channel|guest channel)\s*$/, '').replace(/^\s+|\s+$/g, '') : '';
+      var tag = d ? String(d.textContent || '').replace(/^\s+|\s+$/g, '') : '';
+      if (label) return (tag ? tag + ' · ' : '') + label;
+    }
+    var s = station();
+    if (s) return (s.tag ? s.tag + ' · ' : '') + (s.label || 'your channel');
+    return 'your channel';
+  }
+  function listening() {
+    if (IS_WT) return true;   /* the radio page is on the air while it stands open */
+    var s = station();
+    return !!(s && s.on);
+  }
+
+  /* ================= the silent session ================= */
+  function ensureAudio() {
+    if (!kaAudio) {
+      kaAudio = new Audio();
+      kaAudio.src = SILENCE;
+      kaAudio.loop = true;
+      kaAudio.preload = 'auto';
+      kaAudio.setAttribute('playsinline', '');
+    }
+    if (!kaCtx) {
+      var AC = window.AudioContext || window.webkitAudioContext;
+      if (AC) { try { kaCtx = new AC(); } catch (e) {} }
+    }
+  }
+  function msUpdate(force) {
+    if (!('mediaSession' in navigator)) return;
+    try {
+      if (kaOn) {
+        var label = chanLabel();
+        if (force || label !== msLabel) {
+          navigator.mediaSession.metadata = new MediaMetadata({ title: 'POW Walkie Talkie — listening on ' + label, artist: 'Point of Work', album: 'Walkie Talkie' });
+          msLabel = label;
+        }
+        navigator.mediaSession.playbackState = 'playing';
+      } else {
+        navigator.mediaSession.playbackState = 'none';
+        if (msLabel !== null) { navigator.mediaSession.metadata = null; msLabel = null; }
+      }
+    } catch (e) {}
+  }
+  function start() {
+    ensureAudio();
+    if (kaAudio && kaAudio.paused) { try { var p = kaAudio.play(); if (p && p.catch) p.catch(function () {}); } catch (e) {} }
+    if (kaCtx && kaCtx.state === 'suspended') { try { kaCtx.resume(); } catch (e) {} }
+    kaOn = true;
+    msUpdate(false);
+    wlApply();
+  }
+  function stop() {
+    if (kaAudio && !kaAudio.paused) { try { kaAudio.pause(); } catch (e) {} }
+    kaOn = false;
+    msUpdate(false);
+    wlRelease();
+  }
+  function sync() {
+    if (listening()) { start(); } else if (kaOn) { stop(); }
+    paintToggle();
+  }
+
+  /* ================= keep screen on — the member's switch, never forced ================= */
+  function wlApply() {
+    if (!wlWanted || !kaOn || document.hidden) return;
+    if (!('wakeLock' in navigator) || !navigator.wakeLock || wakeLock) { paintToggle(); return; }
+    try {
+      navigator.wakeLock.request('screen').then(function (wl) {
+        wakeLock = wl;
+        wl.addEventListener('release', function () { wakeLock = null; paintToggle(); });
+        paintToggle();
+      }, function () { paintToggle(); });
+    } catch (e) {}
+  }
+  function wlRelease() {
+    if (wakeLock) { try { wakeLock.release(); } catch (e) {} wakeLock = null; }
+  }
+
+  /* ================= fast recovery — no waiting for the next poll ================= */
+  function recover() {
+    if (!listening()) { sync(); return; }
+    start();   /* silent loop playing again, audio context resumed, wake lock re-asked */
+    if (window.powComms && window.powComms.refresh) { try { window.powComms.refresh(); } catch (e) {} }
+  }
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) recover(); });
+  window.addEventListener('online', recover);
+  window.addEventListener('pageshow', recover);
+  window.addEventListener('focus', recover);
+
+  /* a page's sound is held until the page is touched — the first touch arms the session */
+  function gesture() { if (listening()) start(); }
+  document.addEventListener('pointerdown', gesture, true);
+  document.addEventListener('keydown', gesture, true);
+
+  /* ================= the switch row ================= */
+  function paintToggle() {
+    var b = document.getElementById('powWtKaBtn');
+    if (b) b.textContent = wlWanted ? '☀️ Screen: KEPT ON' : '🌙 Screen: MAY SLEEP';
+  }
+  function buildRow() {
+    var row = document.createElement('div');
+    row.id = 'powWtKaRow';
+    var lab = document.createElement('span');
+    lab.textContent = 'Keep screen on while listening';
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'powWtKaBtn';
+    btn.setAttribute('aria-label', 'Keep screen on while listening');
+    btn.addEventListener('click', function () {
+      wlWanted = !wlWanted;
+      try { localStorage.setItem(WL_KEY, wlWanted ? 'on' : 'off'); } catch (e) {}
+      if (wlWanted) wlApply(); else wlRelease();
+      paintToggle();
+    });
+    row.appendChild(lab); row.appendChild(btn);
+    return row;
+  }
+  function mount() {
+    if (document.getElementById('powWtKaRow')) return;
+    if (IS_WT) {
+      var anchor = document.getElementById('wtNotice');
+      if (anchor && anchor.parentNode) { anchor.parentNode.insertBefore(buildRow(), anchor.nextSibling); paintToggle(); }
+      return;
+    }
+    var bub = document.getElementById('powcBubble');
+    if (bub) {
+      var tasks = document.getElementById('powcTasks');
+      if (tasks && tasks.parentNode === bub) bub.insertBefore(buildRow(), tasks);
+      else bub.appendChild(buildRow());
+      paintToggle();
+    }
+  }
+  var mountTimer = setInterval(function () {
+    mount();
+    if (document.getElementById('powWtKaRow')) { clearInterval(mountTimer); mountTimer = null; }
+  }, 1000);
+  setTimeout(function () { if (mountTimer) { clearInterval(mountTimer); mountTimer = null; } }, 30000);
+
+  /* keep the session honest as the station is switched, tuned or turned off —
+     on this page by a light watch, and across pages by the storage record */
+  setInterval(sync, 4000);
+  window.addEventListener('storage', function (e) {
+    if (!e || (e.key !== ST_KEY && e.key !== WL_KEY)) return;
+    try { wlWanted = localStorage.getItem(WL_KEY) === 'on'; } catch (err) {}
+    if (!wlWanted) wlRelease();
+    sync();
+  });
+
+  /* a read-only window on the session, so the proof harness (and any future
+     repair) can see the state without reaching into the block */
+  window.powWtKeepAlive = {
+    v: 1,
+    state: function () {
+      return {
+        on: kaOn,
+        listening: listening(),
+        channel: chanLabel(),
+        ctx: kaCtx ? kaCtx.state : 'none',
+        loopPlaying: !!(kaAudio && !kaAudio.paused && !kaAudio.ended),
+        wakeLockWanted: wlWanted,
+        wakeLockHeld: !!wakeLock
+      };
+    }
+  };
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { mount(); sync(); });
+  else { mount(); sync(); }
+})();
+</script>
+<!-- POW-WT-KEEPALIVE-END -->
 </body>
 </html>
