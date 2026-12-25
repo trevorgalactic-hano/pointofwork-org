@@ -4810,5 +4810,439 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 })();
 </script>
 <!-- POW-COMMSLAYER-END -->
+<!-- POW-TICKET-PRINT-START · 🖨 Station ticket printing v1 (staged Dec 25, 2026) — removing everything between this comment and POW-TICKET-PRINT-END restores the live base byte for byte -->
+<style id="pow-ticket-print-style">
+/* ===== POW-TICKET-PRINT · 🖨 the ticket itself + print isolation =====
+   On screen the ticket area never shows. When a ticket prints, the
+   print sheet carries ONLY the ticket, sized for an 80mm receipt roll
+   (72mm printable width, centered, black on white always — a paper
+   ticket does not follow the page theme). The @page rule names no
+   page group, so the rest of the page prints exactly as it did. */
+#powTpArea{display:none}
+@media print{
+  body.powtp-printing>*:not(#powTpArea){display:none!important}
+  body.powtp-printing #powTpArea{display:block!important;position:static!important}
+  @page{size:80mm auto;margin:0}
+}
+#powTpArea .powtp-ticket{width:72mm;margin:0 auto;padding:3mm 0 4mm;background:#fff;color:#000;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5}
+#powTpArea .powtp-biz{text-align:center;font-size:15px;font-weight:800;letter-spacing:.04em}
+#powTpArea .powtp-station{text-align:center;font-size:21px;font-weight:800;letter-spacing:.03em;margin-top:1mm}
+#powTpArea .powtp-ord{text-align:center;font-size:17px;font-weight:800;margin-top:1mm}
+#powTpArea .powtp-meta{text-align:center;font-size:11px;margin-top:.5mm}
+#powTpArea .powtp-rule{border-top:2px dashed #000;margin:2.5mm 0}
+#powTpArea .powtp-item{font-size:13px;font-weight:700;margin-top:1.6mm;overflow-wrap:break-word}
+#powTpArea .powtp-mods{font-size:12px;font-weight:700;margin-left:8mm}
+#powTpArea .powtp-note{font-size:12px;font-weight:700;margin-top:2mm;overflow-wrap:break-word}
+#powTpArea .powtp-foot{text-align:center;font-size:11px;margin-top:1mm}
+/* the on-screen pieces: board print buttons + the settings card */
+.powtp-btn{background:transparent;border:1px solid var(--line2,#3d3d3d);color:var(--ink,#f5f5f5);border-radius:8px;padding:.45rem .8rem;cursor:pointer;font:inherit;font-size:.92rem;font-weight:700}
+.powtp-btn:hover{border-color:var(--gold,#fff)}
+#powTpCard .powtp-row{display:flex;align-items:center;gap:.7rem;padding:.45rem 0;border-bottom:1px solid var(--line,#2b2b2b);flex-wrap:wrap}
+#powTpCard .powtp-row:last-of-type{border-bottom:none}
+#powTpCard .powtp-sname{flex:1;font-weight:700;min-width:120px}
+#powTpCard select{font:inherit;background:var(--panel2,#161616);color:var(--ink,#f5f5f5);border:1px solid var(--line,#2b2b2b);border-radius:10px;padding:.45rem .6rem}
+</style>
+<script>
+/* ===== POW-TICKET-PRINT · 🖨 STATION TICKET PRINTING (v1)
+   Trevor's order, Dec 25, 2026: "make it so it can hook up to receipt
+   printers for different stations if they aren't doing stations
+   digitally" — v1 starts with the ticket print view (any printer the
+   device can print to: AirPrint and friends). Direct auto-print to
+   network receipt printers is the next layer, on this same footing.
+
+   THE MODEL — one new record, in the workplace's own orders room:
+     stationprint: {v:1, modes:{<station name>:'digital'|'paper'|'both'},
+                    by, at} — latest wins. A station with no entry stands
+                    DIGITAL: its tickets stay on screen, exactly as today.
+   The modes ride their OWN record, never the stations: record: the
+   Work Screen's line save rewrites stations: entries as {name, action}
+   only, so a mode folded into that record would vanish at the next
+   line save. No page but this block reads or writes stationprint:, so
+   nothing else can clobber it — and with every station digital this
+   block changes nothing anyone can see.
+
+   THE TICKET: printTicket() fills #powTpArea with one receipt-style
+   ticket (business, station, order #, time, who it is for, items with
+   quantities and 🧂 mods, the order note, who took it) and calls
+   window.print(); the POW-TICKET-PRINT style block isolates the
+   ticket on the printed sheet at 80mm. Prices stay off a station
+   ticket — the money lives on the customer's bill (the POS sheet),
+   the station ticket is the work.
+
+   THE WIRE: this block keeps its own Supabase client on the family's
+   publishable key (the session rides localStorage, the same door every
+   POW page uses) and reads the room the way the desks do. Signed out,
+   it stands completely inert. */
+(function () {
+  'use strict';
+
+  var SB_URL = 'https://jaxkadgdbtwyyidybvbe.supabase.co';
+  var SB_KEY = 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz';
+  var DEFAULT_LINE = ['Station 1', 'Station 2', 'Station 3'];
+
+  function trim(s) { return String(s == null ? '' : s).replace(/^\s+|\s+$/g, ''); }
+  function slug(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]; }); }
+  function isToday(iso) { try { return new Date(iso).toDateString() === new Date().toDateString(); } catch (e) { return false; } }
+  /* 🧂 the family's mods words — NO what comes off, ADD what goes on */
+  function modsText(m) {
+    if (!m) return '';
+    var p = [];
+    (m.removed || []).forEach(function (n) { p.push('NO ' + n); });
+    (m.added || []).forEach(function (a) { p.push('ADD ' + a.name); });
+    return p.join(' · ');
+  }
+  function fmtClock(iso) { try { var d = new Date(iso); return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); } catch (e) { return ''; } }
+  function fmtDay(iso) { try { var d = new Date(iso); return d.toLocaleDateString([], { month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
+
+  /* ---------- record parsing (the desks' own rules, mirrored) ---------- */
+  function parseStationsRec(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    var raw = null;
+    try { raw = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    var list = null;
+    if (Array.isArray(raw)) list = raw;
+    else if (raw && Array.isArray(raw.stations)) list = raw.stations;
+    else if (raw && Array.isArray(raw.names)) list = raw.names;
+    if (!list) return null;
+    var out = [];
+    list.forEach(function (e) {
+      if (typeof e === 'string') { if (trim(e)) out.push({ name: trim(e), action: '' }); }
+      else if (e && typeof e.name === 'string' && trim(e.name)) out.push({ name: trim(e.name), action: typeof e.action === 'string' ? e.action : '' });
+    });
+    return out.length ? out : null;
+  }
+  function parseModesRec(body) {
+    if (String(body || '').indexOf('stationprint:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(13));
+      if (!o || typeof o !== 'object' || !o.modes || typeof o.modes !== 'object') return null;
+      var out = {};
+      Object.keys(o.modes).forEach(function (k) { var v = o.modes[k]; if (v === 'paper' || v === 'both' || v === 'digital') out[k] = v; });
+      return out;
+    } catch (e) { return null; }
+  }
+  function parseOrderRec(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function parseStatusRec(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function modeFor(modes, name) { var m = modes ? modes[name] : null; return (m === 'paper' || m === 'both') ? m : 'digital'; }
+
+  /* the line + the modes out of a room read (rows newest-first) */
+  function lineFromRows(rows) {
+    var stations = null, modes = null;
+    for (var i = 0; i < rows.length; i++) {
+      if (!stations) { var s = parseStationsRec(rows[i].body); if (s) stations = s; }
+      if (!modes) { var m = parseModesRec(rows[i].body); if (m) modes = m; }
+      if (stations && modes) break;
+    }
+    if (!stations) stations = DEFAULT_LINE.map(function (n) { return { name: n, action: '' }; });
+    return { stations: stations, modes: modes || {} };
+  }
+  /* where an order stands — the Work Screen's own resolution: a station
+     name the line still carries wins, then the written index, clamped;
+     no status record stands NEW at the first station; DONE/VOID stand
+     at no station (idx -1). */
+  function placeOf(row, statusByOid, stations) {
+    function idxOf(name) { for (var i = 0; i < stations.length; i++) if (stations[i].name === name) return i; return -1; }
+    var s = statusByOid[row.id] || null;
+    if (!s) return { idx: 0, st: 'NEW' };
+    if (s.st === 'DONE' || s.st === 'VOID') return { idx: -1, st: s.st };
+    if (typeof s.station === 'string' && idxOf(s.station) >= 0) return { idx: idxOf(s.station), st: s.st };
+    if (typeof s.sname === 'string' && idxOf(s.sname) >= 0) return { idx: idxOf(s.sname), st: s.st };
+    if (typeof s.sidx === 'number' && isFinite(s.sidx)) return { idx: Math.max(0, Math.min(stations.length - 1, Math.floor(s.sidx))), st: s.st };
+    if (typeof s.station === 'number' && isFinite(s.station)) return { idx: Math.max(0, Math.min(stations.length - 1, Math.floor(s.station))), st: s.st };
+    return { idx: 0, st: s.st };
+  }
+  function statusMap(rows) {
+    var map = {};
+    rows.forEach(function (r) { var s = parseStatusRec(r.body); if (s && !map[s.oid]) map[s.oid] = s; });
+    return map;
+  }
+  /* today's order #n standing at stationName — {o, row, place} or null */
+  function findOrder(rows, stations, n, stationName) {
+    var map = statusMap(rows);
+    for (var i = 0; i < rows.length; i++) {
+      var o = parseOrderRec(rows[i].body);
+      if (!o || o.n !== n || !isToday(rows[i].created_at)) continue;
+      var p = placeOf(rows[i], map, stations);
+      if (p.idx < 0) continue;
+      if (stationName && stations[p.idx].name !== stationName) continue;
+      return { o: o, row: rows[i], place: p };
+    }
+    return null;
+  }
+
+  /* ---------- the ticket ---------- */
+  function ticketHtml(biz, station, o, rowAt) {
+    var at = (o && o.at) || rowAt || '';
+    var count = 0;
+    var items = (o.items || []).map(function (i) {
+      count += Number(i.qty || 0);
+      var h = '<div class="powtp-item">' + esc(i.qty) + ' × ' + esc(i.name) + '</div>';
+      var mt = modsText(i.mods);
+      if (mt) h += '<div class="powtp-mods">🧂 ' + esc(mt) + '</div>';
+      return h;
+    }).join('');
+    return '<div class="powtp-ticket">' +
+      (biz ? '<div class="powtp-biz">' + esc(biz) + '</div>' : '') +
+      '<div class="powtp-station">' + esc(station || '') + '</div>' +
+      '<div class="powtp-ord">ORDER #' + esc(o.n) + '</div>' +
+      '<div class="powtp-meta">' + esc(fmtDay(at)) + ' · ' + esc(fmtClock(at)) + '</div>' +
+      '<div class="powtp-meta">for ' + esc(o.forName || 'the counter') + (o.seat ? ' · Seat ' + esc(o.seat) : '') + '</div>' +
+      '<div class="powtp-rule"></div>' +
+      items +
+      (o.note ? '<div class="powtp-note">📝 ' + esc(o.note) + '</div>' : '') +
+      '<div class="powtp-rule"></div>' +
+      (o.by ? '<div class="powtp-meta">Taken by ' + esc(o.by) + '</div>' : '') +
+      '<div class="powtp-foot">' + count + (count === 1 ? ' item' : ' items') + ' · POW — Point of Work</div>' +
+      '</div>';
+  }
+  function printTicket(biz, station, o, rowAt) {
+    var area = document.getElementById('powTpArea');
+    if (!area) {
+      area = document.createElement('div');
+      area.id = 'powTpArea';
+      document.body.appendChild(area);
+    }
+    area.innerHTML = ticketHtml(biz, station, o, rowAt);
+    document.body.classList.add('powtp-printing');
+    function clean() { document.body.classList.remove('powtp-printing'); window.removeEventListener('afterprint', clean); }
+    window.addEventListener('afterprint', clean);
+    setTimeout(clean, 60000);   /* a dismissed dialog still tidies up */
+    window.print();
+  }
+
+  /* ---------- the wire (its own client, the family's door) ---------- */
+  var tpSb = null, tpMe = null, tpName = '';
+  function client() {
+    if (tpSb) return tpSb;
+    if (!window.supabase || !window.supabase.createClient) return null;
+    try { tpSb = window.supabase.createClient(SB_URL, SB_KEY); } catch (e) { tpSb = null; }
+    return tpSb;
+  }
+  function session(cb) {
+    var sb = client();
+    if (!sb) { cb(null); return; }
+    sb.auth.getSession().then(function (r) {
+      var s = r && r.data ? r.data.session : null;
+      if (!s || !s.user) { cb(null); return; }
+      tpMe = s.user;
+      sb.from('profiles').select('hero_name').eq('id', tpMe.id).single().then(function (p) {
+        tpName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (tpMe.email || 'Super Human');
+        cb(tpMe);
+      }, function () { tpName = tpMe.email || 'Super Human'; cb(tpMe); });
+    }, function () { cb(null); });
+  }
+  function fetchRoom(room, limit) {
+    return new Promise(function (res) {
+      var sb = client();
+      if (!sb || !tpMe || !room) { res([]); return; }
+      sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 400)
+        .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function insertRec(room, body, cb) {
+    var sb = client();
+    if (!sb || !tpMe) { if (cb) cb(null); return; }
+    sb.from('chat_messages').insert({ user_id: tpMe.id, hero_name: tpName, body: body, room: room }).select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (cb) cb(r && r.data ? r.data[0] : null); }, function () { if (cb) cb(null); });
+  }
+  /* the workplace kit behind a room (the family's on-device kits) */
+  function kitForRoom(room) {
+    try {
+      var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+      for (var i = 0; i < kits.length; i++) {
+        var k = kits[i];
+        var r = 'orders:' + slug(k.channel || k.name || k.est || '') + ':' + trim(k.code);
+        if (r === room) return k;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function bizName(room) { var k = kitForRoom(room); return k ? String(k.est || k.name || '') : ''; }
+  function lastKitRoom() {
+    try {
+      var kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]');
+      if (kits.length) { var k = kits[kits.length - 1]; return 'orders:' + slug(k.channel || k.name || k.est || '') + ':' + trim(k.code); }
+    } catch (e) {}
+    return '';
+  }
+
+  /* the desk's seam — the family's habit (the Register's __powRegister
+     is the model): the harness drives the pure pieces without a room. */
+  window.__powTicketPrint = {
+    ticketHtml: ticketHtml,
+    printTicket: printTicket,
+    parseStationsRec: parseStationsRec,
+    parseModesRec: parseModesRec,
+    parseOrderRec: parseOrderRec,
+    modeFor: modeFor,
+    lineFromRows: lineFromRows,
+    findOrder: findOrder,
+    modsText: modsText
+  };
+
+  /* ---------- the Work Screen tail: the settings card + board buttons ---------- */
+  var tpRoom = '', tpLine = null;
+  function scrRoom() {
+    try { var c = JSON.parse(localStorage.getItem('powScreenV1') || 'null'); if (c && c.room) return String(c.room); } catch (e) {}
+    return lastKitRoom();
+  }
+  /* which station a board card stands at: on the ALL STATIONS board the
+     cards follow their station heading ("<name> — N orders"); on a
+     single-station board it is the board's own heading. */
+  function cardStation(card) {
+    var board = document.getElementById('scrBoard');
+    if (board && card.parentElement === board) {
+      var sib = card.previousElementSibling;
+      while (sib) {
+        if (!sib.classList || !sib.classList.contains('ocard')) {
+          var m = /^(.+?) — \d+ orders?$/.exec(trim(sib.textContent || ''));
+          if (m) return trim(m[1]);
+        }
+        sib = sib.previousElementSibling;
+      }
+    }
+    var head = document.getElementById('scrBoardStation');
+    var name = head ? trim(head.textContent || '') : '';
+    return (name && name !== 'ALL STATIONS') ? name : '';
+  }
+  function decorate() {
+    if (!tpLine) return;
+    var board = document.getElementById('scrBoard');
+    if (!board) return;
+    var cards = board.querySelectorAll('.ocard');
+    for (var i = 0; i < cards.length; i++) {
+      var card = cards[i];
+      if (card.querySelector('.powtp-btn')) continue;
+      var stName = cardStation(card);
+      if (!stName) continue;
+      if (modeFor(tpLine.modes, stName) === 'digital') continue;
+      var onum = card.querySelector('.onum');
+      var m = onum ? /#(\d+)/.exec(onum.textContent || '') : null;
+      if (!m) continue;
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'powtp-btn';
+      btn.textContent = '🖨 Print ticket';
+      btn.setAttribute('data-powtp-n', m[1]);
+      btn.setAttribute('data-powtp-station', stName);
+      btn.addEventListener('click', function (ev) { ev.stopPropagation(); printFromBoard(this); });
+      var act = card.querySelector('.oact');
+      if (act) act.appendChild(btn); else card.appendChild(btn);
+    }
+  }
+  function printFromBoard(btn) {
+    var n = Number(btn.getAttribute('data-powtp-n'));
+    var stName = btn.getAttribute('data-powtp-station');
+    btn.disabled = true;
+    fetchRoom(tpRoom, 400).then(function (rows) {
+      btn.disabled = false;
+      tpLine = lineFromRows(rows);
+      var hit = findOrder(rows, tpLine.stations, n, stName);
+      if (!hit) {
+        btn.textContent = '🖨 Gone — refresh';
+        setTimeout(function () { btn.textContent = '🖨 Print ticket'; }, 2000);
+        return;
+      }
+      printTicket(bizName(tpRoom), stName, hit.o, hit.row.created_at);
+    });
+  }
+  function buildCard() {
+    if (document.getElementById('powTpCard')) return;
+    var saveBtn = document.getElementById('scrSaveLine');
+    if (!saveBtn || !saveBtn.closest) return;
+    var anchor = saveBtn.closest('.card');
+    if (!anchor || !anchor.parentNode) return;
+    var card = document.createElement('div');
+    card.className = 'card';
+    card.id = 'powTpCard';
+    card.innerHTML = '<h2>🖨 Station printing</h2>' +
+      '<p class="fineprint" style="margin-top:0">A station set to <b style="color:var(--ink)">Paper</b> does not need a screen of its own: every order standing at it gets a 🖨 Print ticket button on the board, and the ticket prints on whatever printer this device prints to — an 80mm receipt roll fits it best. <b style="color:var(--ink)">Both</b> keeps the screen and adds the button. <b style="color:var(--ink)">Digital</b> is the board as it has always been. The choices ride the workplace\'s own record, so every screen reads the same ones.</p>' +
+      '<div id="powTpRows"></div>' +
+      '<div class="btnrow"><button class="btn small" id="powTpSave" type="button">💾 Save printing choices</button></div>' +
+      '<div class="statusline" id="powTpStatus"></div>';
+    anchor.parentNode.insertBefore(card, anchor.nextSibling);
+    document.getElementById('powTpSave').addEventListener('click', saveModes);
+    renderCardRows();
+  }
+  function renderCardRows() {
+    var box = document.getElementById('powTpRows');
+    if (!box || !tpLine) return;
+    box.innerHTML = '';
+    tpLine.stations.forEach(function (s) {
+      var row = document.createElement('div');
+      row.className = 'powtp-row';
+      var nm = document.createElement('span');
+      nm.className = 'powtp-sname';
+      nm.textContent = s.name;
+      var sel = document.createElement('select');
+      sel.setAttribute('aria-label', 'Printing at ' + s.name);
+      [['digital', '🖥️ Digital — on screen'], ['paper', '🧾 Paper — printed tickets'], ['both', '🖥️🧾 Both — screen + print']].forEach(function (pair) {
+        var op = document.createElement('option');
+        op.value = pair[0];
+        op.textContent = pair[1];
+        sel.appendChild(op);
+      });
+      sel.value = modeFor(tpLine.modes, s.name);
+      sel.setAttribute('data-powtp-station', s.name);
+      row.appendChild(nm);
+      row.appendChild(sel);
+      box.appendChild(row);
+    });
+  }
+  function saveModes() {
+    var st = document.getElementById('powTpStatus');
+    var modes = {};
+    var sels = document.querySelectorAll('#powTpRows select');
+    for (var i = 0; i < sels.length; i++) modes[sels[i].getAttribute('data-powtp-station')] = sels[i].value;
+    if (st) st.textContent = 'Saving…';
+    var rec = { v: 1, modes: modes, by: tpName, at: new Date().toISOString() };
+    insertRec(tpRoom, 'stationprint:' + JSON.stringify(rec), function (row) {
+      if (!row) { if (st) st.textContent = 'The choices could not be saved — check your connection and try again.'; return; }
+      if (tpLine) tpLine.modes = modes;
+      if (st) st.textContent = '💾 Saved — paper stations now carry a 🖨 Print ticket button on the board.';
+      decorate();
+    });
+  }
+  function tpRefresh() {
+    if (!tpRoom) return;
+    fetchRoom(tpRoom, 400).then(function (rows) {
+      tpLine = lineFromRows(rows);
+      renderCardRows();
+      decorate();
+    });
+  }
+  function tpBoot() {
+    tpRoom = scrRoom();
+    if (!tpRoom) return;
+    session(function (me) {
+      if (!me) return;
+      buildCard();
+      tpRefresh();
+      var board = document.getElementById('scrBoard');
+      if (board && window.MutationObserver) {
+        var t = null;
+        new MutationObserver(function () {
+          if (t) return;
+          t = setTimeout(function () { t = null; decorate(); }, 150);
+        }).observe(board, { childList: true, subtree: true });
+      }
+      setInterval(tpRefresh, 25000);
+    });
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', tpBoot);
+  else tpBoot();
+})();
+
+</script>
+<!-- POW-TICKET-PRINT-END -->
 </body>
 </html>
