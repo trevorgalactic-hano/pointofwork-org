@@ -5142,19 +5142,38 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
       return scWrite(currentSc.meta.room, 'notify:' + JSON.stringify(out));
     }, function () { return null; });
   }
+  function scParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    var o = null; try { o = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    if (!o || !o.uid) return null;
+    return { uid: String(o.uid), entitySlug: String(o.entitySlug || ''), at: Number(o.at) || 0 };
+  }
   function scMyRole(roomName) {
     if (scRoleByRoom[roomName]) return scRoleByRoom[roomName];
     var kit = scKitForRoom(roomName), wants = kit ? [slug(kitEst(kit)), slug(kitChannel(kit))] : null;
     scRoleByRoom[roomName] = fetchRoom('pow:logins', 800, false).then(function (rows) {
-      var anyRole = '';
-      for (var i = 0; i < (rows || []).length; i++) {
-        var L = scParseLogin(rows[i] && rows[i].body);
-        if (!L || !me || String(L.uid) !== String(me.id)) continue;
-        if (wants && wants.indexOf(L.entitySlug) >= 0) return L.role;
-        if (!anyRole) anyRole = L.role;
-      }
-      return anyRole || 'employee';
-    }, function () { return 'employee'; });
+      /* ENTITY SEPARATION (Trevor, Dec 26, 2026): my role at THIS
+         room's business is my seat THERE — folded per (uid,
+         entitySlug) with seat-off: honored, the family's rule. The
+         old read fell back to my role at ANY business (anyRole): an
+         owner of one business with no seat here was read as owner
+         here too, and the Approve/Deny buttons on this business's
+         shift-change requests lit up for them. No seat at this
+         business now reads as NO role — fail closed. */
+      if (!kit || !me) return '';
+      var decided = {}, seat = null;
+      (rows || []).forEach(function (row) {
+        var so = scParseSeatOff(row && row.body);
+        if (so) { if (String(so.uid) === String(me.id) && so.entitySlug && !(so.entitySlug in decided)) decided[so.entitySlug] = null; return; }
+        var L = scParseLogin(row && row.body);
+        if (!L || String(L.uid) !== String(me.id)) return;
+        var s = L.entitySlug || '';
+        if (!s || (s in decided)) return;
+        decided[s] = L;
+      });
+      for (var i = 0; i < wants.length; i++) { if (decided[wants[i]]) { seat = decided[wants[i]]; break; } }
+      return seat ? seat.role : '';
+    }, function () { return ''; });
     return scRoleByRoom[roomName];
   }
   function scIsDecider(role) { return role === 'owner' || role === 'manager'; }
