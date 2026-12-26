@@ -1121,7 +1121,7 @@ function fetchRoom(room, limit) {
   window.__powGate.parseMemberTier = parseMemberTier;
   window.__powGate.countEntityMembers = countEntityMembers;
   window.__powGate.TIER_CAPS = TIER_CAPS;
-  function writeOwnerEstablishKit(ent) {
+  function writeOwnerEstablishKit(ent, forcedCode) {
     if (!ent || !ent.name) return;
     try {
       var kits = [];
@@ -1133,6 +1133,13 @@ function fetchRoom(room, limit) {
       }
       var base = s.split('-')[0] || 'crew';
       var code = '', room = '', tries = 0, clash = true;
+      if (forcedCode) {
+        /* ENTITY SEPARATION (Dec 26, 2026): the caller verified this
+           code against the standing room itself (standingRoomCode) —
+           the kit adopts the room that already stands for the slug
+           instead of minting a second one beside it. */
+        code = String(forcedCode); room = 'wt:u:' + s + ':' + code; clash = false;
+      }
       while (clash && tries < 60) {
         code = base + Math.floor(100 + Math.random() * 900);
         room = 'wt:u:' + s + ':' + code;
@@ -1143,6 +1150,51 @@ function fetchRoom(room, limit) {
       kits.push({ id: 'wp' + Date.now().toString(36), est: ent.name, channel: ent.name, code: code, room: room, at: new Date().toISOString(), crew: [], pagesSent: 0 });
       localStorage.setItem('galaWorkplacesV1', JSON.stringify(kits));
     } catch (e) {}
+  }
+  /* ENTITY SEPARATION (Trevor, Dec 26, 2026): the directory read at
+     page load can settle EMPTY on a failure or its 4-second timeout
+     (loadEntities' fin([])) — and with an empty list neither the
+     owner gate nor the organization-isolation block can see a
+     business that already stands, so a second owner sign-up naming
+     it would write a second entity and mint a second room for it.
+     Before an owner sign-up writes anything, the directory is read
+     FRESH whenever the page's own read never landed: cb(true,
+     standing) with the standing record for the slug (the oldest, the
+     directory's own rule) or null; cb(false, null) when the fresh
+     read itself could not be made — the caller fails closed. */
+  function verifyDirectoryFresh(slugWanted, cb) {
+    if (!sb) { cb(false, null); return; }
+    var settled = false;
+    function fin(ok, standing) { if (settled) return; settled = true; cb(ok, standing); }
+    setTimeout(function () { fin(false, null); }, 4000);
+    try {
+      sb.from('chat_messages').select('body,created_at').eq('room', ENT_ROOM).order('created_at', { ascending: false }).limit(300).then(function (r) {
+        if (!r || r.error || !r.data) { fin(false, null); return; }
+        var bySlug = {};
+        r.data.forEach(function (row) { var en = parseEntity(row.body); if (en) bySlug[en.slug] = en; });
+        fin(true, bySlug[slugWanted] || null);
+      }, function () { fin(false, null); });
+    } catch (e) { fin(false, null); }
+  }
+  /* The room that already stands for a business, if any — the prefix
+     read the sign-out gate's discoverRoom runs (orders:<slug>:%):
+     the newest word under the prefix names the standing room, and
+     its code is the room's own. cb('') when no room stands or the
+     read fails; a caller minting for a genuinely new business then
+     mints as before, and its room is provably the only one. */
+  function standingRoomCode(slugWanted, cb) {
+    if (!sb) { cb(''); return; }
+    var settled = false;
+    function fin(code) { if (settled) return; settled = true; cb(code); }
+    setTimeout(function () { fin(''); }, 4000);
+    try {
+      sb.from('chat_messages').select('room,created_at').like('room', 'orders:' + slugWanted + ':%').order('created_at', { ascending: false }).limit(1).then(function (r) {
+        if (!r || r.error || !r.data || !r.data[0] || !r.data[0].room) { fin(''); return; }
+        var rest = String(r.data[0].room).slice('orders:'.length);
+        var ci = rest.lastIndexOf(':');
+        fin(ci < 0 ? '' : rest.slice(ci + 1));
+      }, function () { fin(''); });
+    } catch (e) { fin(''); }
   }
   function applyInviteEntity() {
     if (!INVITE || !INVITE.name) return;
@@ -2133,9 +2185,35 @@ function fetchRoom(room, limit) {
           st.textContent = '🏢 ' + ent.name + ' already stands under its owner on Point of Work — a sign-up cannot take it over. If you work there, join as crew (your owner or a manager can send you an invite link); if it is your business, log in with the owner account.';
           return;
         }
-        var isNewEntity = !INVITE && !entityKnown(ent.slug);
-        var body = 'entity:' + JSON.stringify({ v: 1, name: ent.name, slug: ent.slug, ownerHero: name, ownerUid: user.id, at: Date.now() });
-        insertMsg(ENT_ROOM, body, function () { if (isNewEntity) writeOwnerEstablishKit(ent); if (window.__powTierStamp) window.__powTierStamp(ent, { hero: name, email: email }); if (window.__powTrialStamp) window.__powTrialStamp(ent, { hero: name, email: email }, isNewEntity); writeLogin(); });
+        var proceedOwner = function () {
+          var isNewEntity = !INVITE && !entityKnown(ent.slug);
+          var body = 'entity:' + JSON.stringify({ v: 1, name: ent.name, slug: ent.slug, ownerHero: name, ownerUid: user.id, at: Date.now() });
+          insertMsg(ENT_ROOM, body, function () {
+            var afterKit = function () { if (window.__powTierStamp) window.__powTierStamp(ent, { hero: name, email: email }); if (window.__powTrialStamp) window.__powTrialStamp(ent, { hero: name, email: email }, isNewEntity); writeLogin(); };
+            if (!isNewEntity) { afterKit(); return; }
+            /* ENTITY SEPARATION (Dec 26, 2026): a new entity adopts
+               the code of any room that already stands for its slug —
+               one business, one room — instead of minting a second
+               code the device-only clash check could never see. No
+               standing room: the mint runs exactly as before. */
+            standingRoomCode(ent.slug, function (code) { writeOwnerEstablishKit(ent, code || undefined); afterKit(); });
+          });
+        };
+        /* ENTITY SEPARATION (Dec 26, 2026): when this page's own
+           directory read never landed (INVITE_READ_OK false — a
+           failed or timed-out read settled the list empty), the
+           guards above are blind. Re-verify FRESH before anything is
+           written: a business standing under another owner refuses
+           here too, word for word; an unreadable directory fails
+           closed — no entity record, no kit, no owner login. */
+        if (!INVITE && !INVITE_READ_OK) {
+          st.textContent = 'Checking the business directory…';
+          verifyDirectoryFresh(ent.slug, function (ok, freshStanding) {
+            if (!ok) { st.textContent = 'The business directory could not be read just now — check your connection and try again, so your business is opened exactly once.'; return; }
+            if (freshStanding && freshStanding.ownerUid && freshStanding.ownerUid !== user.id) { st.textContent = '🏢 ' + ent.name + ' already stands under its owner on Point of Work — a sign-up cannot take it over. If you work there, join as crew (your owner or a manager can send you an invite link); if it is your business, log in with the owner account.'; return; }
+            proceedOwner();
+          });
+        } else proceedOwner();
       } else {
         writeLogin();
       }
