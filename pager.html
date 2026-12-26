@@ -4579,5 +4579,638 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 })();
 </script>
 <!-- POW-COMMSLAYER-END -->
+<style id="pow-ugc-style">
+#powUgcToast{position:fixed;left:50%;transform:translateX(-50%);bottom:5.5rem;z-index:99999;background:#000;color:#fff;border:1px solid #fff;padding:.6rem .9rem;border-radius:.5rem;font-size:.92rem;max-width:92vw;display:none;box-shadow:0 4px 18px rgba(0,0,0,.5)}
+#powUgcBtn{position:fixed;right:.7rem;bottom:.7rem;z-index:99998;background:#000;color:#fff;border:1px solid #fff;border-radius:2rem;padding:.45rem .85rem;font-size:.9rem;cursor:pointer}
+#powUgcPanel{position:fixed;right:.7rem;bottom:3.6rem;z-index:99998;background:#000;color:#fff;border:1px solid #fff;border-radius:.6rem;padding:.8rem .9rem;width:min(26rem,94vw);max-height:70vh;overflow:auto;font-size:.92rem}
+#powUgcPanel h4{margin:.8rem 0 .35rem;font-size:.95rem}
+.powUgcHead{display:flex;justify-content:space-between;align-items:center;gap:.6rem}
+.powUgcNote{color:#bbb;font-size:.85rem;margin:.45rem 0}
+.powUgcLine{border-top:1px solid #444;padding:.45rem 0;display:flex;justify-content:space-between;align-items:center;gap:.6rem;flex-wrap:wrap}
+.powUgcBtn{cursor:pointer}
+#powUgcPopRow{display:flex;gap:.5rem;margin-top:.5rem;flex-wrap:wrap}
+html.light #powUgcToast,html.light #powUgcBtn,html.light #powUgcPanel{background:#fff;color:#000;border-color:#000}
+html.light .powUgcNote{color:#444}
+html.light .powUgcLine{border-top-color:#ccc}
+
+</style>
+<script>
+/* ===== POW-UGC-SAFETY · App Store Guideline 1.2 — report, block, content filter =====
+   One additive block, dropped before </body> on the fleet pages that carry
+   the pager/comms surfaces (pager, index, POW/OS, dashboard, walkietalkie).
+   It changes nothing that already stands; it watches the surfaces the fleet
+   already renders and adds three things POW did not have:
+
+   · REPORT — a ⚑ Report button on every received page (pager inbox rows,
+     the page pop-up, the dashboard page card) and on walkie-talkie history
+     rows. A report writes ONE record into the business's own safety room:
+         room  safety:<entitySlug>
+         body  report:{v:1, by, byUid, target, targetUid, room, refId, refText, reason, at}
+     Only owner/manager seats ever see the reports list (the Safety panel
+     below checks the reader's own seat before it reads the room).
+
+   · BLOCK — a 🚫 Block button beside Report on received pages. A block
+     writes into the blocker's OWN room, folded newest-word-wins exactly
+     like seat-off: records in pow:logins:
+         room  pow:blocks:<myUid>
+         body  block:{v:1, by, blockedUid, blockedHero, at}
+               unblock:{v:1, by, blockedUid, blockedHero, at}
+     Effect: a blocked sender's pages never surface for the blocker —
+     inbox rows hide, the page pop-up dismisses itself, the dashboard
+     card stays down — and a page SENT to someone who has blocked the
+     sender is quietly not written at all (the sender sees only the
+     pager's ordinary could-not-be-sent line; no alert is queued, the
+     blocker is never named).
+
+   · FILTER — a small built-in list of explicit/profane terms (Trevor's
+     Dec 16, 2026 content law: no explicit language in the house). The
+     list lives in ONE marked place below (POW_UGC_WORDS) so it can be
+     edited in one spot. A page whose text carries a listed term is
+     refused at send with a plain notice, and a page that already
+     stands in an inbox with a listed term is masked at render.
+
+   Send interception rides the page's own global insertMsg — every pager
+   compose path on the pager page (Page, Reply, Ask Manager, crew pages)
+   flows through it. Pages whose insertMsg is module-scoped keep the
+   receive-side protections (block-at-read, filter-at-render), which are
+   the enforcement that cannot be routed around. */
+(function () {
+  var MASK = '🚫 This page was hidden by the content filter.';
+  var FILTER_MSG = "That message can't be sent — please keep it work-appropriate.";
+  /* ==== THE WORD LIST — edit here, one place only. Whole-word matches,
+     case-insensitive. Kept modest and professional on purpose: strong
+     profanity and sexually explicit terms, nothing a work page needs. ==== */
+  var POW_UGC_WORDS = ['fuck', 'fucking', 'fucked', 'fucker', 'fucks', 'motherfucker', 'shit', 'shitting', 'shitty', 'bitch', 'bitches', 'bastard', 'asshole', 'cunt', 'whore', 'slut', 'porn', 'porno', 'pornography', 'penis', 'vagina', 'orgasm', 'masturbate', 'masturbation', 'blowjob', 'handjob', 'semen', 'prostitute', 'pedophile', 'erection', 'dildo', 'vibrator'];
+  var WORD_RE = new RegExp('\\b(' + POW_UGC_WORDS.join('|') + ')\\b', 'i');
+
+  function filterHit(text) {
+    if (text == null) return false;
+    return WORD_RE.test(String(text));
+  }
+  function envelopeOf(body) {
+    var s = String(body == null ? '' : body);
+    if (s.indexOf('page:') !== 0) return null;
+    try { var o = JSON.parse(s.slice(5)); if (o && typeof o === 'object' && typeof o.body === 'string') return o; } catch (e) {}
+    return null;
+  }
+  function pageTextOf(body) {
+    var env = envelopeOf(body);
+    return env ? env.body : String(body == null ? '' : body);
+  }
+  function slugify(s) { return String(s || '').toLowerCase().replace(/^\s+|\s+$/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, ''); }
+  function sessionSlug() {
+    try {
+      var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null');
+      if (f) { if (f.entitySlug) return String(f.entitySlug); if (f.entity) return slugify(String(f.entity)); }
+    } catch (e) {}
+    return '';
+  }
+  function escT(s) { return String(s == null ? '' : s); }
+
+  /* ---------------- state ---------------- */
+  var started = false;
+  var myUid = '', myHero = '', slug = '';
+  var blocks = {};        /* key -> {hero, at} ; key = blockedUid, or 'name:<hero lowercase>' when no uid is known */
+  var blockedNames = {};  /* hero lowercase -> true, for entries whose sender uid is unknown */
+  var senderRows = {};    /* chat_messages id -> {uid, hero, text} for rows in MY pager room */
+  var seatByName = {};    /* hero lowercase -> [uid,...] across my workplaces */
+  var blocksByBlocker = {}; /* uid -> {blockedUid:true,...} for the members of my workplaces */
+  var myRole = '';
+  var readyResolve = null;
+  var readyPromise = new Promise(function (res) { readyResolve = res; });
+  var lastNotice = '';
+
+  function blockKey(uid, hero) { return uid ? String(uid) : 'name:' + String(hero || '').toLowerCase(); }
+  function rebuildBlockedNames() {
+    blockedNames = {};
+    Object.keys(blocks).forEach(function (k) { if (k.indexOf('name:') === 0) blockedNames[k.slice(5)] = true; });
+  }
+  function isBlockedUid(uid) { return !!uid && !!blocks[String(uid)]; }
+  function entryUid(entry) {
+    if (!entry || !entry.id) return '';
+    var id = String(entry.id);
+    if (id.indexOf('srv') === 0) { var r = senderRows[id.slice(3)]; if (r) return r.uid || ''; }
+    return '';
+  }
+  function entryBlocked(entry) {
+    if (!entry) return false;
+    var uid = entryUid(entry);
+    if (uid) return isBlockedUid(uid);   /* an account is the authority — a same-named stranger is never swept up */
+    var from = String(entry.from || '').toLowerCase();
+    return !!blockedNames[from];
+  }
+  function senderBlockedByNameUid(from, uid) {
+    if (uid) return isBlockedUid(uid);
+    return !!blockedNames[String(from || '').toLowerCase()];
+  }
+
+  /* ---------------- writes (the page's own sb client, direct — never
+     through insertMsg, so the safety layer can never intercept itself) -- */
+  function rawInsert(room, body, after) {
+    if (!window.sb || !window.me) { if (after) after(null); return; }
+    try {
+      window.sb.from('chat_messages').insert({ user_id: window.me.id, hero_name: myHero, body: body, room: room }).select('id,created_at').then(function (r) { if (after) after(r && r.data ? r.data[0] : null); }, function () { if (after) after(null); });
+    } catch (e) { if (after) after(null); }
+  }
+  function writeReport(rec, after) {
+    var room = 'safety:' + (slug || 'unknown');
+    var body = 'report:' + JSON.stringify({
+      v: 1,
+      by: myHero, byUid: myUid,
+      target: escT(rec && rec.target), targetUid: escT(rec && rec.targetUid),
+      room: escT(rec && rec.room), refId: escT(rec && rec.refId),
+      refText: escT(rec && rec.refText).slice(0, 140),
+      reason: escT(rec && rec.reason).slice(0, 300),
+      at: Date.now()
+    });
+    rawInsert(room, body, after);
+  }
+  function writeBlock(uid, hero, after) {
+    var body = 'block:' + JSON.stringify({ v: 1, by: myUid, blockedUid: escT(uid), blockedHero: escT(hero), at: Date.now() });
+    rawInsert('pow:blocks:' + myUid, body, function (row) {
+      if (row) { blocks[blockKey(uid, hero)] = { hero: escT(hero), at: Date.now() }; rebuildBlockedNames(); augmentAll(); renderPanelLists(); }
+      if (after) after(row);
+    });
+  }
+  function writeUnblock(uid, hero, after) {
+    var body = 'unblock:' + JSON.stringify({ v: 1, by: myUid, blockedUid: escT(uid), blockedHero: escT(hero), at: Date.now() });
+    rawInsert('pow:blocks:' + myUid, body, function (row) {
+      if (row) { delete blocks[blockKey(uid, hero)]; rebuildBlockedNames(); augmentAll(); renderPanelLists(); }
+      if (after) after(row);
+    });
+  }
+  function askReason() {
+    try { return window.prompt('Reason for this report (optional — the owner/manager sees it with the page):', ''); } catch (e) { return ''; }
+  }
+  function doReport(target, targetUid, room, refId, refText) {
+    var reason = askReason();
+    if (reason === null) return;   /* cancelled — no report written */
+    writeReport({ target: target, targetUid: targetUid || '', room: room, refId: refId || '', refText: refText || '', reason: reason || '' }, function (row) {
+      showNotice(row ? '⚑ Report sent — your owner/manager can review it under 🛡 Safety.' : 'The report could not be sent — check your connection and try again.');
+    });
+  }
+  function doBlock(uid, hero) {
+    writeBlock(uid || '', hero || '', function (row) {
+      showNotice(row ? '🚫 ' + (hero || 'That sender') + ' is blocked — their pages will not surface for you.' : 'The block could not be saved — check your connection and try again.');
+    });
+  }
+
+  /* ---------------- reads ---------------- */
+  function foldBlockRows(rows) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var s = String(r.body || ''), kind = '', o = null;
+      if (s.indexOf('block:') === 0) { kind = 'block'; try { o = JSON.parse(s.slice(6)); } catch (e) {} }
+      else if (s.indexOf('unblock:') === 0) { kind = 'unblock'; try { o = JSON.parse(s.slice(8)); } catch (e) {} }
+      if (!o) return;
+      var key = blockKey(o.blockedUid, o.blockedHero);
+      if (decided[key]) return;   /* rows arrive newest first — the first word per person stands */
+      decided[key] = kind;
+      if (kind === 'block') out[key] = { hero: escT(o.blockedHero), at: Number(o.at) || 0 };
+    });
+    return out;
+  }
+  function loadMyBlocks(done) {
+    if (!window.sb || !myUid) { if (done) done(); return; }
+    window.sb.from('chat_messages').select('body,created_at').eq('room', 'pow:blocks:' + myUid).order('created_at', { ascending: false }).limit(200).then(function (r) {
+      blocks = foldBlockRows((r && r.data) || []);
+      rebuildBlockedNames();
+      if (done) done();
+    }, function () { if (done) done(); });
+  }
+  function loadSenderRows(done) {
+    if (!window.sb || !myHero) { if (done) done(); return; }
+    var room = 'pager:' + encodeURIComponent(myHero);
+    window.sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(60).then(function (r) {
+      senderRows = {};
+      ((r && r.data) || []).forEach(function (row) {
+        senderRows[String(row.id)] = { uid: row.user_id ? String(row.user_id) : '', hero: String(row.hero_name || ''), text: pageTextOf(row.body) };
+      });
+      if (done) done();
+    }, function () { if (done) done(); });
+  }
+  function loadSeats(done) {
+    if (!window.sb || !myUid) { if (done) done(); return; }
+    window.sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (r) {
+      var decided = {}, seats = [];
+      ((r && r.data) || []).forEach(function (row) {
+        var s = String(row.body || '');
+        if (s.indexOf('powlogin:') !== 0) return;
+        var o = null;
+        try { o = JSON.parse(s.slice(9)); } catch (e) {}
+        if (!o || !o.uid || !o.hero) return;
+        var os = o.entitySlug ? String(o.entitySlug) : (o.entity ? slugify(String(o.entity)) : '');
+        if (!os) return;
+        var pk = String(o.uid) + '|' + os;
+        if (decided[pk]) return;
+        decided[pk] = 1;
+        seats.push({ uid: String(o.uid), hero: String(o.hero), slug: os, role: o.role ? String(o.role) : '' });
+      });
+      var mySlugs = {};
+      seats.forEach(function (st) { if (st.uid === myUid) mySlugs[st.slug] = 1; });
+      if (slug && !mySlugs[slug]) mySlugs[slug] = 1;
+      seatByName = {};
+      var memberUids = {};
+      seats.forEach(function (st) {
+        if (!mySlugs[st.slug]) return;
+        var k = st.hero.toLowerCase();
+        if (!seatByName[k]) seatByName[k] = [];
+        if (seatByName[k].indexOf(st.uid) < 0) seatByName[k].push(st.uid);
+        memberUids[st.uid] = 1;
+        if (st.uid === myUid) {
+          if (st.slug === slug || !myRole) myRole = st.role || myRole;
+        }
+      });
+      var uids = Object.keys(memberUids).filter(function (u) { return u !== myUid; }).slice(0, 60);
+      if (!uids.length) { blocksByBlocker = {}; if (done) done(); return; }
+      var left = uids.length;
+      blocksByBlocker = {};
+      uids.forEach(function (u) {
+        window.sb.from('chat_messages').select('body,created_at').eq('room', 'pow:blocks:' + u).order('created_at', { ascending: false }).limit(100).then(function (rr) {
+          var folded = foldBlockRows((rr && rr.data) || []);
+          var set = {};
+          Object.keys(folded).forEach(function (k) { if (k.indexOf('name:') !== 0) set[k] = true; });
+          blocksByBlocker[u] = set;
+          if (--left === 0 && done) done();
+        }, function () { if (--left === 0 && done) done(); });
+      });
+    }, function () { if (done) done(); });
+  }
+  function amManager() {
+    var r = String(myRole || '').toLowerCase();
+    return /(owner|manager)/.test(r) || r.replace(/^\s+|\s+$/g, '') === 'gm' || /general manager/.test(r);
+  }
+
+  /* ---------------- send interception ---------------- */
+  function targetBlockedMe(room, body) {
+    var env = envelopeOf(body);
+    var uids = [];
+    if (env && env.touid) uids = [String(env.touid)];
+    else {
+      var target = String(room).slice(6);
+      try { target = decodeURIComponent(target); } catch (e) {}
+      if (target.indexOf('@') >= 0) return false;   /* an email address is not a pager account */
+      uids = seatByName[target.toLowerCase()] || [];
+    }
+    for (var i = 0; i < uids.length; i++) {
+      var set = blocksByBlocker[uids[i]];
+      if (set && set[myUid]) return true;
+    }
+    return false;
+  }
+  var insertWrapped = false;
+  function wrapInsert() {
+    if (insertWrapped) return;
+    if (typeof window.insertMsg !== 'function') return;
+    var orig = window.insertMsg;
+    window.insertMsg = function (room, body, after) {
+      if (typeof room === 'string' && room.indexOf('pager:') === 0 && typeof body === 'string') {
+        var text = pageTextOf(body);
+        if (filterHit(text)) {
+          if (after) after(null);
+          setTimeout(function () { paintFilterNotice(); }, 80);
+          showNotice(FILTER_MSG);
+          return;
+        }
+        if (targetBlockedMe(room, body)) {
+          /* quietly not delivered: nothing is written, no alert queues,
+             and the sender sees only the pager's ordinary failure line */
+          if (after) after(null);
+          return;
+        }
+      }
+      return orig.apply(this, arguments);
+    };
+    insertWrapped = true;
+  }
+  function paintFilterNotice() {
+    ['pgStatus', 'pgReplyStatus', 'pgAskStatus'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el && (/could not be sent/.test(el.textContent || '') || /Sending/.test(el.textContent || ''))) el.textContent = FILTER_MSG;
+    });
+  }
+
+  /* ---------------- notice toast ---------------- */
+  function showNotice(msg) {
+    lastNotice = msg;
+    try {
+      var t = document.getElementById('powUgcToast');
+      if (!t) {
+        t = document.createElement('div');
+        t.id = 'powUgcToast';
+        document.body.appendChild(t);
+      }
+      t.textContent = msg;
+      t.style.display = 'block';
+      clearTimeout(showNotice._tm);
+      showNotice._tm = setTimeout(function () { t.style.display = 'none'; }, 4500);
+    } catch (e) {}
+  }
+
+  /* ---------------- pager inbox augmentation (pager.html) ---------------- */
+  function normEntry(e) {
+    if (!e || typeof e !== 'object') return null;
+    var body = e.body != null ? e.body : (e.text != null ? e.text : (e.msg != null ? e.msg : ''));
+    if (!body) return null;
+    var ts = e.ts != null ? e.ts : (e.time != null ? e.time : (e.at != null ? e.at : Date.now()));
+    if (typeof ts === 'string') { var p = Date.parse(ts); ts = isNaN(p) ? Date.now() : p; }
+    return { id: e.id || ('local-' + ts), from: e.from || e.name || e.hero || 'HQ', body: String(body), ts: ts, read: !!e.read, hidden: !!e.hidden, src: e.src || 'local' };
+  }
+  function computeVisible() {
+    var out = [];
+    try {
+      var raw = JSON.parse(localStorage.getItem('galaPagerV1') || '[]');
+      if (Array.isArray(raw)) raw.forEach(function (e) { var n = normEntry(e); if (n) out.push(n); });
+    } catch (e) {}
+    out = out.filter(function (e) { return !e.hidden && !(Date.now() - e.ts > 24 * 60 * 60 * 1000); });
+    out.sort(function (a, b) { return b.ts - a.ts; });
+    return out;
+  }
+  function mkBtn(label, fn) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.className = 'delbtn powUgcBtn'; b.textContent = label;
+    b.addEventListener('click', fn);
+    return b;
+  }
+  function augmentInbox() {
+    var list = document.getElementById('pgList');
+    var scr = document.getElementById('pgScreen');
+    if (!list && !scr) return;
+    var vis = computeVisible();
+    if (scr && vis.length) {
+      var top = vis[0];
+      if (entryBlocked(top)) {
+        if (scr.getAttribute('data-ugc-sig') !== String(top.id)) {
+          scr.innerHTML = '<span class="pidle">A page from a sender you blocked is hidden.</span>';
+          scr.setAttribute('data-ugc-sig', String(top.id));
+        }
+      } else {
+        if (scr.getAttribute('data-ugc-sig')) scr.removeAttribute('data-ugc-sig');
+        if (filterHit(top.body) && String(top.body).indexOf('data:image/') < 0) {
+          var pb = scr.querySelector('.pbody');
+          if (pb && !pb.getAttribute('data-ugc-mask')) { pb.textContent = MASK; pb.setAttribute('data-ugc-mask', '1'); }
+        }
+      }
+    }
+    if (!list) return;
+    var rows = list.querySelectorAll('.msgrow');
+    if (rows.length !== vis.length) return;   /* the render and my fold disagree — touch nothing rather than guess */
+    for (var i = 0; i < rows.length; i++) {
+      (function (row, entry) {
+        var who = row.querySelector('.who');
+        if (!who || (who.textContent || '').indexOf(entry.from) < 0) return;
+        var uid = entryUid(entry);
+        if (entryBlocked(entry)) { row.style.display = 'none'; return; }
+        if (filterHit(entry.body) && entry.body.indexOf('data:image/') < 0) {
+          var what = row.querySelector('.what');
+          if (what && !what.getAttribute('data-ugc-mask')) { what.textContent = MASK; what.setAttribute('data-ugc-mask', '1'); }
+        }
+        if (row.getAttribute('data-ugc-done')) return;
+        row.setAttribute('data-ugc-done', '1');
+        var mine = uid ? (uid === myUid) : (String(entry.from) === myHero);
+        if (mine) return;
+        row.appendChild(mkBtn('⚑ Report', function () {
+          doReport(entry.from, uid, 'pager:' + encodeURIComponent(myHero), String(entry.id).indexOf('srv') === 0 ? String(entry.id).slice(3) : '', entry.body);
+        }));
+        row.appendChild(mkBtn('🚫 Block', function () { doBlock(uid, entry.from); }));
+      })(rows[i], vis[i]);
+    }
+  }
+
+  /* ---------------- the page pop-up (every fleet page) ---------------- */
+  function popFrom() {
+    var el = document.getElementById('powcPopFrom');
+    if (!el) return '';
+    return String(el.textContent || '').replace(/^from\s+/, '').replace(/^\s+|\s+$/g, '');
+  }
+  function popBodyText() {
+    var el = document.getElementById('powcPopBody');
+    return el ? String(el.textContent || '') : '';
+  }
+  function matchSenderRow(from, text) {
+    var hit = null;
+    Object.keys(senderRows).forEach(function (id) {
+      var r = senderRows[id];
+      if (r.hero === from && r.text === text) hit = { id: id, uid: r.uid };
+    });
+    return hit;
+  }
+  function ensurePopRow() {
+    var pop = document.getElementById('powcPop');
+    if (!pop || document.getElementById('powUgcPopRow')) return;
+    var row = document.createElement('div');
+    row.id = 'powUgcPopRow';
+    var rb = mkBtn('⚑ Report', function () {
+      var from = popFrom(), body = popBodyText(), m = matchSenderRow(from, body);
+      doReport(from, m ? m.uid : '', 'pager:' + encodeURIComponent(myHero), m ? m.id : '', body);
+    });
+    var bb = mkBtn('🚫 Block sender', function () {
+      var from = popFrom(), body = popBodyText(), m = matchSenderRow(from, body);
+      doBlock(m ? m.uid : '', from);
+    });
+    rb.className = 'powcAct powUgcBtn'; bb.className = 'powcAct powUgcBtn';
+    row.appendChild(rb); row.appendChild(bb);
+    pop.appendChild(row);
+  }
+  function checkPop() {
+    var pop = document.getElementById('powcPop');
+    if (!pop) return;
+    ensurePopRow();
+    if (pop.style.display === 'none') return;
+    var from = popFrom();
+    if (!from || from === myHero) return;
+    var body = popBodyText();
+    var m = matchSenderRow(from, body);
+    var uid = m ? m.uid : '';
+    var sig = from + '|' + body;
+    if (pop.getAttribute('data-ugc-sig') === sig) return;
+    if (senderBlockedByNameUid(from, uid)) {
+      var acts = document.getElementById('powcPopActs');
+      var actsShown = acts && acts.style.display !== 'none' && acts.style.display !== '';
+      if (!actsShown) {
+        var recv = document.getElementById('powcPopRecv');
+        pop.setAttribute('data-ugc-sig', sig);
+        if (recv) recv.click();   /* a blocked sender's page dismisses itself, quietly */
+      }
+      return;
+    }
+    if (body && body !== MASK && filterHit(body)) {
+      var bodyEl = document.getElementById('powcPopBody');
+      if (bodyEl) bodyEl.textContent = MASK;
+      var media = document.getElementById('powcPopMedia');
+      if (media) media.innerHTML = '';
+    }
+    pop.setAttribute('data-ugc-sig', sig);
+  }
+
+  /* ---------------- the dashboard page card ---------------- */
+  function checkDashPop() {
+    var card = document.getElementById('powPagerPop');
+    if (!card || !card._row) return;
+    var row = card._row;
+    var uid = row.user_id ? String(row.user_id) : '';
+    if (card.style.display !== 'none' && uid && isBlockedUid(uid)) { card.style.display = 'none'; return; }
+    if (card.getAttribute('data-ugc-row') === String(row.id)) return;
+    card.setAttribute('data-ugc-row', String(row.id));
+    var bodyText = pageTextOf(row.body);
+    if (filterHit(bodyText) && bodyText.indexOf('data:image/') < 0) {
+      var pb = card.querySelector('.pp-body');
+      if (pb) pb.textContent = MASK;
+    }
+    var btnRow = card.querySelector('.pp-row');
+    if (!btnRow || card.querySelector('.powUgcBtn')) return;
+    var from = String(row.hero_name || 'HQ');
+    if (uid === myUid) return;
+    btnRow.appendChild(mkBtn('⚑ Report', function () { doReport(from, uid, 'pager:' + encodeURIComponent(myHero), String(row.id), bodyText); }));
+    btnRow.appendChild(mkBtn('🚫 Block', function () { doBlock(uid, from); }));
+  }
+
+  /* ---------------- walkie-talkie history rows ---------------- */
+  function augmentHist() {
+    var list = document.getElementById('powcHistList');
+    if (!list) return;
+    var rows = list.querySelectorAll('.powcHistRow');
+    for (var i = 0; i < rows.length; i++) {
+      (function (row) {
+        if (row.getAttribute('data-ugc-done')) return;
+        row.setAttribute('data-ugc-done', '1');
+        var b = row.querySelector('b');
+        var who = b ? String(b.textContent || '').replace(/^\s+|\s+$/g, '') : '';
+        if (!who || who === 'You' || who === myHero) return;
+        row.appendChild(mkBtn('⚑ Report', function () {
+          doReport(who, '', 'walkie-talkie', '', String(row.textContent || ''));
+        }));
+      })(rows[i]);
+    }
+  }
+
+  function augmentAll() {
+    try { augmentInbox(); } catch (e) {}
+    try { ensurePopRow(); } catch (e) {}
+    try { augmentHist(); } catch (e) {}
+  }
+
+  /* ---------------- the Safety panel ---------------- */
+  function buildPanel() {
+    if (document.getElementById('powUgcBtn')) return;
+    var btn = document.createElement('button');
+    btn.type = 'button'; btn.id = 'powUgcBtn'; btn.textContent = '🛡 Safety';
+    btn.addEventListener('click', function () {
+      var p = document.getElementById('powUgcPanel');
+      if (!p) return;
+      var open = p.style.display !== 'none';
+      p.style.display = open ? 'none' : 'block';
+      if (!open) renderPanelLists();
+    });
+    document.body.appendChild(btn);
+    var panel = document.createElement('div');
+    panel.id = 'powUgcPanel'; panel.style.display = 'none';
+    panel.innerHTML = '<div class="powUgcHead"><b>🛡 Safety — report, block, filter</b><button type="button" id="powUgcClose" class="powUgcBtn">✕ Close</button></div>' +
+      '<p class="powUgcNote">Blocking is yours alone: a blocked sender\'s pages stop surfacing on your screens, and pages you send to someone who blocked you are quietly not delivered. Pages carrying explicit language are refused by the content filter.</p>' +
+      '<h4>People you have blocked</h4><div id="powUgcBlocked"><p class="powUgcNote">Loading…</p></div>' +
+      '<div id="powUgcReportsWrap" style="display:none"><h4>Reports for your owner/manager review</h4><div id="powUgcReports"><p class="powUgcNote">Loading…</p></div></div>';
+    document.body.appendChild(panel);
+    document.getElementById('powUgcClose').addEventListener('click', function () { panel.style.display = 'none'; });
+  }
+  function renderPanelLists() {
+    var box = document.getElementById('powUgcBlocked');
+    if (box) {
+      var keys = Object.keys(blocks);
+      if (!keys.length) box.innerHTML = '<p class="powUgcNote">You have not blocked anyone.</p>';
+      else {
+        box.innerHTML = '';
+        keys.forEach(function (k) {
+          var rec = blocks[k];
+          var uid = k.indexOf('name:') === 0 ? '' : k;
+          var line = document.createElement('div');
+          line.className = 'powUgcLine';
+          var label = document.createElement('span');
+          label.textContent = '🚫 ' + (rec.hero || uid || 'Unknown');
+          line.appendChild(label);
+          line.appendChild(mkBtn('Unblock', function () { writeUnblock(uid, rec.hero || '', null); }));
+          box.appendChild(line);
+        });
+      }
+    }
+    var wrap = document.getElementById('powUgcReportsWrap');
+    if (!wrap) return;
+    if (!amManager()) { wrap.style.display = 'none'; return; }
+    wrap.style.display = '';
+    var rbox = document.getElementById('powUgcReports');
+    if (!rbox || !window.sb) return;
+    rbox.innerHTML = '<p class="powUgcNote">Loading…</p>';
+    window.sb.from('chat_messages').select('body,created_at').eq('room', 'safety:' + (slug || 'unknown')).order('created_at', { ascending: false }).limit(100).then(function (r) {
+      var items = [];
+      ((r && r.data) || []).forEach(function (row) {
+        var s = String(row.body || '');
+        if (s.indexOf('report:') !== 0) return;
+        try { var o = JSON.parse(s.slice(7)); if (o) items.push(o); } catch (e) {}
+      });
+      if (!items.length) { rbox.innerHTML = '<p class="powUgcNote">No reports yet for this business.</p>'; return; }
+      rbox.innerHTML = '';
+      items.forEach(function (o) {
+        var d = document.createElement('div');
+        d.className = 'powUgcLine';
+        var when = o.at ? new Date(o.at).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : '';
+        d.textContent = '⚑ ' + (o.target || '?') + ' — reported by ' + (o.by || '?') + (when ? ' · ' + when : '') + (o.reason ? ' · Reason: ' + o.reason : '') + (o.refText ? ' · Page: "' + o.refText + '"' : '');
+        rbox.appendChild(d);
+      });
+    }, function () { rbox.innerHTML = '<p class="powUgcNote">Reports could not be loaded — check your connection.</p>'; });
+  }
+
+  /* ---------------- start ---------------- */
+  function start() {
+    if (started) return;
+    started = true;
+    myUid = window.me && window.me.id ? String(window.me.id) : '';
+    myHero = String(window.myName || '');
+    slug = sessionSlug();
+    wrapInsert();
+    buildPanel();
+    var pending = 3;
+    function fin() { if (--pending === 0) { augmentAll(); if (readyResolve) readyResolve(true); } }
+    loadMyBlocks(fin); loadSenderRows(fin); loadSeats(fin);
+    setInterval(function () { loadMyBlocks(null); loadSenderRows(null); loadSeats(null); }, 60000);
+    setInterval(function () { try { checkPop(); } catch (e) {} try { checkDashPop(); } catch (e) {} }, 900);
+    if (window.MutationObserver) {
+      var tm = null;
+      var obs = new MutationObserver(function () {
+        clearTimeout(tm);
+        tm = setTimeout(function () { augmentAll(); }, 60);
+      });
+      obs.observe(document.body, { childList: true, subtree: true });
+    }
+  }
+  var tries = 0;
+  var iv = setInterval(function () {
+    tries++;
+    if (window.sb && window.me && window.myName) { clearInterval(iv); start(); }
+    else if (tries > 60) clearInterval(iv);
+  }, 400);
+  wrapInsert();   /* the filter can stand guard even before sign-in resolves */
+
+  window.powUgc = {
+    filterHit: filterHit,
+    pageTextOf: pageTextOf,
+    envelopeOf: envelopeOf,
+    writeReport: writeReport,
+    writeBlock: writeBlock,
+    writeUnblock: writeUnblock,
+    entryBlocked: entryBlocked,
+    entryUid: entryUid,
+    isBlockedUid: isBlockedUid,
+    targetBlockedMe: targetBlockedMe,
+    computeVisible: computeVisible,
+    foldBlockRows: foldBlockRows,
+    start: start,
+    ready: readyPromise,
+    MASK: MASK,
+    FILTER_MSG: FILTER_MSG,
+    get lastNotice() { return lastNotice; },
+    state: function () { return { blocks: blocks, blockedNames: blockedNames, senderRows: senderRows, seatByName: seatByName, blocksByBlocker: blocksByBlocker, myRole: myRole, slug: slug, myUid: myUid, myHero: myHero, wrapped: insertWrapped }; }
+  };
+})();
+
+</script>
 </body>
 </html>
