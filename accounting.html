@@ -353,7 +353,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <a class="acctrow" href="/pay"><span class="ai">💳</span><span class="am"><span class="an">Pay</span><span class="ad">Card Payment — finish a bill on this phone: the card is taken, the customer signs, and the receipt goes out.</span></span><span class="go">›</span></a>
       <a class="acctrow" href="/payment"><span class="ai">💳</span><span class="am"><span class="an">Payment</span><span class="ad">The pay-from-your-phone door — send a payment request by email or text, and the customer pays from their phone.</span></span><span class="go">›</span></a>
       <a class="acctrow" href="/coupons"><span class="ai">🎟️</span><span class="am"><span class="an">Coupons</span><span class="ad">The workplace's own coupons — write them, send them to customers, and redeem them at the register.</span></span><span class="go">›</span></a>
-      <a class="acctrow" href="/gift"><span class="ai">🎁</span><span class="am"><span class="an">Gift Cards</span><span class="ad">A gift card from a Point of Work business — its amount, its balance, and its code.</span></span><span class="go">›</span></a>
+      <a class="acctrow" id="hubGiftRow" href="/gift"><span class="ai">🎁</span><span class="am"><span class="an">Gift Cards</span><span class="ad">A gift card from a Point of Work business — its amount, its balance, and its code.</span></span><span class="go">›</span></a>
     </div>
   </div>
 
@@ -427,12 +427,26 @@ function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '
 function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
 function kitChannel(k) { return k.channel || k.name || k.est || ''; }
 function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''); }
+function sessionSlug() {
+  try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+  return '';
+}
+function sessionName() {
+  try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) return String(f.entity || ''); } catch (e) {}
+  return '';
+}
 function myKits() {
-  var all = loadKits(), want = '';
-  try { var f = JSON.parse(localStorage.getItem(SES_KEY) || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
-  if (!want) return all;
-  var mine = all.filter(function (k) { return slug(kitEst(k)) === want || slug(kitChannel(k)) === want; });
-  return mine.length ? mine : all;
+  /* ENTITY SEPARATION (Trevor, Dec 26, 2026): this desk resolves its
+     workplace from the SESSION's business only. The old fallback —
+     every kit on the device when the session's business had none
+     here — opened another business's books under this session (an
+     Awake Dream Vision Team kit, first on the device, served its
+     books to a Galactic Super Corporation session because its owner
+     holds seats at both). No match now means NO kit: hubBoot shows
+     this desk's no-kit refusal, never another business's books. */
+  var want = sessionSlug();
+  if (!want) return [];
+  return loadKits().filter(function (k) { return slug(kitEst(k)) === want || slug(kitChannel(k)) === want; });
 }
 function insertMsg(room, body, after) {
   if (!sb || !me) { if (after) after(null); return; }
@@ -513,7 +527,14 @@ function hubMailBody() {
   L.push('');
   L.push('Here are the accounting pages of our workplace on Point of Work. Each link opens the live page — sign in with a POW account where a page asks.');
   L.push('');
-  ACCT_PAGES.forEach(function (p) { L.push(p[0] + ' — https://pointofwork.org/' + p[1]); });
+  ACCT_PAGES.forEach(function (p) {
+    var link = 'https://pointofwork.org/' + p[1];
+    /* ENTITY SEPARATION (Dec 26, 2026): the gift card page needs its
+       business in the link — bare, it can only say "Card not found".
+       The mail names the current workplace, the way the row does. */
+    if (p[1] === 'gift.html' && cur) link += '?wp=' + encodeURIComponent(kitEst(cur));
+    L.push(p[0] + ' — ' + link);
+  });
   L.push('');
   L.push('From POW — Point of Work Systems · Totally New Technologies · HANO');
   return L.join('\n');
@@ -548,6 +569,11 @@ function hubSaveEmail() {
 }
 function hubPickKit(k) {
   cur = k;
+  /* ENTITY SEPARATION (Dec 26, 2026): the Gift Cards row carries the
+     current workplace — the gift page opens on this business's card
+     list for its owner/managers instead of a bare "Card not found". */
+  var grow = $('hubGiftRow');
+  if (grow) grow.setAttribute('href', '/gift?wp=' + encodeURIComponent(kitEst(k)));
   var meta = $('hubKitMeta');
   if (meta) meta.innerHTML = '🏢 <b>' + esc(kitEst(cur)) + '</b> · Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span>';
   mySeat = null;
@@ -890,16 +916,35 @@ function hubBoot() {
       myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
       var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
       kits = myKits();
-      if (!kits.length) { if (refuse) refuse.style.display = 'block'; if (rnote) rnote.textContent = 'No workplace kit on this device yet — a kit is built once at Establish, at POW OS.'; return; }
+      if (!kits.length) {
+        /* ENTITY SEPARATION (Dec 26, 2026): no kit for the SESSION's
+           business on this device — the no-kit refusal stands, even
+           when this device holds other businesses' kits. Their books
+           are never this session's books. */
+        if (refuse) refuse.style.display = 'block';
+        if (rnote) rnote.textContent = sessionSlug()
+          ? ('No workplace kit for ' + (sessionName() || 'your business') + ' on this device yet — this desk follows the business you are signed into. Open POW OS in that business once and its kit is saved on this device.')
+          : 'No workplace kit on this device yet — a kit is built once at Establish, at POW OS.';
+        return;
+      }
       var box = $('hubKitBox'); if (box) box.style.display = 'block';
       var sel = $('hubSelect');
+      /* The switcher still lists every kit this device holds — the
+         owner's own kits, switchable deliberately, each pick still
+         passing hubGate's owner-seat proof before any book opens —
+         but the DEFAULT, and the first books loaded, are always the
+         session business's own kit (kits[0] of the session-filtered
+         list above), never the device's first kit. */
+      var allKits = loadKits();
+      var startKit = kits[0];
       if (sel) {
         sel.innerHTML = '';
-        kits.forEach(function (k, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = kitEst(k); sel.appendChild(o); });
-        sel.addEventListener('change', function () { hubPickKit(kits[Number(sel.value) || 0]); });
-        if (kits.length < 2) sel.disabled = true;
+        allKits.forEach(function (k, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = kitEst(k); sel.appendChild(o); });
+        sel.addEventListener('change', function () { hubPickKit(allKits[Number(sel.value) || 0]); });
+        if (allKits.length < 2) sel.disabled = true;
+        sel.value = String(allKits.indexOf(startKit));
       }
-      hubPickKit(kits[0]);
+      hubPickKit(startKit);
     });
   });
 }
