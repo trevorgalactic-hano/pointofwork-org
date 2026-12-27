@@ -289,6 +289,10 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           <label style="display:flex;gap:.4rem;align-items:center;cursor:pointer;color:var(--ink)"><input type="radio" name="gmPref" value="text" style="width:1.15rem;height:1.15rem;flex:0 0 auto"> Text</label>
         </div>
       </div>
+      <div class="fld" id="gmModeFld" style="display:none">
+        <label><b>How would you like your order?</b></label>
+        <div class="tiprow" id="gmModeRow"></div>
+      </div>
       <div class="houserule" id="gmPayLine">Pay at the counter or with your server — this page sends your order to the kitchen.</div>
       <button class="btn big" id="gmPlace" type="button" disabled>📋 PLACE ORDER</button>
       <div class="statusline" id="gmPlaceStatus"></div>
@@ -994,6 +998,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
           bizTaxState = (typeof st.taxState === 'number' && isFinite(st.taxState) && st.taxState >= 0) ? round2(st.taxState) : null;   /* 🧾 POW-TAXLINES */
           bizTaxFed = (typeof st.taxFed === 'number' && isFinite(st.taxFed) && st.taxFed >= 0) ? round2(st.taxFed) : null;   /* 🧾 POW-TAXLINES */
           bizLogo = (typeof st.logo === 'string' && (/^https?:\/\//i.test(st.logo) || st.logo.indexOf('data:image/') === 0)) ? st.logo : '';   /* 🖼️ POW-MENULOGO */
+          bizModes = gmModesNorm(st.orderModes); gmModesApply();   /* 🧾 POW-ORDERMODES: the owner's standing order types shape the guest's pick */
           if (taxSplitStands()) taxRate = round2(taxStateRate() + taxFedRate());   /* 🧾 POW-TAXLINES: the order's taxRate carries the combined rate */
           break;
         }
@@ -1292,6 +1297,54 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     sesSave(); renderOrders(); refreshStatuses();
   }
 
+  /* ================= POW-ORDERMODES-BEGIN =================
+     🧾 ORDER TYPES on the guest menu (Dec 27, 2026 — Trevor's order:
+     pickup, dine-in and delivery are the owner's to set). The modes
+     the owner stands in the POS builder (settings: orderModes) are
+     the modes a guest is offered here; no record / no field reads as
+     all three on, so a business that never chose offers all three.
+     The pick stamps rec.mode beside the guest stamp via:'qr' — which
+     stands untouched, because the register pages guests on it. One
+     standing mode is taken without a picker. A seated guest's
+     standing default is dine-in; a menu-link guest's is pickup.
+     A guest delivery pick carries the mode stamp and the guest's
+     contact (cust) — this page has never collected a street address;
+     that form is a follow-up, named in the build report. */
+  var bizModes = gmModesNorm(null);
+  var gmMode = table ? 'dinein' : 'pickup';
+  function gmModesNorm(raw) {
+    var d = { pickup: true, dinein: true, delivery: true };
+    if (!raw || typeof raw !== 'object') return d;
+    var m = { pickup: raw.pickup !== false, dinein: raw.dinein !== false, delivery: raw.delivery !== false };
+    if (!m.pickup && !m.dinein && !m.delivery) return d;
+    return m;
+  }
+  function gmModesList(m) { var out = []; if (m.dinein) out.push('dinein'); if (m.pickup) out.push('pickup'); if (m.delivery) out.push('delivery'); return out; }
+  function gmModesApply() {
+    var L = gmModesList(bizModes);
+    if (L.indexOf(gmMode) < 0) gmMode = (table && bizModes.dinein) ? 'dinein' : L[0];
+    gmModesPaint();
+  }
+  function gmModesPaint() {
+    var fld = $('gmModeFld'), row = $('gmModeRow');
+    if (!fld || !row) return;
+    var L = gmModesList(bizModes);
+    fld.style.display = L.length > 1 ? '' : 'none';   /* one standing mode is taken, not picked */
+    var words = { dinein: '🍽️ Dine-in', pickup: '🥡 Pickup', delivery: '🛵 Delivery' };
+    var h = '';
+    L.forEach(function (m) { h += '<button type="button" class="tipbtn' + (gmMode === m ? ' on' : '') + '" data-mode="' + m + '">' + words[m] + '</button>'; });
+    row.innerHTML = h;
+  }
+  (function gmModesWire() {
+    var row = $('gmModeRow');
+    if (row) row.addEventListener('click', function (e) {
+      var t = e && e.target;
+      var m = t && t.getAttribute ? t.getAttribute('data-mode') : '';
+      if (m && gmModesList(bizModes).indexOf(m) >= 0) { gmMode = m; gmModesPaint(); }
+    });
+  })();
+  /* ================= POW-ORDERMODES-END ================= */
+
   function buildRecord() {
     var rec = {
       v: 2, n: todayOrders + 1,
@@ -1300,6 +1353,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       forName: forName(), note: trim($('gmNote').value), by: takenBy(),
       at: new Date().toISOString(), via: 'qr'
     };
+    if (gmMode) rec.mode = gmMode;   /* 🧾 POW-ORDERMODES: the guest's chosen type rides the order */
     if (table && openSess) rec.sess = openSess;
     if (table && seat) rec.seat = seat;   /* 🪑 per-seat QR (bar seating, Dec 8, 2026): the seat rides the order beside its table — the kitchen board names it with the table */   /* 🪑 POW-SESSBILL: this order lands on the open seating's one bill */
     /* 💳 STAGE 3B: no payFirst / awaitingPay stamps — a 'first' business's order goes through exactly like a pay-after order; payment happens at the counter */
