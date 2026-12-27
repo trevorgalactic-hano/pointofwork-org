@@ -186,7 +186,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 })();
 </script>
 <title>Accounting 🧮 · POW</title>
-<meta name="description" content="ACCOUNTING — every accounting page of POW in one place: the Accountant, Earnings, Reports, Receipts, Receipt, Pay, Payment, Coupons, and Gift Cards — and the desk that sends them to your accountant. POW — the Point of Work system by INSPIRE, created by Totally New Technologies.">
+<meta name="description" content="ACCOUNTING — every accounting page of POW in one place: the Accountant, Earnings, Reports, Receipts, Receipt, Pay, Payment, Coupons, and Gift Cards — and the desk that sends them to your accountant. POW — the Point of Work system.">
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
 *{box-sizing:border-box}
@@ -323,7 +323,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </header>
   <header class="top">
     <h1>🧮 ACCOUNTING — POW</h1>
-    <p class="byline">Every accounting page of <b>POW — the Point of Work system</b>, gathered in one place, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline">Every accounting page of <b>POW — the Point of Work system</b>, gathered in one place</p>
     <div id="meChip"></div>
   </header>
 
@@ -362,7 +362,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <p style="margin:.1rem 0 .4rem">Send your accountant the whole set at once. The address below is the workplace's own — the same <b>acctEmail</b> the Accountant page keeps in the workplace settings, so there is one address of record, kept in one place.</p>
     <div id="hubKitBox" style="display:none">
       <div class="fld">
-        <label for="hubSelect"><b>Workplace</b> — the kits this device knows</label>
+        <label for="hubSelect"><b>Workplace</b> — your workplaces on this device</label>
         <select id="hubSelect"></select>
       </div>
       <p class="fineprint" id="hubKitMeta" style="margin:.2rem 0 0"></p>
@@ -379,7 +379,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
   </div>
 
-  <p class="foot">Point of Work by Totally New Technologies</p>
 </div>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script>
@@ -422,6 +421,46 @@ var ACCT_PAGES = [
 ];
 var sb = null, me = null, myName = '', mySeat = null;
 var kits = [], cur = null, roomRows = [];
+/* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+   account's only when the account holds a seat there — the seat folded
+   from pow:logins per (uid, entitySlug), the newest word decides, a
+   seat-off: word retires the seat (the family's folding law). Pass #1
+   made this desk's DEFAULT session-strict; Trevor's word now narrows
+   the SWITCHER too: it lists only seat-held workplaces. hubGate's
+   owner-seat proof on every pick is unchanged. */
+var asSeats = null;
+function asParseLogin(body) {
+  if (String(body || '').indexOf('powlogin:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+  return null;
+}
+function asParseSeatOff(body) {
+  if (String(body || '').indexOf('seat-off:') !== 0) return null;
+  try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+  return null;
+}
+function asSeatSlugs(rows, uid) {
+  var decided = {}, out = {};
+  (rows || []).forEach(function (r) {
+    var so = asParseSeatOff(r && r.body);
+    if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+    var o = asParseLogin(r && r.body);
+    if (!o || !o.slug) return;
+    var k = o.uid + '|' + o.slug;
+    if (k in decided) return;
+    decided[k] = 1;
+    if (o.uid === String(uid)) out[o.slug] = true;
+  });
+  return out;
+}
+function asSeatKits(list) {
+  if (!asSeats) return [];
+  return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+}
+function asLoadSeats(done) {
+  fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+}
+
 
 function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
 function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
@@ -536,7 +575,7 @@ function hubMailBody() {
     L.push(p[0] + ' — ' + link);
   });
   L.push('');
-  L.push('From POW — Point of Work Systems · Totally New Technologies · HANO');
+  L.push('From POW — Point of Work Systems · HANO');
   return L.join('\n');
 }
 function hubBuildMail() {
@@ -916,35 +955,39 @@ function hubBoot() {
       myName = (p && p.data && p.data.hero_name) ? p.data.hero_name : (me.email || 'Super Human');
       var chip = $('meChip'); if (chip) { chip.style.display = 'block'; chip.textContent = 'Signed in as ' + myName; }
       kits = myKits();
-      if (!kits.length) {
-        /* ENTITY SEPARATION (Dec 26, 2026): no kit for the SESSION's
-           business on this device — the no-kit refusal stands, even
-           when this device holds other businesses' kits. Their books
-           are never this session's books. */
-        if (refuse) refuse.style.display = 'block';
-        if (rnote) rnote.textContent = sessionSlug()
-          ? ('No workplace kit for ' + (sessionName() || 'your business') + ' on this device yet — this desk follows the business you are signed into. Open POW OS in that business once and its kit is saved on this device.')
-          : 'No workplace kit on this device yet — a kit is built once at Establish, at POW OS.';
-        return;
-      }
-      var box = $('hubKitBox'); if (box) box.style.display = 'block';
-      var sel = $('hubSelect');
-      /* The switcher still lists every kit this device holds — the
-         owner's own kits, switchable deliberately, each pick still
-         passing hubGate's owner-seat proof before any book opens —
-         but the DEFAULT, and the first books loaded, are always the
-         session business's own kit (kits[0] of the session-filtered
-         list above), never the device's first kit. */
-      var allKits = loadKits();
-      var startKit = kits[0];
-      if (sel) {
-        sel.innerHTML = '';
-        allKits.forEach(function (k, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = kitEst(k); sel.appendChild(o); });
-        sel.addEventListener('change', function () { hubPickKit(allKits[Number(sel.value) || 0]); });
-        if (allKits.length < 2) sel.disabled = true;
-        sel.value = String(allKits.indexOf(startKit));
-      }
-      hubPickKit(startKit);
+      asLoadSeats(function () {
+        /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the switcher
+           lists only the workplaces THIS account holds a seat at —
+           never every kit the device happens to hold. The default is
+           the session's business when this account holds a seat
+           there, else the first seat-held workplace. No seat at any
+           kit on this device → the no-kit refusal below, even when
+           the device holds other businesses' kits: their books are
+           never this account's books. hubGate's owner proof on every
+           pick is unchanged. */
+        var all = loadKits();
+        var seatList = asSeatKits(all);
+        if (!seatList.length) {
+          if (refuse) refuse.style.display = 'block';
+          if (rnote) rnote.textContent = sessionSlug()
+            ? ('No workplace kit for ' + (sessionName() || 'your business') + ' on this device yet — this desk follows the business you are signed into. Open POW OS in that business once and its kit is saved on this device.')
+            : 'No workplace kit on this device yet — a kit is built once at Establish, at POW OS.';
+          return;
+        }
+        var box = $('hubKitBox'); if (box) box.style.display = 'block';
+        var sel = $('hubSelect');
+        var want = sessionSlug();
+        var startKit = seatList[0];
+        if (want) { for (var i = 0; i < seatList.length; i++) { if (slug(kitEst(seatList[i])) === want || slug(kitChannel(seatList[i])) === want) { startKit = seatList[i]; break; } } }
+        if (sel) {
+          sel.innerHTML = '';
+          seatList.forEach(function (k, i) { var o = document.createElement('option'); o.value = String(i); o.textContent = kitEst(k); sel.appendChild(o); });
+          sel.addEventListener('change', function () { hubPickKit(seatList[Number(sel.value) || 0]); });
+          if (seatList.length < 2) sel.disabled = true;
+          sel.value = String(seatList.indexOf(startKit));
+        }
+        hubPickKit(startKit);
+      });
     });
   });
 }
