@@ -245,7 +245,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       </div>
       <div id="gmTipBox" style="display:none">
         <div class="fld" style="margin-top:.7rem">
-          <label><b>Add a tip</b> — this workplace takes payment first, so your tip rides with your payment (figured on the subtotal, before tax)</label>
+          <label><b>Add a tip</b> — figured on the subtotal, before tax</label>
           <div class="tiprow" id="gmTipRow">
             <button type="button" class="tipbtn on" data-tip="0">No tip</button>
             <button type="button" class="tipbtn" data-tip="10">10%</button>
@@ -349,42 +349,39 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
    landing orders directly with no edit.
 
    PAYMENT: POW moves the order, not the money. The workplace's
-   settings: record chooses how guests pay (Trevor, Dec 4, 23:57 CST):
+   settings: record still carries guestPay (Trevor, Dec 4, 23:57 CST):
      guestPay "after" (the default, absent = after) — the order goes
        straight to the kitchen as NEW; the guest pays at the register
        when they're done, on the table's tab.
-     guestPay "first" — the order carries payFirst:1 + awaitingPay:1 and
-       every reader treats it as NOT STARTED (⏳ PAY FIRST) until a crew
-       member releases it after payment. If the business saved its own
-       Square pay link (settings: sqLink), the guest is offered that
-       link — the business's Square, the business's money; POW never
-       touches the payment and never fakes a confirmation: a human at
-       the counter releases the order.
-   In the fallback flow the flags ride the ORDER CODE card in words, and
-   the server keying the order in writes the same flags (the rule is
-   specced with this build's report).
+     guestPay "first" — STAGE 3B (Dec 27, 2026): this business now
+       takes payment AT THE COUNTER. The order is sent exactly like a
+       pay-after order — no payFirst / awaitingPay flags ride it, so
+       nothing strands it waiting for a payment — and the guest reads
+       one plain line: this business takes payment at the counter,
+       and the kitchen starts the order once the counter confirms
+       payment. (The flags' old meaning: readers treated a payFirst
+       order as NOT STARTED until a crew member released it. Within
+       this page awaitingPay was write-only — stamped, never read;
+       payFirst was read only by this page's own watched panel.)
+   Legacy payment fields on the settings record (sqLink / sqApp /
+   sqLoc) are read-and-ignored — they sit harmlessly in the record.
 
-   GUEST PAY-FROM-THE-LINK + THE WATCHED PANEL (Dec 5, 2026, Trevor's
-   order, 17:26 CST): after a guest's order LANDS, this page keeps a
-   🧾 YOUR ORDER panel for the visit (sessionStorage — this device,
-   this visit only): the order's items and total, and its live state
-   read off the room's own records (status: walks it NEW → MAKING →
-   DONE; a pay: record — written by the CREW at /pay when they finish
-   the bill — reads 💳 PAID). For a pay-after order the panel carries
-   the paying: a tip choice (on the subtotal, before tax — the
-   register's own tip rule) and a 💳 PAY button opening the business's
-   OWN payment route (settings: sqLink, or the Square app handoff /pay
-   builds from sqApp + sqLoc). POW still never touches the money and
-   never marks anything paid: the guest's ✅ I PAID writes exactly
-   ONE thing — the payclaim: signal {v:1, oid, n, at}, the guest's
-   claim that they paid, never a payment record. It shows the line
-   telling them to tell their server, who checks their own payment
-   app and closes the ticket. A workplace with no
-   payment route connected gets words, not a dead button: pay at the
-   counter. The after-path tip lives in the panel's shown total only —
-   the register writes a tip onto an order at creation (rec.tip) and
-   no record shape adds one later, so no tip record is invented here
-   (see this build's report).
+   THE WATCHED PANEL (Dec 5, 2026): after a guest's order LANDS, this
+   page keeps a 🧾 YOUR ORDER panel for the visit (sessionStorage —
+   this device, this visit only): the order's items and total, and
+   its live state read off the room's own records (status: walks it
+   NEW → MAKING → DONE; a pay: record — written by the CREW at /pay
+   when they finish the bill — reads 💳 PAID). STAGE 3B (Dec 27,
+   2026): the guest pay-by-link route and the Square app handoff that
+   once stood in this panel are removed, Stripe-only — the panel now
+   shows every guest the page's own no-route words (pay at the
+   counter or with your server) plus the Rewards ask, for both
+   guestPay values. No Pay now button, no payment handoff, no dead
+   buttons. POW never touches the money and never marks anything
+   paid. Tips follow the pay-at-counter road for everyone: the
+   build-time tip box (which only pay-first guests ever saw) no
+   longer stands; a guest tips at the counter, exactly as pay-after
+   guests always have.
 
    CUSTOMER LOG-IN ON THE MENU (POW-MENULOGIN, Dec 5, 2026, Trevor's
    order): a guest who receives a menu built with Point of Work Systems
@@ -424,7 +421,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
 
   var sb = null;
   var menuItems = [], taxRate = 0, menuSeen = false;
-  var guestPay = 'after', sqLink = '', sqApp = '', sqLoc = '';
+  var guestPay = 'after';   /* Stage 3B: legacy sqLink / sqApp / sqLoc are read-and-ignored in loadRoom — no payment route is built from them anymore */
   var bizTabLimit = 1000;   /* 🧾 POW-TABLIMIT: this room's settings: tabLimit — the owner's standing tab cap per customer, dollars; absent = 1000 */
   var bizTaxState = null, bizTaxFed = null;   /* 🧾 POW-TAXLINES: the settings: split — State tax % / Federal tax %; null = not set (the menu's single tax stands) */
   var bizLogo = '';   /* 🖼️ POW-MENULOGO: the settings: logo the owner set in the POS Menu manager — an https URL or a data:image; '' = none, and the menu renders exactly as it did before logos */
@@ -586,9 +583,11 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function padTaxFedAmt() { return round2(padSubtotal() * taxFedRate() / 100); }
   function padTax() { return taxSplitStands() ? round2(padTaxStateAmt() + padTaxFedAmt()) : round2(padSubtotal() * taxRate / 100); }
   function padTip() {
-    if (guestPay !== 'first') return 0;   /* pay-after guests tip their server at the counter, not here */
-    if (tipCustom != null) return round2(Math.max(0, tipCustom));
-    return round2(padSubtotal() * tipPct / 100);
+    /* 💳 STAGE 3B: every guest now pays at the counter, so every guest
+       tips there too — the build-time tip box (pay-first guests only,
+       before) no longer stands for anyone, and no tip rides the
+       order record from this page. */
+    return 0;
   }
   function padTotal() { return round2(padSubtotal() + padTax() + padTip()); }
   function padCount() { var t = 0; pad.forEach(function (l) { t += l.qty; }); return t; }
@@ -910,7 +909,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
       $('gmTipTotRow').style.display = tipNow > 0 ? 'flex' : 'none';
       $('gmTipAmt').textContent = money(tipNow);
       $('gmTotal').textContent = money(padTotal());
-      $('gmTipBox').style.display = guestPay === 'first' ? 'block' : 'none';
+      $('gmTipBox').style.display = 'none';   /* 💳 STAGE 3B: the tip box stands for no one at build time — tips happen at the counter */
       renderTipBtns();
     }
     $('gmPlace').disabled = !pad.length || placing || placed || !menuSeen;
@@ -952,9 +951,8 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
   function renderPayLine() {
     var el = $('gmPayLine');
     if (guestPay === 'first') {
-      el.innerHTML = '⏳ <b>' + esc(bizName) + ' takes payment first.</b> Send your order, then pay at the counter' + (sqLink ? ' or with the Pay now button after you send it' : '') + ' — the kitchen starts your order once the counter confirms your payment. POW never takes your payment itself.';
-    } else if (sqLink || (sqApp && sqLoc)) {
-      el.innerHTML = 'Send your order to the kitchen — then <b>pay right from this page</b> on ' + esc(bizName) + '\'s own payment page when you\'re ready. POW never takes your payment itself.';
+      /* 💳 STAGE 3B: a pay-first business takes payment at the counter now */
+      el.innerHTML = '💳 <b>' + esc(bizName) + ' takes payment at the counter.</b> Send your order, then pay at the counter — the kitchen starts your order once the counter confirms your payment. POW never takes your payment itself.';
     } else {
       el.textContent = 'Pay at the counter or with your server — this page sends your order to the kitchen.';
     }
@@ -991,9 +989,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         var st = parseSettingsRec(rows[j].body);
         if (st) {
           guestPay = (st.guestPay === 'first') ? 'first' : 'after';
-          sqLink = (typeof st.sqLink === 'string' && /^https?:\/\//i.test(st.sqLink)) ? st.sqLink : '';
-          sqApp = (typeof st.sqApp === 'string') ? st.sqApp : '';
-          sqLoc = (typeof st.sqLoc === 'string') ? st.sqLoc : '';
+          /* 💳 STAGE 3B: st.sqLink / st.sqApp / st.sqLoc may still stand on the record — read-and-ignored; no payment route is built from them */
           bizTabLimit = (typeof st.tabLimit === 'number' && isFinite(st.tabLimit) && st.tabLimit > 0) ? round2(st.tabLimit) : 1000;   /* 🧾 POW-TABLIMIT */
           bizTaxState = (typeof st.taxState === 'number' && isFinite(st.taxState) && st.taxState >= 0) ? round2(st.taxState) : null;   /* 🧾 POW-TAXLINES */
           bizTaxFed = (typeof st.taxFed === 'number' && isFinite(st.taxFed) && st.taxFed >= 0) ? round2(st.taxFed) : null;   /* 🧾 POW-TAXLINES */
@@ -1038,12 +1034,6 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     h += '<p class="fineprint" style="margin:.5rem 0 0">For: <b style="color:var(--ink)">' + esc(rec.forName) + '</b> · taken as <b style="color:var(--ink)">' + esc(rec.by) + '</b></p>';
     return h;
   }
-  function payNowHtml() {
-    if (guestPay !== 'first' || !sqLink) return '';
-    return '<a class="btn big" href="' + esc(sqLink) + '" target="_blank" rel="noopener" style="display:block;text-align:center;text-decoration:none">💳 Pay now — ' + esc(bizName) + '\'s own Square page</a>' +
-      '<p class="fineprint">That button opens the business\'s own Square page — their Square, their money. POW never touches the payment. After you pay, tell the counter — a person there confirms it and starts your order.</p>';
-  }
-
   function showConfirmation(rec, landedRow) {
     placed = true;
     $('gmTicketCard').style.display = 'none';
@@ -1051,9 +1041,9 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var head = $('gmConfHead'), body = $('gmConfBody');
     if (landedRow) {
       if (guestPay === 'first') {
-        head.textContent = '⏳ Order #' + rec.n + ' — pay first, then we cook';
+        head.textContent = '✅ Order #' + rec.n + ' — it\'s with the crew';
         body.innerHTML = confItemsHtml(rec) +
-          '<div class="houserule" style="margin-top:.8rem">Your order is with the crew as <b>⏳ PAY FIRST — NOT STARTED</b>. Pay at the counter and we\'ll start your order — we start it once the counter confirms payment.</div>' + payNowHtml();
+          '<div class="houserule" style="margin-top:.8rem">💳 <b>' + esc(bizName) + ' takes payment at the counter.</b> Pay at the counter — the kitchen starts your order once the counter confirms your payment.</div>';
       } else {
         head.textContent = '✅ Order #' + rec.n + ' — it\'s with the kitchen';
         body.innerHTML = confItemsHtml(rec) +
@@ -1067,7 +1057,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         '<div class="codebig" id="gmCodeBig">' + esc(codeTxt) + '</div>' +
         confItemsHtml(rec) +
         (guestPay === 'first'
-          ? '<div class="houserule" style="margin-top:.8rem">⏳ <b>' + esc(bizName) + ' takes payment first.</b> Show the code at the counter and pay — the crew starts your order once the counter confirms payment.</div>' + payNowHtml()
+          ? '<div class="houserule" style="margin-top:.8rem">💳 <b>' + esc(bizName) + ' takes payment at the counter.</b> Show the code at the counter and pay — the kitchen starts your order once the counter confirms your payment.</div>'
           : '<div class="houserule" style="margin-top:.8rem">Pay with your server or at the counter when you\'re ready — this page sends your order to the kitchen once your server keys it in.</div>');
     }
     try { card.scrollIntoView({ behavior: 'smooth', block: 'start' }); } catch (e) {}
@@ -1081,7 +1071,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
      signal {v:1, oid, n, at} — a claim, never a payment — and the panel
      tip lives in the shown total. */
   var SES_KEY = 'powGuestOrdersV1';
-  function sesLoad() { try { var r = sessionStorage.getItem(SES_KEY + ':' + room); var a = r ? JSON.parse(r) : []; return Array.isArray(a) ? a : []; } catch (e) { return []; } }
+  function sesLoad() { try { var r = sessionStorage.getItem(SES_KEY + ':' + room); var a = r ? JSON.parse(r) : []; if (!Array.isArray(a)) return []; a.forEach(function (e) { if (e) e.payFirst = 0; }); return a; } catch (e) { return []; } }   /* 💳 STAGE 3B: a standing entry from an earlier visit loses its payFirst flag — it is a pay-at-the-counter order now */
   function sesSave() { try { sessionStorage.setItem(SES_KEY + ':' + room, JSON.stringify(myOrders)); } catch (e) {} }
   var myOrders = sesLoad();
   var statusByOid = {};   /* oid -> latest st, rebuilt from every room read */
@@ -1135,95 +1125,25 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     return '🆕 NEW — the kitchen has it';
   }
   function panelTip(e) {
-    if (e.payFirst) return 0;
+    /* 💳 STAGE 3B: entries never carry payFirst anymore — the panel tip reads the same for every guest */
     if (e.tipCustom != null) return round2(Math.max(0, e.tipCustom));
     return round2((e.subtotal || 0) * (e.tipPct || 0) / 100);
   }
   function payTotalFor(e) { return round2(e.total + storeSumFor(e) + panelTip(e)); }
 
-  /* the business's own payment route, /pay's precedence in guest form:
-     the hosted link first (it opens anywhere), then the Square app
-     handoff /pay builds from sqApp + sqLoc — a phone/tablet route; on
-     a desktop it falls through to the counter line, exactly like /pay. */
-  function sqPlatform() {
-    var ua = '';
-    try { ua = navigator.userAgent || ''; } catch (e) {}
-    if (/android/i.test(ua)) return 'android';
-    if (/iPad|iPhone|iPod/i.test(ua)) return 'ios';
-    return 'desktop';
-  }
-  function sqGuestCb() {
-    var cb = location.origin + location.pathname + '?wp=' + encodeURIComponent(wp) + '&ch=' + encodeURIComponent(ch) + '&code=' + encodeURIComponent(code);
-    if (table) cb += '&table=' + encodeURIComponent(table);
-    return cb;
-  }
-  function sqGuestUrl(cents, n) {
-    var cb = sqGuestCb(), plat = sqPlatform();
-    if (plat === 'ios') {
-      var data = {
-        amount_money: { amount: cents, currency_code: 'USD' },
-        callback_url: cb,
-        client_id: sqApp,
-        version: '1.3',
-        location_id: sqLoc,
-        notes: 'Order #' + n,
-        state: String(n),
-        options: { supported_tender_types: ['CREDIT_CARD', 'CASH', 'OTHER', 'SQUARE_GIFT_CARD', 'CARD_ON_FILE'], auto_return: true }
-      };
-      return 'square-commerce-v1://payment/create?data=' + encodeURIComponent(JSON.stringify(data));
-    }
-    if (plat === 'android') {
-      return 'intent:#Intent;action=com.squareup.pos.action.CHARGE;package=com.squareup;' +
-        'S.browser_fallback_url=' + cb + ';' +
-        'S.com.squareup.pos.WEB_CALLBACK_URI=' + cb + ';' +
-        'S.com.squareup.pos.CLIENT_ID=' + sqApp + ';' +
-        'S.com.squareup.pos.LOCATION_ID=' + sqLoc + ';' +
-        'S.com.squareup.pos.API_VERSION=v2.1;' +
-        'i.com.squareup.pos.TOTAL_AMOUNT=' + cents + ';' +
-        'S.com.squareup.pos.CURRENCY_CODE=USD;' +
-        'S.com.squareup.pos.TENDER_TYPES=com.squareup.pos.TENDER_CARD,com.squareup.pos.TENDER_CASH,com.squareup.pos.TENDER_OTHER,com.squareup.pos.TENDER_CARD_ON_FILE;' +
-        'S.com.squareup.pos.NOTE=' + encodeURIComponent('Order #' + n) + ';' +
-        'S.com.squareup.pos.REQUEST_METADATA=' + n + ';end';
-    }
-    return '';
-  }
-  function payRouteFor(e) {
-    if (sqLink) return { kind: 'link', href: sqLink };
-    if (sqApp && sqLoc) {
-      var u = sqGuestUrl(Math.round(payTotalFor(e) * 100), e.n);
-      if (u) return { kind: 'app', href: u };
-    }
-    return null;
-  }
-
+  /* 💳 STAGE 3B (Dec 27, 2026): the business's own payment route that
+     stood here — the hosted pay link and the Square app handoff
+     builders — is removed, Stripe-only. The panel's pay block is now
+     the page's own no-route words for every guest: pay at the
+     counter or with your server, plus the Rewards ask. No Pay now
+     button, no handoff, no dead buttons. */
   function payBlockFor(e) {
     var div = document.createElement('div');
     if (e.iPaid) {
       div.innerHTML = '<div class="houserule" style="margin-top:.7rem">Tell your server you paid ✓ — they\'ll verify and close your ticket.</div>';
       return div;
     }
-    var route = payRouteFor(e);
-    if (!route) {
-      div.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">Pay at the counter — this business hasn\'t connected online payment yet.</p>' + rewardsHtml(e);
-      return div;
-    }
-    var tip = panelTip(e);
-    var h = '<div class="fld" style="margin-top:.7rem"><label><b>Add a tip</b> — figured on the subtotal, before tax; it rides into what you pay</label>' +
-      '<div class="tiprow">' +
-      '<button type="button" class="tipbtn' + (e.tipCustom == null && !e.tipPct ? ' on' : '') + '" data-ptip="0" data-oid="' + e.oid + '">No tip</button>' +
-      [10, 15, 20].map(function (p) { return '<button type="button" class="tipbtn' + (e.tipCustom == null && e.tipPct === p ? ' on' : '') + '" data-ptip="' + p + '" data-oid="' + e.oid + '">' + p + '%</button>'; }).join('') +
-      '<button type="button" class="tipbtn' + (e.tipCustom != null ? ' on' : '') + '" data-ptip="custom" data-oid="' + e.oid + '">Custom $</button>' +
-      '</div>' +
-      '<div style="display:' + (e.tipCustom != null ? 'block' : 'none') + ';margin-top:.45rem"><input type="number" data-ptipcustom="' + e.oid + '" min="0" step="0.01" placeholder="Tip amount, e.g. 3.50" inputmode="decimal" value="' + (e.tipCustom != null ? esc(String(e.tipCustom)) : '') + '"></div></div>';
-    h += '<div class="totrow" style="margin-top:.4rem"><span>Order total</span><span>' + money(e.total) + '</span></div>';
-    var sSum = storeSumFor(e);
-    if (sSum > 0) h += '<div class="totrow"><span>🛍️ From the store — on this tab</span><span>' + money(sSum) + '</span></div>';
-    h += '<div class="totrow" data-ptiprow="' + e.oid + '" style="display:' + (tip > 0 ? 'flex' : 'none') + '"><span>Tip</span><span data-ptipamt="' + e.oid + '">' + money(tip) + '</span></div>';
-    h += '<a class="btn big" data-paybtn="' + e.oid + '" href="' + esc(route.href) + '"' + (route.kind === 'link' ? ' target="_blank" rel="noopener"' : '') + ' style="display:block;text-align:center;text-decoration:none">💳 PAY <span data-payamt="' + e.oid + '">' + money(payTotalFor(e)) + '</span></a>';
-    h += '<p class="fineprint">That button opens ' + esc(bizName) + '\'s own payment page — their payment system, their money; POW never touches it. Your total is <b style="color:var(--ink)" data-payamt2="' + e.oid + '">' + money(payTotalFor(e)) + '</b> — enter it on the payment page if it asks.</p>';
-    h += '<button type="button" class="btn ghost" data-ipaid="' + e.oid + '" data-oid="' + e.oid + '" style="width:100%">✅ I PAID</button>';
-    h += rewardsHtml(e);
-    div.innerHTML = h;
+    div.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">Pay at the counter or with your server — ' + esc(bizName) + ' takes payment there, and the crew closes your ticket.</p>' + rewardsHtml(e);
     return div;
   }
 
@@ -1252,7 +1172,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
         wrap.appendChild(sd);
       }
       if (!e.payFirst && st !== 'VOID' && st !== 'PAID') wrap.appendChild(payBlockFor(e));
-      if (e.payFirst && st === 'PAYFIRST') { var pf = document.createElement('div'); pf.innerHTML = payNowHtml(); wrap.appendChild(pf); }
+      /* 💳 STAGE 3B: no PAYFIRST branch — new entries never carry payFirst, and sesLoad normalizes any standing entry from a visit before this change */
       box.appendChild(wrap);
     });
   }
@@ -1300,7 +1220,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     var rowEl = document.querySelector('[data-ptiprow="' + e.oid + '"]'); if (rowEl) rowEl.style.display = tip > 0 ? 'flex' : 'none';
     var a1 = document.querySelector('[data-payamt="' + e.oid + '"]'); if (a1) a1.textContent = money(tot);
     var a2 = document.querySelector('[data-payamt2="' + e.oid + '"]'); if (a2) a2.textContent = money(tot);
-    var btn = document.querySelector('[data-paybtn="' + e.oid + '"]'); if (btn) { var r = payRouteFor(e); if (r) btn.setAttribute('href', r.href); }
+    /* 💳 STAGE 3B: no pay button stands in the panel anymore — nothing to re-point */
   }
   function findEntry(oid) {
     for (var i = 0; i < myOrders.length; i++) if (String(myOrders[i].oid) === String(oid)) return myOrders[i];
@@ -1366,7 +1286,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     myOrders.push({
       oid: row.id, n: rec.n, items: rec.items, subtotal: rec.subtotal, taxRate: rec.taxRate, tax: rec.tax,
       tip: (typeof rec.tip === 'number' ? rec.tip : 0), total: rec.total,
-      forName: rec.forName, note: rec.note, by: rec.by, payFirst: (guestPay === 'first') ? 1 : 0,
+      forName: rec.forName, note: rec.note, by: rec.by, payFirst: 0,   /* 💳 STAGE 3B: never pay-first anymore — the panel reads this entry as a plain pay-at-the-counter order */
       at: rec.at, iPaid: 0, tipPct: 0, tipCustom: null
     });
     sesSave(); renderOrders(); refreshStatuses();
@@ -1382,7 +1302,7 @@ html.light .tipbtn.on{background:#000000;color:#ffffff;border-color:#000000}
     };
     if (table && openSess) rec.sess = openSess;
     if (table && seat) rec.seat = seat;   /* 🪑 per-seat QR (bar seating, Dec 8, 2026): the seat rides the order beside its table — the kitchen board names it with the table */   /* 🪑 POW-SESSBILL: this order lands on the open seating's one bill */
-    if (guestPay === 'first') { rec.payFirst = 1; rec.awaitingPay = 1; }
+    /* 💳 STAGE 3B: no payFirst / awaitingPay stamps — a 'first' business's order goes through exactly like a pay-after order; payment happens at the counter */
     var gc = formCust();
     if (gc) rec.cust = gc;
     if (!gc && rwState.m && (rwState.email || rwState.phone)) {
