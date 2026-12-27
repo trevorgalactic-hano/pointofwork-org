@@ -2309,8 +2309,7 @@ function insertMsg(room, body, after) {
     <div class="powfs-big"><span id="pwfCrewN">0</span> <span class="unit">ON THE CREW</span></div>
     <div class="powfs-label">⭐ Award points</div>
     <div class="powfs-grid">
-      <input type="text" id="pwfAwardName" list="pwfCrewList" maxlength="40" placeholder="Crew name…" autocomplete="off">
-      <datalist id="pwfCrewList"></datalist>
+      <select id="pwfAwardName" aria-label="Crew member"></select>
       <select id="pwfAwardAmt" aria-label="Points">
         <option value="1">+1 ⭐</option>
         <option value="5" selected>+5 ⭐</option>
@@ -2380,8 +2379,13 @@ function insertMsg(room, body, after) {
       if (nm && trim(nm.textContent)) names.push(trim(nm.textContent));
     }
     $('pwfCrewN').textContent = String(names.length);
-    var dl = $('pwfCrewList'); dl.innerHTML = '';
-    names.forEach(function (n) { var o = document.createElement('option'); o.value = n; dl.appendChild(o); });
+    var ps = $('pwfAwardName');
+    var pprev = ps.value;
+    ps.innerHTML = '';
+    if (!names.length) {
+      var po = document.createElement('option'); po.value = ''; po.textContent = 'No crew on the board yet'; ps.appendChild(po);
+    } else names.forEach(function (n) { var o = document.createElement('option'); o.value = n; o.textContent = n; ps.appendChild(o); });
+    if (pprev && names.indexOf(pprev) >= 0) ps.value = pprev;
   }
 
   /* Mirror the desk's own status line into the takeover until it settles. */
@@ -2417,24 +2421,12 @@ function insertMsg(room, body, after) {
     var st = $('pwfPtsStatus');
     var name = trim($('pwfAwardName').value);
     var amt = $('pwfAwardAmt').value;
-    if (!name) { st.textContent = 'Who earns the points? Type a crew name.'; return; }
+    if (!name) { st.textContent = 'Who earns the points? Pick a crew member.'; return; }
     var deskReason = $('ptsReason');
     if (deskReason) deskReason.value = trim($('pwfAwardReason').value);
     var row = findRow(name);
     if (row && clickAmt(row, amt)) { mirrorStatus('ptsStatus', st, '⭐ Recording…'); return; }
-    if (!row) {
-      var addIn = $('ptsAddName'), addBtn = $('ptsAddBtn');
-      if (addIn && addBtn) {
-        addIn.value = name; addBtn.click();
-        st.textContent = 'Adding ' + name + ' to the board…';
-        setTimeout(function () {
-          var r2 = findRow(name);
-          if (r2 && clickAmt(r2, amt)) mirrorStatus('ptsStatus', st, '⭐ Recording…');
-          else st.textContent = name + ' is on the board now — tap Award again to give the points.';
-        }, 700);
-        return;
-      }
-    }
+    if (!row) { st.textContent = name + ' is no longer on the crew board — the list has been refreshed, pick again.'; refresh(); return; }
     st.textContent = 'The award buttons could not be found on the desk.';
   }
 
