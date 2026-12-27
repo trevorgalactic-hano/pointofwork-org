@@ -1050,12 +1050,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <p class="fineprint">Changing your password rides email alone: the button sends a reset link to your account email, and the link brings you back to set the new one. Your password is never typed into, shown, or stored by this page — passwords live in the secure sign-in system alone.</p>
     <div id="powSetDanger" style="border:2px solid #ff3b30;border-radius:10px;padding:.8rem;margin-top:1rem">
       <h3 style="color:#ff3b30;margin-top:0">🗑️ Delete your account</h3>
-      <p class="fineprint" style="margin-top:0">Deleting your account removes your Point of Work profile, your photo, and your membership in your workplace(s), and signs you out. It cannot be undone by your crew.</p>
+      <p class="fineprint" style="margin-top:0">Deleting your account removes your Point of Work profile, your photo, your membership in your workplace(s), and your sign-in itself — the whole account is deleted. It cannot be undone.</p>
       <div class="btnrow"><button class="btn ghost small" id="powSetDelBtn" type="button" style="border-color:#ff3b30;color:#ff3b30">🗑️ DELETE MY ACCOUNT</button></div>
       <div id="powSetDelConfirm" style="display:none">
         <p class="fineprint" id="powSetDelWhat" style="margin-top:0"></p>
         <p class="fineprint" id="powSetDelOwner" style="display:none"></p>
-        <p class="fineprint">The honest word: your deletion record retires your sign-in here the moment you confirm — every POW door that honors it turns you away. Full removal from the secure sign-in list itself is a dashboard step for the system's owner; this page cannot reach it, and does not pretend to.</p>
+        <p class="fineprint">The honest word: when you confirm, the deletion is complete — POW's server strikes your records and your sign-in together (the one key that can strike a sign-in lives on the server, never in a page). Every POW door turns the account away because the account is gone, not just retired.</p>
         <label class="flabel" for="powSetDelWord"><b>Type DELETE</b> — in capitals, to prove this is really you, and really goodbye</label>
         <input type="text" id="powSetDelWord" autocomplete="off" placeholder="DELETE" maxlength="6">
         <div class="btnrow">
@@ -1949,11 +1949,133 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
       desc: 'For your IT technician — the Deep dashboard. They sign up through this link and land on the Deep desk, standing on this workplace\u2019s IT team.' }
   ];
 
-  function inviteLink(k, lv) {
-    var u = lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
-    if (lv.key === 'manager' || lv.key === 'employee') u += '&role=' + lv.key; /* role-bound invites (Dec 6, 2026): the manager and employee links carry their seat as role=, which the /login sign-up presets and locks; the owner and IT links never carry it — an invite link cannot mint those seats */
-    if (lv.asRole) u += '&as=' + encodeURIComponent(lv.asRole); /* the IT seat has no seat page of its own — the front door presets its role from as= (the door's documented invite form) */
-    return u;
+  /* STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3): the links
+     this panel hands out are minted, not standing — an invite:
+     record {v:1, token, role, by, byUid, at, exp, uses:1} in the
+     workplace's orders room, exp exactly 7 days out (Trevor's
+     ruling), one fresh link per person, made when the lead taps
+     New link or Copy. The link rides the front door's route with
+     &inv= aboard; the doors seat the record's role, never the
+     address's word, and a join spends the link. The panel's list
+     under the cards reads the same records back, with Revoke.
+     QR INVITES (Trevor, Dec 27, 2026): the printed code is a
+     second kind on the same family — kind:'qr', exp:null, uses:0 —
+     resolved by osQrResolve below: the business's standing
+     unrevoked QR invite for the role is reused, and one is minted
+     only when none stands, so a printed code is the same code on
+     every open. The list shows QR rows beside the link rows, and
+     Revoke works on both kinds. */
+  var OS_INV_TTL = 7 * 24 * 3600 * 1000;
+  function osInvToken() {
+    var b = new Uint8Array(16), i, s = '';
+    try { (window.crypto || window.msCrypto).getRandomValues(b); }
+    catch (e) { for (i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+    for (i = 0; i < 16; i++) s += ('0' + b[i].toString(16)).slice(-2);
+    return s;
+  }
+  function osInvRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  /* this block's own write road, the twin of msRead below (the panel
+     never wrote records before stateful invites) */
+  function msWrite(room, body, hero, after) {
+    fetch(MS_URL + '/rest/v1/chat_messages', {
+      method: 'POST',
+      headers: { apikey: MS_KEY, Authorization: 'Bearer ' + MS_KEY, 'Content-Type': 'application/json', Prefer: 'return=representation' },
+      body: JSON.stringify({ room: room, body: body, hero_name: hero || '', user_id: (typeof SES !== 'undefined' && SES && SES.uid) ? SES.uid : '' })
+    }).then(function (r) { return r.ok ? r.json() : null; }, function () { return null; })
+      .then(function (rows) { if (after) after(rows && rows[0] ? rows[0] : null); });
+  }
+  function inviteLink(k, lv, token) {
+    return location.origin + '/?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code) + '&as=' + encodeURIComponent(lv.key) + '&inv=' + encodeURIComponent(token || '');
+  }
+  function osInvCreate(k, lv, after) {
+    var token = osInvToken(), now = Date.now();
+    var rec = { v: 1, token: token, role: lv.key, by: inviter(k), byUid: (typeof SES !== 'undefined' && SES && SES.uid) ? String(SES.uid) : '', at: now, exp: now + OS_INV_TTL, uses: 1 };
+    msWrite(osInvRoom(k), 'invite:' + JSON.stringify(rec), inviter(k), function (row) {
+      if (after) after(row ? inviteLink(k, lv, token) : '');
+    });
+  }
+  function osInvParse(body) {
+    if (String(body || '').indexOf('invite:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); return (o && o.token) ? o : null; } catch (e) { return null; }
+  }
+  function osInvStatusOf(o) {
+    if (o.status === 'revoked') return 'revoked';
+    if (o.kind === 'qr') return 'qr'; /* the standing QR code — no expiry, never spent; only a revoke retires it */
+    if (o.used) return 'used';
+    if (!(Number(o.exp) > Date.now())) return 'expired';
+    return 'open';
+  }
+  function osInvFold(rows) {
+    var byTok = {}, out = [];
+    (rows || []).forEach(function (r) {
+      var o = osInvParse(r && r.body);
+      if (!o || byTok[o.token]) return; /* rows arrive newest-first: the first word per token stands */
+      byTok[o.token] = 1; out.push(o);
+    });
+    return out;
+  }
+  /* ---------- QR INVITES (Dec 27, 2026 — Trevor's ruling) ----------
+     "A qr should work for inviting employees indefinitely." A QR
+     invite is its own kind beside the one-person links: kind:'qr',
+     exp:null (no expiry — the printed code works indefinitely),
+     uses:0 (no use limit — a join never spends it). Only a revoke
+     kills it. The printed code must be the SAME code on every open,
+     so this resolver reuses the business's standing unrevoked QR
+     invite for the role and mints one only when none stands; if
+     the standing one was revoked, the next open mints a fresh code
+     and the owner reprints. The QR module reaches it through
+     window.__powQrResolve, registered while the panel stands open
+     in a lead's hands. */
+  function osQrResolve(k, lv, after) {
+    msRead(osInvRoom(k), 400).then(function (rows) {
+      var list = osInvFold(rows);
+      for (var i = 0; i < list.length; i++) {
+        var o = list[i];
+        if (o.kind === 'qr' && o.role === lv.key && o.status !== 'revoked') { if (after) after(inviteLink(k, lv, o.token)); return; }
+      }
+      var token = osInvToken(), now = Date.now();
+      var rec = { v: 1, kind: 'qr', token: token, role: lv.key, by: inviter(k), byUid: (typeof SES !== 'undefined' && SES && SES.uid) ? String(SES.uid) : '', at: now, exp: null, uses: 0 };
+      msWrite(osInvRoom(k), 'invite:' + JSON.stringify(rec), inviter(k), function (row) {
+        if (after) after(row ? inviteLink(k, lv, token) : '');
+      });
+    });
+  }
+  function osInvWhen(ts) { try { return new Date(Number(ts)).toLocaleDateString([], { month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
+  function paintInvList(k) {
+    var body = $('powInviteBody'); if (!body || !k) return;
+    var box = $('powInvList');
+    if (!box) { box = document.createElement('div'); box.id = 'powInvList'; body.appendChild(box); }
+    msRead(osInvRoom(k), 400).then(function (rows) {
+      var byTok = {}, list = [];
+      (rows || []).forEach(function (r) {
+        var o = osInvParse(r && r.body);
+        if (!o || byTok[o.token]) return; /* newest word per token stands */
+        byTok[o.token] = 1; list.push(o);
+      });
+      if (!list.length) { box.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">No invite links made yet — each link you make stands here until it is used, revoked, or its 7 days run out.</p>'; return; }
+      box.innerHTML = '';
+      var h = document.createElement('h4'); h.style.margin = '.8rem 0 .3rem'; h.textContent = '🎫 Invite links at ' + k.est; box.appendChild(h);
+      list.slice(0, 20).forEach(function (o) {
+        var st = osInvStatusOf(o);
+        var row = document.createElement('div'); row.className = 'btnrow'; row.style.alignItems = 'center';
+        var txt = document.createElement('span'); txt.className = 'fineprint'; txt.style.flex = '1';
+        txt.textContent = (o.kind === 'qr' ? '📷 ' : '🎫 ') + String(o.role || '').toUpperCase() + ' · token ' + String(o.token).slice(0, 6) + '… · by ' + (o.by || 'a lead') + ' · made ' + osInvWhen(o.at) + ' · ' + (st === 'open' ? 'expires ' + osInvWhen(o.exp) : (st === 'qr' ? 'QR code · standing — no expiry' : st));
+        row.appendChild(txt);
+        if (st === 'open' || st === 'qr') {
+          var rv = document.createElement('button'); rv.type = 'button'; rv.className = 'btn ghost small'; rv.textContent = '🚫 Revoke';
+          rv.addEventListener('click', function () {
+            var next = {}; for (var key in o) next[key] = o[key];
+            next.status = 'revoked'; next.revokedAt = Date.now();
+            msWrite(osInvRoom(k), 'invite:' + JSON.stringify(next), inviter(k), function (r2) {
+              status(r2 ? '🚫 That invite link is revoked — it opens nothing now.' : 'The revoke could not be written — check your connection and try again.');
+              paintInvList(k);
+            });
+          });
+          row.appendChild(rv);
+        }
+        box.appendChild(row);
+      });
+    });
   }
   function prefill(k) {
     return '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
@@ -1964,8 +2086,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
   }
   function inviter(k) { return ownerByKit[k.id] || ('The team at ' + k.est); }
 
-  function inviteBody(k, lv) {
-    var link = inviteLink(k, lv);
+  function inviteBody(k, lv, link) {
     var head = 'Hi! ' + inviter(k) + ' invites you to join ' + k.est + ' on POW — the Point of Work system. It works on your phone — no app to buy, nothing to install. ';
     if (lv.key === 'owner') {
       return head + 'Your level: OWNER. Open the Owner\u2019s Console: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can post orders to the whole crew, page a member, and award INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
@@ -2083,6 +2204,7 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (note) note.style.display = lead ? 'none' : '';
     if (!lead) inviteOpen = false;
     if (!lead || !inviteOpen || !k) {
+      window.__powQrResolve = null; /* no panel standing — no QR road from this page */
       body.style.display = 'none';
       box.innerHTML = '';
       if (head) head.setAttribute('aria-expanded', 'false');
@@ -2093,28 +2215,54 @@ if (!window.__powIsoStampPage) window.__powIsoStampPage = function (room, body) 
     if (head) head.setAttribute('aria-expanded', 'true');
     if (chev) chev.textContent = '▾ Shrink';
     box.innerHTML = '';
+    /* the QR module's road to this panel's standing QR invites —
+       the same LEVELS the panel renders below */
+    window.__powQrResolve = function (roleKey, done) {
+      var lv = null;
+      LEVELS.forEach(function (x) { if (x.key === roleKey) lv = x; });
+      if (!lv) { done(''); return; }
+      osQrResolve(k, lv, done);
+    };
+    var made = {};
     LEVELS.forEach(function (lv) {
-      var link = inviteLink(k, lv);
       var lc = document.createElement('div'); lc.className = 'lvlcard';
       lc.innerHTML = '<div><span class="lvlbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
         '<p class="lvldesc">' + esc(lv.desc) + '</p>';
       var inp = document.createElement('input');
-      inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = link;
+      inp.type = 'text'; inp.className = 'linkbox'; inp.readOnly = true; inp.value = '';
+      inp.placeholder = 'No link yet — tap 🔗 New link';
       inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
       lc.appendChild(inp);
       var row = document.createElement('div'); row.className = 'btnrow';
+      var mk = document.createElement('button'); mk.type = 'button'; mk.className = 'btn small'; mk.textContent = '🔗 New link';
       var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
-      cp.addEventListener('click', function () { copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
-      row.appendChild(cp);
-      var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
-      em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv));
-      row.appendChild(em);
-      var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
-      sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv));
-      row.appendChild(sm);
+      var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email'; em.href = '#';
+      var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text'; sm.href = '#';
+      function arm(link) {
+        made[lv.key] = link;
+        inp.value = link;
+        em.href = 'mailto:?subject=' + encodeURIComponent(inviteSubject(k, lv)) + '&body=' + encodeURIComponent(inviteBody(k, lv, link));
+        sm.href = 'sms:' + smsSep() + 'body=' + encodeURIComponent(inviteBody(k, lv, link));
+        paintInvList(k);
+      }
+      function make(thenCopy) {
+        status('Making a fresh ' + lv.key + ' invite link…');
+        osInvCreate(k, lv, function (link) {
+          if (!link) { status('The invite link could not be made — check your connection and try again.'); return; }
+          arm(link);
+          status('✓ Fresh ' + lv.badge.replace(/^\S+\s/, '') + ' invite link made — it works once, for 7 days. Send it to your ' + (lv.who || lv.key) + '.');
+          if (thenCopy) copyText(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.');
+        });
+      }
+      mk.addEventListener('click', function () { make(false); });
+      cp.addEventListener('click', function () { if (made[lv.key]) copyText(made[lv.key], inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); else make(true); });
+      em.addEventListener('click', function (ev) { if (!made[lv.key]) { ev.preventDefault(); make(false); } });
+      sm.addEventListener('click', function (ev) { if (!made[lv.key]) { ev.preventDefault(); make(false); } });
+      row.appendChild(mk); row.appendChild(cp); row.appendChild(em); row.appendChild(sm);
       lc.appendChild(row);
       box.appendChild(lc);
     });
+    paintInvList(k);
   }
   var inviteHeadBtn = $('powInviteHead');
   if (inviteHeadBtn) inviteHeadBtn.addEventListener('click', function () {
@@ -4801,29 +4949,28 @@ label();
    to /login) — no password is ever typed into, shown, stored, or
    sent by this page.
 
-   DELETE — the danger zone, two steps and a typed word:
-     1. a deleted: tombstone {v:1, uid, email, hero, at} is written
-        to pow:logins FIRST. Every POW resolution that reads the
-        book honors it: this module's own boot refuses a tombstoned
-        account on sight (signs it out and returns it to the front
-        door), and the name greeting's read refuses it too. The
-        front door (/login) needs the same one-line check — noted
-        as the follow-up ship in this build's report.
-     2. the member's own records the page can reach are removed:
-        their powlogin: rows, and in each of their workplaces' crew
-        rooms their crew: / lead: / photo: entries and the empdesk:
-        word keyed to their email — plus their profiles row, the
-        sign-in system's name card, attempted fail-soft. Another
-        member's records are never matched, so never touched.
-     3. the member is signed out (the desktop's own sign-out road)
-        and lands on the main page.
-   An OWNER deleting is warned in plain words first: the business
-   is left without them as owner — the crew and any other owners
-   and managers keep working, and the business itself is NOT
-   deleted. The panel also says the honest limit out loud: a web
-   page cannot strike the account from the secure sign-in list
-   itself — the tombstone retires it at every POW door, and full
-   removal from that list is the system owner's dashboard step. */
+   DELETE — the danger zone, two steps and a typed word (rebuilt
+   Dec 27, 2026 — audit fix 4; Trevor's ruling: delete means
+   deleted). The page itself strikes nothing: it hands the member's
+   own session token to the delete-account edge function, and the
+   SERVER does the whole deletion in order — the member's records
+   (the very matching collectDeleteIds below has always done: their
+   powlogin: rows, their crew: / lead: / photo: / empdesk: lines,
+   their profiles row), then the deleted: tombstone, then — last,
+   the one step no page can take — the Supabase Auth credential
+   itself, struck through the Admin API with the server's own key.
+   The page reports success only when the function confirms it; on
+   any failure the function's plain word stands in the status line
+   and nothing here pretends a deletion happened. The member is
+   then signed out (the desktop's own sign-out road) and lands on
+   the main page.
+   An OWNER deleting is warned in plain words first — and is NOT
+   refused (Trevor's ruling): their businesses close with the
+   account. The function closes each one — its entity: records,
+   every seat at it, its roster lines — before the owner's own
+   footprint and credential go. collectDeleteIds stays below as
+   this page's mirror of the matching rules (and the harness's
+   door onto them); the delete road itself no longer runs it. */
 (function () {
   'use strict';
   var card = document.getElementById('powSettingsCard');
@@ -5119,14 +5266,14 @@ label();
     if (!el) return;
     if (!myBiz.length) { el.style.display = 'none'; el.textContent = ''; return; }
     var names = myBiz.map(function (b) { return b.name; }).join(', ');
-    el.textContent = '⚠️ You own ' + names + '. Deleting your account leaves ' + (myBiz.length > 1 ? 'those businesses' : 'that business') + ' without you as owner — your crew and its other owners and managers keep working, and the business itself is NOT deleted.';
+    el.textContent = '⚠️ This deletes your account and closes ' + names + ' for your whole crew. The business, its seats, and your sign-in all go together, and it cannot be undone — no one takes the business over after you.';
     el.style.display = '';
   }
   function paintDelWhat() {
     var el = $('powSetDelWhat');
     if (!el) return;
     var names = myPlaces.map(function (p) { return p.name; }).join(', ');
-    el.textContent = 'Deleting removes your Point of Work profile, your photo, and your membership in ' + (names || 'your workplace(s)') + ', and signs you out. It cannot be undone by your crew.';
+    el.textContent = 'Deleting removes your Point of Work profile, your photo, and your membership in ' + (names || 'your workplace(s)') + ' — and your sign-in itself. The whole account is deleted, credential and all, and it cannot be undone.';
     paintOwnerWarning();
   }
   function crewRoomsForDelete() {
@@ -5170,19 +5317,39 @@ label();
     var fin = $('powSetDelFinal'), st = $('powSetDelStatus');
     if (fin) fin.disabled = true;
     if (st) st.textContent = 'Deleting your account…';
-    var tomb = { v: 1, uid: me.id, email: me.email || (myRec ? myRec.email : ''), hero: myRec ? myRec.hero : '', at: Date.now() };
-    insertRec('pow:logins', 'deleted:' + JSON.stringify(tomb), tomb.hero, function (row) {
-      if (!row) {
-        if (st) st.textContent = 'The deletion could not be recorded — check your connection and try again. Nothing was deleted.';
+    var c = getClient();
+    if (!c || !c.auth) {
+      if (st) st.textContent = 'The sign-in library could not load — check your connection and try again. Nothing was deleted.';
+      if (fin) fin.disabled = false;
+      return;
+    }
+    c.auth.getSession().then(function (sr) {
+      var sess = sr && sr.data ? sr.data.session : null;
+      if (!sess || !sess.access_token) {
+        if (st) st.textContent = 'Your sign-in could not be read — sign in again and retry. Nothing was deleted.';
         if (fin) fin.disabled = false;
         return;
       }
-      collectDeleteIds(function (ids) {
-        var jobs = ids.map(function (id) { return deleteRow(id); });
-        var c = getClient();
-        if (c) { try { jobs.push(c.from('profiles').delete().eq('id', me.id).then(function () { return true; }, function () { return false; })); } catch (e) {} }
-        Promise.all(jobs).then(function () { leave(); }, function () { leave(); });
+      /* the deletion itself is the server's work (the delete-account
+         function): this page presents the member's OWN session token
+         and reports only what the function confirms */
+      fetch(SB_URL + '/functions/v1/delete-account', {
+        method: 'POST',
+        headers: { 'Authorization': 'Bearer ' + sess.access_token, 'apikey': SB_KEY, 'Content-Type': 'application/json' },
+        body: JSON.stringify({})
+      }).then(function (r) {
+        return r.json().then(function (j) { return j; }, function () { return null; });
+      }).then(function (j) {
+        if (j && j.ok) { leave(); return; }
+        if (st) st.textContent = '⚠️ ' + ((j && j.error) || 'The deletion did not go through — check your connection and try again. Nothing was deleted.');
+        if (fin) fin.disabled = false;
+      }, function () {
+        if (st) st.textContent = '⚠️ The deletion did not go through — check your connection and try again. Nothing was deleted.';
+        if (fin) fin.disabled = false;
       });
+    }, function () {
+      if (st) st.textContent = '⚠️ Your sign-in could not be read — sign in again and retry. Nothing was deleted.';
+      if (fin) fin.disabled = false;
     });
   }
 
@@ -8196,7 +8363,17 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
    vendored GALAQR renderer (the same one the register's receipts
    and the menu codes run on). Nothing is sent anywhere: no QR
    service, no CDN, no API — the code is drawn from the link text
-   right here. */
+   right here.
+   QR INVITES (Trevor, Dec 27, 2026): what the popup draws is no
+   longer the link in the box. A printed code must work
+   indefinitely, so the host invite block registers
+   window.__powQrResolve(roleKey, done): it reuses the business's
+   standing QR invite for the role (kind:'qr' — no expiry,
+   unlimited joins, revocable) or mints it when none stands, and
+   the popup draws the resolved link — the same code on every
+   open. The button therefore stands even before a link is minted,
+   whenever a resolver stands. Where no resolver stands, the
+   button keeps its first rule and draws the link in the box. */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -8306,18 +8483,42 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
     }, 400);
   }
 
+  /* the role a card stands for: the link's own as= word when a
+     link stands in the box, else the card's seat label — read as
+     the record's role word (the labels say "IT technician"; the
+     records say "it") */
+  function roleKeyOf(link, label) {
+    var w = seatWord(link, label);
+    if (w.indexOf('it') === 0) return 'it';
+    return w;
+  }
   /* the buttons — one per invite card/row the page itself built */
   function enhance(card) {
     if (!card || card.getAttribute('data-powqr')) return;
     var inp = card.querySelector('input.linkbox, input.invbox');
-    if (!inp || !inp.value) return;
+    if (!inp) return;
+    /* with a QR resolver standing, the button stands even before
+       any link is minted — the resolver settles the code at click
+       time; without one, the old rule stands: a link in the box */
+    if (!inp.value && typeof window.__powQrResolve !== 'function') return;
     var seatEl = card.querySelector('.lvlbadge, .invlab');
     var host = card.querySelector('.btnrow') || card;
     var btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'btn small ghost';
     btn.textContent = '📷 Show QR code';
     btn.setAttribute('aria-label', 'Show QR code for this invite link');
-    btn.addEventListener('click', function () { openInviteQR(inp.value, seatEl ? seatEl.textContent : ''); });
+    btn.addEventListener('click', function () {
+      var label = seatEl ? seatEl.textContent : '';
+      if (typeof window.__powQrResolve === 'function') {
+        /* the standing QR invite for this role — reused or minted
+           by the host block; the popup draws what it resolves */
+        window.__powQrResolve(roleKeyOf(inp.value || '', label), function (url) {
+          if (url) openInviteQR(url, label);
+        });
+      } else if (inp.value) {
+        openInviteQR(inp.value, label);
+      }
+    });
     host.appendChild(btn);
     card.setAttribute('data-powqr', '1');
   }
