@@ -234,7 +234,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="htKitBox" style="display:none">
         <div class="fld">
-          <label for="htSelect"><b>Workplace</b> — the kits this device knows</label>
+          <label for="htSelect"><b>Workplace</b> — your workplaces on this device</label>
           <select id="htSelect"></select>
         </div>
         <p class="fineprint kitmeta" id="htKitMeta" style="margin:.2rem 0 0"></p>
@@ -782,6 +782,56 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
   var kits = loadKits();
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   var cur = null;
 
   function kitEst(k) { return k.est || k.name || ''; }
@@ -1364,12 +1414,13 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     $('htLayout').innerHTML = h;
   }
   function renderWorkplace() {
-    var has = kits.length > 0 && !!cur;
+    var pool = asSeatKits(kits); if (cur && pool.indexOf(cur) < 0) pool = pool.concat([cur]);
+    var has = pool.length > 0 && !!cur;
     $('htNoKit').style.display = has ? 'none' : '';
     $('htKitBox').style.display = has ? '' : 'none';
     if (has) {
       var sel = $('htSelect');
-      sel.innerHTML = kits.map(function (k) { return '<option value="' + esc(ordersRoom(k)) + '"' + (k === cur ? ' selected' : '') + '>' + esc(kitEst(k)) + ' — ' + esc(kitChannel(k)) + '</option>'; }).join('');
+      sel.innerHTML = pool.map(function (k) { return '<option value="' + esc(ordersRoom(k)) + '"' + (k === cur ? ' selected' : '') + '>' + esc(kitEst(k)) + ' — ' + esc(kitChannel(k)) + '</option>'; }).join('');
       $('htKitMeta').innerHTML = '🏨 The hotel of <b>' + esc(kitEst(cur)) + '</b> · channel <b>' + esc(kitChannel(cur)) + '</b> · code <b>' + esc(cur.code) + '</b> — read from this workplace’s own records.';
     }
     var chip = $('meChip');
@@ -1479,13 +1530,23 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   var liveCh = null, loadTimer = null;
   function scheduleLoad() { if (loadTimer) return; loadTimer = setTimeout(function () { loadTimer = null; loadAll(); }, 600); }
   function stand() {
-    renderWorkplace();
-    loadAll(function () {
+    asLoadSeats(function () {
+      /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): before anything
+         renders, the standing workplace is re-resolved against THIS
+         account's seats. A kit this account holds no seat at — however
+         it was pre-filled — is replaced by the account's own default
+         (its session business when seat-held, else its first
+         seat-held workplace), or by no workplace at all. */
+      var pool0 = asSeatKits(kits);
+      if (!cur || pool0.indexOf(cur) < 0) cur = asDefaultKit(pool0);
+      renderWorkplace();
+      loadAll(function () {
       try {
         if (sb && cur && !liveCh) {
           liveCh = sb.channel('hotel-live-' + ordersRoom(cur)).on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'chat_messages', filter: 'room=eq.' + ordersRoom(cur) }, function () { scheduleLoad(); }).subscribe();
         }
       } catch (e) {}
+      });
     });
   }
   function boot() {
