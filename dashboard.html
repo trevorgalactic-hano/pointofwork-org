@@ -2560,16 +2560,81 @@ function bootDashboard(ready) {
     { key: 'employee', label: '👥 Employee', base: location.origin + '/employee', who: 'employee' },
     { key: 'it', label: '🛠️ IT', base: location.origin + '/', asRole: 'it', who: 'IT technician' }
   ];
-  function invLink(k, lv) {
-    var u = lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
-    if (lv.key === 'manager' || lv.key === 'employee') u += '&role=' + lv.key; /* role-bound invites: the manager and employee links carry their seat as role=, which the /login sign-up presets and locks; the owner and IT links never carry it — an invite link cannot mint those seats */
-    if (lv.asRole) u += '&as=' + encodeURIComponent(lv.asRole); /* the IT seat has no seat page of its own — the front door presets its role from as= (the door's documented invite form) */
-    return u;
+  /* STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3): the links
+     this card hands out are the Employees desk's own, minted the
+     same way — an invite: record {v:1, token, role, by, byUid, at,
+     exp, uses:1} in the workplace's orders room, exp exactly 7 days
+     out (Trevor's ruling), the link riding the front door's route
+     with &inv= aboard. The record is made at COPY time: a fresh
+     one-time link for each person invited. The doors seat the
+     record's role, never the address's word.
+     QR INVITES (Trevor, Dec 27, 2026): the printed code is a
+     second kind on the same family — kind:'qr', exp:null, uses:0 —
+     resolved by dashQrResolve below: the business's standing
+     unrevoked QR invite for the role is reused, and one is minted
+     only when none stands, so a printed code is the same code on
+     every open. The QR module reaches it through
+     window.__powQrResolve, registered when this card stands. */
+  var DASH_INV_TTL = 7 * 24 * 3600 * 1000;
+  function dashInvToken() {
+    var b = new Uint8Array(16), i, s = '';
+    try { (window.crypto || window.msCrypto).getRandomValues(b); }
+    catch (e) { for (i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+    for (i = 0; i < 16; i++) s += ('0' + b[i].toString(16)).slice(-2);
+    return s;
+  }
+  function invLink(k, lv, token) {
+    return location.origin + '/?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code) + '&as=' + encodeURIComponent(lv.key) + '&inv=' + encodeURIComponent(token || '');
+  }
+  function dashInvCreate(k, lv, after) {
+    var token = dashInvToken(), now = Date.now();
+    var rec = { v: 1, token: token, role: lv.key, by: myName || '', byUid: (typeof me !== 'undefined' && me && me.id) ? String(me.id) : '', at: now, exp: now + DASH_INV_TTL, uses: 1 };
+    insertMsg('orders:' + slug(kitChannel(k)) + ':' + trim(k.code || ''), 'invite:' + JSON.stringify(rec), function (row) {
+      if (after) after(row ? invLink(k, lv, token) : '');
+    });
   }
   function fetchRoom(room, limit) {
     return new Promise(function (res) {
       sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(limit || 200)
         .then(function (r) { res((r && r.data) || []); }, function () { res([]); });
+    });
+  }
+  function dashInvParse(body) {
+    if (String(body || '').indexOf('invite:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); return (o && o.token) ? o : null; } catch (e) { return null; }
+  }
+  function dashInvFold(rows) {
+    var byTok = {}, out = [];
+    (rows || []).forEach(function (r) {
+      var o = dashInvParse(r && r.body);
+      if (!o || byTok[o.token]) return; /* rows arrive newest-first: the first word per token stands */
+      byTok[o.token] = 1; out.push(o);
+    });
+    return out;
+  }
+  /* ---------- QR INVITES (Dec 27, 2026 — Trevor's ruling) ----------
+     "A qr should work for inviting employees indefinitely." A QR
+     invite is its own kind beside the one-person links: kind:'qr',
+     exp:null (no expiry — the printed code works indefinitely),
+     uses:0 (no use limit — a join never spends it). Only a revoke
+     kills it. The printed code must be the SAME code on every open,
+     so this resolver reuses the business's standing unrevoked QR
+     invite for the role and mints one only when none stands; if
+     the standing one was revoked, the next open mints a fresh code
+     and the owner reprints. */
+  function dashQrResolve(k, lv, after) {
+    var room = 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code || '');
+    fetchRoom(room, 400).then(function (rows) {
+      var list = dashInvFold(rows);
+      for (var i = 0; i < list.length; i++) {
+        var o = list[i];
+        if (o.kind === 'qr' && o.role === lv.key && o.status !== 'revoked') { if (after) after(invLink(k, lv, o.token)); return; }
+      }
+      var token = dashInvToken(), now = Date.now();
+      var rec = { v: 1, kind: 'qr', token: token, role: lv.key, by: myName || '', byUid: (typeof me !== 'undefined' && me && me.id) ? String(me.id) : '', at: now, exp: null, uses: 0 };
+      insertMsg(room, 'invite:' + JSON.stringify(rec), function (row) {
+        if (after) after(row ? invLink(k, lv, token) : '');
+      });
     });
   }
   /* ---------- standing, the Employees desk's own read ---------- */
@@ -2670,7 +2735,7 @@ function bootDashboard(ready) {
   function status(t) { var el = document.getElementById('dashInvStatus'); if (el) el.textContent = t || ''; }
   function copyLink(text, inputEl, btn, lv, k) {
     function done() {
-      status('📋 ' + lv.label.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + lv.who + '.');
+      status('📋 ' + lv.label.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + lv.who + '. It works once, for 7 days.');
       var old = btn.textContent;
       btn.textContent = 'Copied ✓'; btn.disabled = true;
       setTimeout(function () { btn.textContent = old; btn.disabled = false; }, 1600);
@@ -2693,19 +2758,38 @@ function bootDashboard(ready) {
     var k = rawKit ? { est: kitEst(rawKit), channel: kitChannel(rawKit), code: trim(rawKit.code || '') } : null;
     if (role && k) {
       decided = true;
+      /* the QR module's road to this card's standing QR invites:
+         the same LEVELS this card renders, with its own rule kept —
+         a manager never hands out the owner seat, not by QR either */
+      window.__powQrResolve = function (roleKey, done) {
+        var lv = null;
+        LEVELS.forEach(function (x) { if (x.key === roleKey) lv = x; });
+        if (!lv || (role === 'manager' && lv.key === 'owner')) { done(''); return; }
+        dashQrResolve(k, lv, done);
+      };
       var wp = document.getElementById('dashInvWp'); if (wp) wp.textContent = '🏢 ' + k.est;
       var box = document.getElementById('dashInvLinks'); if (!box) return;
       box.innerHTML = '';
       LEVELS.forEach(function (lv) {
         if (role === 'manager' && lv.key === 'owner') return; /* a manager never hands out the owner seat — the link is not built at all */
-        var url = invLink(k, lv);
         var row = document.createElement('div'); row.className = 'invrow';
         var lab = document.createElement('span'); lab.className = 'invlab'; lab.textContent = lv.label;
         var inp = document.createElement('input');
-        inp.type = 'text'; inp.className = 'invbox'; inp.readOnly = true; inp.value = url;
+        inp.type = 'text'; inp.className = 'invbox'; inp.readOnly = true; inp.value = '';
+        inp.placeholder = 'Tap COPY — a fresh one-time link is made';
         inp.setAttribute('aria-label', lv.label + ' invite link for ' + k.est);
         var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 COPY';
-        cp.addEventListener('click', function () { copyLink(url, inp, cp, lv, k); });
+        cp.addEventListener('click', function () {
+          status('Making a fresh ' + lv.label.replace(/^\S+\s/, '') + ' invite link…');
+          dashInvCreate(k, lv, function (url) {
+            if (!url) { status('The invite link could not be made — check your connection and try again.'); return; }
+            inp.value = url;
+            /* let the QR module (which scans this card) see the new
+               link: a child poke re-runs its scan */
+            var poke = document.createElement('span'); row.appendChild(poke); row.removeChild(poke);
+            copyLink(url, inp, cp, lv, k);
+          });
+        });
         row.appendChild(lab); row.appendChild(inp); row.appendChild(cp);
         box.appendChild(row);
       });
@@ -6238,7 +6322,17 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
    vendored GALAQR renderer (the same one the register's receipts
    and the menu codes run on). Nothing is sent anywhere: no QR
    service, no CDN, no API — the code is drawn from the link text
-   right here. */
+   right here.
+   QR INVITES (Trevor, Dec 27, 2026): what the popup draws is no
+   longer the link in the box. A printed code must work
+   indefinitely, so the host invite block registers
+   window.__powQrResolve(roleKey, done): it reuses the business's
+   standing QR invite for the role (kind:'qr' — no expiry,
+   unlimited joins, revocable) or mints it when none stands, and
+   the popup draws the resolved link — the same code on every
+   open. The button therefore stands even before a link is minted,
+   whenever a resolver stands. Where no resolver stands, the
+   button keeps its first rule and draws the link in the box. */
 (function () {
   'use strict';
   function $(id) { return document.getElementById(id); }
@@ -6348,18 +6442,42 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
     }, 400);
   }
 
+  /* the role a card stands for: the link's own as= word when a
+     link stands in the box, else the card's seat label — read as
+     the record's role word (the labels say "IT technician"; the
+     records say "it") */
+  function roleKeyOf(link, label) {
+    var w = seatWord(link, label);
+    if (w.indexOf('it') === 0) return 'it';
+    return w;
+  }
   /* the buttons — one per invite card/row the page itself built */
   function enhance(card) {
     if (!card || card.getAttribute('data-powqr')) return;
     var inp = card.querySelector('input.linkbox, input.invbox');
-    if (!inp || !inp.value) return;
+    if (!inp) return;
+    /* with a QR resolver standing, the button stands even before
+       any link is minted — the resolver settles the code at click
+       time; without one, the old rule stands: a link in the box */
+    if (!inp.value && typeof window.__powQrResolve !== 'function') return;
     var seatEl = card.querySelector('.lvlbadge, .invlab');
     var host = card.querySelector('.btnrow') || card;
     var btn = document.createElement('button');
     btn.type = 'button'; btn.className = 'btn small ghost';
     btn.textContent = '📷 Show QR code';
     btn.setAttribute('aria-label', 'Show QR code for this invite link');
-    btn.addEventListener('click', function () { openInviteQR(inp.value, seatEl ? seatEl.textContent : ''); });
+    btn.addEventListener('click', function () {
+      var label = seatEl ? seatEl.textContent : '';
+      if (typeof window.__powQrResolve === 'function') {
+        /* the standing QR invite for this role — reused or minted
+           by the host block; the popup draws what it resolves */
+        window.__powQrResolve(roleKeyOf(inp.value || '', label), function (url) {
+          if (url) openInviteQR(url, label);
+        });
+      } else if (inp.value) {
+        openInviteQR(inp.value, label);
+      }
+    });
     host.appendChild(btn);
     card.setAttribute('data-powqr', '1');
   }
@@ -6897,11 +7015,24 @@ html.light #dashSetupCard .cfgrow input[type=checkbox],html.light #dashSetupCard
     { key: 'employee', label: '👥 Employee', base: '/employee', who: 'employee' },
     { key: 'it', label: '🛠️ IT', base: '/', who: 'IT technician' }
   ];
-  function invLink(k, lv) {
-    var u = location.origin + lv.base + '?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(kitCode(k));
-    if (lv.key === 'manager' || lv.key === 'employee') u += '&role=' + lv.key;
-    if (lv.key === 'it') u += '&as=it';
-    return u;
+  function invLink(k, lv, token) {
+    /* STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3): this
+       render path mints the same records as the card's own block —
+       the link rides the front door's route with the token aboard,
+       and the doors seat the record's role. */
+    return location.origin + '/?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(kitCode(k)) + '&as=' + encodeURIComponent(lv.key) + '&inv=' + encodeURIComponent(token || '');
+  }
+  function appInvCreate(k, lv, after) {
+    if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) { if (after) after(''); return; }
+    var b = new Uint8Array(16), i, token = '';
+    try { (window.crypto || window.msCrypto).getRandomValues(b); }
+    catch (e) { for (i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+    for (i = 0; i < 16; i++) token += ('0' + b[i].toString(16)).slice(-2);
+    var now = Date.now();
+    var rec = { v: 1, token: token, role: lv.key, by: (typeof myName !== 'undefined' && myName) || '', byUid: String(me.id), at: now, exp: now + 7 * 24 * 3600 * 1000, uses: 1 };
+    sb.from('chat_messages').insert({ user_id: me.id, hero_name: (typeof myName !== 'undefined' && myName) || '', body: 'invite:' + JSON.stringify(rec), room: 'orders:' + slug(kitChannel(k)) + ':' + trim(kitCode(k)) })
+      .select('id,user_id,hero_name,body,created_at')
+      .then(function (r) { if (after) after(r && r.data && r.data[0] ? invLink(k, lv, token) : ''); }, function () { if (after) after(''); });
   }
   function inviteStatus(t) { var el = $('dashInvStatus'); if (el) el.textContent = t || ''; }
   function copyInvite(text, btn, lv, k) {
@@ -6922,14 +7053,23 @@ html.light #dashSetupCard .cfgrow input[type=checkbox],html.light #dashSetupCard
     var box = $('dashInvLinks'); if (!box) return;
     box.innerHTML = '';
     INV_LEVELS.forEach(function (lv) {
-      var url = invLink(k, lv);
+      var made = '';
       var row = document.createElement('div'); row.className = 'invrow';
       var lab = document.createElement('span'); lab.className = 'invlab'; lab.textContent = lv.label;
       var inp = document.createElement('input');
-      inp.type = 'text'; inp.className = 'invbox'; inp.readOnly = true; inp.value = url;
+      inp.type = 'text'; inp.className = 'invbox'; inp.readOnly = true; inp.value = '';
+      inp.placeholder = 'Tap 📋 COPY — a fresh one-time link is made';
       inp.setAttribute('aria-label', lv.label + ' invite link for ' + kitEst(k));
       var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 COPY';
-      cp.addEventListener('click', function () { copyInvite(url, cp, lv, k); });
+      cp.addEventListener('click', function () {
+        if (made) { copyInvite(made, cp, lv, k); return; }
+        inviteStatus('Making a fresh ' + lv.key + ' invite link…');
+        appInvCreate(k, lv, function (url) {
+          if (!url) { inviteStatus('The invite link could not be made — check your connection and try again.'); return; }
+          made = url; inp.value = url;
+          copyInvite(url, cp, lv, k);
+        });
+      });
       row.appendChild(lab); row.appendChild(inp); row.appendChild(cp);
       box.appendChild(row);
     });
