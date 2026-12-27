@@ -862,6 +862,17 @@ function fetchRoom(room, limit) {
       else if (nx.indexOf('/employee') === 0 || nx.indexOf('/dashboard') === 0) role = 'employee';
     }
     INVITE = { wp: wp, ch: ch || wp, code: code, name: wp || ch, role: role };
+    /* STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3): a real
+       invite also carries inv=<token>, minted as an invite: record in
+       the workplace's orders room when an owner or manager made the
+       link. The address's own role word is kept only as urlRole —
+       from here the seat comes from the RECORD (settleInvite below),
+       never from the address. A link with no token is a legacy
+       standing link: no record stands behind it, and the settle
+       refuses it like any other dead link. */
+    INVITE.token = trim(q.get('inv') || '');
+    INVITE.urlRole = INVITE.role;
+    if (INVITE.token) INVITE.role = '';
   })();
   /* ---------- INVITE LOCK (Dec 7, 2026) ----------
      Trevor's ruling: only the organization that sends them the link
@@ -908,6 +919,7 @@ function fetchRoom(room, limit) {
   function writeInviteKit() {
     if (!INVITE || !INVITE.name) return;
     if (INVITE_STATE === 'invalid') return; /* a dead link mints no kit */
+    if (INVITE_STATE === 'pending') { inviteSettled(function () { writeInviteKit(); }); return; }
     try {
       var kits = [];
       try { var rawKits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]'); if (Array.isArray(rawKits)) kits = rawKits; } catch (e) {}
@@ -938,7 +950,7 @@ function fetchRoom(room, limit) {
      record, never a display trick. Written only on an IT invite whose
      member's own login record carries the IT role. */
   function writeInviteItTeam(hero) {
-    if (!INVITE || INVITE.role !== 'it' || !hero || !INVITE.code) return;
+    if (!INVITE || INVITE.role !== 'it' || INVITE_STATE !== 'it' || !hero || !INVITE.code) return;
     /* ORGANIZATION ISOLATION (Dec 6, 2026): the IT seat is stamped
        only when the invite's code resolves to a standing room. */
     verifyItInviteRoom(function (stands) {
@@ -982,6 +994,93 @@ function fetchRoom(room, limit) {
         cb(stands);
       }, function () { cb(false); });
     } catch (e) { cb(false); }
+  }
+  /* ---------- STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3) ----------
+     Trevor's ruling: an invite link works for 7 days. The desks now
+     mint every link as a record in the workplace's own orders room:
+       body  invite: + JSON {v:1, token, role, by, byUid, at, exp, uses:1}
+     Later words on the same token ride the same prefix (a revoke:
+     status:'revoked'; a join: used:1, usedBy, usedAt) and the fold
+     is the family's own — rows arrive newest-first and the first
+     word per token stands. This door reads that record before any
+     seat is applied:
+       · no token in the address → a legacy standing link → invalid;
+       · token unknown, revoked, already used, or past its 7 days
+         → invalid, with the plain fresh-link message;
+       · a QR invite (kind:'qr' — the printed code; Trevor's ruling,
+         Dec 27, 2026) stands open WITHOUT the used and 7-days
+         checks: it never expires and a join never spends it; only
+         a revoke kills it. The branch is on the record's kind,
+         never on the value of its exp;
+       · token stands open → the seat is the RECORD's role. The
+         address's own role word is never trusted again: a link
+         edited to say as=owner still seats exactly what the record
+         says. An owner record still names no seat at this door (the
+         standing guardrail — a link never mints an owner here); it
+         only proves the link is alive.
+     A record that cannot be read at all fails closed (invalid):
+     an invite this door cannot check seats nobody. The directory
+     check keeps its own Dec 7 semantics beside it — the two
+     outcomes settle together in settleInvite. */
+  var INVITE_REC = null;
+  var INVITE_TOKEN_STATE = INVITE ? 'pending' : 'none';
+  var INVITE_ENT_STATE = INVITE ? 'pending' : 'none';
+  function parseInviteRec(body) { var o = null; try { o = JSON.parse(String(body || '').slice(7)); } catch (e) {} return (o && o.token) ? o : null; }
+  function foldInviteRec(rows, token) {
+    var hit = null;
+    (rows || []).forEach(function (r) { if (hit) return; var o = parseInviteRec(r && r.body); if (o && String(o.token) === String(token)) hit = o; });
+    return hit;
+  }
+  function inviteRecOpen(o) {
+    if (!o) return false;
+    if (o.status === 'revoked') return false;
+    if (o.kind === 'qr') return true; /* QR invite: no expiry, no spend — the posted code stands until revoked (Trevor, Dec 27, 2026) */
+    if (o.used) return false;
+    if (!(Number(o.exp) > Date.now())) return false;
+    return true;
+  }
+  function settleInvite() {
+    if (!INVITE) { INVITE_STATE = 'none'; flushInviteWaiters(); return; }
+    if (INVITE_TOKEN_STATE === 'bad') { INVITE_STATE = 'invalid'; showInviteInvalid(); flushInviteWaiters(); return; }
+    if (INVITE_TOKEN_STATE === 'pending' || INVITE_ENT_STATE === 'pending') { INVITE_STATE = 'pending'; return; }
+    if (INVITE_TOKEN_STATE !== 'ok' || INVITE_ENT_STATE === 'invalid') {
+      INVITE_STATE = 'invalid';
+      showInviteInvalid();
+      flushInviteWaiters();
+      return;
+    }
+    if (INVITE_REC) {
+      var rr = String(INVITE_REC.role || '');
+      INVITE.role = (rr === 'employee' || rr === 'manager' || rr === 'it') ? rr : '';
+    }
+    INVITE_STATE = (INVITE.urlRole === 'it' || (INVITE_REC && INVITE_REC.role === 'it')) ? 'it' : INVITE_ENT_STATE;
+    applyInviteEntity();
+    flushInviteWaiters();
+  }
+  function validateInviteToken() {
+    if (!INVITE) { INVITE_TOKEN_STATE = 'none'; return; }
+    if (!INVITE.token || !sb) { INVITE_TOKEN_STATE = 'bad'; settleInvite(); return; }
+    var room = 'orders:' + slug(INVITE.ch) + ':' + trim(INVITE.code);
+    try {
+      sb.from('chat_messages').select('body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(400).then(function (r) {
+        INVITE_REC = (r && !r.error && r.data) ? foldInviteRec(r.data, INVITE.token) : null;
+        INVITE_TOKEN_STATE = inviteRecOpen(INVITE_REC) ? 'ok' : 'bad';
+        settleInvite();
+      }, function () { INVITE_TOKEN_STATE = 'bad'; settleInvite(); });
+    } catch (e) { INVITE_TOKEN_STATE = 'bad'; settleInvite(); }
+  }
+  /* a join that lands spends the link (single-use): the used word
+     rides the same record, so the next open of the link reads dead */
+  var INVITE_USED_MARKED = false;
+  function markInviteUsed(uid, hero) {
+    if (!INVITE || !INVITE.token || !INVITE_REC || INVITE_USED_MARKED) return;
+    if (INVITE_STATE === 'invalid' || INVITE_STATE === 'pending') return;
+    if (INVITE_REC.kind === 'qr') return; /* a QR join never spends the code — the next hire scans the same print */
+    INVITE_USED_MARKED = true;
+    var row = {};
+    for (var k in INVITE_REC) row[k] = INVITE_REC[k];
+    row.used = 1; row.usedBy = uid || ''; row.usedByHero = hero || ''; row.usedAt = Date.now();
+    insertMsg('orders:' + slug(INVITE.ch) + ':' + trim(INVITE.code), 'invite:' + JSON.stringify(row), function () {});
   }
   /* ---------- THE GRANDFATHER PROGRAM + THE NEW-BUSINESS GATE ----------
      Trevor's orders (Dec 5, 2026): "the test bistro is grandfathered
@@ -1441,6 +1540,7 @@ function fetchRoom(room, limit) {
      OS roster (diagnosis Fix 4, adopted in the multi-seat design). */
   function writeInviteCrewLine(hero) {
     if (!INVITE || !INVITE.name || INVITE_STATE === 'invalid' || !hero) return;
+    if (INVITE_STATE === 'pending') { inviteSettled(function () { writeInviteCrewLine(hero); }); return; }
     var ch = INVITE.ch || INVITE.name;
     insertMsg('crew:' + slug(ch), JSON.stringify({ crew: 1, display: hero, workplace: INVITE.name, channel: ch, code: INVITE.code || '' }), function () {});
   }
@@ -1501,27 +1601,27 @@ function fetchRoom(room, limit) {
         var want = slug(INVITE.name), foundEnt = null;
         for (var fi = 0; fi < list.length; fi++) if (list[fi].slug === want) foundEnt = list[fi];
         if (foundEnt) {
-          INVITE_STATE = 'valid';
+          INVITE_ENT_STATE = 'valid';
           entities = [foundEnt];
           applyInviteEntity();
         } else if (INVITE_READ_OK && list.length) {
-          INVITE_STATE = 'invalid';
+          INVITE_ENT_STATE = 'invalid';
           entities = [];
           ['fdEntSelect', 'fdLiOrg', 'enEntSelect'].forEach(function (id) {
             var s2 = $(id); if (!s2) return;
             s2.innerHTML = '';
             var p0 = document.createElement('option'); p0.value = ''; p0.textContent = 'Choose your workplace…'; s2.appendChild(p0);
           });
-          showInviteInvalid();
           syncEntityWraps();
         } else {
-          INVITE_STATE = 'unverified';
+          INVITE_ENT_STATE = 'unverified';
           entities = [{ name: INVITE.name, slug: want }];
           applyInviteEntity();
         }
-        flushInviteWaiters();
+        settleInvite();
         return;
       }
+      if (INVITE) settleInvite();
       entities = list;
       sel.innerHTML = '';
       var o0 = document.createElement('option'); o0.value = ''; o0.textContent = 'Choose your workplace…'; sel.appendChild(o0);
@@ -1721,6 +1821,10 @@ function fetchRoom(room, limit) {
   /* ---------- LOG IN ---------- */
   function fdLogin() {
     var st = $('fdLoginStatus');
+    /* STATEFUL INVITE TOKENS (Dec 27, 2026): a log-in under an invite
+       waits for the token check to settle, the way fdSignup does —
+       until it lands, the address's role word has named no seat. */
+    if (INVITE && INVITE_STATE === 'pending') { st.textContent = 'Checking the invite…'; inviteSettled(function () { fdLogin(); }); return; }
     if (!bandOk(st)) return;
     var email = trim(val('fdLiEmail')), pw = val('fdLiPw');
     if (!email) { st.textContent = 'Your email goes in the first box.'; return; }
@@ -2049,6 +2153,7 @@ function fetchRoom(room, limit) {
     var btn = $('enEnterBtn'); btn.disabled = true;
     st.textContent = 'Saving your organization to your POW login…';
     writePowLogin(rec, function () {
+      markInviteUsed(pendingEntry.user.id, rec.hero);
       if (INVITE && INVITE.role === 'it' && rec.role === 'it') writeInviteItTeam(rec.hero);
       writeInviteCrewLine(rec.hero);
       var dest = roleHome(rec.role);
@@ -2247,6 +2352,7 @@ function fetchRoom(room, limit) {
           var dest = roleHome(role);
           writeInviteKit();
           writeInviteCrewLine(name);
+          markInviteUsed(user.id, name); /* the join spends the link (Dec 27, 2026) */
           if (role === 'it') writeInviteItTeam(name);
           setSessionFlag(user.id, role, ent);
           st.textContent = '✅ Your POW account is ready — opening ' + dest + '…';
@@ -2343,6 +2449,7 @@ function fetchRoom(room, limit) {
      both present → the door shows who you are and where your seat is. */
   function showSignedIn(user) {
     me = user;
+    if (INVITE && INVITE_STATE === 'pending') { inviteSettled(function () { showSignedIn(user); }); return; }
     writeInviteKit(); /* a member already signed in who opens an invite link still gets its workplace kit */
     findMyRecords(user.id).then(function (fold) {
       var mine = fold.identity;
@@ -2374,6 +2481,7 @@ function fetchRoom(room, limit) {
             doStand();
           });
         } else doStand();
+        markInviteUsed(user.id, iRec.hero);
       }
       var hero = mine && mine.hero ? mine.hero : '';
       var role = mine && mine.role ? mine.role : '';
@@ -2446,6 +2554,7 @@ function fetchRoom(room, limit) {
     if (bizQ) { try { sessionStorage.setItem('powPendingBizV1', JSON.stringify({ name: bizQ, slug: slug(bizQ), at: Date.now() })); } catch (e) {} }
   } catch (e) {}
   loadEntities();
+  validateInviteToken();
   loadGrandfathered();
   syncEntityWraps();
   showDbCount();

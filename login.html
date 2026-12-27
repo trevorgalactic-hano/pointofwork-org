@@ -371,7 +371,7 @@ html.light .pow-theme-btn.pow-theme-corner{background:#fff;color:#000;border-col
   </style>
   <div class="card" id="gateView">
     <h2>🔑 POW login</h2>
-    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">POW has its own login — separate from the main site's member sign-in. Sign up right here — owners open their business with a membership, first month free for signing up; crew join under their workplace's.</p>
+    <p style="color:var(--dim);max-width:540px;margin:.2rem auto .8rem">POW has its own login — separate from the main site's member sign-in. Log in here. Owners open their business at the front door, and crew join by the invite link their owner sends — this page's sign-up opens only through an invite.</p>
     <div class="powtabs" role="tablist" aria-label="POW account">
       <button class="btn small" id="powTabLogin" type="button">LOG IN</button>
       <button class="btn small ghost" id="powTabSignup" type="button">SIGN UP</button>
@@ -1407,13 +1407,21 @@ function fetchRoom(room, limit) {
      in context. An owner claim at a business whose directory record
      names someone else reads employee here (the per-seat demotion). */
   function applySeat(user, fold, done) {
+    /* STATEFUL INVITE TOKENS (Dec 27, 2026): a seat is applied only
+       once the token check has settled — until then the address has
+       named nothing. */
+    if (typeof INVITE_STATE_L !== 'undefined' && INVITE_STATE_L === 'pending') { inviteWaitersL.push(function () { applySeat(user, fold, done); }); return; }
+    var doneMarked = function (rec, wrote) {
+      if (wrote && (typeof inviteRole === 'function') && inviteRole() && typeof markInviteUsedL === 'function') markInviteUsedL(user.id);
+      done(rec, wrote);
+    };
     var inv = (typeof inviteRole === 'function') ? inviteRole() : null;
     if (typeof INVITE_STATE_L !== 'undefined' && INVITE_STATE_L === 'invalid') inv = null;
     var wpOnly = (!inv) ? inviteWpName() : '';
     var target = null;
     if (inv) target = { name: inv.wp, slug: slug(inv.wp), role: inv.role };
     else if (wpOnly && fold.seatOf(slug(wpOnly))) target = { name: wpOnly, slug: slug(wpOnly), role: '' };
-    if (!target) { done(fold.identity || null, false); return; }
+    if (!target) { doneMarked(fold.identity || null, false); return; }
     fetchRoom('pow:entities', 400).then(function (erows) {
       var seat = fold.seatOf(target.slug);
       var rec;
@@ -1437,7 +1445,7 @@ function fetchRoom(room, limit) {
           var nr = { uid: user.id, email: user.email || '', hero: myName, role: role || 'employee', entity: target.name, entitySlug: target.slug };
           var st0 = entityStandingOf(erows, target.slug);
           if (nr.role === 'owner' && st0 && st0.ownerUid && st0.ownerUid !== user.id) nr.role = 'employee';
-          writePowLogin(nr, function () { done(nr, true); });
+          writePowLogin(nr, function () { doneMarked(nr, true); });
         };
         if (target.role) mint(target.role);
         else deriveRole().then(mint);
@@ -1452,9 +1460,9 @@ function fetchRoom(room, limit) {
         if (st && st.ownerUid && st.ownerUid !== user.id) rec.role = 'employee';
       }
       var needsWrite = !seat || rec.role !== seat.role || rec.entitySlug !== seatSlugOf(seat);
-      if (needsWrite) writePowLogin(rec, function () { done(rec, true); });
-      else done(rec, false);
-    }, function () { done(fold.identity || null, false); });
+      if (needsWrite) writePowLogin(rec, function () { doneMarked(rec, true); });
+      else doneMarked(rec, false);
+    }, function () { doneMarked(fold.identity || null, false); });
   }
 
   /* ---------- the live count, in the gate's fine print ----------
@@ -2015,75 +2023,146 @@ function fetchRoom(room, limit) {
      and the standing self-select flow runs — an invite link can
      never mint an owner or an IT seat. A role with no workplace, or
      no role param at all, leaves the standing flow untouched. */
-  function inviteRole() {
+  function inviteParams() {
     var q = null;
     try { q = new URLSearchParams(location.search); } catch (e) {}
     if (!q) return null;
-    var r = trim(q.get('role') || '');
-    if (r !== 'manager' && r !== 'employee') return null;
-    var wp = trim(q.get('wp') || '');
-    if (!wp) return null;
-    return { role: r, wp: wp };
+    var wp = trim(q.get('wp') || ''), ch = trim(q.get('ch') || ''), code = trim(q.get('code') || ''), token = trim(q.get('inv') || '');
+    if (!wp && !ch && !code && !token) return null;
+    return { wp: wp, ch: ch || wp, code: code, token: token };
   }
-  (function lockInviteRole() {
-    var inv = inviteRole();
-    if (!inv) return;
-    var join = $('powInviteJoin'), fld = $('powRoleFld');
-    if (!join || !fld) return;
-    var biz = $('powInviteBiz'), seat = $('powInviteRole');
-    if (biz) biz.textContent = inv.wp;
-    if (seat) seat.textContent = inv.role === 'manager' ? 'Manager' : 'Employee';
-    join.style.display = '';
-    fld.style.display = 'none';
-  })();
-
-  /* ---------- INVITE LOCK VALIDATION (Dec 7, 2026) ----------
-     Trevor's ruling, mirrored from the front door: only the
-     organization that sends the link shows up — and a role invite is
-     honored only when the business it names stands in the POW
-     directory (pow:entities, read directly with the visitor's own
-     client, the way the front door's loadEntities reads it — this
-     page's fetchRoom serves signed-in members only). A link naming a
-     business that does not stand shows the plain invalid state in
-     place of the join line: the seat stays locked, the sign-up
-     button is disabled, and powSignup writes nothing. A directory
-     read that fails, or a directory with no standing businesses at
-     all, leaves the standing lock untouched — fail soft, exactly
-     like the front door, and never a fallback to any list (this
-     sign-up has never carried an organization list). */
-  var INVITE_STATE_L = 'none';
+  var INVITE_P = inviteParams();
+  var INVITE_STATE_L = INVITE_P ? 'pending' : 'none';
+  var INVITE_REC_L = null;
   var inviteWaitersL = [];
   function inviteInvalidMsgL() { return '🎫 This invite link isn\'t valid — ask the owner or manager who sent it for a fresh invite link.'; }
-  (function validateInvite() {
+  /* The seat this door honors: the RECORD's role, and only once the
+     token has validated. The address's own role word is never read
+     again — a link edited to say role=manager still seats exactly
+     what the record says, and a link with no standing record behind
+     it seats nobody. Only manager and employee records are honored
+     at this door, as ever: an invite link can never mint an owner
+     or an IT seat here. */
+  function inviteRole() {
+    if (!INVITE_P || INVITE_STATE_L !== 'valid' || !INVITE_REC_L) return null;
+    var r = String(INVITE_REC_L.role || '');
+    if (r !== 'manager' && r !== 'employee') return null;
+    if (!INVITE_P.wp) return null;
+    return { role: r, wp: INVITE_P.wp };
+  }
+  function inviteRecOpenL(o) {
+    if (!o) return false;
+    if (o.status === 'revoked') return false;
+    if (o.kind === 'qr') return true; /* QR invite: no expiry, no spend — the posted code stands until revoked (Trevor, Dec 27, 2026) */
+    if (o.used) return false;
+    if (!(Number(o.exp) > Date.now())) return false;
+    return true;
+  }
+  function paintInviteLock() {
+    var join = $('powInviteJoin'), fld = $('powRoleFld');
+    if (!join || !fld) return;
     var inv = inviteRole();
-    if (!inv) return;
-    INVITE_STATE_L = 'pending';
-    function settle(state) {
-      INVITE_STATE_L = state;
-      var w = inviteWaitersL; inviteWaitersL = [];
-      for (var i = 0; i < w.length; i++) { try { w[i](); } catch (e) {} }
+    if (inv) {
+      var biz = $('powInviteBiz'), seat = $('powInviteRole');
+      if (biz) biz.textContent = inv.wp;
+      if (seat) seat.textContent = inv.role === 'manager' ? 'Manager' : 'Employee';
+      join.style.display = '';
+      fld.style.display = 'none';
+      return;
     }
-    if (!sb || !sb.from) { settle('unverified'); return; }
+    if (INVITE_P && INVITE_STATE_L === 'invalid') {
+      join.innerHTML = '';
+      var p = document.createElement('p'); p.style.margin = '.1rem 0 .2rem'; p.textContent = inviteInvalidMsgL();
+      join.appendChild(p);
+      join.style.display = '';
+      var btn = $('powSignupBtn'); if (btn) btn.disabled = true;
+      var st = $('powSignupStatus'); if (st) st.textContent = inviteInvalidMsgL();
+    }
+  }
+  function settleInviteL(state) {
+    INVITE_STATE_L = state;
+    paintInviteLock();
+    var w = inviteWaitersL; inviteWaitersL = [];
+    for (var i = 0; i < w.length; i++) { try { w[i](); } catch (e) {} }
+  }
+  /* ---------- INVITE VALIDATION (Dec 27, 2026 — audit fix 3) ----------
+     Two reads settle this door's invite: the business must stand in
+     the POW directory (the Dec 7 rule, kept — a directory that
+     positively lacks the business kills the link; a directory that
+     cannot be read leaves the record to speak), and the invite:
+     record itself must stand open in the workplace's orders room —
+     minted by its owner or manager, unrevoked, unused, inside its
+     7 days. A QR invite (kind:'qr') stands open without the unused
+     and 7-days checks — it never expires and a join never spends
+     it; only a revoke kills it. A link carrying no token is a
+     legacy standing link and
+     is refused outright. A record read that fails fails closed:
+     an invite this door cannot check seats nobody. */
+  (function validateInvite() {
+    if (!INVITE_P) return;
+    if (!INVITE_P.token) { settleInviteL('invalid'); return; }
+    if (!sb || !sb.from) { settleInviteL('invalid'); return; }
+    var entOk = null, recDone = false;
+    function maybe() {
+      if (entOk === null || !recDone) return;
+      var recOk = inviteRecOpenL(INVITE_REC_L) && INVITE_REC_L &&
+        (INVITE_REC_L.role === 'manager' || INVITE_REC_L.role === 'employee');
+      settleInviteL((entOk !== false && recOk) ? 'valid' : 'invalid');
+    }
     try {
       sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: false }).limit(300).then(function (r) {
-        if (!r || r.error || !r.data) { settle('unverified'); return; }
+        if (!r || r.error || !r.data) { entOk = 'soft'; maybe(); return; }
         var found = false, saw = false;
         r.data.forEach(function (row) {
           var body = String((row && row.body) || '');
           if (body.indexOf('entity:') !== 0) return;
           saw = true;
-          try { var o = JSON.parse(body.slice(7)); if (o && slug(o.slug || o.name || '') === slug(inv.wp)) found = true; } catch (e) {}
+          try { var o = JSON.parse(body.slice(7)); if (o && slug(o.slug || o.name || '') === slug(INVITE_P.wp)) found = true; } catch (e) {}
         });
-        if (found) { settle('valid'); return; }
-        if (!saw) { settle('unverified'); return; }
-        settle('invalid');
-        var join = $('powInviteJoin');
-        if (join) { join.innerHTML = ''; var p = document.createElement('p'); p.style.margin = '.1rem 0 .2rem'; p.textContent = inviteInvalidMsgL(); join.appendChild(p); join.style.display = ''; }
-        var btn = $('powSignupBtn'); if (btn) btn.disabled = true;
-        var st = $('powSignupStatus'); if (st) st.textContent = inviteInvalidMsgL();
-      }, function () { settle('unverified'); });
-    } catch (e) { settle('unverified'); }
+        entOk = found ? true : (saw ? false : 'soft');
+        maybe();
+      }, function () { entOk = 'soft'; maybe(); });
+    } catch (e) { entOk = 'soft'; maybe(); }
+    try {
+      var room = 'orders:' + slug(INVITE_P.ch) + ':' + trim(INVITE_P.code);
+      sb.from('chat_messages').select('body,created_at').eq('room', room).order('created_at', { ascending: false }).limit(400).then(function (r) {
+        if (r && !r.error && r.data) {
+          for (var i = 0; i < r.data.length; i++) {
+            var body = String((r.data[i] && r.data[i].body) || '');
+            if (body.indexOf('invite:') !== 0) continue;
+            try { var o = JSON.parse(body.slice(7)); if (o && String(o.token) === String(INVITE_P.token)) { INVITE_REC_L = o; break; } } catch (e) {}
+            if (INVITE_REC_L) break;
+          }
+        }
+        recDone = true; maybe();
+      }, function () { recDone = true; maybe(); });
+    } catch (e) { recDone = true; maybe(); }
   })();
+  /* a join that lands spends the link (single-use), the front door's
+     same word: a fresh invite: row on the same token, used:1 */
+  function markInviteUsedL(uid) {
+    if (!INVITE_P || !INVITE_P.token || !INVITE_REC_L || INVITE_STATE_L !== 'valid') return;
+    if (markInviteUsedL.done) return;
+    if (INVITE_REC_L && INVITE_REC_L.kind === 'qr') return; /* a QR join never spends the code — the next hire scans the same print */
+    markInviteUsedL.done = true;
+    var row = {};
+    for (var k in INVITE_REC_L) row[k] = INVITE_REC_L[k];
+    row.used = 1; row.usedBy = uid || ''; row.usedAt = Date.now();
+    insertMsg('orders:' + slug(INVITE_P.ch) + ':' + trim(INVITE_P.code), 'invite:' + JSON.stringify(row), function () {});
+  }
+  /* ---------- THE CLOSED SIGN-UP (Dec 27, 2026 — audit fix 3) ----------
+     Trevor's front-door law reaches this page: crew arrive ONLY by
+     an owner's invite link, and owners open their business at the
+     front door. A bare visit to /login is a log-in and nothing else —
+     the sign-up tab never stands. (The tier road off this page was
+     already a front-door road: /?auth=signup&tier=… stands as-is.) */
+  (function closeBareSignup() {
+    if (INVITE_P) return;
+    var tab = $('powTabSignup'), pane = $('powSignupPane');
+    if (tab) tab.style.display = 'none';
+    if (pane) pane.style.display = 'none';
+  })();
+  window.__powLoginInvite = { state: function () { return INVITE_STATE_L; }, role: inviteRole, markUsed: markInviteUsedL }; /* the harness's door (Dec 27, 2026) */
 
   /* ---------- SIGN UP ---------- */
   function powSignup() {
@@ -2095,6 +2174,13 @@ function fetchRoom(room, limit) {
     if (INVITE_STATE_L === 'pending') {
       st.textContent = 'Checking the invite…';
       inviteWaitersL.push(function () { powSignup(); });
+      return;
+    }
+    /* THE CLOSED SIGN-UP (Dec 27, 2026): this door's sign-up opens
+       only on a validated invite — anything else (a bare visit, a
+       legacy link, a dead token) writes nothing. */
+    if (INVITE_STATE_L !== 'valid') {
+      st.textContent = INVITE_P ? inviteInvalidMsgL() : '🎫 Crew join POW by the invite link their owner sends — open yours and this sign-up opens with your seat already set. Owners open their business at the front door.';
       return;
     }
     var first = trim(val('powSuFirst')), last = trim(val('powSuLast'));
@@ -2153,6 +2239,7 @@ function fetchRoom(room, limit) {
       var newRec = { uid: user.id, email: email, hero: name, role: role, phone: phone, firstName: first, lastName: last };
       if (inv) { newRec.entity = inv.wp; newRec.entitySlug = slug(inv.wp); }
       writePowLogin(newRec, function () {
+        markInviteUsedL(user.id);
         enterApp(st, '✅ Your POW account is ready — signing you in…');
       });
     }, function () { btn.disabled = false; st.textContent = '⚠️ Sign-up did not go through — check your connection and try again.'; });

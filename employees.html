@@ -424,7 +424,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
     <div class="card" id="emInvLinksCard" style="display:none">
       <h2>🔗 Invite links — bring your crew in</h2>
-      <p class="fineprint" style="margin-top:0">One link for each seat at <b id="emInvLinksWp"></b> — send each seat its own link. The workplace, the channel, and the code ride inside the link itself — whoever opens it lands at their seat of your POW, already pointed at your business.</p>
+      <p class="fineprint" style="margin-top:0">Make a fresh link for each person you invite to <b id="emInvLinksWp"></b> — each link works once, for 7 days, and lands its person at their seat of your POW, already pointed at your business. Links you have made stand in the list under the cards, where you can revoke one any time.</p>
       <div id="emInvLinks"></div>
       <div class="statusline" id="emInvLinksStatus"></div>
       <p class="fineprint" style="margin:.8rem 0 0">Invitations send from your own mail or messages app — POW never sees or stores the addresses. The channel name + code together are the key to your crew, so send each link only to the seat it belongs to.</p>
@@ -916,6 +916,11 @@ function insertMsg(room, body, after) {
           x.addEventListener('click', function () { removeMember(m); });
           row.appendChild(x);
         }
+        if (canDeleteAccount(m)) {
+          var db = document.createElement('button'); db.type = 'button'; db.className = 'btn ghost small'; db.style.borderColor = '#ff3b30'; db.style.color = '#ff3b30'; db.textContent = '🗑 Delete account';
+          db.addEventListener('click', function () { deleteMemberAccount(m); });
+          row.appendChild(db);
+        }
         if (canChangePosition(m)) {
           var pb = document.createElement('button'); pb.type = 'button'; pb.className = 'btn ghost small'; pb.textContent = '🔁 Position';
           pb.addEventListener('click', function () { openPosition(m); });
@@ -1038,6 +1043,53 @@ function insertMsg(room, body, after) {
     if (seat && seat.role === 'owner') return false;
     if (seat && seat.role === 'manager') return role === 'owner';
     return true;
+  }
+  /* ---------- 🗑 Delete a member's whole account (Dec 27, 2026 — audit fix 4) ----------
+     Trevor's ruling: delete means deleted. Remove (above) retires a
+     seat; this deletes the person's whole POW account — their
+     sign-in credential included — which only the server can do (the
+     delete-account function holds the one key that can strike a
+     sign-in). OWNER ONLY: a manager never sees this button, and the
+     function refuses a manager's call the same way. An owner seat is
+     never deleted from here — an owner's own road is their OS
+     Settings delete, which closes the business with the account.
+     A name-only roster line has no account to delete: no button. */
+  function canDeleteAccount(m) {
+    if (myLeadRole() !== 'owner') return false;
+    if (!m || !m.login || !m.login.uid) return false;
+    if (myName && String(m.hero).toLowerCase() === myName.toLowerCase()) return false;
+    var seat = seatOfMember(m);
+    if (seat && seat.role === 'owner') return false;
+    return true;
+  }
+  function powDeleteAccountCall(payload, after) {
+    function done(r) { if (after) after(r); }
+    try {
+      if (typeof sb === 'undefined' || !sb || !sb.auth) { done(null); return; }
+      sb.auth.getSession().then(function (sr) {
+        var sess = sr && sr.data ? sr.data.session : null;
+        if (!sess || !sess.access_token) { done(null); return; }
+        fetch('https://jaxkadgdbtwyyidybvbe.supabase.co/functions/v1/delete-account', {
+          method: 'POST',
+          headers: { 'Authorization': 'Bearer ' + sess.access_token, 'apikey': 'sb_publishable_kB113s8q_MBJfRrss-EXmA_k-EbzPHz', 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload || {})
+        }).then(function (r) { return r.json().then(function (j) { done(j); }, function () { done(null); }); }, function () { done(null); });
+      }, function () { done(null); });
+    } catch (e) { done(null); }
+  }
+  function deleteMemberAccount(m) {
+    var st = $('emRemoveStatus');
+    if (!cur || !canDeleteAccount(m)) return;
+    var name = m.display || m.hero, wp = kitEst(cur);
+    if (!window.confirm('Delete ' + name + '\u2019s Point of Work account for good?\n\nThis deletes their whole account and their sign-in — not just their seat at ' + wp + '. They will not be able to sign in to Point of Work anywhere, and this cannot be undone.')) return;
+    if (st) st.textContent = 'Deleting ' + name + '\u2019s account…';
+    powDeleteAccountCall({ targetUid: String(m.login.uid) }, function (res) {
+      if (res && res.ok) {
+        if (st) st.textContent = '🗑 ' + name + '\u2019s account was deleted for good — sign-in and all.';
+        refreshRoster();
+        leadsRefresh();
+      } else if (st) st.textContent = '⚠️ ' + ((res && res.error) || 'The account could not be deleted — check your connection and try again.');
+    });
   }
   function removeMember(m) {
     var st = $('emRemoveStatus');
@@ -2139,11 +2191,11 @@ function insertMsg(room, body, after) {
      Standing is the page's own (myLeadRole, from the lead: seats):
      owner and manager seats only — an employee seat never sees the card. */
   function invOrdersRoom() { return 'orders:' + slug(kitChannel(cur)) + ':' + trim(cur.code); }
-  function invLink(role) {
-    return location.origin + '/?wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code) + '&as=' + role + '&role=' + role;
+  function invLink(role, token) {
+    return location.origin + '/?wp=' + encodeURIComponent(kitEst(cur)) + '&ch=' + encodeURIComponent(kitChannel(cur)) + '&code=' + encodeURIComponent(cur.code) + '&as=' + role + '&inv=' + encodeURIComponent(token || '');
   }
-  function invMessage(role) {
-    return 'You\'re invited to join ' + kitEst(cur) + ' on Point of Work as ' + (role === 'manager' ? 'a manager' : 'an employee') + '. Tap to join your workplace: ' + invLink(role);
+  function invMessage(role, link) {
+    return 'You\'re invited to join ' + kitEst(cur) + ' on Point of Work as ' + (role === 'manager' ? 'a manager' : 'an employee') + '. Tap to join your workplace: ' + link;
   }
   function invSubject() { return '✉️ Your invite to ' + kitEst(cur) + ' on Point of Work'; }
   function invToOk() {
@@ -2153,11 +2205,12 @@ function insertMsg(room, body, after) {
   }
   function invRefreshSend() {
     var btn = $('emInvSend'); if (!btn) return;
-    var via = $('emInvVia').value, role = $('emInvRole').value, to = trim($('emInvTo').value);
+    var via = $('emInvVia').value;
     btn.textContent = via === 'email' ? '📧 Open Mail to send' : '📱 Open Messages to send';
-    if (!cur || !invToOk()) { btn.setAttribute('href', '#'); return; }
-    if (via === 'email') btn.setAttribute('href', 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(invSubject()) + '&body=' + encodeURIComponent(invMessage(role)));
-    else btn.setAttribute('href', 'sms:' + to.replace(/[^0-9+]/g, '') + '?&body=' + encodeURIComponent(invMessage(role)));
+    /* STATEFUL INVITE TOKENS (Dec 27, 2026): the link is minted at
+       send time (below), never pre-built — each send makes a fresh
+       one-time link, good for 7 days, recorded in the orders room. */
+    btn.setAttribute('href', '#');
   }
   function invSetVia() {
     var c = $('emInvTo');
@@ -2212,16 +2265,27 @@ function insertMsg(room, body, after) {
       return;
     }
     var role = $('emInvRole').value, via = $('emInvVia').value, to = trim($('emInvTo').value);
-    insertMsg(invOrdersRoom(), 'invite:' + JSON.stringify({ v: 1, role: role, via: via, to: to, by: myName, at: Date.now() }), function () { invLoadRecent(); });
-    st.textContent = '✉️ Your ' + (via === 'email' ? 'Mail' : 'Messages') + ' app is opening with the ' + (role === 'manager' ? 'manager' : 'employee') + ' invite for ' + to + ' — send it there, and they land at ' + kitEst(cur) + '. Need the link again? The Copy button has it.';
+    st.textContent = 'Making the invite link…';
+    invlCreate(role, { via: via, to: to }, function (link) {
+      if (!link) { st.textContent = 'The invite link could not be made — check your connection and try again.'; return; }
+      invLoadRecent();
+      st.textContent = '✉️ Your ' + (via === 'email' ? 'Mail' : 'Messages') + ' app is opening with the ' + (role === 'manager' ? 'manager' : 'employee') + ' invite for ' + to + ' — send it there, and they land at ' + kitEst(cur) + '. The link works once, for 7 days.';
+      var href = via === 'email'
+        ? 'mailto:' + encodeURIComponent(to) + '?subject=' + encodeURIComponent(invSubject()) + '&body=' + encodeURIComponent(invMessage(role, link))
+        : 'sms:' + to.replace(/[^0-9+]/g, '') + '?&body=' + encodeURIComponent(invMessage(role, link));
+      try { window.location.href = href; } catch (e) {}
+    });
   });
   $('emInvCopy').addEventListener('click', function () {
     var st = $('emInvStatus');
     if (!cur) { st.textContent = 'Pick your workplace first.'; return; }
-    var link = invLink($('emInvRole').value);
-    function done() { st.textContent = '📋 Invite link copied: ' + link; }
-    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { st.textContent = 'Copy this invite link: ' + link; });
-    else st.textContent = 'Copy this invite link: ' + link;
+    st.textContent = 'Making the invite link…';
+    invlCreate($('emInvRole').value, {}, function (link) {
+      if (!link) { st.textContent = 'The invite link could not be made — check your connection and try again.'; return; }
+      function done() { st.textContent = '📋 Invite link copied — it works once, for 7 days: ' + link; }
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { st.textContent = 'Copy this invite link: ' + link; });
+      else st.textContent = 'Copy this invite link: ' + link;
+    });
   });
   var invTickKey = '__init__';
   setInterval(function () {
@@ -2255,15 +2319,103 @@ function insertMsg(room, body, after) {
     { key: 'it', badge: '🛠️ IT TECHNICIAN', cls: ' it', base: location.origin + '/', asRole: 'it', who: 'IT technician',
       desc: 'For your IT technician — the Deep dashboard. They sign up through this link and land on the Deep desk, standing on this workplace’s IT team.' }
   ];
-  function invlLink(k, lv) {
-    var u = lv.base + '?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code);
-    if (lv.key === 'manager' || lv.key === 'employee') u += '&role=' + lv.key; /* role-bound invites: the manager and employee links carry their seat as role=, which the /login sign-up presets and locks; the owner and IT links never carry it — an invite link cannot mint those seats */
-    if (lv.asRole) u += '&as=' + encodeURIComponent(lv.asRole); /* the IT seat has no seat page of its own — the front door presets its role from as= (the door's documented invite form) */
-    return u;
+  /* ---------- STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3) ----------
+     Trevor's ruling: an invite link works for 7 days. A link is no
+     longer a standing address anyone can re-derive from the
+     workplace code — every link handed out from this desk (and the
+     composer above, and the OS panel, and the dashboard card, and
+     Owner Settings) is minted as a record in the workplace's orders
+     room, the family's invite: family extended:
+       invite: {v:1, token, role, by, byUid, at, exp, uses:1, via?, to?}
+     exp is exactly 7 days after at. The link itself rides the front
+     door's route with the token aboard (&inv=); the doors read the
+     record and seat the RECORD's role — the address's role word is
+     never trusted again — and a join spends the link (uses:1: the
+     used word rides the same token). A link can be killed early
+     from the outstanding list under the cards (Revoke writes the
+     revoked word on the same token).
+     QR INVITES (Trevor, Dec 27, 2026): a printed QR code is a
+     second kind on the same family — kind:'qr', exp:null, uses:0 —
+     minted by the dashboard/OS QR view (the resolvers there), and
+     standing until revoked: no expiry, and a join never spends it.
+     The list below shows QR rows (📷) beside the link rows, and
+     Revoke works on both kinds. */
+  var INVL_TTL = 7 * 24 * 3600 * 1000; /* 7 days exactly — Trevor's ruling */
+  function invlToken() {
+    var b = new Uint8Array(16), i, s = '';
+    try { (window.crypto || window.msCrypto).getRandomValues(b); }
+    catch (e) { for (i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+    for (i = 0; i < 16; i++) s += ('0' + b[i].toString(16)).slice(-2);
+    return s;
+  }
+  function invlRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
+  function invlLinkFor(k, role, token) {
+    return location.origin + '/?wp=' + encodeURIComponent(k.est) + '&ch=' + encodeURIComponent(k.channel) + '&code=' + encodeURIComponent(k.code) + '&as=' + encodeURIComponent(role) + '&inv=' + encodeURIComponent(token);
+  }
+  function invlCreate(role, extra, after) {
+    if (!cur) { if (after) after(''); return; }
+    var k = { est: kitEst(cur), channel: kitChannel(cur), code: cur.code };
+    var token = invlToken(), now = Date.now();
+    var rec = { v: 1, token: token, role: role, by: invlInviter(k), byUid: (typeof me !== 'undefined' && me && me.id) ? String(me.id) : '', at: now, exp: now + INVL_TTL, uses: 1 };
+    if (extra) { if (extra.via) rec.via = extra.via; if (extra.to) rec.to = extra.to; }
+    insertMsg(invlRoom(k), 'invite:' + JSON.stringify(rec), function (row) {
+      if (after) after(row ? invlLinkFor(k, role, token) : '');
+    });
+  }
+  function invlParse(body) {
+    if (String(body || '').indexOf('invite:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); return (o && o.token) ? o : null; } catch (e) { return null; }
+  }
+  function invlFold(rows) {
+    var byTok = {}, out = [];
+    (rows || []).forEach(function (r) {
+      var o = invlParse(r && r.body);
+      if (!o || byTok[o.token]) return; /* rows arrive newest-first: the first word per token stands */
+      byTok[o.token] = 1; out.push(o);
+    });
+    return out;
+  }
+  function invlStatusOf(o) {
+    if (o.status === 'revoked') return 'revoked';
+    if (o.kind === 'qr') return 'qr'; /* the standing QR code — no expiry, never spent; only a revoke retires it */
+    if (o.used) return 'used';
+    if (!(Number(o.exp) > Date.now())) return 'expired';
+    return 'open';
+  }
+  function invlWhen(ts) { try { return new Date(Number(ts)).toLocaleDateString([], { month: 'short', day: 'numeric' }); } catch (e) { return ''; } }
+  function invlRenderList(k) {
+    var card = $('emInvLinksCard'); if (!card || !k) return;
+    var box = $('emInvList');
+    if (!box) { box = document.createElement('div'); box.id = 'emInvList'; card.appendChild(box); }
+    fetchRoom(invlRoom(k), 400).then(function (rows) {
+      var list = invlFold(rows);
+      if (!list.length) { box.innerHTML = '<p class="fineprint" style="margin:.6rem 0 0">No invite links made yet — each link you make stands here until it is used, revoked, or its 7 days run out.</p>'; return; }
+      box.innerHTML = '';
+      var h = document.createElement('h4'); h.style.margin = '.8rem 0 .3rem'; h.textContent = '🎫 Invite links at ' + k.est; box.appendChild(h);
+      list.slice(0, 20).forEach(function (o) {
+        var st = invlStatusOf(o);
+        var row = document.createElement('div'); row.className = 'invlinkrow'; row.style.alignItems = 'center';
+        var txt = document.createElement('span'); txt.className = 'fineprint'; txt.style.flex = '1';
+        txt.textContent = (o.kind === 'qr' ? '📷 ' : '🎫 ') + String(o.role || '').toUpperCase() + ' · token ' + String(o.token).slice(0, 6) + '… · by ' + (o.by || 'a lead') + ' · made ' + invlWhen(o.at) + ' · ' + (st === 'open' ? 'expires ' + invlWhen(o.exp) : (st === 'qr' ? 'QR code · standing — no expiry' : st));
+        row.appendChild(txt);
+        if (st === 'open' || st === 'qr') {
+          var rv = document.createElement('button'); rv.type = 'button'; rv.className = 'btn ghost small'; rv.textContent = '🚫 Revoke';
+          rv.addEventListener('click', function () {
+            var next = {}; for (var key in o) next[key] = o[key];
+            next.status = 'revoked'; next.revokedAt = Date.now(); next.revokedBy = myName || '';
+            insertMsg(invlRoom(k), 'invite:' + JSON.stringify(next), function (r2) {
+              invlStatus(r2 ? '🚫 That invite link is revoked — it opens nothing now.' : 'The revoke could not be written — check your connection and try again.');
+              invlRenderList(k);
+            });
+          });
+          row.appendChild(rv);
+        }
+        box.appendChild(row);
+      });
+    });
   }
   function invlInviter(k) { var o = leadOwnerSeat(); return o ? o.name : ('The team at ' + k.est); }
-  function invlBody(k, lv) {
-    var link = invlLink(k, lv);
+  function invlBody(k, lv, link) {
     var head = 'Hi! ' + invlInviter(k) + ' invites you to join ' + k.est + ' on POW — the Point of Work system by INSPIRE (Totally New Technologies). It works on your phone — no app to buy, nothing to install. ';
     if (lv.key === 'owner') {
       return head + 'Your level: OWNER. Open the Owner’s Console: ' + link + ' — the workplace, channel, and code ride along in the link. From there you can post orders to the whole crew, page a member, and award INSPIRE Points. Our crew channel is "' + k.channel + '" (code ' + k.code + ') on the Walkie Talkie: ' + location.origin + '/walkietalkie — See you at the point of work! 🇺🇸';
@@ -2316,30 +2468,48 @@ function insertMsg(room, body, after) {
       var wp = $('emInvLinksWp'); if (wp) wp.textContent = k.est;
       var box = $('emInvLinks'); if (!box) return;
       box.innerHTML = '';
+      var made = {};
       INVL_LEVELS.forEach(function (lv) {
         if (role === 'manager' && lv.key === 'owner') return; /* a manager never hands out the owner seat */
-        var link = invlLink(k, lv);
         var lc = document.createElement('div'); lc.className = 'invlinkcard';
         lc.innerHTML = '<div><span class="invlinkbadge' + lv.cls + '">' + lv.badge + '</span></div>' +
           '<p class="invlinkdesc">' + esc(lv.desc) + '</p>';
         var inp = document.createElement('input');
-        inp.type = 'text'; inp.className = 'invlinkbox'; inp.readOnly = true; inp.value = link;
+        inp.type = 'text'; inp.className = 'invlinkbox'; inp.readOnly = true; inp.value = '';
+        inp.placeholder = 'No link yet — tap 🔗 New link';
         inp.setAttribute('aria-label', lv.badge + ' invite link for ' + k.est);
         lc.appendChild(inp);
         var row = document.createElement('div'); row.className = 'invlinkrow';
+        var mk = document.createElement('button'); mk.type = 'button'; mk.className = 'btn small'; mk.textContent = '🔗 New link';
         var cp = document.createElement('button'); cp.type = 'button'; cp.className = 'btn small'; cp.textContent = '📋 Copy link';
-        cp.addEventListener('click', function () { invlCopy(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); });
-        row.appendChild(cp);
-        var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email';
-        em.href = 'mailto:?subject=' + encodeURIComponent(invlSubject(k, lv)) + '&body=' + encodeURIComponent(invlBody(k, lv));
-        row.appendChild(em);
-        var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text';
-        sm.href = 'sms:' + invlSmsSep() + 'body=' + encodeURIComponent(invlBody(k, lv));
-        row.appendChild(sm);
+        var em = document.createElement('a'); em.className = 'btn small ghost'; em.textContent = '📧 Send by email'; em.href = '#';
+        var sm = document.createElement('a'); sm.className = 'btn small ghost'; sm.textContent = '💬 Send by text'; sm.href = '#';
+        function arm(link) {
+          made[lv.key] = link;
+          inp.value = link;
+          em.href = 'mailto:?subject=' + encodeURIComponent(invlSubject(k, lv)) + '&body=' + encodeURIComponent(invlBody(k, lv, link));
+          sm.href = 'sms:' + invlSmsSep() + 'body=' + encodeURIComponent(invlBody(k, lv, link));
+          invlRenderList(k);
+        }
+        function make(thenCopy) {
+          invlStatus('Making a fresh ' + lv.key + ' invite link…');
+          invlCreate(lv.key, {}, function (link) {
+            if (!link) { invlStatus('The invite link could not be made — check your connection and try again.'); return; }
+            arm(link);
+            invlStatus('✓ Fresh ' + lv.badge.replace(/^\S+\s/, '') + ' invite link made — it works once, for 7 days. Send it to your ' + (lv.who || lv.key) + '.');
+            if (thenCopy) invlCopy(link, inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.');
+          });
+        }
+        mk.addEventListener('click', function () { make(false); });
+        cp.addEventListener('click', function () { if (made[lv.key]) invlCopy(made[lv.key], inp, '📋 ' + lv.badge.replace(/^\S+\s/, '') + ' invite link for ' + k.est + ' copied — send it to your ' + (lv.who || lv.key) + '.'); else make(true); });
+        em.addEventListener('click', function (ev) { if (!made[lv.key]) { ev.preventDefault(); make(false); } });
+        sm.addEventListener('click', function (ev) { if (!made[lv.key]) { ev.preventDefault(); make(false); } });
+        row.appendChild(mk); row.appendChild(cp); row.appendChild(em); row.appendChild(sm);
         lc.appendChild(row);
         box.appendChild(lc);
       });
       card.style.display = '';
+      invlRenderList(k);
       return;
     }
     /* Not a lead's page: once standing is known and this viewer holds
@@ -2362,6 +2532,8 @@ function insertMsg(room, body, after) {
     renderInvLinks();
   }, 1200);
   renderInvLinks();
+  window.__powInvites = { create: invlCreate, fold: invlFold, statusOf: invlStatusOf, room: invlRoom, list: invlRenderList }; /* the harness's door (Dec 27, 2026) */
+  window.__powAcctDelete = { can: canDeleteAccount, call: powDeleteAccountCall }; /* the harness's door (Dec 27, 2026) */
   /* ---------- 🕐 On the clock now — the contact board (Clock Board patch · Dec 5, 2026) ----------
      Trevor's order: on the Employees page, a dashboard of who is on the
      clock and working right now, with a way to click a person to page

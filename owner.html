@@ -451,12 +451,12 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
           <button class="btn" id="owBizAppCopy" type="button">📋 Copy the link</button>
           <a class="btn ghost" id="owBizAppOpen" href="/app" target="_blank" rel="noopener">📲 Open your app page →</a>
         </div>
-        <label for="owBizAppMgrLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Manager invite link — whoever signs up through it joins as a manager</label>
+        <label for="owBizAppMgrLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Manager invite link — made fresh when you copy it; whoever signs up through it joins as a manager</label>
         <input type="text" id="owBizAppMgrLink" readonly style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem">
         <div class="btnrow">
           <button class="btn" id="owBizAppMgrCopy" type="button">📋 Copy the manager invite link</button>
         </div>
-        <label for="owBizAppEmpLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Employee invite link — whoever signs up through it joins as an employee</label>
+        <label for="owBizAppEmpLink" style="display:block;color:var(--dim);font-size:.85rem;margin:.9rem 0 .25rem">Employee invite link — made fresh when you copy it; whoever signs up through it joins as an employee</label>
         <input type="text" id="owBizAppEmpLink" readonly style="font-family:ui-monospace,Menlo,Consolas,monospace;font-size:.82rem">
         <div class="btnrow">
           <button class="btn" id="owBizAppEmpCopy" type="button">📋 Copy the employee invite link</button>
@@ -3906,8 +3906,31 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
      with the organization preset from the link; /login presets and
      locks both. Only manager and employee links are ever made here —
      an invite link never mints an owner or an IT seat. */
-  function signUpLink(k, role) {
-    return location.origin + '/login?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code)) + '&role=' + role;
+  function signUpLink(k, role, token) {
+    return location.origin + '/?wp=' + encodeURIComponent(kitEst(k)) + '&ch=' + encodeURIComponent(kitChannel(k)) + '&code=' + encodeURIComponent(trim(k.code)) + '&as=' + encodeURIComponent(role) + '&inv=' + encodeURIComponent(token || '');
+  }
+  /* STATEFUL INVITE TOKENS (Dec 27, 2026 — audit fix 3): the two
+     invite links on this card are minted at copy time, the same
+     invite: record every other desk mints {v:1, token, role, by,
+     byUid, at, exp, uses:1} in the workplace's orders room — exp
+     exactly 7 days out (Trevor's ruling), one link per person, and
+     the doors seat the record's role, never the address's word.
+     The links ride the front door's route now (/?wp=…&as=…&inv=),
+     the shipped door's own invite form. */
+  var OW_INV_TTL = 7 * 24 * 3600 * 1000;
+  function owInvToken() {
+    var b = new Uint8Array(16), i, s = '';
+    try { (window.crypto || window.msCrypto).getRandomValues(b); }
+    catch (e) { for (i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256); }
+    for (i = 0; i < 16; i++) s += ('0' + b[i].toString(16)).slice(-2);
+    return s;
+  }
+  function owInvCreate(k, role, after) {
+    var token = owInvToken(), now = Date.now();
+    var rec = { v: 1, token: token, role: role, by: (typeof myName !== 'undefined' ? myName : '') || '', byUid: (typeof me !== 'undefined' && me && me.id) ? String(me.id) : '', at: now, exp: now + OW_INV_TTL, uses: 1 };
+    insertMsg(ordersRoom(k), 'invite:' + JSON.stringify(rec), function (row) {
+      if (after) after(row ? signUpLink(k, role, token) : '');
+    });
   }
   /* The register's own QR draw (pos POWMENU), the payload hook guarded. */
   function drawQR(canvas, text) {
@@ -3975,8 +3998,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     var link = appLink(curKit);
     var linkEl = $('owBizAppLink'); if (linkEl) linkEl.value = link;
     var openEl = $('owBizAppOpen'); if (openEl) openEl.setAttribute('href', link);
-    var mgrEl = $('owBizAppMgrLink'); if (mgrEl) mgrEl.value = signUpLink(curKit, 'manager');
-    var empEl = $('owBizAppEmpLink'); if (empEl) empEl.value = signUpLink(curKit, 'employee');
+    var mgrEl = $('owBizAppMgrLink'); if (mgrEl) { mgrEl.value = ''; mgrEl.placeholder = 'Tap Copy — a fresh link is made (works once, 7 days)'; }
+    var empEl = $('owBizAppEmpLink'); if (empEl) { empEl.value = ''; empEl.placeholder = 'Tap Copy — a fresh link is made (works once, 7 days)'; }
     var qb = $('owBizAppQrBiz'); if (qb) qb.textContent = kitEst(curKit);
     var ql = $('owBizAppQrLink'); if (ql) ql.textContent = link;
     var prev = $('owBizAppPrev'); if (prev) prev.src = curIcon || '/icons/icon-512.png';
@@ -4035,11 +4058,16 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       var b = $(cfg[0]);
       if (!b) return;
       b.addEventListener('click', function () {
-        var el = $(cfg[1]), link = el ? el.value : '';
-        if (!link) return;
-        function done() { setStatus('✓ ' + cfg[2] + ' invite link copied — send it to your new ' + cfg[3] + '; they sign up already seated at ' + kitEst(curKit) + '.'); }
-        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { try { el.select(); document.execCommand('copy'); } catch (e) {} done(); });
-        else { try { el.select(); document.execCommand('copy'); } catch (e) {} done(); }
+        if (!curKit) return;
+        var el = $(cfg[1]);
+        setStatus('Making a fresh ' + cfg[3] + ' invite link…');
+        owInvCreate(curKit, cfg[3], function (link) {
+          if (!link) { setStatus('The invite link could not be made — check your connection and try again.'); return; }
+          if (el) el.value = link;
+          function done() { setStatus('✓ ' + cfg[2] + ' invite link copied — send it to your new ' + cfg[3] + '; they sign up already seated at ' + kitEst(curKit) + '. The link works once, for 7 days.'); }
+          if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(link).then(done, function () { try { if (el) el.select(); document.execCommand('copy'); } catch (e) {} done(); });
+          else { try { if (el) el.select(); document.execCommand('copy'); } catch (e) {} done(); }
+        });
       });
     });
     var sel = $('owSelect');
