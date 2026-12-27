@@ -433,13 +433,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
       <div class="card" id="earnCrewCard" style="display:none">
         <h2>👥 Crew earnings</h2>
-        <p class="fineprint" style="margin-top:0">The whole crew for the same window above. Owners and managers see the workplace's pay picture here — every member's own Earnings page shows only their own lines.</p>
+        <p class="fineprint" style="margin-top:0">The whole crew for the same window above. The owner sees the workplace's pay picture here — every other seat's Earnings page shows only their own lines.</p>
         <div id="earnCrew"><p class="empty">Reading the clock…</p></div>
       </div>
 
       <div class="card" id="earnRatesCard" style="display:none">
         <h2>🏷️ Pay rates</h2>
-        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. The owner sets the established rate of pay for anyone; a manager may set employees' rates only when the owner has picked them to edit pay rates — and a member never sets their own. A member with no rate set sees their hours and a note that their owner sets it here.</p>
+        <p class="fineprint" style="margin-top:0">One rate of pay per member — hourly, or a yearly salary — kept in this workplace's own records. The owner sets the established rate of pay for anyone — this card stands for the owner alone, since it carries every member's rate — and a member never sets their own. A member with no rate set sees their hours and a note that their owner sets it here.</p>
         <div id="earnRates"></div>
         <p class="sentnote" id="earnRateNote"></p>
         <div id="earnPayset"></div>
@@ -535,6 +535,13 @@ function fetchRoom(room, limit) {
    income-tax percentage (payset:, default 12) — the honesty line rides
    wherever the estimate shows. An employee's browser renders ONLY their
    own lines; the crew table is built only for owner/manager seats.
+   (Dec 27, 2026 — Trevor: "only the owner should be able to see
+   everyones earnings even the managers should only see thier own
+   earnings." The crew table and the pay-rates card now stand for the
+   OWNER seat alone, and every other seat's room fold is cut to its
+   own person-keyed records inside analyze() — the EARNINGS PRIVACY
+   fold — so another member's hours, pay, or rate never enter a
+   non-owner page's figures at all, not merely its rendering.)
    ===== (The ESE staff-bonus layer described here in the Dec 5, 2026
    build was removed Dec 13, 2026 — Trevor closed the experiment.)  */
 (function () {
@@ -1024,6 +1031,45 @@ function fetchRoom(room, limit) {
       var mine = leadByKey[mk] || leadByDisplay[mk];
       if (mine && !mine.left) mySeat = mine.role;
     }
+    /* EARNINGS PRIVACY (Trevor, Dec 27, 2026 — "only the owner should
+       be able to see everyones earnings even the managers should only
+       see thier own earnings"): for every seat but the owner's, the
+       room fold is cut HERE — before rates, sessions, or people are
+       figured — to the viewer's own person-keyed records: clock:,
+       break:, payrate:, pay:, and rateedit: rows keyed by the
+       viewer's hero key; clockedit: rows whose sid belongs to one of
+       the viewer's own shifts; order: rows only where one of the
+       viewer's own surviving pay: records names the order (tipsFor
+       reads an order row solely through a pay: record, so no other
+       member's order ever prices anything here). The join is the
+       page's own: records key people by hero name, and "me" is
+       myName — the same key renderMine pays by — joined to the seat
+       folded above for this workplace. An identity that cannot be
+       resolved (no name) matches no key, so the cut keeps nothing:
+       the page fails closed, never open. Workplace-level records
+       (payset:) are not a member's earnings and stand as they were. */
+    if (mySeat !== 'owner') {
+      var myKey = myName ? String(myName).toLowerCase() : '';
+      var mySids = {}, myOids = {};
+      roomRows.forEach(function (r) {
+        var c = parseClockFull(r.body);
+        if (c && myKey && String(c.hero || r.hero_name || '').toLowerCase() === myKey) mySids[String(c.sid)] = true;
+        var pt0 = parsePayTip(r.body);
+        if (pt0 && myKey && String(pt0.server || '').toLowerCase() === myKey && pt0.oid != null) myOids[String(pt0.oid)] = true;
+      });
+      roomRows = roomRows.filter(function (r) {
+        var b = String(r.body || ''), hero = null;
+        if (b.indexOf('clock:') === 0) { var cc = parseClockFull(b); hero = cc ? (cc.hero || r.hero_name || '') : ''; }
+        else if (b.indexOf('break:') === 0) { var bb = parseBreak(b); hero = bb ? bb.hero : ''; }
+        else if (b.indexOf('payrate:') === 0) { var pp = parsePayRate(b); hero = pp ? pp.hero : ''; }
+        else if (b.indexOf('pay:') === 0) { var pt = parsePayTip(b); hero = pt ? pt.server : ''; }
+        else if (b.indexOf('rateedit:') === 0) { var re2 = parseRateEdit(b); hero = re2 ? re2.hero : ''; }
+        else if (b.indexOf('clockedit:') === 0) { var ce2 = parseClockEdit(b); return !!(ce2 && mySids[String(ce2.sid)]); }
+        else if (b.indexOf('order:') === 0) { try { var oo = JSON.parse(b.slice(6)); return !!(oo && myOids[String(oo.id)]); } catch (e) { return false; } }
+        else return true;
+        return !!myKey && String(hero || '').toLowerCase() === myKey;
+      });
+    }
     /* the roster of record: latest entry per hero; a latest "left" retires */
     var rosterByKey = {};
     crewRowsAll.forEach(function (r) {
@@ -1207,7 +1253,7 @@ function fetchRoom(room, limit) {
 
   function renderCrew() {
     var card = $('earnCrewCard');
-    if (!(mySeat === 'owner' || mySeat === 'manager')) { card.style.display = 'none'; return; }
+    if (mySeat !== 'owner') { card.style.display = 'none'; $('earnCrew').innerHTML = ''; return; }
     card.style.display = 'block';
     var r = viewRange();
     var h = '<table class="emp"><tr><th>Member</th><th class="num">Hours</th><th>Rate</th><th class="num">Gross</th><th class="num">Est. take-home</th></tr>';
@@ -1276,7 +1322,7 @@ function fetchRoom(room, limit) {
 
   function renderRates() {
     var card = $('earnRatesCard');
-    if (!(mySeat === 'owner' || mySeat === 'manager')) { card.style.display = 'none'; return; }
+    if (mySeat !== 'owner') { card.style.display = 'none'; $('earnRates').innerHTML = ''; $('earnPayset').innerHTML = ''; return; }
     card.style.display = 'block';
     var h = '';
     people.forEach(function (p) {
