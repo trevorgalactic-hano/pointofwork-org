@@ -971,6 +971,58 @@ function fetchRoom(room, limit) {
     if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
   } catch (e) {}
   function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(k.est)] || !!plsSlugs[slug(k.channel)]; }
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   function plsKits() { return kits.filter(plsIsMine); }
   function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
   /* Widening — an owner of several businesses: when the entity
@@ -978,13 +1030,25 @@ function fetchRoom(room, limit) {
      THEIRS (ownerUid / ownerHero) join the picker too. Nobody
      else's business ever joins. If the directory never loads,
      the login business's scope simply stands. */
-  if (plsSlugs) {
+  if (true) { /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the widening step always runs now — it is also what narrows a legacy session flag (no business on it) down to this account's own seats */
     var plsWT = 0;
     var plsWTimer = setInterval(function () {
       plsWT++;
       if (plsWT > 24) { clearInterval(plsWTimer); return; }
       if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
       clearInterval(plsWTimer);
+      /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): this account's own
+         seats join the scope — every business it holds a seat at,
+         folded from pow:logins (newest word decides, seat-off
+         honored). The entity-directory widening below still runs. */
+      if (!plsSlugs) plsSlugs = {};
+      var keepS = cur;
+      sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (lr) {
+        var seatGrew = false;
+        var seats = asSeatSlugs(((lr && lr.data) || []), me.id);
+        Object.keys(seats).forEach(function (s) { if (!plsSlugs[s]) { plsSlugs[s] = true; seatGrew = true; } });
+        if (seatGrew) { renderWorkplace(); if (keepS && plsIsMine(keepS)) pick(keepS.room); else { var dkS = defaultKit(); if (dkS) pick(dkS.room); } }
+      }, function () {});
       sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
         var plsKeep = cur; /* captured before the set grows */
         var grew = false;
@@ -1286,13 +1350,18 @@ function fetchRoom(room, limit) {
       }
     }
     if (plsSlugs) { for (var j = 0; j < kits.length; j++) { if (plsIsMine(kits[j])) return kits[j]; } return null; }
-    return kits[0];
+    return null; /* ACCOUNT SEPARATION: no scope resolved yet → no default until the seat fold lands (the widening step re-picks) — never the device's first kit */
   }
   function renderWorkplace() {
     var sel = $('posSelect');
     sel.innerHTML = '';
     var list = plsKits();
-    if (!list.length && kits.length) list = kits.slice();   /* POW-TABFIX: the login business matched no kit saved on this device — fall back to every saved kit (the pre-scoping behavior) instead of stranding the register on its Reading… placeholders; the scoping chooses the OPENING kit, it was never a lock on the door */
+    /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the register lists
+       only this account's own workplaces. The Dec 5 POW-TABFIX
+       all-kits fallback is retired by Trevor's Dec 26 law — a login
+       with no seat-held kit on this device gets the no-kit state
+       below, never another owner's kits. The deeplink kit (dlKit)
+       still rides along: it names this session's own room. */
     if (dlKit) { var dlIn = false; list.forEach(function (k) { if (k.room === dlKit.room) dlIn = true; }); if (!dlIn) list = list.concat([dlKit]); }
     if (!list.length) {
       $('posNoKit').style.display = 'block';
