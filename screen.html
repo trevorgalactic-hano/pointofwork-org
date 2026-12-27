@@ -518,7 +518,7 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
       </div>
       <div id="scrKitBox" style="display:none">
         <div class="fld">
-          <label for="scrSelect"><b>Workplace</b> — the kits this device knows</label>
+          <label for="scrSelect"><b>Workplace</b> — your workplaces on this device</label>
           <select id="scrSelect"></select>
         </div>
         <p class="fineprint" id="scrKitMeta" style="margin:.2rem 0 0"></p>
@@ -775,6 +775,58 @@ function fetchRoom(room, limit) {
   var DEFAULT_LINE = ['Station 1', 'Station 2', 'Station 3'];
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   var kits = loadKits();
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   var cur = null;
 
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
@@ -1273,7 +1325,16 @@ function fetchRoom(room, limit) {
   function renderWorkplace() {
     var sel = $('scrSelect');
     sel.innerHTML = '';
-    if (!kits.length) {
+    /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the switcher lists
+       this account's seat-held workplaces. The screen's own standing
+       assignment (cfg.room — the business's own device config, set by
+       its owner in the OS) rides along and still wins the default:
+       it is an assignment, not a member default. */
+    var list = asSeatKits(kits);
+    var cfgKit = null;
+    if (cfg.room) kits.forEach(function (k) { if (ordersRoom(k) === cfg.room) cfgKit = k; });
+    if (cfgKit && list.indexOf(cfgKit) < 0) list = list.concat([cfgKit]);
+    if (!list.length) {
       $('scrNoKit').style.display = 'block';
       $('scrKitBox').style.display = 'none';
       cur = null;
@@ -1281,23 +1342,22 @@ function fetchRoom(room, limit) {
     }
     $('scrNoKit').style.display = 'none';
     $('scrKitBox').style.display = 'block';
-    kits.forEach(function (k) {
+    list.forEach(function (k) {
       var o = document.createElement('option');
       o.value = k.room;
       o.textContent = k.est + ' — channel "' + k.channel + '"';
       sel.appendChild(o);
     });
-    var start = kits[0];
-    kits.forEach(function (k) { if (cfg.room && ordersRoom(k) === cfg.room) start = k; });
+    var start = asDefaultKit(list) || list[0];
+    if (cfgKit) start = cfgKit;
     /* A screen with no standing assignment of its own opens on the
        signed-in member's own organization (fix pass, Dec 5, 2026 — the
        same default rule as the desks). A registered screen's own room
        (cfg above) still wins: that is the screen's standing assignment,
        not a member default. No match either way → the first kit. */
     if (!cfg.room) {
-      var es = '';
-      try { var sf = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (sf) es = sf.entitySlug || (sf.entity ? slug(sf.entity) : ''); } catch (e) {}
-      if (es) kits.forEach(function (k) { if (slug(k.est || '') === es || slug(k.channel || '') === es) start = k; });
+      var es = asSessionSlug();
+      if (es) list.forEach(function (k) { if (slug(k.est || '') === es || slug(k.channel || '') === es) start = k; });
     }
     pick(start.room);
   }
@@ -2535,7 +2595,7 @@ function fetchRoom(room, limit) {
   }, 2000);
   setInterval(function () { if (cur && me) loadClock(); }, 20000);
   /* ===== POWCLK-END ===== */
-  bootCore(function () { renderWorkplace(); });
+  bootCore(function () { asLoadSeats(renderWorkplace); });
 })();
 </script>
 <!-- POWMIN-START · the POW wordmark full-screen toggle (Minimal pass, Dec 4 2026) -->
