@@ -146,7 +146,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 </script>
 <meta name="theme-color" content="#000000">
 <title>The Dashboard 🖥️ · POW — Point of Work</title>
-<meta name="description" content="The POW Dashboard — your shift on one screen: your clock, your tasks, the order screen, your orders and your pages. By Totally New Technologies.">
+<meta name="description" content="The POW Dashboard — your shift on one screen: your clock, your tasks, the order screen, your orders and your pages.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
@@ -297,7 +297,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div id="gateView">
     <div class="dashhead">
       <h1>🖥️ THE DASHBOARD</h1>
-      <p class="byline">Your shift, on one screen — the page an employee leaves open on their phone for the whole shift, <b>by Totally New Technologies</b></p>
+      <p class="byline">Your shift, on one screen — the page an employee leaves open on their phone for the whole shift</p>
     </div>
     <div class="card" style="text-align:center">
       <p class="empty" id="gateLine">One moment — checking your sign-in…</p>
@@ -514,7 +514,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     </div>
   </div>
 
-  <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
 
 <script>
@@ -706,6 +705,56 @@ function bootDashboard(ready) {
     if (plsSlug) { plsSlugs = {}; plsSlugs[plsSlug] = true; }
   } catch (e) {}
   function plsIsMine(k) { return !plsSlugs || !!plsSlugs[slug(kitEst(k))] || !!plsSlugs[slug(kitChannel(k))]; }
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   function plsKits() { return kits.filter(plsIsMine); }
   function plsFirstIdx() { for (var i = 0; i < kits.length; i++) { if (plsIsMine(kits[i])) return i; } return -1; }
   /* Widening — an owner of several businesses: when the entity
@@ -713,13 +762,25 @@ function bootDashboard(ready) {
      THEIRS (ownerUid / ownerHero) join the picker too. Nobody
      else's business ever joins. If the directory never loads,
      the login business's scope simply stands. */
-  if (plsSlugs) {
+  if (true) { /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the widening step always runs now — it is also what narrows a legacy session flag (no business on it) down to this account's own seats */
     var plsWT = 0;
     var plsWTimer = setInterval(function () {
       plsWT++;
       if (plsWT > 24) { clearInterval(plsWTimer); return; }
       if (typeof sb === 'undefined' || !sb || typeof me === 'undefined' || !me) return;
       clearInterval(plsWTimer);
+      /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): this account's own
+         seats join the scope — every business it holds a seat at,
+         folded from pow:logins (newest word decides, seat-off
+         honored). The entity-directory widening below still runs. */
+      if (!plsSlugs) plsSlugs = {};
+      var keepS = cur;
+      sb.from('chat_messages').select('body,created_at').eq('room', 'pow:logins').order('created_at', { ascending: false }).limit(800).then(function (lr) {
+        var seatGrew = false;
+        var seats = asSeatSlugs(((lr && lr.data) || []), me.id);
+        Object.keys(seats).forEach(function (s) { if (!plsSlugs[s]) { plsSlugs[s] = true; seatGrew = true; } });
+        if (seatGrew) { renderPicker(); if (cur && !plsIsMine(cur)) pick(pickDefaultKit()); }
+      }, function () {});
       sb.from('chat_messages').select('body,created_at').eq('room', 'pow:entities').order('created_at', { ascending: true }).limit(200).then(function (r) {
         var plsKeep = cur; /* captured before the set grows */
         var grew = false;
@@ -2114,6 +2175,56 @@ function bootDashboard(ready) {
   var pending = '';     /* a chosen photo, shrunk, waiting for SAVE */
   var els = null;
 
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   function resolveKit() {
     if (typeof myReg !== 'undefined' && myReg && myReg.channel) return { est: myReg.est || '', channel: myReg.channel, code: myReg.code || '' };
     var kits = loadKits();
@@ -2126,11 +2237,14 @@ function bootDashboard(ready) {
         if (code && trim(k.code || '') !== code) continue;
         if (ch && slug(ch) !== slug(kitChannel(k))) continue;
         if (wp && slug(wp) !== slug(kitEst(k)) && slug(wp) !== slug(kitChannel(k))) continue;
+        if (asSeats && !asSeats[slug(kitEst(k))] && !asSeats[slug(kitChannel(k))]) continue; /* ACCOUNT SEPARATION: a link names only my own workplaces */
         return k;
       }
     }
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    var pool = asSeats ? asSeatKits(kits) : [];
+    if (!pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
   }
   function parsePhoto(body) {
@@ -2225,7 +2339,7 @@ function bootDashboard(ready) {
     var where = document.createElement('p'); where.className = 'fineprint'; card.appendChild(where);
     /* a workplace picker, only when this device knows more than one and
        the page itself has not already named my workplace (myReg) */
-    var kits = loadKits();
+    var kits = asSeats ? asSeatKits(loadKits()) : [];
     var hasReg = (typeof myReg !== 'undefined' && myReg && myReg.channel);
     if (!hasReg && kits.length > 1) {
       var sel = document.createElement('select'); sel.id = 'powPhotoKit'; sel.style.cssText = 'width:100%;max-width:520px;margin:.2rem 0 .4rem';
@@ -2307,15 +2421,20 @@ function bootDashboard(ready) {
     var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
     if (ready) {
       clearInterval(iv);
-      kit = resolveKit();
-      if (kit) { build(); loadMyPhoto(); }
-      else {
-        buildNoKit();
-        var iv2 = setInterval(function () {
-          var k2 = resolveKit();
-          if (k2) { clearInterval(iv2); kit = k2; build(); loadMyPhoto(); }
-        }, 5000);
-      }
+      /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): fold my seats
+         first — this card aims only at a workplace I hold a seat at */
+      fetchRoom('pow:logins', 800).then(function (rows) {
+        asSeats = asSeatSlugs(rows, me.id);
+        kit = resolveKit();
+        if (kit) { build(); loadMyPhoto(); }
+        else {
+          buildNoKit();
+          var iv2 = setInterval(function () {
+            var k2 = resolveKit();
+            if (k2) { clearInterval(iv2); kit = k2; build(); loadMyPhoto(); }
+          }, 5000);
+        }
+      });
     } else if (waited >= 20000) clearInterval(iv);
   }, 400);
 })();
@@ -2361,6 +2480,56 @@ function bootDashboard(ready) {
     out.push(a); if (b !== a) out.push(b);
     return out;
   }
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   function resolveKit() {
     if (typeof myReg !== 'undefined' && myReg && myReg.channel) return { est: myReg.est || '', channel: myReg.channel, code: myReg.code || '' };
     var kits = loadKits();
@@ -2373,11 +2542,14 @@ function bootDashboard(ready) {
         if (code && trim(k.code || '') !== code) continue;
         if (ch && slug(ch) !== slug(kitChannel(k))) continue;
         if (wp && slug(wp) !== slug(kitEst(k)) && slug(wp) !== slug(kitChannel(k))) continue;
+        if (asSeats && !asSeats[slug(kitEst(k))] && !asSeats[slug(kitChannel(k))]) continue; /* ACCOUNT SEPARATION: a link names only my own workplaces */
         return k;
       }
     }
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
+    var pool = asSeats ? asSeatKits(kits) : [];
+    if (!pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
     return best;
   }
   /* the seat levels — the Employees card's INVL_LEVELS paths and
@@ -2558,15 +2730,20 @@ function bootDashboard(ready) {
     var ready = (typeof sb !== 'undefined' && sb && typeof me !== 'undefined' && me && typeof myName !== 'undefined' && myName);
     if (ready) {
       clearInterval(iv);
-      kit = resolveKit();
-      if (!kit) return; /* no workplace on this device — the card never stands */
-      loadSeats(kit, function (seats) { render(seats, kit); });
-      var tries = 0;
-      var iv2 = setInterval(function () { /* standing can land a breath after the page — re-read until the card decides */
-        tries++;
-        if (decided || tries > 10) { clearInterval(iv2); return; }
+      /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): fold my seats
+         first — this card stands only at a workplace I hold a seat at */
+      fetchRoom('pow:logins', 800).then(function (rows) {
+        asSeats = asSeatSlugs(rows, me.id);
+        kit = resolveKit();
+        if (!kit) return; /* no workplace of mine on this device — the card never stands */
         loadSeats(kit, function (seats) { render(seats, kit); });
-      }, 1500);
+        var tries = 0;
+        var iv2 = setInterval(function () { /* standing can land a breath after the page — re-read until the card decides */
+          tries++;
+          if (decided || tries > 10) { clearInterval(iv2); return; }
+          loadSeats(kit, function (seats) { render(seats, kit); });
+        }, 1500);
+      });
     } else if (waited >= 20000) clearInterval(iv);
   }, 400);
 })();
@@ -3028,9 +3205,7 @@ html.light #remindCard .rmrow input{accent-color:#000000}
     else if (myRec && myRec.entity) want = slug(myRec.entity);
     if (!want) { try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {} }
     if (want) { for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) return kits[i]; } }
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
-    return best;
+    return null; /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): my own business is not on this device → no kit — never the device's most recent kit, which may be another owner's */
   }
 
   /* ---------- shifts + the reminder math ---------- */
@@ -3384,9 +3559,7 @@ html.light #remindCard .rmrow input{accent-color:#000000}
     else if (myRec && myRec.entity) want = slug(myRec.entity);
     if (!want) { try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) want = f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {} }
     if (want) { for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) return kits[i]; } }
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k) { var t = Date.parse(k.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k; } });
-    return best;
+    return null; /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): my own business is not on this device → no kit — never the device's most recent kit, which may be another owner's */
   }
   /* ---------- the managers: lead: seats + their login records ---------- */
   function erManagers(done) {
@@ -6167,7 +6340,6 @@ html.light #powInviteQrCard{background:#fff;border-color:#000;color:#000;box-sha
       '<img src="' + png + '" alt="Invite QR code">' +
       '<p class="seat">' + esc(cur.seat === 'it' ? 'IT technician' : cur.seat) + ' invite — point your phone camera at the code</p>' +
       '<p class="url">' + esc(cur.link) + '</p>' +
-      '<p class="foot">Point of Work by Totally New Technologies</p>' +
       '</body></html>');
     doc.close();
     setTimeout(function () {
@@ -6522,6 +6694,71 @@ html.light #dashSetupCard .cfgrow input[type=checkbox],html.light #dashSetupCard
   }
 
   /* ---------- the workplace in view, resolved the family's way ---------- */
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): the view kit resolves
+     against this account's seats once they land (folded from
+     pow:logins for the session flag's own uid) — a ?wp= link or the
+     device recency order never puts another owner's business in
+     view. Until the fold lands, the session branch stands (it is the
+     business the account itself picked at the door), and the watch
+     loop re-resolves on its own beat once the seats arrive. */
+  var vwSeats = null;
+  (function () {
+    var sess = null;
+    try { sess = readSession(); } catch (e) {}
+    if (!sess || !sess.uid) { vwSeats = {}; return; }
+    fetchRoom('pow:logins', 800).then(function (rows) { vwSeats = asSeatSlugs(rows, sess.uid); });
+  })();
   function resolveViewKit(session, kits) {
     if (!kits || !kits.length) return null;
     var sel = $('kitPick');
@@ -6536,6 +6773,7 @@ html.light #dashSetupCard .cfgrow input[type=checkbox],html.light #dashSetupCard
         if (code && kitCode(k) !== code) continue;
         if (ch && slug(ch) !== slug(kitChannel(k))) continue;
         if (wp && slug(wp) !== slug(kitEst(k)) && slug(wp) !== slug(kitChannel(k))) continue;
+        if (vwSeats && !vwSeats[kitSlug(k)]) continue; /* ACCOUNT SEPARATION: a link names only my own workplaces, once my seats land */
         return k;
       }
     }
@@ -6543,8 +6781,10 @@ html.light #dashSetupCard .cfgrow input[type=checkbox],html.light #dashSetupCard
     if (ss) {
       for (var m = 0; m < kits.length; m++) { if (kitSlug(kits[m]) === ss) return kits[m]; }
     }
-    var best = kits[0], bt = -1;
-    kits.forEach(function (k2) { var t = Date.parse(k2.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k2; } });
+    var pool = vwSeats ? kits.filter(function (k) { return !!vwSeats[kitSlug(k)]; }) : kits;
+    if (vwSeats && !pool.length) return null;
+    var best = pool[0], bt = -1;
+    pool.forEach(function (k2) { var t = Date.parse(k2.at || ''); if (isNaN(t)) t = 0; if (t >= bt) { bt = t; best = k2; } });
     return best;
   }
 
