@@ -400,6 +400,56 @@ function fetchRoom(room, limit) {
   function ordersRoom(k) { return 'orders:' + slug(kitChannel(k)) + ':' + trim(k.code); }
   function crewRoomsFor(k) { var out = [], a = 'crew:' + slug(kitChannel(k)), b = 'crew:' + slug(kitEst(k)); out.push(a); if (b !== a) out.push(b); return out; }
 
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
+
   function parseSub(body) {
     if (String(body || '').indexOf('sub:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(4)); if (o && typeof o === 'object' && TIERS[String(o.tier || '').toLowerCase()]) return { tier: String(o.tier).toLowerCase(), by: typeof o.by === 'string' ? o.by : '', at: typeof o.at === 'string' ? o.at : '', trial: o.trial ? 1 : 0, trialEnds: typeof o.trialEnds === 'string' ? o.trialEnds : '' }; } catch (e) {}
@@ -859,12 +909,17 @@ function fetchRoom(room, limit) {
       return;
     }
     kits = loadKits();
-    if (!kits.length) { kit = null; if (welcomeTier) { hide('prSigninBox'); show('prNoKitBox'); } renderFreeCard(); return; }
+    /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): for a signed-in
+       account the candidate kits are only the workplaces it holds a
+       seat at (folded in resolveName below). A signed-out visitor has
+       no account to separate and keeps the standing behavior. */
+    var pool = (typeof me !== 'undefined' && me && asSeats) ? asSeatKits(kits) : kits;
+    if (!pool.length) { kit = null; if (welcomeTier) { hide('prSigninBox'); show('prNoKitBox'); } renderFreeCard(); return; }
     var want = '';
     try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
     kit = null;
-    if (want) for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) { kit = kits[i]; break; } }
-    if (!kit) kit = kits[0];
+    if (want) for (var i = 0; i < pool.length; i++) { if (slug(kitEst(pool[i])) === want || slug(kitChannel(pool[i])) === want) { kit = pool[i]; break; } }
+    if (!kit) kit = pool[0];
     /* THE STALE-KIT GUARD (live demo finding, Dec 5, 2026): a paid tier
        binds to the PAYER's business — never to a kit this device
        happens to carry for somebody else's workplace. A signed-in
@@ -912,6 +967,7 @@ function fetchRoom(room, limit) {
 
   function resolveName(done) {
     fetchRoom('pow:logins', 800).then(function (rows) {
+      asSeats = asSeatSlugs(rows, me.id); /* ACCOUNT SEPARATION: my seat-held businesses, folded once */
       myLogin = loginRecFromLogins(rows, me.id);
       var hero = heroFromLogins(rows, me.id);
       if (hero) { myName = hero; done(); return; }
@@ -1056,7 +1112,7 @@ function fetchRoom(room, limit) {
     var want = '';
     try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
     if (want) for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kits[i].channel || '') === want) return kits[i]; }
-    return kits[0];
+    return null; /* ACCOUNT SEPARATION: no first-kit fallback — an unresolved business stays unresolved rather than borrowing the device's first kit */
   }
   function ordersRoom(k) { return 'orders:' + slug(k.channel || k.est || '') + ':' + trim(k.code); }
   function hideCardOf(el) { var n = el; while (n && !(n.className && String(n.className).indexOf('card') >= 0)) n = n.parentElement; if (n) n.style.display = 'none'; }
