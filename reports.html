@@ -283,6 +283,31 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="rpFiledList" style="margin-top:.6rem"></div>
     </div>
 
+    <div class="card">
+      <h2>🌙 End of Day &amp; End of Month — the nightly close</h2>
+      <p style="color:var(--dim);max-width:560px">The nightly close stamps one End of Day report per day into this workplace's room — the report the owner is queued. Read any filed day here exactly as it stands, read a day's whole report before filing it, and fold any month from its filed days. End of Month is folded from the month's filed End of Day reports — there is no separate month filing.</p>
+      <div class="scopebar" role="group" aria-label="Close-out scope">
+        <span class="scopelabel">SHOW:</span>
+        <button type="button" id="eoModeDay">🌙 END OF DAY</button>
+        <button type="button" id="eoModeMonth">🗓️ END OF MONTH</button>
+      </div>
+      <div id="eoDayPane">
+        <div class="fld" style="margin-top:.7rem">
+          <label for="eoDayPick"><b>Day</b> — pick a day to read its report</label>
+          <input type="date" id="eoDayPick">
+        </div>
+        <div id="eoDayBody" style="margin-top:.6rem"></div>
+      </div>
+      <div id="eoMonthPane" style="display:none">
+        <div class="fld" style="margin-top:.7rem">
+          <label for="eoMonthPick"><b>Month</b> — pick a month to fold its filed days</label>
+          <input type="month" id="eoMonthPick">
+        </div>
+        <div id="eoMonthBody" style="margin-top:.6rem"></div>
+      </div>
+      <div class="statusline" id="eoMsg"></div>
+    </div>
+
     <div class="tabbar noprint" role="tablist" aria-label="Report tabs">
       <button type="button" id="tabSalesBtn" role="tab">📈 Sales</button>
       <button type="button" id="tabEmpBtn" role="tab">👥 Employees</button>
@@ -1805,7 +1830,552 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('tabEmp').style.display = tab === 'emp' ? 'block' : 'none';
     $('tabInv').style.display = tab === 'inv' ? 'block' : 'none';
   }
-  function renderAll() { renderKit(); renderTabs(); renderSales(); renderEmp(); renderInv(); renderPrintButtons(); renderFiled(); }
+  /* ================= POW-EOD-REPORTS-BEGIN =================
+     🌙 END OF DAY & END OF MONTH — the nightly close, readable here.
+     Trevor's order, Dec 27, 2026: "Make it so you can see the end of
+     day or end of month reports on reports screen on accounting" —
+     and "I want to be able to read and see the whole report before
+     filing."
+
+     The nightly close stamps ONE eod: snapshot per day into the
+     workplace's orders room (the /receipts CLOSE THE DAY record —
+     {v:1, date, totals, by, at}). This card reads those filed reports
+     back in full, folds any month from its filed days (End of Month
+     has no filing of its own anywhere in POW — it is a fold, stated
+     plainly on the card), and — for a day not yet filed — folds the
+     day's room records into the COMPLETE draft report, exactly as it
+     will be filed, so a lead can read the whole thing first. The
+     File action then stamps that same snapshot, in the same shape
+     the /receipts close writes, and queues the same owner note.
+
+     The draft's math is the close's own math: the eo* functions below
+     are the /receipts POW-SERVER-REPORT + POW-EOD derivations carried
+     over line for line (renamed only), so a draft folded here equals
+     the snapshot the close stamps from the same room — never a second
+     accounting. The room is read WHOLE (eoFetchAll pages to
+     exhaustion, the Accountant's Dec 26 pattern), never a window, and
+     only ever the room of the workplace this page is standing in
+     (ordersRoom(cur)) — no other business's records can appear.
+
+     Double-file guard: before any write, the File action re-reads
+     the whole room fresh and stands down if an eod: snapshot for the
+     date already stands — a day is filed once, by the nightly close
+     or from this screen, never twice. The nightly filing itself is
+     untouched by this card. */
+  var eoRows = null, eoRoomKey = '', eoMode = 'day', eoDay = '', eoMonth = '', eoBusy = false, eoWired = false;
+
+  function eoRowDay(iso) { var t = Date.parse(iso || ''); return isNaN(t) ? '' : dayStr(t); }
+  function eoMsg(t) { var el = $('eoMsg'); if (el) el.textContent = t || ''; }
+
+  /* the whole room, paged to exhaustion — the Accountant's pattern */
+  function eoFetchAll(room) {
+    var PAGE = 1000, all = [];
+    function next(from) {
+      return new Promise(function (res) {
+        if (!sb || !me) { res(all); return; }
+        sb.from('chat_messages').select('id,user_id,hero_name,body,created_at').eq('room', room).order('created_at', { ascending: false }).range(from, from + PAGE - 1)
+          .then(function (r) {
+            var rows = (r && r.data) || [];
+            for (var i = 0; i < rows.length; i++) all.push(rows[i]);
+            if (rows.length === PAGE) next(from + PAGE).then(res);
+            else res(all);
+          }, function () { res(all); });
+      });
+    }
+    return next(0);
+  }
+
+  /* ---------- record parsing — the register's own, faithfully ---------- */
+  function eoParseOrder(body) {
+    if (String(body || '').indexOf('order:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && typeof o.n === 'number' && Array.isArray(o.items)) return o; } catch (e) {}
+    return null;
+  }
+  function eoParseStatus(body) {
+    if (String(body || '').indexOf('status:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
+    return null;
+  }
+  function eoParsePay(body) {
+    if (String(body || '').indexOf('pay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid) return o; } catch (e) {}
+    return null;
+  }
+  function eoParseAdjust(body) {
+    if (String(body || '').indexOf('adjust:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && (o.kind === 'remove' || o.kind === 'discount')) return o; } catch (e) {}
+    return null;
+  }
+  function eoParseTransfer(body) {
+    if (String(body || '').indexOf('transfer:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.to) return o; } catch (e) {}
+    return null;
+  }
+  function eoHolderAtClose(e, rows, closeAt) {
+    var chain = [];
+    (rows || []).forEach(function (r, i) {
+      var t = eoParseTransfer(r.body);
+      if (t && String(t.oid) === String(e.row.id)) chain.push({ t: t, i: i });
+    });
+    chain.sort(function (a, b) {
+      var ka = String(a.t.at || ''), kb = String(b.t.at || '');
+      if (ka !== kb) return ka < kb ? -1 : 1;
+      return b.i - a.i;
+    });
+    var h = null;
+    chain.forEach(function (x) { if (String(x.t.at || '') <= String(closeAt || '')) h = x.t.to; });
+    return h;
+  }
+  function eoParseTablink(body) {
+    if (String(body || '').indexOf('tablink:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(8)); if (o && o.oid && o.tab) return o; } catch (e) {}
+    return null;
+  }
+  function eoStoreOrdersFor(tabOid, rows) {
+    var links = {}, out = [];
+    (rows || []).forEach(function (r) { var lk = eoParseTablink(r.body); if (lk && !links[String(lk.oid)]) links[String(lk.oid)] = lk; });
+    (rows || []).forEach(function (r) {
+      var o = eoParseOrder(r.body);
+      if (!o || o.via !== 'shop' || !o.id) return;
+      var lk = links[String(o.id)];
+      if (lk && String(lk.tab) === String(tabOid)) out.push({ row: r, o: o });
+    });
+    return out;
+  }
+  function eoStoreSum(tabOid, rows) {
+    return round2(eoStoreOrdersFor(tabOid, rows).reduce(function (sum, e) { return sum + (Number(e.o.total) || 0); }, 0));
+  }
+  function eoEffTotal(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = eoParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    var eff = round2(post - round2(dsum));
+    if (eff < 0) eff = 0;
+    return round2(eff + eoStoreSum(oid, rows));
+  }
+  function eoBuildReport(rows, day) {
+    var payByOid = {}, orders = {};
+    (rows || []).forEach(function (r) {
+      var p = eoParsePay(r.body);
+      if (p && !payByOid[String(p.oid)]) payByOid[String(p.oid)] = { rec: p, row: r };
+      var o = eoParseOrder(r.body);
+      if (o) orders[String(r.id)] = { row: r, o: o };
+    });
+    var byServer = {}, names = [];
+    Object.keys(payByOid).forEach(function (oid) {
+      var pr = payByOid[oid], p = pr.rec, e = orders[oid];
+      if (!e) return;
+      if (eoRowDay(p.at || pr.row.created_at) !== day) return;
+      var heldAtClose = eoHolderAtClose(e, rows, p.at || pr.row.created_at);
+      var server = heldAtClose !== null ? heldAtClose : (p.server || p.by || e.o.by || e.row.hero_name || '');
+      var total = (typeof p.total === 'number') ? p.total : eoEffTotal(e.o, e.row.id, rows);
+      if (!byServer[server]) { byServer[server] = { server: server, tabs: [], total: 0, tips: 0 }; names.push(server); }
+      byServer[server].tabs.push({ oid: e.row.id, n: e.o.n, total: total, tender: p.tender || e.o.tender || '', at: p.at || pr.row.created_at, forName: e.o.forName || '' });
+      byServer[server].total = round2(byServer[server].total + total);
+      byServer[server].tips = round2(byServer[server].tips + ((typeof p.tip === 'number' && isFinite(p.tip)) ? p.tip : ((typeof e.o.tip === 'number' && isFinite(e.o.tip)) ? e.o.tip : 0)));
+    });
+    names.forEach(function (nm) { byServer[nm].tabs.sort(function (a, b) { return String(a.at) < String(b.at) ? -1 : 1; }); });
+    names.sort(function (a, b) { return byServer[b].total - byServer[a].total; });
+    return names.map(function (nm) { return byServer[nm]; });
+  }
+
+  /* ---------- the close's own snapshot parts ---------- */
+  function eoParseEod(body) {
+    if (String(body || '').indexOf('eod:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(4)); if (o && o.date && o.totals) return o; } catch (e) {}
+    return null;
+  }
+  function eoParseGift(body) {
+    if (String(body || '').indexOf('gift:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(5)); if (o && o.code) return o; } catch (e) {}
+    return null;
+  }
+  function eoParseClock(body) {
+    if (String(body || '').indexOf('clock:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(6));
+      if (o && o.hero && typeof o.in === 'number' && o.day) {
+        if (typeof o.sid !== 'number') o.sid = o.in;
+        if (o.out != null && typeof o.out !== 'number') o.out = null;
+        return o;
+      }
+    } catch (e) {}
+    return null;
+  }
+  function eoParseClockEdit(body) {
+    if (String(body || '').indexOf('clockedit:') !== 0) return null;
+    try {
+      var o = JSON.parse(String(body).slice(10));
+      if (o && typeof o.sid === 'number' && o.reason) {
+        return {
+          sid: o.sid,
+          in: (typeof o.in === 'number') ? o.in : null,
+          outSet: Object.prototype.hasOwnProperty.call(o, 'out'),
+          out: (typeof o.out === 'number') ? o.out : null,
+          reason: String(o.reason), by: String(o.by || ''), at: (typeof o.at === 'number') ? o.at : 0
+        };
+      }
+    } catch (e) {}
+    return null;
+  }
+  function eoFmtHrs(ms) {
+    if (ms < 0) ms = 0;
+    var mins = Math.round(ms / 60000), h = Math.floor(mins / 60), m = mins % 60;
+    return h > 0 ? (h + 'h ' + m + 'm') : (m + 'm');
+  }
+  function eoAdjustMath(o, oid, rows) {
+    var removed = 0, discs = [];
+    (rows || []).forEach(function (r) {
+      var a = eoParseAdjust(r.body);
+      if (!a || String(a.oid) !== String(oid)) return;
+      if (a.kind === 'remove') removed += round2((Number(a.price) || 0) * (Number(a.qty) || 0));
+      else discs.push(a);
+    });
+    removed = round2(removed);
+    var post = round2((Number(o.total) || 0) - removed);
+    if (post < 0) post = 0;
+    var dsum = 0;
+    discs.forEach(function (a) {
+      if (typeof a.amt === 'number') dsum += a.amt;
+      else if (typeof a.pct === 'number') dsum += round2(post * a.pct / 100);
+    });
+    dsum = round2(dsum);
+    var eff = round2(post - dsum);
+    if (eff < 0) eff = 0;
+    return { removed: removed, discounts: dsum, eff: eff };
+  }
+
+  /* the close's build, carried line for line: fold one day of the
+     room into the report the close would stamp for it */
+  function eoBuild(rows, day) {
+    rows = rows || [];
+    var statusByOid = {}, ordersToday = [], payOids = {};
+    rows.forEach(function (r) {
+      var s = eoParseStatus(r.body);
+      if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var p = eoParsePay(r.body);
+      if (p) payOids[String(p.oid)] = true;
+      var o = eoParseOrder(r.body);
+      if (o && eoRowDay(r.created_at) === day) ordersToday.push({ row: r, o: o });
+    });
+    var groups = eoBuildReport(rows, day);
+    var gross = 0, tips = 0, closedTabs = 0;
+    groups.forEach(function (g) { gross = round2(gross + g.total); tips = round2(tips + (g.tips || 0)); closedTabs += g.tabs.length; });
+    var done = 0, voided = 0, openTabs = 0, openTotal = 0;
+    var todayOids = {};
+    ordersToday.forEach(function (e) {
+      todayOids[String(e.row.id)] = true;
+      var s = statusByOid[e.row.id], st = s ? s.st : 'NEW';
+      if (st === 'VOID') { voided++; return; }
+      if (st === 'DONE') done++;
+      if (!payOids[String(e.row.id)]) { openTabs++; openTotal = round2(openTotal + eoEffTotal(e.o, e.row.id, rows)); }
+    });
+    var adjCount = 0, removedOff = 0, discountOff = 0;
+    rows.forEach(function (r) { var a = eoParseAdjust(r.body); if (a && todayOids[String(a.oid)]) adjCount++; });
+    ordersToday.forEach(function (e) {
+      var m = eoAdjustMath(e.o, e.row.id, rows);
+      removedOff = round2(removedOff + m.removed);
+      discountOff = round2(discountOff + m.discounts);
+    });
+    var giftCount = 0, giftTotal = 0;
+    rows.forEach(function (r) {
+      var g = eoParseGift(r.body);
+      if (g && eoRowDay(g.at || r.created_at) === day) { giftCount++; giftTotal = round2(giftTotal + (Number(g.amt) || 0)); }
+    });
+    var latestClock = {}, fixByKey = {}, baseByKey = {};
+    rows.forEach(function (r) {
+      var c = eoParseClock(r.body);
+      if (c && c.day === day) {
+        var k = c.hero + '|' + c.sid;
+        if (!latestClock[k]) latestClock[k] = c;
+        if (!baseByKey[k] || c.in < baseByKey[k].in) baseByKey[k] = { in: c.in, day: c.day };
+        if (c.edit && !fixByKey[k]) fixByKey[k] = { in: c.in, day: c.day };
+      }
+    });
+    Object.keys(latestClock).forEach(function (k) {
+      var w = fixByKey[k] || baseByKey[k];
+      if (w) { latestClock[k].in = w.in; latestClock[k].day = w.day; }
+    });
+    var latestEdit = {};
+    rows.forEach(function (r) {
+      var e = eoParseClockEdit(r.body);
+      if (e && !latestEdit[String(e.sid)]) latestEdit[String(e.sid)] = e;
+    });
+    var crewMs = 0, crewMap = {};
+    Object.keys(latestClock).forEach(function (k) {
+      var c = latestClock[k];
+      var ein = c.in, eout = c.out, ed = latestEdit[String(c.sid)];
+      if (ed) { if (typeof ed.in === 'number') ein = ed.in; if (ed.outSet) eout = ed.out; }
+      if (eout != null && eout >= ein) { var ms = eout - ein; crewMs += ms; crewMap[c.hero] = (crewMap[c.hero] || 0) + ms; }
+    });
+    var crew = Object.keys(crewMap).map(function (h) { return { hero: h, hours: round2(crewMap[h] / 3600000) }; });
+    crew.sort(function (a, b) { return b.hours - a.hours; });
+    var snaps = [], snapByDate = {};
+    rows.forEach(function (r) { var s = eoParseEod(r.body); if (s && !snapByDate[s.date]) { snapByDate[s.date] = { rec: s, row: r }; snaps.push(snapByDate[s.date]); } });
+    return {
+      date: day,
+      ordersRung: ordersToday.length, ordersDone: done, ordersVoid: voided,
+      closedTabs: closedTabs, gross: gross, tips: tips,
+      servers: groups.map(function (g) { return { server: g.server, tabs: g.tabs.length, total: g.total, tips: g.tips || 0 }; }),
+      adjustCount: adjCount, adjustOff: round2(removedOff + discountOff), removedOff: removedOff, discountOff: discountOff,
+      giftCount: giftCount, giftTotal: giftTotal,
+      openTabs: openTabs, openTotal: openTotal,
+      crewHours: round2(crewMs / 3600000), crewMs: crewMs, crewCount: crew.length, crew: crew,
+      snapshot: snapByDate[day] ? snapByDate[day].rec : null,
+      history: snaps
+    };
+  }
+
+  /* ---------- folds over the filed snapshots ---------- */
+  function eoSnapsByDate(rows) {
+    var map = {};
+    (rows || []).forEach(function (r) { var s = eoParseEod(r.body); if (s && !map[s.date]) map[s.date] = s; });
+    return map;
+  }
+  function eoHasActivity(t) {
+    return !!(t && (t.ordersRung > 0 || t.closedTabs > 0 || t.openTabs > 0 || t.giftCount > 0 || t.crewCount > 0));
+  }
+  function eoDayState(rows, day) {
+    var snaps = eoSnapsByDate(rows);
+    if (snaps[day]) return { kind: 'filed', rec: snaps[day] };
+    var draft = eoBuild(rows, day);
+    if (eoHasActivity(draft)) return { kind: 'draft', totals: draft };
+    return { kind: 'none' };
+  }
+  function eoMonthFold(rows, ym) {
+    var snaps = eoSnapsByDate(rows);
+    var days = Object.keys(snaps).filter(function (d) { return d.indexOf(ym) === 0; }).sort();
+    var out = { ym: ym, days: [], gross: 0, tips: 0, ordersRung: 0, ordersDone: 0, ordersVoid: 0, closedTabs: 0, giftCount: 0, giftTotal: 0, crewHours: 0 };
+    days.forEach(function (d) {
+      var t = snaps[d].totals || {};
+      out.days.push({ date: d, rec: snaps[d] });
+      out.gross = round2(out.gross + (Number(t.gross) || 0));
+      out.tips = round2(out.tips + (Number(t.tips) || 0));
+      out.ordersRung += Number(t.ordersRung) || 0;
+      out.ordersDone += Number(t.ordersDone) || 0;
+      out.ordersVoid += Number(t.ordersVoid) || 0;
+      out.closedTabs += Number(t.closedTabs) || 0;
+      out.giftCount += Number(t.giftCount) || 0;
+      out.giftTotal = round2(out.giftTotal + (Number(t.giftTotal) || 0));
+      out.crewHours = round2(out.crewHours + (Number(t.crewHours) || 0));
+    });
+    return out;
+  }
+  function eoSnapTotals(t) {
+    /* the snapshot's totals, field for field as the close stamps them */
+    return {
+      ordersRung: t.ordersRung, ordersDone: t.ordersDone, ordersVoid: t.ordersVoid,
+      closedTabs: t.closedTabs, gross: t.gross, tips: t.tips, servers: t.servers,
+      adjustCount: t.adjustCount, adjustOff: t.adjustOff, removedOff: t.removedOff, discountOff: t.discountOff,
+      giftCount: t.giftCount, giftTotal: t.giftTotal,
+      openTabs: t.openTabs, openTotal: t.openTotal,
+      crewHours: t.crewHours, crewCount: t.crewCount, crew: t.crew
+    };
+  }
+
+  /* ---------- rendering ---------- */
+  function eoTotalsHTML(t) {
+    var h = '<div class="statgrid">' +
+      '<div class="stat"><div class="sv">' + esc(money(t.gross)) + '</div><div class="sl">GROSS SALES — CLOSED TABS</div></div>' +
+      '<div class="stat"><div class="sv">' + esc(money(t.tips)) + '</div><div class="sl">💵 TIPS (UNTAXED)</div></div>' +
+      '<div class="stat"><div class="sv">' + esc(String(t.ordersRung || 0)) + '</div><div class="sl">ORDERS RUNG</div></div>' +
+      '<div class="stat"><div class="sv">' + esc(String(t.ordersDone || 0)) + '</div><div class="sl">COMPLETED (DONE)</div></div>' +
+      '<div class="stat"><div class="sv">' + esc(String(t.closedTabs || 0)) + '</div><div class="sl">TABS CLOSED</div></div>' +
+      '<div class="stat"><div class="sv">' + esc(String(t.openTabs || 0)) + '</div><div class="sl">TABS STILL OPEN</div></div>' +
+      '</div>';
+    if (t.servers && t.servers.length) {
+      h += '<h3 style="margin:.9rem 0 .3rem">🧑‍🍳 By server</h3><table class="dbtab"><tr><th>Server</th><th>Tabs</th><th>Sales</th><th>Tips</th></tr>';
+      t.servers.forEach(function (g) {
+        h += '<tr><td><b>' + esc(g.server || 'Server') + '</b></td><td>' + esc(String(g.tabs || 0)) + '</td><td>' + esc(money(g.total)) + '</td><td>' + esc(money(g.tips)) + '</td></tr>';
+      });
+      h += '</table>';
+    }
+    var L = [];
+    L.push('🏷️ <b>Discounts &amp; fixes:</b> ' + (t.adjustCount ? (t.adjustCount + (t.adjustCount === 1 ? ' adjustment' : ' adjustments') + ' · <b>' + esc(money(t.adjustOff)) + '</b> off (removals ' + esc(money(t.removedOff)) + ' · discounts ' + esc(money(t.discountOff)) + ')') : 'none'));
+    L.push('🎁 <b>Gift cards sent:</b> ' + (t.giftCount ? (t.giftCount + ' · <b>' + esc(money(t.giftTotal)) + '</b>') : 'none'));
+    L.push('🧾 <b>Tabs still open:</b> ' + (t.openTabs || 0) + (t.openTabs ? ' · <b>' + esc(money(t.openTotal)) + '</b> standing' : ''));
+    if (t.crewCount) {
+      var crewBits = (t.crew || []).map(function (c) { return esc(c.hero) + ' ' + esc(eoFmtHrs((Number(c.hours) || 0) * 3600000)); }).join(' · ');
+      L.push('🕐 <b>Crew hours:</b> <b>' + esc(eoFmtHrs((Number(t.crewHours) || 0) * 3600000)) + '</b> across ' + t.crewCount + (t.crewCount === 1 ? ' crew member' : ' crew members') + (crewBits ? ' — ' + crewBits : '') + ' · completed shifts only; an open shift is never invented');
+    } else L.push('🕐 <b>Crew hours:</b> no completed shifts on this day');
+    if (t.ordersVoid) L.push('🚫 <b>Voids:</b> ' + t.ordersVoid + ' — never counted as sales.');
+    h += '<div style="margin-top:.7rem">' + L.map(function (x) { return '<p class="fineprint" style="margin:.3rem 0">' + x + '</p>'; }).join('') + '</div>';
+    return h;
+  }
+  function eoFmtMonth(ym) {
+    try { var p = String(ym).split('-'); return new Date(Number(p[0]), Number(p[1]) - 1, 1).toLocaleDateString([], { month: 'long', year: 'numeric' }); } catch (e) { return ym; }
+  }
+  function eoRenderBody() {
+    if (!eoRows) return;
+    var dayBody = $('eoDayBody'), monBody = $('eoMonthBody');
+    if (eoMode === 'day' && dayBody) {
+      var st = eoDayState(eoRows, eoDay);
+      if (st.kind === 'filed') {
+        dayBody.innerHTML = '<p class="fineprint" style="margin:0 0 .4rem">🌙 <b>Filed</b> — stamped ' + esc(fmtWhen(st.rec.at)) + ' by <b>' + esc(st.rec.by || '') + '</b>. A filed day stands as written; later numbers never rewrite it.</p>' + eoTotalsHTML(st.rec.totals || {});
+      } else if (st.kind === 'draft') {
+        var h = '<p class="fineprint" style="margin:0 0 .4rem">📝 <b>Draft — not filed yet.</b> This is the whole report for ' + esc(fmtDay(eoDay)) + ', folded from the room exactly as it will be filed. Read every figure; when it is right, file it and it stands as the day\'s report.</p>' + eoTotalsHTML(st.totals);
+        if (canCount()) {
+          h += '<div class="btnrow noprint" style="margin-top:.7rem"><button class="btn small" id="eoFileBtn" type="button"' + (eoBusy ? ' disabled' : '') + '>🌙 File this report — ' + esc(fmtDay(eoDay)) + '</button></div>' +
+            '<p class="fineprint">Filing stamps this report into the room once and queues it for the owner. If the nightly close has already filed this day, filing here writes nothing twice.</p>';
+        } else {
+          h += '<p class="fineprint" style="margin-top:.7rem">Only an owner or manager seat can file the day.</p>';
+        }
+        dayBody.innerHTML = h;
+        var fb = $('eoFileBtn');
+        if (fb) fb.addEventListener('click', eoFileDay);
+      } else {
+        dayBody.innerHTML = '<p class="empty">No end of day report filed for this day yet.</p><p class="fineprint">Nothing stands in the room for this day to file.</p>';
+      }
+    }
+    if (eoMode === 'month' && monBody) {
+      var f = eoMonthFold(eoRows, eoMonth);
+      if (!f.days.length) {
+        monBody.innerHTML = '<p class="empty">No end of day reports were filed in ' + esc(eoFmtMonth(eoMonth)) + ' yet.</p>';
+      } else {
+        var h2 = '<div class="statgrid">' +
+          '<div class="stat"><div class="sv">' + esc(money(f.gross)) + '</div><div class="sl">GROSS SALES — THE MONTH</div></div>' +
+          '<div class="stat"><div class="sv">' + esc(money(f.tips)) + '</div><div class="sl">💵 TIPS (UNTAXED)</div></div>' +
+          '<div class="stat"><div class="sv">' + esc(String(f.ordersRung)) + '</div><div class="sl">ORDERS RUNG</div></div>' +
+          '<div class="stat"><div class="sv">' + esc(String(f.closedTabs)) + '</div><div class="sl">TABS CLOSED</div></div>' +
+          '<div class="stat"><div class="sv">' + esc(String(f.days.length)) + '</div><div class="sl">DAYS FILED</div></div>' +
+          '<div class="stat"><div class="sv">' + esc(eoFmtHrs(f.crewHours * 3600000)) + '</div><div class="sl">CREW HOURS</div></div>' +
+          '</div>';
+        h2 += '<h3 style="margin:.9rem 0 .3rem">🌙 Filed days in ' + esc(eoFmtMonth(eoMonth)) + '</h3><table class="dbtab"><tr><th>Day</th><th>Gross</th><th>Orders</th><th>Tips</th><th>Filed by</th></tr>';
+        f.days.forEach(function (d) {
+          var t = d.rec.totals || {};
+          h2 += '<tr><td><b>' + esc(fmtDay(d.date)) + '</b></td><td>' + esc(money(t.gross)) + '</td><td>' + esc(String(t.ordersRung || 0)) + '</td><td>' + esc(money(t.tips)) + '</td><td>' + esc(d.rec.by || '—') + '</td></tr>';
+        });
+        h2 += '</table>';
+        if (f.ordersVoid) h2 += '<p class="fineprint" style="margin:.4rem 0 0">🚫 Voids across the month: ' + f.ordersVoid + ' — never counted as sales.</p>';
+        if (f.giftCount) h2 += '<p class="fineprint" style="margin:.3rem 0 0">🎁 Gift cards sent across the month: ' + f.giftCount + ' · <b>' + esc(money(f.giftTotal)) + '</b></p>';
+        h2 += '<p class="fineprint" style="margin:.4rem 0 0">Folded from the month\'s filed End of Day reports — End of Month has no separate filing.</p>';
+        monBody.innerHTML = h2;
+      }
+    }
+  }
+  function eoWireOnce() {
+    if (eoWired) return;
+    eoWired = true;
+    var bd = $('eoModeDay'), bm = $('eoModeMonth'), pd = $('eoDayPick'), pm = $('eoMonthPick');
+    if (bd) bd.addEventListener('click', function () { eoMode = 'day'; renderEodClose(); });
+    if (bm) bm.addEventListener('click', function () { eoMode = 'month'; renderEodClose(); });
+    if (pd) pd.addEventListener('change', function () { if (pd.value) { eoDay = pd.value; eoRenderBody(); } });
+    if (pm) pm.addEventListener('change', function () { if (pm.value) { eoMonth = pm.value; eoRenderBody(); } });
+  }
+  function renderEodClose() {
+    eoWireOnce();
+    var bd = $('eoModeDay'), bm = $('eoModeMonth');
+    if (bd) bd.className = eoMode === 'day' ? 'on' : '';
+    if (bm) bm.className = eoMode === 'month' ? 'on' : '';
+    var dp = $('eoDayPane'), mp = $('eoMonthPane');
+    if (dp) dp.style.display = eoMode === 'day' ? 'block' : 'none';
+    if (mp) mp.style.display = eoMode === 'month' ? 'block' : 'none';
+    if (!cur) {
+      var nb = $('eoDayBody'); if (nb) nb.innerHTML = '<p class="empty">No workplace is open here yet — the close-out reports read the workplace this page is standing in.</p>';
+      var mb = $('eoMonthBody'); if (mb) mb.innerHTML = '';
+      return;
+    }
+    var key = ordersRoom(cur);
+    if (key !== eoRoomKey) { eoRoomKey = key; eoRows = null; eoDay = ''; eoMonth = ''; }
+    if (eoRows) { eoRenderBody(); return; }
+    var lb = $(eoMode === 'day' ? 'eoDayBody' : 'eoMonthBody');
+    if (lb) lb.innerHTML = '<p class="empty">Reading the whole room…</p>';
+    eoFetchAll(key).then(function (rows) {
+      if (!cur || ordersRoom(cur) !== key) return;
+      eoRows = rows;
+      if (!eoDay || !eoMonth) {
+        var snaps = eoSnapsByDate(rows), dates = Object.keys(snaps).sort();
+        var latest = dates.length ? dates[dates.length - 1] : todayStr();
+        if (!eoDay) eoDay = latest;
+        if (!eoMonth) eoMonth = latest.slice(0, 7);
+        var pd = $('eoDayPick'); if (pd) pd.value = eoDay;
+        var pm = $('eoMonthPick'); if (pm) pm.value = eoMonth;
+      }
+      eoRenderBody();
+    });
+  }
+
+  /* ---------- file the day from the screen — the close's own write ---------- */
+  function eoOwnerName() {
+    var name = '';
+    Object.keys(leadByKey || {}).forEach(function (k) {
+      var ld = leadByKey[k];
+      if (ld && !ld.left && ld.role === 'owner' && !name) name = ld.display || ld.hero || '';
+    });
+    return name;
+  }
+  function eoFileDay() {
+    if (eoBusy || !cur || !canCount()) return;
+    var day = eoDay, room = ordersRoom(cur), k = cur;
+    eoBusy = true;
+    eoMsg('Filing End of Day for ' + fmtDay(day) + '…');
+    eoRenderBody();
+    /* re-read the whole room fresh: the guard and the draft both
+       fold the room as it stands NOW, never a stale copy */
+    eoFetchAll(room).then(function (fresh) {
+      if (!cur || ordersRoom(cur) !== room) { eoBusy = false; return; }
+      var snaps = eoSnapsByDate(fresh);
+      if (snaps[day]) {
+        eoRows = fresh;
+        eoBusy = false;
+        eoMsg('🌙 Day already closed — the standing report for ' + fmtDay(day) + ' is the day\'s report; nothing was written twice.');
+        eoRenderBody();
+        return;
+      }
+      var draft = eoBuild(fresh, day);
+      if (!eoHasActivity(draft)) {
+        eoRows = fresh;
+        eoBusy = false;
+        eoMsg('Nothing stands in the room for ' + fmtDay(day) + ' to file.');
+        eoRenderBody();
+        return;
+      }
+      ensureWriter().then(function (w) {
+        var by = (w && w.hero) || countBy();
+        var snap = { v: 1, date: day, totals: eoSnapTotals(draft), by: by, at: new Date().toISOString() };
+        writeRow(room, 'eod:' + JSON.stringify(snap)).then(function (okW) {
+          if (!okW) {
+            eoBusy = false;
+            eoMsg('The filing could not be written — check the connection, then file again.');
+            eoRenderBody();
+            return;
+          }
+          var owner = eoOwnerName();
+          var link = location.origin + '/reports';
+          var out = {
+            v: 1, kind: 'eod', to: owner, hero: owner, entity: kitEst(k), date: day,
+            msg: '🌙 End of day at ' + (kitEst(k) || 'your workplace') + ' — ' + day + ': ' + money(draft.gross) + ' gross · ' + draft.closedTabs + ' tabs closed · 💵 tips ' + money(draft.tips) + ' (untaxed) · ' + draft.ordersRung + ' orders rung. Full report: ' + link,
+            link: link, at: new Date().toISOString(), by: by, sent: 0
+          };
+          writeRow(room, 'notify:' + JSON.stringify(out)).then(function () {
+            eoRows = fresh.concat([{ id: 0, user_id: w ? w.uid : '', hero_name: by, body: 'eod:' + JSON.stringify(snap), created_at: snap.at }]);
+            eoBusy = false;
+            eoMsg('✓ End of Day filed for ' + fmtDay(day) + ' — the report now stands in the room, and a copy is queued for the owner.');
+            eoRenderBody();
+          });
+        });
+      });
+    }, function () {
+      eoBusy = false;
+      eoMsg('The room could not be read — check your connection and try again.');
+      eoRenderBody();
+    });
+  }
+  /* ================= POW-EOD-REPORTS-END ================= */
+
+  function renderAll() { renderKit(); renderTabs(); renderSales(); renderEmp(); renderInv(); renderPrintButtons(); renderFiled(); renderEodClose(); }
 
   /* ---------- the seat gate ---------- */
   function gateIn() { $('rpGate').style.display = 'none'; $('rpApp').style.display = 'block'; renderAll(); }
