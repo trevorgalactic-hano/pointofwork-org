@@ -387,7 +387,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <div id="powGuestTab"></div>
 
   <footer class="foot">
-    <p>Point of Work by Totally New Technologies</p>
   </footer>
 </div>
 
@@ -1469,7 +1468,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ---------- the receipt text — /receipt's own (its screen copy) ---------- */
   function receiptTextFor(e, est) {
     var o = e.o, L = [];
-    L.push('POW POS · POW by Totally New Technologies');
+    L.push('POW POS');
     L.push(est || '');
     L.push('Order #' + o.n + ' · ' + new Date(e.row.created_at).toLocaleString());
     L.push('Taken by ' + (o.by || e.row.hero_name || ''));
@@ -1495,7 +1494,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     if (o.note) L.push('Note: ' + o.note);
     L.push('--------------------------------');
-    L.push('Thank you from ' + (est || 'us') + ' — powered by POW, the Point of Work system by Totally New Technologies 🇺🇸');
+    L.push('Thank you from ' + (est || 'us') + ' — powered by POW, the Point of Work system 🇺🇸');
     L.push('Your receipt lives at ' + window.location.origin + '/receipt');
     return L.join('\n');
   }
@@ -1598,6 +1597,56 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   /* ================= the screen itself ================= */
   var kits = loadKits();
   var kit = null;
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
+
   var roomRows = [];
   var wpSettings = { sqApp: '', sqLoc: '', sqLink: '' };
   var bills = [];
@@ -1622,19 +1671,23 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
 
   /* ---------- kit picking — the desks' pattern, mirrored ---------- */
   function pickKit() {
-    if (!kits.length) { $('payNoKit').style.display = 'block'; $('payPickCard').style.display = 'none'; $('payBillsCard').style.display = 'none'; return; }
+    /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): this desk works the
+       bills of this account's own workplaces only — the ones it holds
+       a seat at. The device's other kits are never named here. */
+    var pool = asSeatKits(kits);
+    if (!pool.length) { $('payNoKit').style.display = 'block'; $('payPickCard').style.display = 'none'; $('payBillsCard').style.display = 'none'; return; }
     $('payNoKit').style.display = 'none';
     var want = '';
     try { var s = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (s && s.entitySlug) want = String(s.entitySlug); } catch (e) {}
     kit = null;
-    if (want) for (var i = 0; i < kits.length; i++) { if (slug(kitEst(kits[i])) === want || slug(kitChannel(kits[i])) === want) { kit = kits[i]; break; } }
-    if (!kit) kit = kits[0];
+    if (want) for (var i = 0; i < pool.length; i++) { if (slug(kitEst(pool[i])) === want || slug(kitChannel(pool[i])) === want) { kit = pool[i]; break; } }
+    if (!kit) kit = pool[0];
     $('payWpLine').textContent = '🏢 ' + kitEst(kit) + ' — finish this workplace\'s bills.';
     $('payBillsWp').textContent = kitEst(kit);
-    if (kits.length > 1) {
+    if (pool.length > 1) {
       var sel = $('payKitSel');
       sel.innerHTML = '';
-      kits.forEach(function (k) {
+      pool.forEach(function (k) {
         var o = document.createElement('option');
         o.value = kitChannel(k) + '|' + kitEst(k) + '|' + trim(k.code || '');
         o.textContent = '🏢 ' + kitEst(k) + ' — 📻 ' + kitChannel(k);
@@ -2888,7 +2941,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   });
   $('payRcDone').addEventListener('click', function () { closeBill(''); loadRoom(); });
 
-  bootPay(pickKit);
+  bootPay(function () { asLoadSeats(pickKit); });
 })();
 </script>
 <script>
