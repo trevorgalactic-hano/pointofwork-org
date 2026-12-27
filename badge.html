@@ -163,7 +163,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 </script>
 <meta name="theme-color" content="#000000">
 <title>BADGE 🪪 · POW</title>
-<meta name="description" content="BADGE — the employee ID badge of POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Your name, your employee number, your email — your badge, yours only. Part of Corporate Infinity Systems — CIS.">
+<meta name="description" content="BADGE — the employee ID badge of POW, the Point of Work system. Your name, your employee number, your email — your badge, yours only.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
@@ -460,9 +460,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </header>
   <header class="top">
     <h1>🪪 BADGE — POW</h1>
-    <p class="byline">The employee badge of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
-    <p class="byline" style="color:var(--ink)">🏢 <b style="color:var(--gold)">Corporate Infinity Systems — CIS</b> · the employee's phone, incorporated into the work.</p>
-    <p class="byline" style="color:var(--gold);font-weight:700;letter-spacing:.12em">POW by Totally New Technologies</p>
+    <p class="byline">The employee badge of <b>POW — the Point of Work system</b></p>
     <nav class="doors powstrip" aria-label="POW Consoles">
       <span class="powlabel">⚡ POW CONSOLES</span><a href="/owner">🏢 Owner</a><a href="/manager">🗂️ Manager</a><a href="/employees">👥 Employees</a><a href="/employee">🧑‍💼 Employee</a><a href="/pos">🧾 POS</a><a href="/deep">📡 Deep</a><a href="/walkietalkie">📻 Walkie Talkie</a><a href="/pager">📟 Pager</a>
     </nav>
@@ -490,7 +488,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div id="lgKitBox" style="display:none">
         <div class="fld">
-          <label for="lgSelect"><b>Workplace</b> — the kits this device knows</label>
+          <label for="lgSelect"><b>Workplace</b> — your workplaces on this device</label>
           <select id="lgSelect"></select>
         </div>
         <p class="kitmeta" id="lgKitMeta" style="margin:.2rem 0 0"></p>
@@ -555,7 +553,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         <button class="btn small blue" id="btReset" type="button">Back to the standard badge</button>
         <span class="statusline" id="btStatus"></span>
       </p>
-      <p class="fineprint">The badge’s bottom line — “Point of Work by Totally New Technologies” — stands on every badge and is not part of the template.</p>
     </div>
 
     <div class="card">
@@ -573,7 +570,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <p class="fineprint" style="margin-top:1.1rem">Privacy: this page rides POW's own network. Workplace kits live in your browser only. Your badge is read from your workplace's own room; your email is read from your own account and shown to you alone. Nothing about you is collected, tracked, or shared. Ever.</p>
-  <div class="foot">Point of Work by Totally New Technologies</div>
 </div>
 
 <script>
@@ -978,6 +974,58 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function loadKits() { try { var r = JSON.parse(localStorage.getItem(WP_KEY) || '[]'); return Array.isArray(r) ? r : []; } catch (e) { return []; } }
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
   var kits = loadKits();
+
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law). A kit that merely sits on this device is NOT this account's
+     workplace, and this picker never names it. asSeats is null until
+     the fold lands; until then the picker shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function kitEst(k) { return k.est || k.name || k.channel || 'Workplace'; }
+  function kitChannel(k) { return k.channel || k.name || k.est || ''; }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
   var cur = null;
 
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
@@ -1314,7 +1362,6 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
       (t.org ? '<div class="badge-wp">🏢 ' + esc(cur.est) + '</div>' : '') +
       (myBadge ? '<div class="badge-since">Employee since ' + esc(fmtSince(myBadge.since)) + '</div>' : '') +
       (t.qr ? '<div class="badge-qr"><canvas id="badgeQrCv" aria-label="QR code for the guest menu of this business"></canvas></div>' : '') +
-      '<div class="badge-foot">Point of Work by Totally New Technologies</div>' +
       '</div>' +
       '<div class="badge-actions"><button class="btn" id="printBadgeBtn" type="button">🖨️ PRINT MY BADGE</button></div>';
     box.innerHTML = html;
@@ -1648,7 +1695,8 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   function renderPicker() {
     var sel = $('lgSelect');
     sel.innerHTML = '';
-    if (!kits.length) {
+    var list = asSeatKits(kits);
+    if (!list.length) {
       $('lgNoKit').style.display = 'block';
       $('lgKitBox').style.display = 'none';
       cur = null;
@@ -1657,14 +1705,14 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     }
     $('lgNoKit').style.display = 'none';
     $('lgKitBox').style.display = 'block';
-    kits.forEach(function (k) {
+    list.forEach(function (k) {
       var o = document.createElement('option');
       o.value = k.room;
       o.textContent = k.est + ' — channel "' + k.channel + '"';
       sel.appendChild(o);
     });
     var fromLink = kitFromParams();
-    pick(fromLink ? fromLink.room : kits[0].room);
+    pick(fromLink ? fromLink.room : asDefaultKit(list).room);
   }
   function pick(room) {
     cur = null;
@@ -1733,6 +1781,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
     if (!p) return null;
     for (var i = 0; i < kits.length; i++) {
       var k = kits[i];
+      if (asSeats && !asSeats[slug(k.est)] && !asSeats[slug(k.channel)]) continue; /* ACCOUNT SEPARATION: a link names only my own workplaces here */
       if (p.ch && slug(k.channel) !== slug(p.ch)) continue;
       if (p.code && trim(k.code) !== p.code) continue;
       if (!p.ch && !p.code && p.wp && slug(k.est) !== slug(p.wp)) continue;
@@ -1752,7 +1801,7 @@ if (typeof module !== "undefined" && module.exports) module.exports = GALAQR;
   bootCore(function () {
     $('loginAsLine').innerHTML = 'Logged in as <b>' + esc(myName) + '</b> — here is your badge.';
     loadMyTag();
-    renderPicker();
+    asLoadSeats(renderPicker);
     renderSysMenu();
   });
 })();
