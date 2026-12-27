@@ -175,7 +175,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 </script>
 <meta name="theme-color" content="#000000">
 <title>Earnings 💵 · POW</title>
-<meta name="description" content="EARNINGS — your hours, your pay, and what it comes to after tax (estimate), figured from the workplace's own time clock in POW, the Point of Work system by INSPIRE, created by Totally New Technologies. Part of Corporate Infinity Systems — CIS.">
+<meta name="description" content="EARNINGS — your hours, your pay, and what it comes to after tax (estimate), figured from the workplace's own time clock in POW, the Point of Work system.">
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
@@ -389,7 +389,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   <header class="top">
   <header class="top">
     <h1>💵 EARNINGS — POW</h1>
-    <p class="byline">The pay home of <b>POW — the Point of Work system</b>, by INSPIRE · created by <b>Totally New Technologies</b></p>
+    <p class="byline">The pay home of <b>POW — the Point of Work system</b></p>
     <p class="byline" style="color:var(--ink)">💵 Your hours, your pay, and what it comes to after tax (estimate) — figured on this device from this workplace's own clock.</p>
     <div id="meChip"></div>
   </header>
@@ -448,7 +448,6 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   </div>
 
   <p class="fineprint" style="margin-top:1.1rem">POW is not a tax advisor and this page is not payroll — the after-tax figures are estimates figured from your own records, and your employer's payroll is the real word. Privacy: this page rides POW's own network; workplace kits live in your browser only; nothing about you is collected, tracked, or shared. Ever.</p>
-  <div class="foot">Point of Work by Totally New Technologies</div>
 
 </div>
 
@@ -625,6 +624,57 @@ function fetchRoom(room, limit) {
   function saveKits() { try { localStorage.setItem(WP_KEY, JSON.stringify(kits)); } catch (e) {} }
   var kits = loadKits();
   var cur = null;
+  /* ACCOUNT SEPARATION (Trevor, Dec 26, 2026): a workplace is this
+     account's only when the account holds a seat there — the seat
+     folded from pow:logins per (uid, entitySlug), the newest word
+     decides, a seat-off: word retires the seat (the family's folding
+     law, the same fold the dashboard's role check runs). A kit that
+     merely sits on this device is NOT this account's workplace, and
+     this desk's switcher never names it. asSeats is null until the
+     fold lands; until then the desk shows its no-kit state. */
+  var asSeats = null;
+  function asParseLogin(body) {
+    if (String(body || '').indexOf('powlogin:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || (o.entity ? slug(o.entity) : '')) }; } catch (e) {}
+    return null;
+  }
+  function asParseSeatOff(body) {
+    if (String(body || '').indexOf('seat-off:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.uid) return { uid: String(o.uid), slug: String(o.entitySlug || '') }; } catch (e) {}
+    return null;
+  }
+  function asSeatSlugs(rows, uid) {
+    var decided = {}, out = {};
+    (rows || []).forEach(function (r) {
+      var so = asParseSeatOff(r && r.body);
+      if (so) { var k0 = so.uid + '|' + so.slug; if (!(k0 in decided)) decided[k0] = 1; return; }
+      var o = asParseLogin(r && r.body);
+      if (!o || !o.slug) return;
+      var k = o.uid + '|' + o.slug;
+      if (k in decided) return;
+      decided[k] = 1;
+      if (o.uid === String(uid)) out[o.slug] = true;
+    });
+    return out;
+  }
+  function asSeatKits(list) {
+    if (!asSeats) return [];
+    return (list || []).filter(function (k) { return !!(asSeats[slug(kitEst(k))] || asSeats[slug(kitChannel(k))]); });
+  }
+  function asSessionSlug() {
+    try { var f = JSON.parse(localStorage.getItem('powSessionV1') || 'null'); if (f) return f.entitySlug || (f.entity ? slug(f.entity) : ''); } catch (e) {}
+    return '';
+  }
+  function asDefaultKit(list) {
+    if (!list.length) return null;
+    var want = asSessionSlug();
+    if (want && asSeats && asSeats[want]) { for (var i = 0; i < list.length; i++) { if (slug(kitEst(list[i])) === want || slug(kitChannel(list[i])) === want) return list[i]; } }
+    return list[0];
+  }
+  function asLoadSeats(done) {
+    fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows, me && me.id); done(); });
+  }
+
   function ordersRoom(k) { return 'orders:' + slug(k.channel) + ':' + trim(k.code); }
   function crewRooms(k) {
     var rooms = ['crew:' + slug(k.channel), 'crew:' + slug(k.est)];
@@ -640,12 +690,13 @@ function fetchRoom(room, limit) {
     if (!wp && !ch && !code) return null;
     for (var i = 0; i < kits.length; i++) {
       var k = kits[i];
+      if (asSeats && !asSeats[slug(k.est)] && !asSeats[slug(k.channel)]) continue; /* ACCOUNT SEPARATION: params name only my own workplaces */
       if (ch && slug(k.channel) !== slug(ch)) continue;
       if (code && trim(k.code) !== code) continue;
       if (!ch && !code && wp && slug(k.est) !== slug(wp)) continue;
       return k;
     }
-    if (ch && code) {
+    if (ch && code && asSeats && (asSeats[slug(ch)] || asSeats[slug(wp)])) { /* ACCOUNT SEPARATION: a kit is minted from a link only for a business this account holds a seat at */
       var joined = { id: 'wp' + Date.now().toString(36), est: wp || ch, channel: ch, code: code, room: 'wt:u:' + slug(ch) + ':' + code, at: new Date().toISOString(), crew: [], pagesSent: 0 };
       kits.push(joined); saveKits();
       return joined;
@@ -1313,7 +1364,8 @@ function fetchRoom(room, limit) {
   function fillSelect() {
     var sel = $('earnSelect');
     sel.innerHTML = '';
-    if (!kits.length) {
+    var list = asSeatKits(kits);
+    if (!list.length) {
       $('earnNoKit').style.display = 'block';
       $('earnKitBox').style.display = 'none';
       cur = null;
@@ -1321,14 +1373,14 @@ function fetchRoom(room, limit) {
     }
     $('earnNoKit').style.display = 'none';
     $('earnKitBox').style.display = 'block';
-    kits.forEach(function (k) {
+    list.forEach(function (k) {
       var o = document.createElement('option');
       o.value = k.room;
       o.textContent = k.est + ' — channel "' + k.channel + '"';
       sel.appendChild(o);
     });
-    var start = kitFromParams() || kits[0];
-    pick(start.room);
+    var start = kitFromParams() || asDefaultKit(list);
+    if (start) pick(start.room);
   }
   function pick(room) {
     cur = null;
@@ -1378,7 +1430,7 @@ function fetchRoom(room, limit) {
     if (t.getAttribute('data-earn-payset')) { savePayset(); return; }
   });
 
-  bootCore(function () { markView(); fillSelect(); });
+  bootCore(function () { markView(); asLoadSeats(fillSelect); });
 })();
 </script>
 
