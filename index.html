@@ -36,6 +36,7 @@
 <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
 <title>POW — Point of Work · The Front Door</title>
 <meta name="description" content="The front door of POW — the Point of Work system. Age check first, then log in or sign up with your role and your workplace. Each owner's entity and login database is their own.">
+<script src="/pow-guard.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script id="pow-theme-init">
 /* POW Theme · Dec 5, 2026 — powThemeV1, the family's one personal choice,
@@ -1204,9 +1205,10 @@ function fetchRoom(room, limit) {
   }
   function checkSeatCap(ent, done) {
     var settled = false;
-    function fin(block) { if (settled) return; settled = true; done(block); }
+    function fin(block) { if (settled) return; settled = true; if (window.powGuard) window.powGuard.seatSlug = null; done(block); }
     if (!ent || !ent.slug || !sb) { fin(null); return; }
     if (isGrandfathered(ent.slug)) { fin(null); return; }
+    if (window.powGuard) window.powGuard.seatSlug = ent.slug;
     setTimeout(function () { fin(null); }, 4000);
     try {
       sb.from('chat_messages').select('body,created_at').eq('room', 'pow:members').order('created_at', { ascending: false }).limit(300).then(function (r) {
@@ -1809,6 +1811,7 @@ function fetchRoom(room, limit) {
   }
 
   function friendlyErr(m) {
+    if (/email not confirmed/i.test(m || '')) return '📧 Please confirm your email first — open the link we sent to your inbox.';
     if (/invalid login credentials/i.test(m || '')) return 'Email or password didn\'t match. Check caps lock, or use Forgot your password below.';
     return '⚠️ ' + (m || 'That did not go through.');
   }
@@ -1851,6 +1854,7 @@ function fetchRoom(room, limit) {
      and show the entry panel; its Enter action routes by role, with an
      explicit next return taking precedence. */
   function afterLogin(user, st) {
+    if (resumeSignup(user)) return;
     findMyRecords(user.id).then(function (fold) {
       /* WORKPLACE PICKER (Dec 22, 2026) — Trevor's flow: the log-in
          takes the email and password, nothing else; a member holding
@@ -2226,8 +2230,38 @@ function fetchRoom(room, limit) {
     for (var i = 0; i < entities.length; i++) if (entities[i].slug === sel) return { name: entities[i].name, slug: entities[i].slug };
     return { name: sel, slug: sel };
   }
+  var RESUMING = null, RESUME_HELD = null, RESUME_TRIED = false;
+  /* Returns true when it has taken over to finish a confirmed sign-up. */
+  function resumeSignup(user) {
+    var h = user && user.user_metadata && user.user_metadata.pow_signup;
+    if (!h || !h.ent || !h.ent.slug || RESUME_TRIED) return false;
+    RESUME_TRIED = true;
+    var clear = function () { try { sb.auth.updateUser({ data: { pow_signup: null } }).then(function () {}, function () {}); } catch (e) {} };
+    findMyRecords(user.id).then(function (fold) {
+      if (fold && fold.identity) { clear(); showSignedIn(user); return; }
+      try { if (h.tier) sessionStorage.setItem('powTrialTierV1', h.tier); if (h.grace) sessionStorage.setItem('powGraceV1', h.grace); } catch (e) {}
+      if (h.qs && h.qs.charAt(0) === '?' && String(location.search || '') !== h.qs) { location.replace('/' + h.qs); return; }
+      var waited = 0;
+      (function go() {
+        if ((!INVITE_READ_OK || INVITE_STATE === 'pending') && waited < 5000) { waited += 200; setTimeout(go, 200); return; }
+        var els = document.querySelectorAll('input[name="fdTier"]');
+        for (var i = 0; i < els.length; i++) if (h.tier) els[i].checked = String(els[i].value).toLowerCase() === h.tier;
+        RESUMING = user; RESUME_HELD = h;
+        clear();
+        fdSignup();
+        setTimeout(function () {
+          RESUMING = null; RESUME_HELD = null;
+          var s = $('fdSignupStatus'), t = s ? String(s.textContent || '') : '';
+          if (t && !/…$/.test(t) && !$('fdSignupBtn').disabled) { alert(t); showSignedIn(user); }
+        }, 8000);
+      })();
+    });
+    return true;
+  }
   function fdSignup() {
+    var held = RESUMING ? RESUME_HELD : null;
     var st = $('fdSignupStatus');
+    if (held) { if (held.band === '13to17' || held.band === '18plus') band = held.band; }
     if (!bandOk(st)) return;
     /* INVITE LOCK (Dec 7, 2026): a crew invite joins only on a link
        that validated — while the directory read is still out the
@@ -2238,12 +2272,12 @@ function fetchRoom(room, limit) {
       inviteSettled(function () { fdSignup(); });
       return;
     }
-    var first = trim(val('fdSuFirst')), last = trim(val('fdSuLast'));
+    var first = trim(held ? held.first : val('fdSuFirst')), last = trim(held ? held.last : val('fdSuLast'));
     var name = first && last ? first + ' ' + last : '';
-    var email = trim(val('fdSuEmail'));
-    var phone = cleanPhone(val('fdSuPhone'));
-    var pw = val('fdSuPw'), pw2 = val('fdSuPw2');
-    var role = roleNow();
+    var email = trim(held ? RESUMING.email : val('fdSuEmail'));
+    var phone = cleanPhone(held ? held.phone : val('fdSuPhone'));
+    var pw = held ? 'confirmed' : val('fdSuPw'), pw2 = held ? 'confirmed' : val('fdSuPw2');
+    var role = (held && !INVITE) ? String(held.role || 'employee') : roleNow();
     if (!first) { st.textContent = 'Your first name goes in the first box — it is part of the name your crew sees.'; return; }
     if (!last) { st.textContent = 'Your last name goes in the second box — it is part of the name your crew sees.'; return; }
     if (!/.+@.+\..+/.test(email)) { st.textContent = 'That email does not look complete.'; return; }
@@ -2256,6 +2290,7 @@ function fetchRoom(room, limit) {
        the dropdown currently shows, and pricing never appears. */
     var ent = null;
     if (INVITE && INVITE.name) ent = { name: INVITE.name, slug: slug(INVITE.name) };
+    else if (held) ent = { name: String(held.ent.name), slug: slug(held.ent.slug) };
     else { ent = chosenEntity(st, role); if (!ent) return; }
     if (!sb || !sb.auth) { st.textContent = 'The sign-in library could not load — check your connection and refresh.'; return; }
     /* THE ROLE SPLIT AT THIS DOOR (Trevor, Dec 5, 2026) — both gates sit
@@ -2290,7 +2325,15 @@ function fetchRoom(room, limit) {
     var btn = $('fdSignupBtn'); btn.disabled = true;
     st.textContent = 'Making your POW account…';
     function doSignup() {
-    sb.auth.signUp({ email: email, password: pw }).then(function (res) {
+    /* Email confirmation: the form's answers (never the password) ride along so
+       setup finishes on the first confirmed sign-in. The database still checks them. */
+    var held = { first: first, last: last, phone: phone, role: role, ent: { name: ent.name, slug: ent.slug }, band: band, qs: String(location.search || '').slice(0, 600), tier: tierCarriedIn(), paid: window.__powTier || '', grace: '' };
+    try { held.grace = sessionStorage.getItem('powGraceV1') || ''; } catch (e) {}
+    var back = location.origin + '/' + (location.search || '');
+    var signupCall = RESUMING ? Promise.resolve({ data: { user: RESUMING, session: { user: RESUMING } } })
+      : sb.auth.signUp({ email: email, password: pw, options: { emailRedirectTo: back, data: { pow_signup: held } } });
+    signupCall.then(function (res) {
+      if (res && res.data && res.data.user && !res.data.session && Array.isArray(res.data.user.identities) && !res.data.user.identities.length) res = { error: { message: 'User already registered' } };
       btn.disabled = false;
       if (res && res.error) {
         if (/already registered/i.test(res.error.message || '')) {
@@ -2319,7 +2362,7 @@ function fetchRoom(room, limit) {
            it, and the first log-in writes the login record. */
         showTab('login');
         $('fdLiEmail').value = email;
-        $('fdLoginStatus').textContent = 'Account created — log in to enter.';
+        $('fdLoginStatus').textContent = '📧 Almost done — open the confirmation email we just sent you. Your setup finishes automatically when you confirm, or log in here after confirming.';
         st.textContent = '';
         return;
       }
@@ -2449,6 +2492,7 @@ function fetchRoom(room, limit) {
      both present → the door shows who you are and where your seat is. */
   function showSignedIn(user) {
     me = user;
+    if (resumeSignup(user)) return;
     if (INVITE && INVITE_STATE === 'pending') { inviteSettled(function () { showSignedIn(user); }); return; }
     writeInviteKit(); /* a member already signed in who opens an invite link still gets its workplace kit */
     findMyRecords(user.id).then(function (fold) {
