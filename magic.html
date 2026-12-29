@@ -194,7 +194,8 @@ label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25
 .chipbtn:hover{border-color:#fff}
 .answer{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.85rem .95rem;margin-top:.8rem;line-height:1.6}
 .answer .a-q{color:var(--dim);font-size:.88rem;margin-bottom:.25rem}
-.answer .a-a{color:#fff;font-size:1.02rem}
+.answer .a-a{color:#fff;font-size:1.02rem;overflow-wrap:anywhere}
+.chipbtn,#askBtn,#askBox,#kitPick{min-height:44px}
 </style>
 
 <style id="pow-osd-style">
@@ -294,6 +295,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     <div class="card">
       <h2>🪄 ASK MAGIC</h2>
       <div class="chips">
+        <button class="chipbtn" type="button" data-q="behind">What's behind right now?</button>
+        <button class="chipbtn" type="button" data-q="floor">Who's covering the floor?</button>
         <button class="chipbtn" type="button" data-q="clock">Who's on the clock?</button>
         <button class="chipbtn" type="button" data-q="break">Who's on break?</button>
         <button class="chipbtn" type="button" data-q="sales">Today's sales?</button>
@@ -311,12 +314,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       <div id="answerBox"></div>
       <p class="fineprint" style="margin:.8rem 0 0">Magic Instant Intelligence · 🪄 answers from this workplace's own records · 🧞 Genie intelligence knows how POW works — workplace records never leave pointofwork.org · We track work, never people · Trained by Muse</p>
     </div>
+    <div class="card" id="magicSuggests" style="display:none"></div>
   </div>
 
   <footer class="foot">
   </footer>
 </div>
 
+<script src="/assets/pow-magic-engine.js"></script>
 <script>
 /* ===== POW MAGIC — Instant Intelligence · Dec 5, 2026 =====
    Ask about your workplace; Magic answers from the workplace's OWN
@@ -532,7 +537,11 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function namesWithSince(list) {
     return list.map(function (e) { return esc(e.hero) + ' (since ' + esc(fmtClock(e.since)) + ')'; }).join(' · ');
   }
+  /* Dec 29, 2026: the shared engine (/assets/pow-magic-engine.js) answers
+     for this page and the radio alike. The inline copy stays as the fallback. */
+  var PM = (typeof window !== 'undefined' && window.POWMagic) || null, pmConn = null, pmPanel = null;
   function answerFor(kind, a, est) {
+    if (PM) return PM.answerFor(kind, a, est);
     if (kind === 'clock') {
       if (!a.onClock.length) return 'Nobody is on the clock right now at ' + est + '.';
       return 'On the clock now (' + a.onClock.length + '): ' + namesWithSince(a.onClock) + '.';
@@ -558,6 +567,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   /* ---------- typed questions: plain keywords onto the same five answers ---------- */
   function routeQuestion(q) {
+    if (PM) return PM.route(q);
     var s = String(q || '').toLowerCase();
     if (/break|lunch/.test(s)) return 'break';
     if (/worked|who[^a-z]+(worked|was working)|work today/.test(s)) return 'worked';
@@ -566,7 +576,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (/clock|shift|working|on staff|who[^a-z]+(here|in|on)/.test(s)) return 'clock';
     return null;
   }
-  var CHIP_LABEL = { clock: "Who's on the clock?", break: "Who's on break?", sales: "Today's sales?", open: 'Open orders?', worked: 'Who worked today?' };
+  var CHIP_LABEL = { clock: "Who's on the clock?", break: "Who's on break?", sales: "Today's sales?", open: 'Open orders?', worked: 'Who worked today?', behind: "What's behind right now?", floor: "Who's covering the floor?" };
+  /* POW-GENIE-BEGIN */
   /* ===== GENIE INTELLIGENCE — trained by Muse · muse.ai, Dec 5, 2026 =====
      Layer 2 of Magic. A Muse-authored training set that lives in this
      page: how POW works, in plain words, every answer carrying the door
@@ -2477,6 +2488,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     for (var i = 0; i < IDENTITY.length; i++) { if (IDENTITY[i].re.test(s)) return IDENTITY[i]; }
     return null;
   }
+  /* POW-GENIE-END */
   function genieById(id) { for (var i = 0; i < GENIE.length; i++) { if (GENIE[i].id === id) return GENIE[i]; } return null; }
 
   function showRich(qLabel, badge, html) {
@@ -2509,6 +2521,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (hotelDoor(q)) return;
     var g = matchGenie(q);
     var kind = routeQuestion(q);
+    if (PM && kind && PM.NEW_KINDS[kind]) { ask(kind, q); return; }
     if (g && g.score >= 4) { showGenie(q, g.e); return; }
     if (kind) { ask(kind, q); return; }
     if (g && g.score >= 3) { showGenie(q, g.e); return; }
@@ -2529,6 +2542,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (!kind) { showAnswer(qLabel, "I don't know that yet — try one of the quick questions."); return; }
     asking = true;
     $('askStatus').textContent = 'Reading ' + kitEst(cur) + "'s records…";
+    if (pmConn) {
+      pmConn.answer(kind, cur).then(function (r) { asking = false; $('askStatus').textContent = ''; showAnswer(qLabel, r.html); });
+      return;
+    }
     fetchRoom(ordersRoom(cur), 400).then(function (rows) {
       asking = false;
       $('askStatus').textContent = '';
@@ -3010,6 +3027,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('noKitCard').style.display = cur ? 'none' : 'block';
     $('wpView').style.display = cur ? 'block' : 'none';
     if (cur) renderPicker();
+    if (PM) { if (!pmPanel) pmPanel = PM.mountPanel($('magicSuggests')); pmPanel.show(pmConn, cur); }
   }
   $('kitPick').addEventListener('change', function () {
     var v = this.value;
@@ -3040,6 +3058,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     sb.auth.getSession().then(function (r) {
       var sess = r && r.data ? r.data.session : null;
       if (!sess || !sess.user) { pick(null); return; }
+      if (PM) pmConn = PM.connect(sb, sess.user.id);
       fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows || [], sess.user.id); pick(kitFromParams() || pickDefaultKit()); });
     }, function () { pick(null); });
   } else pick(null);
