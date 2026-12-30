@@ -164,6 +164,7 @@ html.gala-child-mode a[href^="/signin?"], html.gala-child-mode a[href^="/signup?
 <meta name="theme-color" content="#000000">
 <title>🪄 MAGIC — Instant Intelligence · POW — Point of Work</title>
 <meta name="description" content="POW Magic — Instant Intelligence. Ask about your workplace and Magic answers from your workplace's own records: who is on the clock, who is on break, today's sales, open orders.">
+<script src="/pow-guard.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <style>
 :root{--bg:#000;--gold:#ffffff;--blue:#e8e8e8;--panel:#0d0d0d;--panel2:#161616;--ink:#f5f5f5;--dim:#a8a8a8;--green:#ffffff;--red:#8a8a8a;--line:#2b2b2b;--line2:#3d3d3d}
@@ -195,7 +196,10 @@ label.flabel{display:block;color:var(--dim);font-size:.85rem;margin:.65rem 0 .25
 .answer{border:1px solid var(--line);border-radius:12px;background:var(--panel2);padding:.85rem .95rem;margin-top:.8rem;line-height:1.6}
 .answer .a-q{color:var(--dim);font-size:.88rem;margin-bottom:.25rem}
 .answer .a-a{color:#fff;font-size:1.02rem;overflow-wrap:anywhere}
-.chipbtn,#askBtn,#askBox,#kitPick{min-height:44px}
+.chipbtn,#askBtn,#askBox,#kitPick,.answer .ordbtn,.answer [data-ordback]{min-height:44px}
+.answer .ordbtn{display:block;width:100%;text-align:left;border:1px solid var(--line2);background:var(--panel);color:var(--ink);border-radius:10px;padding:.55rem .7rem;margin-top:.45rem;font:inherit;font-size:.98rem;cursor:pointer}
+.answer .ordbtn:hover{border-color:#fff}
+.answer .orddet .odi{padding:.22rem 0;border-bottom:1px solid var(--line)}
 </style>
 
 <style id="pow-osd-style">
@@ -279,7 +283,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 
   <h1>🪄 MAGIC — Instant Intelligence</h1>
   <p class="purpose"><strong>Ask about your workplace — Magic answers from your workplace's own records.</strong></p>
-  <p class="byline">Magic 🪄 — Genie intelligence + Fairy Super Intelligence</p>
+  <p class="byline">Magic 🪄 — Magic Intelligence + Fairy Super Intelligence</p>
 
   <div class="card" id="noKitCard" style="display:none">
     <h2>🏢 YOUR WORKPLACE</h2>
@@ -312,7 +316,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       </div>
       <div class="statusline" id="askStatus"></div>
       <div id="answerBox"></div>
-      <p class="fineprint" style="margin:.8rem 0 0">Magic Instant Intelligence · 🪄 answers from this workplace's own records · 🧞 Genie intelligence knows how POW works — workplace records never leave pointofwork.org · We track work, never people · Trained by Muse</p>
+      <p class="fineprint" style="margin:.8rem 0 0">Magic Instant Intelligence · 🪄 Magic Intelligence answers from this workplace's own records and knows how POW works — workplace records never leave pointofwork.org · We track work, never people · Trained by Muse</p>
     </div>
     <div class="card" id="magicSuggests" style="display:none"></div>
   </div>
@@ -485,6 +489,62 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
     return null;
   }
+  /* the workplace's station line: the newest stations: record in the
+     room, read tolerantly like the Work Screen reads it; the screen's
+     own default line stands when the room carries none. */
+  var MAGIC_DEFAULT_LINE = ['Station 1', 'Station 2', 'Station 3'];
+  function parseStationsLine(body) {
+    if (String(body || '').indexOf('stations:') !== 0) return null;
+    var raw = null;
+    try { raw = JSON.parse(String(body).slice(9)); } catch (e) { return null; }
+    var list = null;
+    if (Array.isArray(raw)) list = raw;
+    else if (raw && Array.isArray(raw.stations)) list = raw.stations;
+    else if (raw && Array.isArray(raw.names)) list = raw.names;
+    if (!list) return null;
+    var out = [];
+    list.forEach(function (e) {
+      if (typeof e === 'string') { if (trim(e)) out.push(trim(e)); }
+      else if (e && typeof e.name === 'string' && trim(e.name)) out.push(trim(e.name));
+    });
+    return out.length ? out : null;
+  }
+  /* where an order stands, named: the order's latest status: record
+     resolved against the line, the Work Screen's own orderPlace rules
+     (a station name the line still carries wins, then the written
+     index, clamped). One honest difference: the screen displays a
+     bare MAKING at the first station, but Magic SAYS only what the
+     record says — no station recorded, no station named. */
+  function stationNameFor(s, line) {
+    if (!s) return null;
+    if (typeof s.station === 'string' && line.indexOf(s.station) >= 0) return s.station;
+    if (typeof s.sname === 'string' && line.indexOf(s.sname) >= 0) return s.sname;
+    if (typeof s.sidx === 'number' && isFinite(s.sidx) && line.length) return line[Math.max(0, Math.min(line.length - 1, Math.floor(s.sidx)))];
+    if (typeof s.station === 'number' && isFinite(s.station) && line.length) return line[Math.max(0, Math.min(line.length - 1, Math.floor(s.station)))];
+    return null;
+  }
+  function ageText(at, now) {
+    var m = Math.floor((((now == null ? Date.now() : now) - (at || 0)) / 60000));
+    if (!(m > 0)) return 'just now';
+    if (m < 60) return m + ' min';
+    var h = Math.floor(m / 60), r = m % 60;
+    return r ? (h + ' hr ' + r + ' min') : (h + ' hr');
+  }
+  function modsTextOf(m) {
+    if (!m) return '';
+    if (typeof m === 'string') return m;
+    var p = [];
+    (m.removed || []).forEach(function (n) { p.push('NO ' + n); });
+    (m.added || []).forEach(function (a) { p.push('ADD ' + a.name); });
+    return p.join(' · ');
+  }
+  function modeLabel(o) {
+    if (!o) return '';
+    if (o.via === 'delivery' || o.mode === 'delivery') return 'Delivery';
+    if (o.mode === 'dinein') return 'Dine-in';
+    if (o.mode === 'pickup') return 'Pickup';
+    return o.mode ? String(o.mode) : '';
+  }
 
   /* ---------- the answers: figured from the room's records, nothing else ---------- */
   function analyze(rows) {
@@ -521,17 +581,22 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
         else onClock.push({ hero: c.hero, since: c.in });
       }
     });
-    var salesCount = 0, salesTotal = 0, open = [];
+    var line = MAGIC_DEFAULT_LINE.slice();
+    for (var li = 0; li < rows.length; li++) { var pl = parseStationsLine(rows[li].body); if (pl) { line = pl; break; } }
+    var salesCount = 0, salesTotal = 0, open = [], allToday = [];
     rows.forEach(function (r) {
       var o = parseOrder(r.body);
       if (!o || !isToday(r.created_at)) return;
       var s = statusByOid[r.id];
       var st = s ? String(s.st) : 'NEW'; /* no status word yet = a fresh NEW ticket, as the board reads it */
       if (st === 'DONE') { salesCount++; salesTotal += Number(o.total) || 0; }
-      else if (st === 'NEW' || st === 'MAKING') open.push({ n: o.n, st: st, at: Date.parse(r.created_at) || 0 });
+      var e = { n: o.n, st: st, at: Date.parse(r.created_at) || 0, oid: String(r.id), o: o, by: o.by || r.hero_name || '', station: stationNameFor(s, line), hold: !!(s && (s.hold === 1 || s.hold === true)) };
+      allToday.push(e);
+      if (st === 'NEW' || st === 'MAKING') open.push(e);
     });
     open.sort(function (a, b) { return a.at - b.at; });
-    return { onClock: onClock, onBreak: onBreak, worked: worked, salesCount: salesCount, salesTotal: salesTotal, open: open };
+    allToday.sort(function (a, b) { return a.at - b.at; });
+    return { onClock: onClock, onBreak: onBreak, worked: worked, salesCount: salesCount, salesTotal: salesTotal, open: open, allToday: allToday };
   }
 
   function namesWithSince(list) {
@@ -556,7 +621,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     }
     if (kind === 'open') {
       if (!a.open.length) return 'No open orders at ' + est + ' — the board is clear.';
-      return 'Open orders (' + a.open.length + '): ' + a.open.map(function (e) { return '#' + e.n + ' (' + esc(e.st) + ')'; }).join(' · ') + '.';
+      return openListHTML(a, est);
     }
     if (kind === 'worked') {
       if (!a.worked.length) return 'Nobody has clocked in today yet at ' + est + '.';
@@ -577,6 +642,97 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     return null;
   }
   var CHIP_LABEL = { clock: "Who's on the clock?", break: "Who's on break?", sales: "Today's sales?", open: 'Open orders?', worked: 'Who worked today?', behind: "What's behind right now?", floor: "Who's covering the floor?" };
+
+  /* ===== OPEN ORDERS, EXPLORABLE — Dec 29, 2026 =====
+     Layer 1 grows hands. The open-orders answer names each order's
+     station and age, and every order is a button: tap it and the
+     ticket's full details open right here in the answer card — no
+     page on the site deep-links a single order, so the card is the
+     view. A typed "Open order 1" lands on the same details. The
+     station is read the way the Work Screen reads it, from the
+     order's own records; when no record names a station, Magic says
+     so — Magic never guesses. State is the ticket's own: POW records
+     NEW → MAKING → DONE per ticket, never per item, so the details
+     carry the ticket's state and its items exactly as written. */
+  function openListHTML(a, est) {
+    var h = 'Open orders (' + a.open.length + ') at ' + est + ' — tap one to see its details:';
+    a.open.forEach(function (e) {
+      h += '<button type="button" class="ordbtn" data-ord="' + esc(e.oid) + '">#' + e.n + ' (' + esc(e.st) + ')' +
+        (e.station ? ' · at ' + esc(e.station) : ' · no station recorded yet') +
+        ' · ' + esc(ageText(e.at)) + (e.st === 'DONE' || e.st === 'VOID' ? '' : ' open') + (e.hold ? ' · ⏸ held' : '') + '</button>';
+    });
+    return h;
+  }
+  function orderDetailHTML(e, est) {
+    var o = e.o || {};
+    var h = '<div class="orddet"><div><b>Order #' + e.n + ' — ' + esc(e.st) + '</b>' + (e.hold ? ' · ⏸ held' : '') + '</div>';
+    h += '<div>' + (e.station ? 'At ' + esc(e.station) : 'No station recorded yet') + ' · opened ' + esc(fmtClock(e.at)) +
+      ((e.st === 'NEW' || e.st === 'MAKING') ? ' · ' + esc(ageText(e.at)) + ' open' : '') + '</div>';
+    var meta = [];
+    if (o.forName) meta.push('for ' + esc(o.forName));
+    var ml = modeLabel(o);
+    if (ml) meta.push(esc(ml));
+    if (o.table) meta.push('Table ' + esc(o.table));
+    if (e.by) meta.push('held by ' + esc(e.by));
+    if (meta.length) h += '<div>' + meta.join(' · ') + '</div>';
+    h += '<div style="margin-top:.35rem">';
+    (o.items || []).forEach(function (i) {
+      h += '<div class="odi">' + esc(i.qty) + ' × ' + esc(i.name);
+      if (typeof i.price === 'number') h += ' — ' + money(i.price * (Number(i.qty) || 1));
+      var mt = modsTextOf(i.mods);
+      if (mt) h += '<br><span style="color:var(--dim)">🧂 ' + esc(mt) + '</span>';
+      h += '</div>';
+    });
+    h += '</div>';
+    if (o.note) h += '<div>📝 ' + esc(o.note) + '</div>';
+    if (typeof o.total === 'number') h += '<div>Total ' + money(o.total) + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>';
+    h += '<button type="button" class="btn ghost small" data-ordback="1" style="margin-top:.5rem">← All open orders</button>';
+    h += '</div>';
+    return h;
+  }
+  function orderDetailAnswer(a, n, est) {
+    var e = null;
+    (a.allToday || []).forEach(function (x) { if (!e && x.n === n) e = x; });
+    if (!e) return 'Order #' + n + " isn't on today's board at " + est + (a.open.length ? ' — open now: ' + a.open.map(function (x) { return '#' + x.n; }).join(' · ') + '.' : ' — no orders are open right now.');
+    return orderDetailHTML(e, est);
+  }
+  /* "Open order 1" / "Order #1 details" / "show order 3" — a number
+     is required, so the plain "Open orders?" list never lands here. */
+  function routeOrderDetail(q) {
+    var s = String(q || '').toLowerCase();
+    var m = s.match(/(?:open|show|see|view|details?|about)\s+(?:order|ticket)\s*#?\s*(\d+)\b/) ||
+            s.match(/(?:order|ticket)\s*#\s*(\d+)\b/) ||
+            s.match(/(?:order|ticket)\s+#?\s*(\d+)\s*(?:details?|please)?\s*[?.!]?\s*$/);
+    return m ? (parseInt(m[1], 10) || 0) : 0;
+  }
+  var lastOpenA = null, lastOpenEst = '', lastOpenLabel = '';
+  function stashOpen(a, est, label) { lastOpenA = a; lastOpenEst = est; lastOpenLabel = label; }
+  function showOrderDetail(oid) {
+    if (!lastOpenA) return;
+    var e = null;
+    (lastOpenA.allToday || []).forEach(function (x) { if (!e && x.oid === String(oid)) e = x; });
+    if (!e) return;
+    showAnswer('Order #' + e.n, orderDetailHTML(e, lastOpenEst));
+  }
+  var ordTapWired = false;
+  function wireOrdTaps() {
+    if (ordTapWired) return;
+    var box = $('answerBox');
+    if (!box) return;
+    ordTapWired = true;
+    box.addEventListener('click', function (ev) {
+      var t = ev.target;
+      while (t && t !== box) {
+        if (t.getAttribute) {
+          var oid = t.getAttribute('data-ord');
+          if (oid) { showOrderDetail(oid); return; }
+          if (t.getAttribute('data-ordback')) { if (lastOpenA) showAnswer(lastOpenLabel || 'Open orders?', openListHTML(lastOpenA, lastOpenEst)); return; }
+        }
+        t = t.parentNode;
+      }
+    });
+  }
+  wireOrdTaps();
   /* POW-GENIE-BEGIN */
   /* ===== GENIE INTELLIGENCE — trained by Muse · muse.ai, Dec 5, 2026 =====
      Layer 2 of Magic. A Muse-authored training set that lives in this
@@ -764,7 +920,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       text: "The Station Board turns any tablet or phone into a station screen: open the board, pick the station this device is — Bar, Kitchen, Register, Front Counter, Crew, or Manager — and the device becomes that station, with big doors to exactly its screens. The pick is remembered on that device only, the board holds the screen awake while it stands open, and you can open it from the POW OS or the dashboard doors. The pick stands until you tap the OS button — arriving at POW OS is the release, and the board asks again next time." },
     { id: 'magichelp', doors: [['/magic', 'Magic 🪄 →']],
       keys: [['what can magic do', 4], ['what can you do', 4], ['how does magic work', 4], ['what do you know', 3], ['ask magic anything', 4], ['help me magic', 3]],
-      text: "Magic answers two ways, instantly and on-device: from your workplace's own records — who is on the clock, today's sales, open orders — and from Genie intelligence, a knowledge base of how POW works that Muse trained, every answer carrying the door where the work is done. What Magic cannot answer, it says so honestly — Magic never guesses, and nothing about this workplace ever leaves pointofwork.org." },
+      text: "Magic answers two ways, instantly and on-device: from your workplace's own records — who is on the clock, today's sales, open orders — and from Magic Intelligence, a knowledge base of how POW works that Muse trained, every answer carrying the door where the work is done. What Magic cannot answer, it says so honestly — Magic never guesses, and nothing about this workplace ever leaves pointofwork.org." },
     { id: 'serverreport', doors: [['/receipts', 'Receipts — server report →']],
       keys: [['server report', 4], ['servers report', 4], ['tabs did my server close', 4], ['closed out tab', 4], ['closed tabs by server', 4], ['per server', 3], ['tips per server', 4]],
       text: "Every closed tab lands in its server's report on the Receipts page, stamped CLOSED OUT TAB, with per-server totals for the day — tabs closed, sales, and tips shown untaxed. If a close does not appear, check the tab actually closed: only a server-verified close writes it." },
@@ -2454,9 +2610,9 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ===== IDENTITY — training pass 2 additions ===== */
   var IDENTITY_EXTRA = [
     { re: /who trained you|who teaches you|trained by/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic 🪄 is trained by Muse, pass by pass — a Genie knowledge base of how POW works, kept on-device in this page so answers are instant." },
+      text: "Magic 🪄 is trained by Muse, pass by pass — a Magic Intelligence knowledge base of how POW works, kept on-device in this page so answers are instant." },
     { re: /what is magic/, doors: [['/', 'pointofwork.org →']],
-      text: "Magic 🪄 is Point of Work's instant intelligence: it answers owners' questions on the spot — from the workplace's own records and from Genie intelligence — right here on pointofwork.org." },
+      text: "Magic 🪄 is Point of Work's instant intelligence: it answers owners' questions on the spot — from the workplace's own records and from Magic Intelligence — right here on pointofwork.org." },
     { re: /are you (an )?ai|are you a robot|are you real/, doors: [['/', 'pointofwork.org →']],
       text: "Magic is an AI built into Point of Work — software, not a person — trained by Muse to answer workplace questions instantly and honestly." },
     { re: /who owns (pow|point of work)|who runs pow/, doors: [['/', 'pointofwork.org →']],
@@ -2501,7 +2657,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     }
     return h;
   }
-  function showGenie(qLabel, e) { showRich(qLabel, '🧞 Genie intelligence', genieHTML(e)); }
+  function showGenie(qLabel, e) { showRich(qLabel, '🪄 Magic Intelligence', genieHTML(e)); }
 
   /* ===== THE HONEST DON'T-KNOW — Layer 3 =====
      When neither the records nor Genie can answer, Magic says so —
@@ -2523,6 +2679,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     var kind = routeQuestion(q);
     if (PM && kind && PM.NEW_KINDS[kind]) { ask(kind, q); return; }
     if (g && g.score >= 4) { showGenie(q, g.e); return; }
+    var ordN = routeOrderDetail(q);
+    if (ordN) { ask('orddetail', q, ordN); return; }
     if (kind) { ask(kind, q); return; }
     if (g && g.score >= 3) { showGenie(q, g.e); return; }
     sayDontKnow(q);
@@ -2537,12 +2695,14 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('answerBox').innerHTML = '<div class="answer"><div class="a-q">🪄 ' + esc(qLabel) + '</div><div class="a-a">' + text + '</div></div>';
   }
   var asking = false;
-  function ask(kind, qLabel) {
+  function ask(kind, qLabel, ordN) {
     if (!cur || asking) return;
     if (!kind) { showAnswer(qLabel, "I don't know that yet — try one of the quick questions."); return; }
     asking = true;
     $('askStatus').textContent = 'Reading ' + kitEst(cur) + "'s records…";
-    if (pmConn) {
+    /* Open orders and "Open order N" keep this page's own tappable
+       order list (Muse, Dec 29, 2026); the shared engine answers the rest. */
+    if (pmConn && kind !== 'open' && kind !== 'orddetail') {
       pmConn.answer(kind, cur).then(function (r) { asking = false; $('askStatus').textContent = ''; showAnswer(qLabel, r.html); });
       return;
     }
@@ -2550,7 +2710,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       asking = false;
       $('askStatus').textContent = '';
       if (!rows) { showAnswer(qLabel, "Magic couldn't reach this workplace's records just now — check the connection and ask again."); return; }
-      showAnswer(qLabel, answerFor(kind, analyze(rows), esc(kitEst(cur))));
+      var a = analyze(rows);
+      if (kind === 'orddetail') { stashOpen(a, esc(kitEst(cur)), CHIP_LABEL.open); showAnswer(qLabel, orderDetailAnswer(a, ordN, esc(kitEst(cur)))); return; }
+      if (kind === 'open') { stashOpen(a, esc(kitEst(cur)), qLabel); showAnswer(qLabel, a.open.length ? openListHTML(a, esc(kitEst(cur))) : 'No open orders at ' + esc(kitEst(cur)) + ' — the board is clear.'); return; }
+      showAnswer(qLabel, answerFor(kind, a, esc(kitEst(cur))));
     });
   }
 
