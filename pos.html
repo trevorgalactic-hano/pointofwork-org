@@ -230,6 +230,10 @@ input[type=text]:focus,input[type=number]:focus,textarea:focus,select:focus{outl
 .padline .pt{min-width:4.2rem;text-align:right;color:var(--gold);font-weight:700}
 .padline{flex-wrap:wrap}
 .padline .pmods{flex-basis:100%;color:var(--gold);font-weight:700;font-size:.88rem}
+#posSeatBar{display:flex;gap:.45rem;flex-wrap:wrap;align-items:center;padding:.55rem .2rem;border-bottom:1px solid var(--line)}
+#posSeatBar .seatlab{flex-basis:100%;color:var(--dim);font-size:.88rem}
+#posSeatBar .seatchip{min-height:2.6rem;padding:.4rem .8rem;font-size:1rem;font-weight:700;background:var(--panel2);border:1px solid var(--line);color:var(--ink);border-radius:999px;cursor:pointer;font-family:inherit}
+#posSeatBar .seatchip.on{border:2px solid var(--ink);font-weight:800;background:rgba(127,127,127,.16)}
 .mgrow .ingsum{flex-basis:100%;color:var(--dim);font-size:.85rem}
 .ingedit{flex-basis:100%;border-top:1px dashed var(--line);padding:.5rem 0 .2rem}
 .ingedit label{display:block;font-size:.85rem;color:var(--ink);margin-top:.35rem}
@@ -606,6 +610,7 @@ html.light .tskill.done .tbox{background:#000;color:#fff}
 
     <div class="card" id="posPadCard">
       <h2>🧾 Take an order</h2>
+      <div id="posSeatBar" style="display:none"></div>
       <div id="posPadLines"><p class="empty">The pad is empty — tap menu items above and they land here.</p></div>
       <div class="padsum"><span>Subtotal</span><span class="amt" id="posPadSub">$0.00</span></div>
       <div class="padsum"><span>Tax <span id="posPadTaxRate"></span></span><span class="amt" id="posPadTax">$0.00</span></div>
@@ -1219,7 +1224,49 @@ function fetchRoom(room, limit) {
   var menuDirty = false;
   var taxRate = 0;
   var taxDirty = false;
-  var pad = [];               /* [{name, price, qty}] */
+  var pad = [];               /* [{name, price, qty, seat?}] */
+  /* ---------- 🪑 POW-SEATS (Dec 29, 2026) — Stage 1 seat ordering ----------
+     Seats are a dine-in word. Seat 1 stands open by default; + Seat
+     opens the next (cap 20); tapping a seat chip makes it the seat
+     the next rung item lands on. A line's seat rides the order
+     record as the item's own `seat` field, beside its mods — it
+     never touches a price, a quantity, or a total. Pickup and
+     delivery carry no seats: lines rung outside dine-in hold no
+     seat, and the writer stamps seats on dine-in orders only, so
+     those flows write exactly the records they always did. Seat
+     numbers are the server's own: nothing here renumbers them. */
+  var padSeat = 1;              /* the seat the next rung line lands on */
+  var padSeatMax = 1;           /* the highest seat this pad has opened */
+  var SEAT_CAP = 20;
+  function ringSeat() { return ordMode === 'dinein' ? padSeat : 0; }
+  function lineSeat(l) { var s = Number(l && l.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; }
+  function seatReset() { padSeat = 1; padSeatMax = 1; }
+  function renderSeats() {
+    var bar = $('posSeatBar'); if (!bar) return;
+    if (ordMode !== 'dinein') { bar.style.display = 'none'; bar.innerHTML = ''; return; }
+    var hi = padSeatMax;
+    pad.forEach(function (l) { var s = lineSeat(l); if (s > hi) hi = s; });
+    if (padSeat > hi) padSeat = hi;
+    bar.style.display = '';
+    bar.innerHTML = '';
+    var lab = document.createElement('span'); lab.className = 'seatlab';
+    lab.textContent = '🪑 Seats — tap a seat, then ring that guest’s items.';
+    bar.appendChild(lab);
+    for (var s = 1; s <= hi; s++) (function (n) {
+      var b = document.createElement('button'); b.type = 'button';
+      b.className = 'seatchip' + (n === padSeat ? ' on' : '');
+      b.textContent = 'Seat ' + n;
+      b.setAttribute('aria-pressed', n === padSeat ? 'true' : 'false');
+      b.addEventListener('click', function () { padSeat = n; renderSeats(); });
+      bar.appendChild(b);
+    })(s);
+    if (hi < SEAT_CAP) {
+      var add = document.createElement('button'); add.type = 'button'; add.className = 'seatchip';
+      add.textContent = '+ Seat';
+      add.addEventListener('click', function () { padSeatMax = Math.min(SEAT_CAP, hi + 1); padSeat = padSeatMax; renderSeats(); });
+      bar.appendChild(add);
+    }
+  }
   var tender = 'CASH';
   var tipPct = 0;             /* the tip: a percent of the subtotal (before tax)… */
   var tipCustom = null;       /* …or a custom dollar amount, when Custom $ is picked */
@@ -1473,6 +1520,7 @@ function fetchRoom(room, limit) {
       'Orders room: <span class="mono">' + esc(ordersRoom(cur)) + '</span> · Crew channel room: <span class="mono">' + esc(cur.room) + '</span>';
     wpSettings = { stripeAcct: '', stripeReady: false, taxState: null, taxFed: null };
     pad = [];
+    seatReset();
     menuDirty = false;
     taxDirty = false;
     shiftLatest = null;
@@ -1513,7 +1561,7 @@ function fetchRoom(room, limit) {
      With training off (or no flag), every path below is the register's
      original behavior, byte for byte. */
   var trainOn = false, trainProg = {}, trainProgSent = {}, trainProgLoadedFor = '', ordCh2 = null;
-  var TRAIN_OW = { 'order:': 1, 'status:': 1, 'pay:': 1, 'payclaim:': 1, 'tip:': 1, 'pickup:': 1, 'tablink:': 1, 'closereq:': 1, 'adjust:': 1, 'transfer:': 1, 'gift:': 1, 'drinkspage:': 1, 'notify:': 1, 'shift:': 1, 'paged:': 1, 'cust:': 1, 'tabapprove:': 1, 'delivery:': 1 };   /* 🛵 POW-DELIVERY (Dec 8, 2026): a practice delivery routes to the practice room beside its practice order — the Delivery tile's own router carries the same word */
+  var TRAIN_OW = { 'order:': 1, 'status:': 1, 'pay:': 1, 'payclaim:': 1, 'tip:': 1, 'pickup:': 1, 'tablink:': 1, 'closereq:': 1, 'adjust:': 1, 'transfer:': 1, 'gift:': 1, 'drinkspage:': 1, 'notify:': 1, 'shift:': 1, 'paged:': 1, 'cust:': 1, 'tabapprove:': 1, 'delivery:': 1, 'split:': 1, 'splitpay:': 1 };   /* ✂️ POW-SEATS Stage 2: a practice ticket's split records route with its order, the same word as every other prefix here */   /* 🛵 POW-DELIVERY (Dec 8, 2026): a practice delivery routes to the practice room beside its practice order — the Delivery tile's own router carries the same word */
   function trainIsOW(body) { var b = String(body || ''); for (var p in TRAIN_OW) if (b.indexOf(p) === 0) return true; return false; }
   function trainPublish() {
     window.__powTrain = { on: !!trainOn, real: cur ? ordersRoom(cur) : '' };
@@ -1831,6 +1879,7 @@ function fetchRoom(room, limit) {
     if (tP) { tP.className = 'typebtn' + (ordMode === 'pickup' ? ' on' : ''); tP.setAttribute('aria-pressed', ordMode === 'pickup' ? 'true' : 'false'); }
     var hf = $('posHostPickFld'); if (hf) hf.style.display = (ordMode === 'dinein') ? '' : 'none';   /* the table pick stands for dine-in only — a pickup or a delivery carries no table */
     modesPaintType();   /* 🧾 POW-ORDERMODES: the standing modes decide which type buttons stand at all */
+    renderSeats();   /* 🪑 POW-SEATS: the seat bar stands for dine-in only, and follows the mode */
   }
   function dlvTurnOn() {
     if (dlvOn) { dlvPaint(); return; }
@@ -2508,8 +2557,10 @@ function fetchRoom(room, limit) {
 
   /* ---------- the register pad ---------- */
   function addToPad(name, price) {
-    for (var i = 0; i < pad.length; i++) if (pad[i].name === name && !modsOf(pad[i])) { pad[i].qty++; renderPad(); renderMenu(); return; }
-    pad.push({ name: name, price: price, qty: 1 });
+    var rs = ringSeat();
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === name && !modsOf(pad[i]) && lineSeat(pad[i]) === rs) { pad[i].qty++; renderPad(); renderMenu(); return; }
+    var nl = { name: name, price: price, qty: 1 }; if (rs) nl.seat = rs;
+    pad.push(nl);
     renderPad(); renderMenu();
   }
   /* ---------- 🧂 the build panel (POW-MODS): tapping an item that carries
@@ -2557,8 +2608,10 @@ function fetchRoom(room, limit) {
     closeModPanel();
     if (!removed.length && !added.length) { addToPad(it.name, it.price); return; }
     var mods = { removed: removed, added: added }, sig = modsSig(mods);
-    for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name && modsSig(pad[i].mods) === sig) { pad[i].qty++; renderPad(); renderMenu(); return; }
-    pad.push({ name: it.name, price: it.price, qty: 1, mods: mods });
+    var rs2 = ringSeat();
+    for (var i = 0; i < pad.length; i++) if (pad[i].name === it.name && modsSig(pad[i].mods) === sig && lineSeat(pad[i]) === rs2) { pad[i].qty++; renderPad(); renderMenu(); return; }
+    var ml = { name: it.name, price: it.price, qty: 1, mods: mods }; if (rs2) ml.seat = rs2;
+    pad.push(ml);
     renderPad(); renderMenu();
   });
   function renderPad() {
@@ -2568,7 +2621,7 @@ function fetchRoom(room, limit) {
     pad.forEach(function (l, idx) {
       var row = document.createElement('div'); row.className = 'padline';
       var nm = document.createElement('span'); nm.className = 'pn';
-      nm.innerHTML = esc(l.name) + '<span class="pp"> · ' + money(l.price) + ' each</span>';
+      nm.innerHTML = esc(l.name) + '<span class="pp"> · ' + money(l.price) + ' each</span>' + ((ordMode === 'dinein' && lineSeat(l)) ? '<span class="pp"> · 🪑 Seat ' + lineSeat(l) + '</span>' : '');
       row.appendChild(nm);
       var minus = document.createElement('button'); minus.type = 'button'; minus.className = 'qtybtn'; minus.textContent = '−';
       minus.addEventListener('click', function () { l.qty--; if (l.qty <= 0) pad.splice(idx, 1); renderPad(); renderMenu(); });
@@ -2593,6 +2646,7 @@ function fetchRoom(room, limit) {
     $('posPadTotal').textContent = money(padTotal());
     renderTip();
     renderTender();
+    renderSeats();
   }
 
   /* ---------- send: record the sale, relay the transmission ---------- */
@@ -2632,7 +2686,7 @@ function fetchRoom(room, limit) {
       }
       var n = 1;
       rows.forEach(function (r) { if (parseOrder(r.body) && isToday(r.created_at)) n++; });
-      var items = pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; return o; });
+      var items = pad.map(function (l) { var o = { name: l.name, price: l.price, qty: l.qty }; if (modsOf(l)) o.mods = l.mods; if (ordMode === 'dinein' && lineSeat(l)) o.seat = lineSeat(l); return o; });
       var subtotal = padSubtotal(), taxAmt = padTax(), tipAmt = padTip(), total = padTotal(), count = padCount();
       var forName = trim($('posFor').value) || 'the counter';
       var note = trim($('posNote').value);
@@ -2652,6 +2706,7 @@ function fetchRoom(room, limit) {
           st.textContent = '✅ Order #' + n + ' transmitted — the crew has it.';
           if (charge) stp3Paid = null;   /* 💳 STAGE 3B: the standing charge is spent with its sale */
           pad = [];
+          seatReset();
           resetTip();
           $('posFor').value = ''; $('posNote').value = ''; $('posTendered').value = '';
           dlvReset();   /* 🛵 POW-DELIVERY: the next ticket starts clean */
@@ -2840,6 +2895,13 @@ function fetchRoom(room, limit) {
         rBtn.style.marginLeft = (st === 'NEW' || st === 'MAKING') ? '.45rem' : '0';
         rBtn.addEventListener('click', function () { showReceiptSheet(e, srec); });
         act.appendChild(rBtn);
+        if (!spPayByOid[e.row.id] && st !== 'VOID' && spSplitAnySeat(o)) {   /* ✂️ POW-SEATS Stage 2: a seated, still-open ticket can be split */
+          var spBtn = document.createElement('button');
+          spBtn.type = 'button'; spBtn.className = 'btn small ghost'; spBtn.textContent = splitForOid === e.row.id ? '✂️ Split check — close' : '✂️ Split check';
+          spBtn.style.marginLeft = '.45rem';
+          spBtn.addEventListener('click', function () { splitForOid = (splitForOid === e.row.id) ? null : e.row.id; renderBoard(); });
+          act.appendChild(spBtn);
+        }
         if (spPayByOid[e.row.id]) {   /* POW-PRINTBILL: a closed-out tab reprints its SETTLED bill on the spot */
           var pbBtn = document.createElement('button');
           pbBtn.type = 'button'; pbBtn.className = 'btn small'; pbBtn.textContent = '🖨️ Print receipt';
@@ -2849,6 +2911,7 @@ function fetchRoom(room, limit) {
         }
       }
       div.appendChild(act);
+      var spx = spSplitPanelFor(e, spPayByOid[e.row.id] || null, st); if (spx) div.appendChild(spx);   /* ✂️ POW-SEATS Stage 2 */
       if (st === 'DONE') { var spz = spZoneFor(e, spPayByOid, spClaimByOid, spSentByOid, srec); if (spz) div.appendChild(spz); }
       if (st === 'DONE' && !spPayByOid[e.row.id]) { var sfx = sfPanelFor(e); if (sfx) div.appendChild(sfx); }   /* POW-SETTLEFIX: the manager fix panel rides the unpaid DONE card */
       if (st === 'DONE') { var grb = grButtonsFor(e, spPayByOid[e.row.id] || null); if (grb) div.appendChild(grb); }   /* POW-GUESTRECEIPT: email / text the guest their receipt */
@@ -3232,6 +3295,19 @@ function fetchRoom(room, limit) {
   var spShowQr = {};    /* oid -> the link + QR stand open on this card (this device only) */
   var spSending = {};   /* oid -> a send is mid-write on this device */
   var spClosing = {};   /* oid -> a server-verified close is mid-write on this device */
+  /* ✂️ POW-SEATS Stage 2 (Dec 29, 2026): the split-check records —
+     split: the plan, splitpay: one check's payment (both folded by
+     spSplitPlanFor / spSplitPaysFor in the split block below). */
+  function spParseSplit(body) {
+    if (String(body || '').indexOf('split:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.oid && Array.isArray(o.checks)) return o; } catch (e) {}
+    return null;
+  }
+  function spParseSplitPay(body) {
+    if (String(body || '').indexOf('splitpay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.check) return o; } catch (e) {}
+    return null;
+  }
   function spParsePay(body) {
     if (String(body || '').indexOf('pay:') !== 0) return null;
     try { var o = JSON.parse(String(body).slice(4)); if (o && o.oid) return o; } catch (e) {}
@@ -3462,6 +3538,362 @@ function fetchRoom(room, limit) {
       });
     });
   }
+  /* ---------- ✂️ SPLIT CHECK BY SEAT — POW-SEATS Stage 2 (Dec 29, 2026) ----------
+     Trevor's word: "Ability to split check per seats or what seat on
+     what check." A seated ticket on the board can be paid as separate
+     checks. The split starts as one check per seat; the server taps
+     seat chips to pick seats and merges them onto one check — what
+     seat stands on what check is the server's own arrangement — and
+     a merged check un-merges back to one seat per check. Items that
+     carry no seat (a line rung before seats, a mixed ticket's
+     unseated line) form their own group, which the server can merge
+     onto a check or leave standing as its own check. The split is
+     opt-in per ticket: nothing here stands until a server opens it.
+
+     Two records, in the ticket's own orders room, the family's
+     dialect (newest word wins, the status: rule):
+       split:    {v, oid, n, checks:[{id, seats:[<seat numbers; 0 =
+                  the unseated group>], subtotal, tax, total}], by,
+                  at} — the plan of record. It is written when the
+                  server saves the split, and always before the
+                  first check is paid, so what was paid against is
+                  what stands.
+       splitpay: {v, oid, check, seats, subtotal, tax, tip, total,
+                  tender, pi?, by, at} — one check's payment. total
+                  INCLUDES the check's tip; pi (the Stripe
+                  PaymentIntent id) rides card payments only.
+     Once any splitpay: stands for a ticket, the arrangement locks:
+     the split that was paid against is the split that stands.
+
+     THE MONEY — figured from the order record's own numbers, the
+     same figures the presented check shows:
+       · a check's subtotal is the exact sum of its items (price ×
+         qty), rounded the register's way. If the checks' subtotals
+         together miss the ticket's own subtotal by a rounding
+         penny, the penny rides the largest check — the checks sum
+         EXACTLY to the ticket subtotal.
+       · the ticket's recorded tax is divided across the checks in
+         proportion to their subtotals, floored to the cent, and
+         the remaining pennies ride the largest check — the checks'
+         tax sums EXACTLY to the ticket's tax, and their totals to
+         the ticket's subtotal + tax. (The record's tax is the
+         combined figure the check prints; the state/fed split
+         lines stay on the ticket record, as they do today.)
+       · tip is never pre-allocated: each check figures its own tip
+         when it is paid — a percent of that check's subtotal (the
+         house rule: tips figure on the subtotal, before tax) or a
+         custom dollar amount.
+     A card check charges through the Stage 3B reader path — the
+     same terminal-charge call, the check's own amount — and only
+     on the function's success (ok + succeeded + a PaymentIntent
+     id) is the payment written. A cash check writes its payment
+     on the tap, tender CASH, the house's word. When the last
+     check is paid, the ticket settles exactly the way a tab
+     settles: the family's pay: record (tender 'SPLIT', total =
+     the checks' payments together, tip = their tips together)
+     and the closing status: DONE, with the same server page,
+     guest page, drinks page and thank-you the settle-up close
+     sends. The unsplit flows — the pad's tender, SETTLE, the
+     guest tab — are untouched. */
+  var splitForOid = null;              /* the board card whose split panel stands open */
+  var splitDrafts = {};                /* oid -> {groups, sel, tips, msgs, msg, locked} */
+
+  function spSplitSeatOf(i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; }
+  function spSplitAnySeat(o) { var items = (o && o.items) || []; for (var i = 0; i < items.length; i++) if (spSplitSeatOf(items[i])) return true; return false; }
+  function spSplitLabel(seats) {
+    return (seats || []).map(function (s) { return s === 0 ? 'Unseated items' : 'Seat ' + s; }).join(' + ');
+  }
+  function spSplitDefaultGroups(o) {
+    var byKey = {}, keys = [];
+    (o.items || []).forEach(function (i) {
+      var s = spSplitSeatOf(i);
+      if (!byKey[s]) { byKey[s] = []; keys.push(s); }
+      byKey[s].push(i);
+    });
+    keys.sort(function (a, b) { if (a === 0) return 1; if (b === 0) return -1; return a - b; });
+    return keys.map(function (s) { return { seats: [s], items: byKey[s] }; });
+  }
+  function spSplitGroupsWithItems(o, seatGroups) {
+    return (seatGroups || []).map(function (seats) {
+      return { seats: seats.slice(), items: (o.items || []).filter(function (i) { return seats.indexOf(spSplitSeatOf(i)) >= 0; }) };
+    });
+  }
+  function spSplitSortGroups(groups) {
+    function key(g) { for (var i = 0; i < g.length; i++) if (g[i] !== 0) return g[i]; return 999; }
+    return groups.slice().sort(function (a, b) { return key(a) - key(b); });
+  }
+  function spSplitMerge(groups, sel) {
+    var picked = [], rest = [];
+    groups.forEach(function (g) {
+      if (g.some(function (s) { return !!sel[s]; })) picked.push(g); else rest.push(g);
+    });
+    if (picked.length < 2) return null;
+    var seats = [];
+    picked.forEach(function (g) { g.forEach(function (s) { if (seats.indexOf(s) < 0) seats.push(s); }); });
+    seats.sort(function (a, b) { if (a === 0) return 1; if (b === 0) return -1; return a - b; });
+    rest.push(seats);
+    return spSplitSortGroups(rest);
+  }
+  function spSplitUnmerge(groups, gi) {
+    var out = [];
+    groups.forEach(function (g, ix) {
+      if (ix === gi && g.length > 1) g.forEach(function (s) { out.push([s]); });
+      else out.push(g.slice());
+    });
+    return spSplitSortGroups(out);
+  }
+  function spSplitMath(o, groups) {
+    var checks = (groups || []).map(function (g) {
+      var sub = 0;
+      (g.items || []).forEach(function (i) { sub += (Number(i.price) || 0) * (Number(i.qty) || 0); });
+      return { seats: (g.seats || []).slice(), items: g.items || [], subtotal: round2(sub), tax: 0, total: 0 };
+    });
+    var sumSub = round2(checks.reduce(function (t2, c) { return t2 + c.subtotal; }, 0));
+    var oSub = (o && typeof o.subtotal === 'number' && isFinite(o.subtotal)) ? round2(o.subtotal) : sumSub;
+    function largestIx() { var li = 0; checks.forEach(function (c, ix) { if (c.subtotal > checks[li].subtotal) li = ix; }); return li; }
+    if (checks.length && round2(oSub - sumSub) !== 0) {
+      var li0 = largestIx();
+      checks[li0].subtotal = round2(checks[li0].subtotal + round2(oSub - sumSub));
+      sumSub = oSub;
+    }
+    var T = (o && typeof o.tax === 'number' && isFinite(o.tax)) ? round2(o.tax) : 0;
+    if (checks.length && T !== 0) {
+      if (sumSub > 0) {
+        var floors = checks.map(function (c) { return Math.floor((T * c.subtotal / sumSub) * 100 + 1e-9) / 100; });
+        var fSum = round2(floors.reduce(function (t2, x) { return t2 + x; }, 0));
+        var pennies = Math.round(round2(T - fSum) * 100);
+        floors[largestIx()] = round2(floors[largestIx()] + pennies / 100);
+        checks.forEach(function (c, ix) { c.tax = round2(floors[ix]); });
+      } else {
+        checks[0].tax = T;   /* a standing tax on a zero subtotal has nowhere proportional to go; it rides the first check whole, so the checks still sum to the ticket */
+      }
+    }
+    checks.forEach(function (c) { c.total = round2(c.subtotal + c.tax); });
+    return { checks: checks, subtotal: oSub, tax: T, total: round2(oSub + T) };
+  }
+  function spSplitPlanFor(oid) {
+    for (var i = 0; i < roomRows.length; i++) { var s = spParseSplit(roomRows[i].body); if (s && String(s.oid) === String(oid)) return s; }
+    return null;
+  }
+  function spSplitPaysFor(oid) {
+    var out = {};
+    for (var i = 0; i < roomRows.length; i++) { var p = spParseSplitPay(roomRows[i].body); if (p && String(p.oid) === String(oid) && !out[p.check]) out[p.check] = p; }
+    return out;
+  }
+  function spSplitPlanSig(seatSets) { return JSON.stringify((seatSets || []).map(function (ss) { return ss.slice().sort(function (a, b) { return a - b; }); })); }
+  function spSplitDraftFor(e) {
+    var oid = e.row.id;
+    var plan = spSplitPlanFor(oid), pays = spSplitPaysFor(oid);
+    var locked = !!Object.keys(pays).length;
+    var d = splitDrafts[oid];
+    if (!d) {
+      var groups = plan ? plan.checks.map(function (c) { return c.seats.slice(); })
+                        : spSplitDefaultGroups(e.o).map(function (g) { return g.seats.slice(); });
+      d = splitDrafts[oid] = { groups: groups, sel: {}, tips: {}, msgs: {}, msg: '' };
+    }
+    if (locked && plan) d.groups = plan.checks.map(function (c) { return c.seats.slice(); });
+    d.locked = locked;
+    return d;
+  }
+  function spSplitCurrentChecks(e) {
+    var d = spSplitDraftFor(e);
+    var m = spSplitMath(e.o, spSplitGroupsWithItems(e.o, d.groups));
+    return m.checks.map(function (c, ix) { return { id: 'c' + (ix + 1), seats: c.seats, items: c.items, subtotal: c.subtotal, tax: c.tax, total: c.total }; });
+  }
+  function spSplitTipAmt(chk, t) {
+    if (!t) return 0;
+    if (t.amt != null) return round2(Math.max(0, Number(t.amt) || 0));
+    return round2(chk.subtotal * (Number(t.pct) || 0) / 100);
+  }
+  function spSplitEnsurePlan(e, after) {
+    var checks = spSplitCurrentChecks(e);
+    var sig = spSplitPlanSig(checks.map(function (c) { return c.seats; }));
+    var plan = spSplitPlanFor(e.row.id);
+    if (plan && spSplitPlanSig(plan.checks.map(function (c) { return c.seats; })) === sig) { after(checks); return; }
+    var rec = { v: 1, oid: e.row.id, n: e.o.n, checks: checks.map(function (c) { return { id: c.id, seats: c.seats, subtotal: c.subtotal, tax: c.tax, total: c.total }; }), by: myName, at: new Date().toISOString() };
+    insertMsg(ordersRoom(cur), 'split:' + JSON.stringify(rec), function (row) { after(row ? checks : null); });
+  }
+  function spSplitChargeCheck(e, chk, tipAmt, after) {
+    if (!cardReady()) { after(null, 'Card payments need Stripe — the owner connects it under Owner Settings → Card Readers.'); return; }
+    var cents = Math.round(round2(chk.total + (Number(tipAmt) || 0)) * 100);
+    if (!(cents > 0)) { after(null, 'That check has no total to charge.'); return; }
+    var payload = { action: 'charge_connected', accountId: String(wpSettings.stripeAcct), amountCents: cents, businessSlug: slug(cur.channel || cur.name || cur.est) };
+    fetch(STP3B_FN_URL, { method: 'POST', headers: { 'Content-Type': 'application/json', 'apikey': STP3B_FN_KEY, 'Authorization': 'Bearer ' + STP3B_FN_KEY }, body: JSON.stringify(payload) }).then(function (r) { return r.json(); }).then(function (j) {
+      if (j && j.ok && j.paymentStatus === 'succeeded' && j.paymentIntentId) after(String(j.paymentIntentId), null);
+      else after(null, (j && j.error) ? String(j.error) : 'Stripe didn\'t answer.');
+    }, function () { after(null, 'The reader charge couldn\'t reach the charger — check the connection and try again.'); });
+  }
+  function spSplitWritePay(e, chk, tipAmt, tender, pi, after) {
+    var oid = e.row.id, rm = ordersRoom(cur);
+    var tip = round2(Math.max(0, Number(tipAmt) || 0));
+    var rec = { v: 1, oid: oid, check: chk.id, seats: chk.seats.slice(), subtotal: chk.subtotal, tax: chk.tax, tip: tip, total: round2(chk.total + tip), tender: tender, by: myName, at: new Date().toISOString() };
+    if (pi) rec.pi = pi;
+    insertMsg(rm, 'splitpay:' + JSON.stringify(rec), function (row) {
+      if (!row) { if (after) after(false); return; }
+      var pays = spSplitPaysFor(oid); pays[chk.id] = rec;
+      var checks = spSplitCurrentChecks(e);
+      var all = checks.length > 0 && checks.every(function (c) { return !!pays[c.id]; });
+      if (all) spSplitFinalize(e, checks.map(function (c) { return pays[c.id]; }));
+      else loadRoom();
+      if (after) after(true);
+    });
+  }
+  function spSplitFinalize(e, payRecs) {
+    var o = e.o, oid = e.row.id, rm = ordersRoom(cur);
+    var tot = 0, tip = 0;
+    payRecs.forEach(function (p) { tot = round2(tot + (Number(p.total) || 0)); tip = round2(tip + (Number(p.tip) || 0)); });
+    var rec = { v: 1, oid: oid, confirm: 'server-verified', tender: 'SPLIT', by: myName, server: (o.by || e.row.hero_name || myName), total: tot, tip: tip, split: true, at: new Date().toISOString() };
+    insertMsg(rm, 'pay:' + JSON.stringify(rec), function (row) {
+      if (!row) { loadRoom(); return; }
+      var stRec = { v: 1, n: o.n, oid: oid, st: 'DONE', by: myName, at: new Date().toISOString() };
+      insertMsg(rm, 'status:' + JSON.stringify(stRec), function (row2) {
+        if (row2) { powPageServerOnDone(rm, oid, o.n); pageGuestReady(e.row); pageServerDrinks(e.row); spQueueThanks(e); }
+        loadRoom();
+      });
+    });
+  }
+  function spSplitPayCash(e, chk, tipAmt, btn, ix) {
+    var d = spSplitDraftFor(e);
+    if (btn) btn.disabled = true;
+    spSplitEnsurePlan(e, function (checks) {
+      if (!checks) { d.msgs[ix] = 'The split could not be saved — check the connection and try again.'; renderBoard(); return; }
+      var real = null; checks.forEach(function (c) { if (c.id === chk.id) real = c; });
+      if (!real) { renderBoard(); return; }
+      spSplitWritePay(e, real, tipAmt, 'CASH', null, function (done) {
+        if (!done) { d.msgs[ix] = 'That payment did not record — check the connection and try again.'; renderBoard(); }
+      });
+    });
+  }
+  function spSplitPayCard(e, chk, tipAmt, btn, ix) {
+    var d = spSplitDraftFor(e);
+    if (btn) { btn.disabled = true; btn.textContent = '💳 Charging…'; }
+    spSplitEnsurePlan(e, function (checks) {
+      if (!checks) { d.msgs[ix] = 'The split could not be saved — check the connection and try again.'; renderBoard(); return; }
+      var real = null; checks.forEach(function (c) { if (c.id === chk.id) real = c; });
+      if (!real) { renderBoard(); return; }
+      spSplitChargeCheck(e, real, tipAmt, function (pi, err) {
+        if (!pi) { d.msgs[ix] = 'The reader charge didn\'t go through — ' + (err || 'Stripe didn\'t answer.') + ' Nothing was charged; the check is still open.'; renderBoard(); return; }
+        spSplitWritePay(e, real, tipAmt, 'CARD', pi, function (done) {
+          if (!done) { d.msgs[ix] = '⚠️ The card WAS charged (Stripe ' + pi + ') but the payment record did not land — do not charge it again; keep the payment id and check the room.'; renderBoard(); }
+        });
+      });
+    });
+  }
+  function spEl(tag, cls, text) { var d = document.createElement(tag); if (cls) d.className = cls; if (text != null) d.textContent = text; return d; }
+  function spSplitPanelFor(e, pay, st) {
+    if (pay || st === 'VOID') return null;
+    var oid = e.row.id, o = e.o;
+    var plan = spSplitPlanFor(oid);
+    if (!plan && !spSplitAnySeat(o)) return null;
+    if (splitForOid !== oid) return null;
+    var pays = spSplitPaysFor(oid);
+    var d = spSplitDraftFor(e);
+    var checks = spSplitCurrentChecks(e);
+    var locked = d.locked;
+    var wrap = spEl('div', 'splitbox');
+    wrap.style.cssText = 'border:1px solid var(--line);border-radius:12px;padding:.7rem;margin-top:.6rem;background:var(--panel2)';
+    var head = spEl('div');
+    head.innerHTML = '<b>✂️ SPLIT CHECK</b> — pay this ticket as separate checks. It starts as one check per seat; tap seat chips to pick seats, then merge them onto one check. Each check figures its own tip when it is paid.';
+    wrap.appendChild(head);
+    if (locked) { var lk = spEl('div', 'onote', '🔒 A check on this ticket has been paid — the split stands as saved below.'); lk.style.marginTop = '.4rem'; wrap.appendChild(lk); }
+    if (d.msg) { var mg = spEl('div', 'onote', d.msg); mg.style.marginTop = '.4rem'; wrap.appendChild(mg); }
+    if (!locked) {
+      var keys = [];
+      (o.items || []).forEach(function (i) { var s = spSplitSeatOf(i); if (keys.indexOf(s) < 0) keys.push(s); });
+      keys.sort(function (a, b) { if (a === 0) return 1; if (b === 0) return -1; return a - b; });
+      var chipRow = spEl('div'); chipRow.style.cssText = 'display:flex;gap:.4rem;flex-wrap:wrap;align-items:center;margin-top:.55rem';
+      chipRow.appendChild(spEl('span', 'onote', 'Seats:'));
+      keys.forEach(function (s) {
+        var b = spEl('button', 'btn small' + (d.sel[s] ? ' blue' : ' ghost'), s === 0 ? 'Unseated items' : 'Seat ' + s);
+        b.type = 'button';
+        b.addEventListener('click', function () { if (d.sel[s]) delete d.sel[s]; else d.sel[s] = true; renderBoard(); });
+        chipRow.appendChild(b);
+      });
+      var mb = spEl('button', 'btn small', '⛓️ Merge selected into one check');
+      mb.type = 'button';
+      mb.addEventListener('click', function () {
+        var merged = spSplitMerge(d.groups, d.sel);
+        if (!merged) d.msg = 'Pick seats from at least two different checks first — those seats merge onto one check.';
+        else { d.groups = merged; d.sel = {}; d.tips = {}; d.msgs = {}; d.msg = 'Merged. The arrangement stands until the first check is paid.'; }
+        renderBoard();
+      });
+      chipRow.appendChild(mb);
+      wrap.appendChild(chipRow);
+    }
+    checks.forEach(function (chk, ix) {
+      var box = spEl('div');
+      box.style.cssText = 'border-top:1px solid var(--line);margin-top:.6rem;padding-top:.55rem';
+      var paidRec = pays[chk.id] || null;
+      var title = spEl('div');
+      title.innerHTML = '<b>Check ' + (ix + 1) + ' — ' + esc(spSplitLabel(chk.seats)) + '</b> · ' + money(chk.total);
+      box.appendChild(title);
+      (chk.items || []).forEach(function (i) {
+        box.appendChild(spEl('div', 'onote', i.qty + ' × ' + i.name + ' — ' + money((Number(i.price) || 0) * (Number(i.qty) || 0))));
+      });
+      box.appendChild(spEl('div', 'onote', 'Subtotal ' + money(chk.subtotal) + ' · Tax ' + money(chk.tax) + ' · Total ' + money(chk.total)));
+      if (!locked && chk.seats.length > 1) {
+        var ub = spEl('button', 'btn small ghost', '↩ Un-merge — one check per seat');
+        ub.type = 'button'; ub.style.marginTop = '.35rem';
+        ub.addEventListener('click', function () { d.groups = spSplitUnmerge(d.groups, ix); d.tips = {}; d.msgs = {}; d.msg = ''; renderBoard(); });
+        box.appendChild(ub);
+      }
+      if (paidRec) {
+        box.appendChild(spEl('div', 'onote', '✅ Paid — ' + (paidRec.tender || '') + ' · ' + money(paidRec.total) + (typeof paidRec.tip === 'number' && paidRec.tip > 0 ? ' (incl. tip ' + money(paidRec.tip) + ')' : '') + (paidRec.pi ? ' · Stripe ' + paidRec.pi : '')));
+      } else {
+        var tipAmt = spSplitTipAmt(chk, d.tips[ix]);
+        var tipRow = spEl('div'); tipRow.style.cssText = 'display:flex;gap:.35rem;flex-wrap:wrap;align-items:center;margin-top:.45rem';
+        tipRow.appendChild(spEl('span', 'onote', 'Tip:'));
+        [0, 10, 15, 20].forEach(function (p) {
+          var on = !!(d.tips[ix] && d.tips[ix].amt == null && (d.tips[ix].pct || 0) === p);
+          var tb = spEl('button', 'btn small' + (on ? ' blue' : ' ghost'), p === 0 ? 'None' : p + '%');
+          tb.type = 'button';
+          tb.addEventListener('click', function () { d.tips[ix] = { pct: p }; renderBoard(); });
+          tipRow.appendChild(tb);
+        });
+        var cin = document.createElement('input');
+        cin.type = 'number'; cin.min = '0'; cin.step = '0.01'; cin.placeholder = 'Custom $'; cin.style.cssText = 'width:6.5rem';
+        if (d.tips[ix] && d.tips[ix].amt != null) cin.value = d.tips[ix].amt;
+        cin.addEventListener('input', function () { var v = parseFloat(cin.value); d.tips[ix] = isNaN(v) ? null : { amt: Math.max(0, v) }; var pv = $('splitDue-' + oid + '-' + ix); if (pv) pv.textContent = 'Due ' + money(round2(chk.total + spSplitTipAmt(chk, d.tips[ix]))); });
+        tipRow.appendChild(cin);
+        var due = spEl('span', 'onote', 'Due ' + money(round2(chk.total + tipAmt)));
+        due.id = 'splitDue-' + oid + '-' + ix;
+        tipRow.appendChild(due);
+        box.appendChild(tipRow);
+        var payRow = spEl('div'); payRow.style.cssText = 'display:flex;gap:.45rem;flex-wrap:wrap;margin-top:.45rem';
+        var cashBtn = spEl('button', 'btn small', '💵 Cash');
+        cashBtn.type = 'button';
+        cashBtn.addEventListener('click', function () { spSplitPayCash(e, chk, spSplitTipAmt(chk, d.tips[ix]), cashBtn, ix); });
+        payRow.appendChild(cashBtn);
+        if (cardReady()) {
+          var cardBtn = spEl('button', 'btn small blue', '💳 Card on reader');
+          cardBtn.type = 'button';
+          cardBtn.addEventListener('click', function () { spSplitPayCard(e, chk, spSplitTipAmt(chk, d.tips[ix]), cardBtn, ix); });
+          payRow.appendChild(cardBtn);
+        }
+        box.appendChild(payRow);
+        if (d.msgs[ix]) box.appendChild(spEl('div', 'onote', d.msgs[ix]));
+      }
+      wrap.appendChild(box);
+    });
+    var paidCount = checks.filter(function (c) { return !!pays[c.id]; }).length;
+    var foot = spEl('div', 'onote', paidCount ? ('✂️ ' + paidCount + ' of ' + checks.length + ' checks paid') : 'No check paid yet — the split can still be rearranged.');
+    foot.style.marginTop = '.6rem';
+    wrap.appendChild(foot);
+    if (!locked) {
+      var planSig = plan ? spSplitPlanSig(plan.checks.map(function (c) { return c.seats; })) : '';
+      if (planSig !== spSplitPlanSig(checks.map(function (c) { return c.seats; }))) {
+        var sv = spEl('button', 'btn small', '💾 Save this split');
+        sv.type = 'button'; sv.style.marginTop = '.45rem';
+        sv.addEventListener('click', function () {
+          sv.disabled = true;
+          spSplitEnsurePlan(e, function (cs) { d.msg = cs ? 'Split saved — it stands on every desk now.' : 'The split did not save — check the connection and try again.'; loadRoom(); });
+        });
+        wrap.appendChild(sv);
+      }
+    }
+    return wrap;
+  }
+
   /* ---------- 🍽️ THANK YOU FOR DINING WITH US (Dec 5, 2026) ----------
      Trevor's order: "send a thank you for dining with us after I close
      out and pay the receipt." When the server-verified close
