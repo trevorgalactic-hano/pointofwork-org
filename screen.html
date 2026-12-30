@@ -868,6 +868,31 @@ function fetchRoom(room, limit) {
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
     return null;
   }
+  /* ✂️ POW-SEATS Stage 2 (Dec 29, 2026): the split-check records the
+     register writes — split: is the plan (which seats stand on which
+     check), splitpay: is one check's payment. Latest word wins, the
+     family's folding rule. This screen only reads them: the board
+     shows how the ticket's checks stand. */
+  function parseSplit(body) {
+    if (String(body || '').indexOf('split:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.oid && Array.isArray(o.checks)) return o; } catch (e) {}
+    return null;
+  }
+  function parseSplitPay(body) {
+    if (String(body || '').indexOf('splitpay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.check) return o; } catch (e) {}
+    return null;
+  }
+  function scrSplitInfo(plan, pays) {
+    if (!plan || !Array.isArray(plan.checks) || !plan.checks.length) return null;
+    var paid = 0;
+    plan.checks.forEach(function (c) { if (pays && pays[c.id]) paid++; });
+    return { total: plan.checks.length, paid: paid };
+  }
+  function scrSplitChip(info) {
+    if (!info) return '';
+    return '<span style="display:inline-block;background:#fff;color:#000;font-weight:800;font-size:1.05rem;border-radius:999px;padding:.3rem .9rem">✂️ ' + (info.paid ? ('Split — ' + info.paid + ' of ' + info.total + ' checks paid') : ('Split into ' + info.total + ' checks')) + '</span>';
+  }
   function parseStations(body) {
     if (String(body || '').indexOf('stations:') !== 0) return null;
     var raw = null;
@@ -934,14 +959,18 @@ function fetchRoom(room, limit) {
     return { idx: 0, st: st, hold: held };
   }
   function computeOrders() {
-    var statusByOid = {}, list = [];
+    var statusByOid = {}, splitByOid = {}, splitPayByOid = {}, list = [];
     roomRows.forEach(function (r) {
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var spl = parseSplit(r.body);
+      if (spl && !splitByOid[spl.oid]) splitByOid[spl.oid] = spl;
+      var spp = parseSplitPay(r.body);
+      if (spp) { if (!splitPayByOid[spp.oid]) splitPayByOid[spp.oid] = {}; if (!splitPayByOid[spp.oid][spp.check]) splitPayByOid[spp.oid][spp.check] = spp; }
     });
     roomRows.forEach(function (r) {
       var o = parseOrder(r.body);
-      if (o && isToday(r.created_at)) { var p = orderPlace(r, o, statusByOid); list.push({ row: r, o: o, idx: p.idx, st: p.st, hold: p.hold }); }
+      if (o && isToday(r.created_at)) { var p = orderPlace(r, o, statusByOid); list.push({ row: r, o: o, idx: p.idx, st: p.st, hold: p.hold, split: scrSplitInfo(splitByOid[r.id], splitPayByOid[r.id]) }); }
     });
     list.sort(function (a, b) { return a.row.created_at < b.row.created_at ? -1 : a.row.created_at > b.row.created_at ? 1 : 0; }); /* oldest first — the line works first-in, first-out */
     return list;
@@ -1539,6 +1568,36 @@ function fetchRoom(room, limit) {
     (m.added || []).forEach(function (a) { p.push('ADD ' + a.name); });
     return p.join(' · ');
   }
+  /* 🪑 POW-SEATS (Dec 29, 2026): a dine-in ticket's items can carry
+     the seat each was rung for. When any item carries one, the card
+     groups the items under their 🪑 Seat N headings — seats in
+     number order, numbers exactly as written: a seat whose items
+     are gone has no group, and nothing is ever renumbered. Items
+     with no seat (every ticket written before seats, and any
+     unseated line on a seated ticket) render in place, exactly as
+     they always have; a ticket with no seats at all renders
+     byte-for-byte as it did before seats existed. */
+  function scrSeatOf(i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; }
+  function scrItemsHtml(items) {
+    function lineHtml(i) { var t = i.qty + ' × ' + esc(i.name); var mt = scrModsText(i.mods); if (mt) t += '<br><span style="color:var(--gold);font-weight:700">🧂 ' + esc(mt) + '</span>'; return t; }
+    items = items || [];
+    var any = false;
+    items.forEach(function (i) { if (scrSeatOf(i)) any = true; });
+    if (!any) return items.map(lineHtml).join('<br>');
+    var parts = [], bySeat = {}, order = [];
+    items.forEach(function (i) {
+      var s = scrSeatOf(i);
+      if (!s) { parts.push(lineHtml(i)); return; }
+      if (!bySeat[s]) { bySeat[s] = []; order.push(s); }
+      bySeat[s].push(lineHtml(i));
+    });
+    order.sort(function (a, b) { return a - b; });
+    order.forEach(function (s) {
+      parts.push('<span style="font-weight:800">🪑 Seat ' + s + '</span>');
+      bySeat[s].forEach(function (h) { parts.push(h); });
+    });
+    return parts.join('<br>');
+  }
   function shownStation() { return viewStation || homeStation; }
   /* one order card — built once, stood on the station board and on the
      ALL STATIONS board alike; DONE and Send back write the same status:
@@ -1548,7 +1607,7 @@ function fetchRoom(room, limit) {
     var card = document.createElement('div');
     card.className = 'ocard';
     if (e.hold) { card.style.borderColor = 'var(--gold)'; card.style.borderStyle = 'dashed'; }
-    var itemsTxt = o.items.map(function (i) { var t = i.qty + ' × ' + esc(i.name); var mt = scrModsText(i.mods); if (mt) t += '<br><span style="color:var(--gold);font-weight:700">🧂 ' + esc(mt) + '</span>'; return t; }).join('<br>');
+    var itemsTxt = scrItemsHtml(o.items);
     card.innerHTML =
       '<div class="onum">#' + o.n + '</div>' +
       '<div class="ofor">for ' + esc(o.forName || 'the counter') + (o.seat ? ' · Seat ' + esc(o.seat) : '') + '</div>' +
@@ -1561,6 +1620,7 @@ function fetchRoom(room, limit) {
          render exactly as they always have. */
       (o.via === 'delivery' || (o.addr && o.addr.street) || /^DELIVERY\b/i.test(String(o.forName || '')) ? '<div style="margin-top:.5rem"><span style="display:inline-block;background:#fff;color:#000;font-weight:800;font-size:1.05rem;border-radius:999px;padding:.3rem .9rem">🛵 DELIVERY</span></div>' + '<div class="onote">🛵 ' + esc(o.addr && o.addr.street ? (o.addr.street + (o.addr.city ? ' · ' + o.addr.city : '')) : 'Address on the order') + '</div>' : '') +
       (e.hold ? '<div style="margin-top:.5rem"><span style="display:inline-block;background:var(--gold);color:#000;font-weight:800;font-size:1.05rem;border-radius:999px;padding:.3rem .9rem">⏸ HELD — held by Control</span></div>' : '') +
+      (e.split ? '<div style="margin-top:.5rem">' + scrSplitChip(e.split) + '</div>' : '') +
       '<div class="oitems">' + itemsTxt + '</div>' +
       (o.note ? '<div class="onote">📝 ' + esc(o.note) + '</div>' : '') +
       '<div class="ometa"><span>⏱️ <span class="' + waitClass(e.row.created_at) + '" data-wait="' + esc(e.row.created_at) + '">' + waitText(e.row.created_at) + '</span><span data-waitlab="' + esc(e.row.created_at) + '">' + waitLabel(e.row.created_at) + '</span> waiting</span>' +
@@ -4893,6 +4953,7 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 #powTpArea .powtp-rule{border-top:2px dashed #000;margin:2.5mm 0}
 #powTpArea .powtp-item{font-size:13px;font-weight:700;margin-top:1.6mm;overflow-wrap:break-word}
 #powTpArea .powtp-mods{font-size:12px;font-weight:700;margin-left:8mm}
+#powTpArea .powtp-seat{font-size:13px;font-weight:800;margin-top:2.6mm}
 #powTpArea .powtp-note{font-size:12px;font-weight:700;margin-top:2mm;overflow-wrap:break-word}
 #powTpArea .powtp-foot{text-align:center;font-size:11px;margin-top:1mm}
 /* the on-screen pieces: board print buttons + the settings card */
@@ -5044,13 +5105,36 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
   function ticketHtml(biz, station, o, rowAt) {
     var at = (o && o.at) || rowAt || '';
     var count = 0;
-    var items = (o.items || []).map(function (i) {
-      count += Number(i.qty || 0);
+    /* 🪑 POW-SEATS (Dec 29, 2026): the paper ticket groups by seat
+       exactly as the board card does — same headings, same order,
+       numbers as written; a seatless ticket prints as it always has. */
+    var tpSeatOf = function (i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; };
+    var tpAnySeat = false;
+    (o.items || []).forEach(function (i) { count += Number(i.qty || 0); if (tpSeatOf(i)) tpAnySeat = true; });
+    var tpItemHtml = function (i) {
       var h = '<div class="powtp-item">' + esc(i.qty) + ' × ' + esc(i.name) + '</div>';
       var mt = modsText(i.mods);
       if (mt) h += '<div class="powtp-mods">🧂 ' + esc(mt) + '</div>';
       return h;
-    }).join('');
+    };
+    var items;
+    if (!tpAnySeat) {
+      items = (o.items || []).map(tpItemHtml).join('');
+    } else {
+      var tpParts = [], tpBy = {}, tpOrder = [];
+      (o.items || []).forEach(function (i) {
+        var s = tpSeatOf(i);
+        if (!s) { tpParts.push(tpItemHtml(i)); return; }
+        if (!tpBy[s]) { tpBy[s] = []; tpOrder.push(s); }
+        tpBy[s].push(tpItemHtml(i));
+      });
+      tpOrder.sort(function (a, b) { return a - b; });
+      tpOrder.forEach(function (s) {
+        tpParts.push('<div class="powtp-seat">🪑 Seat ' + s + '</div>');
+        tpBy[s].forEach(function (h) { tpParts.push(h); });
+      });
+      items = tpParts.join('');
+    }
     return '<div class="powtp-ticket">' +
       (biz ? '<div class="powtp-biz">' + esc(biz) + '</div>' : '') +
       '<div class="powtp-station">' + esc(station || '') + '</div>' +
