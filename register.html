@@ -1023,6 +1023,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
 #powTpArea .powtp-rule{border-top:2px dashed #000;margin:2.5mm 0}
 #powTpArea .powtp-item{font-size:13px;font-weight:700;margin-top:1.6mm;overflow-wrap:break-word}
 #powTpArea .powtp-mods{font-size:12px;font-weight:700;margin-left:8mm}
+#powTpArea .powtp-seat{font-size:13px;font-weight:800;margin-top:2.6mm}
 #powTpArea .powtp-note{font-size:12px;font-weight:700;margin-top:2mm;overflow-wrap:break-word}
 #powTpArea .powtp-foot{text-align:center;font-size:11px;margin-top:1mm}
 /* the on-screen pieces: board print buttons + the settings card */
@@ -1174,13 +1175,36 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   function ticketHtml(biz, station, o, rowAt) {
     var at = (o && o.at) || rowAt || '';
     var count = 0;
-    var items = (o.items || []).map(function (i) {
-      count += Number(i.qty || 0);
+    /* 🪑 POW-SEATS (Dec 29, 2026): the paper ticket groups by seat
+       exactly as the Work Screen's does — same headings, same order,
+       numbers as written; a seatless ticket prints as it always has. */
+    var tpSeatOf = function (i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; };
+    var tpAnySeat = false;
+    (o.items || []).forEach(function (i) { count += Number(i.qty || 0); if (tpSeatOf(i)) tpAnySeat = true; });
+    var tpItemHtml = function (i) {
       var h = '<div class="powtp-item">' + esc(i.qty) + ' × ' + esc(i.name) + '</div>';
       var mt = modsText(i.mods);
       if (mt) h += '<div class="powtp-mods">🧂 ' + esc(mt) + '</div>';
       return h;
-    }).join('');
+    };
+    var items;
+    if (!tpAnySeat) {
+      items = (o.items || []).map(tpItemHtml).join('');
+    } else {
+      var tpParts = [], tpBy = {}, tpOrder = [];
+      (o.items || []).forEach(function (i) {
+        var s = tpSeatOf(i);
+        if (!s) { tpParts.push(tpItemHtml(i)); return; }
+        if (!tpBy[s]) { tpBy[s] = []; tpOrder.push(s); }
+        tpBy[s].push(tpItemHtml(i));
+      });
+      tpOrder.sort(function (a, b) { return a - b; });
+      tpOrder.forEach(function (s) {
+        tpParts.push('<div class="powtp-seat">🪑 Seat ' + s + '</div>');
+        tpBy[s].forEach(function (h) { tpParts.push(h); });
+      });
+      items = tpParts.join('');
+    }
     return '<div class="powtp-ticket">' +
       (biz ? '<div class="powtp-biz">' + esc(biz) + '</div>' : '') +
       '<div class="powtp-station">' + esc(station || '') + '</div>' +
