@@ -489,6 +489,30 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     try { var o = JSON.parse(String(body).slice(7)); if (o && o.oid && o.st) return o; } catch (e) {}
     return null;
   }
+  /* ✂️ POW-SEATS Stage 2 (Dec 29, 2026): the split-check records the
+     register writes — split: the plan (which seats stand on which
+     check), splitpay: one check's payment; newest word wins. Magic
+     reads them the way it reads the ticket itself, from the room. */
+  function parseSplit(body) {
+    if (String(body || '').indexOf('split:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.oid && Array.isArray(o.checks)) return o; } catch (e) {}
+    return null;
+  }
+  function parseSplitPay(body) {
+    if (String(body || '').indexOf('splitpay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.check) return o; } catch (e) {}
+    return null;
+  }
+  function mgSplitLabel(seats) {
+    return (seats || []).map(function (s) { return s === 0 ? 'Unseated items' : 'Seat ' + s; }).join(' + ');
+  }
+  function mgSplitView(plan, payMap) {
+    if (!plan || !Array.isArray(plan.checks)) return null;
+    return { checks: plan.checks.map(function (c) {
+      var p = payMap[plan.oid + '|' + c.id] || null;
+      return { id: c.id, label: mgSplitLabel(c.seats), total: c.total, paid: !!p, tender: p ? (p.tender || '') : '', tip: p && typeof p.tip === 'number' ? p.tip : 0, pi: p ? (p.pi || '') : '' };
+    }) };
+  }
   /* the workplace's station line: the newest stations: record in the
      room, read tolerantly like the Work Screen reads it; the screen's
      own default line stands when the room carries none. */
@@ -549,7 +573,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   /* ---------- the answers: figured from the room's records, nothing else ---------- */
   function analyze(rows) {
     var today = dayStr(Date.now());
-    var latestClock = {}, breakLatest = {}, statusByOid = {}, fixByKey = {}, baseByKey = {};
+    var latestClock = {}, breakLatest = {}, statusByOid = {}, fixByKey = {}, baseByKey = {}, splitByOid = {}, splitPayByOid = {};
     rows.forEach(function (r) {
       var c = parseClock(r.body);
       if (c && c.day === today) {
@@ -562,6 +586,10 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       if (b) { var bk = b.hero + '|' + b.sid; if (!breakLatest[bk]) breakLatest[bk] = b; }
       var s = parseStatus(r.body);
       if (s && !statusByOid[s.oid]) statusByOid[s.oid] = s;
+      var spl = parseSplit(r.body);
+      if (spl && !splitByOid[spl.oid]) splitByOid[spl.oid] = spl;
+      var spp = parseSplitPay(r.body);
+      if (spp && spp.oid && spp.check && !splitPayByOid[spp.oid + '|' + spp.check]) splitPayByOid[spp.oid + '|' + spp.check] = spp;
     });
     /* A lead's fix fully overrides the punch-in (Trevor, Dec 19, 2026):
        a chain carrying an edit: note starts at its LATEST fix record's
@@ -591,6 +619,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
       var st = s ? String(s.st) : 'NEW'; /* no status word yet = a fresh NEW ticket, as the board reads it */
       if (st === 'DONE') { salesCount++; salesTotal += Number(o.total) || 0; }
       var e = { n: o.n, st: st, at: Date.parse(r.created_at) || 0, oid: String(r.id), o: o, by: o.by || r.hero_name || '', station: stationNameFor(s, line), hold: !!(s && (s.hold === 1 || s.hold === true)) };
+      if (splitByOid[e.oid]) e.split = mgSplitView(splitByOid[e.oid], splitPayByOid);
       allToday.push(e);
       if (st === 'NEW' || st === 'MAKING') open.push(e);
     });
@@ -697,16 +726,48 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (e.by) meta.push('held by ' + esc(e.by));
     if (meta.length) h += '<div>' + meta.join(' · ') + '</div>';
     h += '<div style="margin-top:.35rem">';
-    (o.items || []).forEach(function (i) {
-      h += '<div class="odi">' + esc(i.qty) + ' × ' + esc(i.name);
-      if (typeof i.price === 'number') h += ' — ' + money(i.price * (Number(i.qty) || 1));
-      var mt = modsTextOf(i.mods);
-      if (mt) h += '<br><span style="color:var(--dim)">🧂 ' + esc(mt) + '</span>';
-      h += '</div>';
-    });
+    /* 🪑 POW-SEATS (Dec 29, 2026): a seated ticket's items group
+       under their 🪑 Seat N headings — seats in number order,
+       numbers exactly as written; unseated items stand first, as
+       written, and a ticket with no seats renders exactly as
+       before. */
+    (function () {
+      function odiHtml(i) {
+        var d = '<div class="odi">' + esc(i.qty) + ' × ' + esc(i.name);
+        if (typeof i.price === 'number') d += ' — ' + money(i.price * (Number(i.qty) || 1));
+        var mt = modsTextOf(i.mods);
+        if (mt) d += '<br><span style="color:var(--dim)">🧂 ' + esc(mt) + '</span>';
+        return d + '</div>';
+      }
+      function seatOf(i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; }
+      var items = o.items || [], any = false;
+      items.forEach(function (i) { if (seatOf(i)) any = true; });
+      if (!any) { items.forEach(function (i) { h += odiHtml(i); }); return; }
+      var bySeat = {}, order = [];
+      items.forEach(function (i) {
+        var s = seatOf(i);
+        if (!s) { h += odiHtml(i); return; }
+        if (!bySeat[s]) { bySeat[s] = []; order.push(s); }
+        bySeat[s].push(i);
+      });
+      order.sort(function (a, b) { return a - b; });
+      order.forEach(function (s) {
+        h += '<div style="font-weight:700;padding-top:.35rem">🪑 Seat ' + s + '</div>';
+        bySeat[s].forEach(function (i) { h += odiHtml(i); });
+      });
+    })();
     h += '</div>';
     if (o.note) h += '<div>📝 ' + esc(o.note) + '</div>';
     if (typeof o.total === 'number') h += '<div>Total ' + money(o.total) + (o.tender ? ' · ' + esc(o.tender) : '') + '</div>';
+    /* ✂️ POW-SEATS Stage 2: a split ticket's details name its checks —
+       which seats stand on each, what each comes to, and whether it
+       is paid. A ticket with no split reads exactly as before. */
+    if (e.split && e.split.checks && e.split.checks.length) {
+      h += '<div style="margin-top:.35rem"><b>✂️ Split into ' + e.split.checks.length + (e.split.checks.length === 1 ? ' check' : ' checks') + '</b></div>';
+      e.split.checks.forEach(function (c, ix) {
+        h += '<div class="odi">Check ' + (ix + 1) + ' — ' + esc(c.label) + ' · ' + money(c.total) + (c.paid ? ' · ✅ Paid' + (c.tender ? ' (' + esc(c.tender) + ')' : '') + (c.tip > 0 ? ' · incl. tip ' + money(c.tip) : '') : ' · not paid yet') + '</div>';
+      });
+    }
     h += '<button type="button" class="btn ghost small" data-ordback="1" style="margin-top:.5rem">← All open orders</button>';
     h += '</div>';
     return h;
