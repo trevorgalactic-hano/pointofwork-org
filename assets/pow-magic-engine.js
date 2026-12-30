@@ -387,7 +387,10 @@
 
   /* ---------- intent matching ---------- */
   function norm(q) {
-    return String(q || '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, ' ')
+    return String(q || '').normalize ? normRest(String(q || '').normalize('NFKC')) : normRest(String(q || ''));
+  }
+  function normRest(q) {
+    return q.toLowerCase().replace(/[\u2018\u2019\u201A\u201B\u2032\u02BC\u0060\u00B4']/g, '').replace(/[^a-z0-9]+/g, ' ')
       .replace(/\b(wat|wut|wht)\b/g, 'what').replace(/\b(whats|wats|wuts)\b/g, 'what is').replace(/\bwhos\b/g, 'who is')
       .replace(/\bhows\b/g, 'how is').replace(/\b(r)\b/g, 'are').replace(/\b(u)\b/g, 'you').replace(/\b(rn|rite now)\b/g, 'right now')
       .replace(/\b(clok|clokc)\b/g, 'clock').replace(/\b(shfit|shif)\b/g, 'shift').replace(/\b(tikets?|tickes)\b/g, 'tickets').replace(/\b(oder|oders|ordrs)\b/g, 'orders')
@@ -406,6 +409,7 @@
     if (/\b(open|unfilled|uncovered|unassigned|empty|vacant|available) shifts?\b/.test(s) || /\bshifts?\b.*\b(open|unfilled|uncovered|unassigned|need(s|ing)? (cover|coverage|someone|filling)|up for grabs)\b/.test(s) || /\b(gaps?|holes?) in (the )?(schedule|coverage)\b/.test(s)) return 'shifts';
     if (/\b(what|anything|any|is|are|which|we|orders?|tickets?|kitchen|running|falling|getting|things?)\b.*\b(behind|overdue|delayed|backed up|backing up|in the weeds|slammed|swamped|running late|falling behind)\b/.test(s) && !/\bbehind (the|this|that|my|your)\b/.test(s)) return 'behind';
     if (/^(behind|overdue|delays?|backlog|backlog now|late orders?|late tickets?|slow (orders?|tickets?)|long waits?)$/.test(s)) return 'behind';
+    if (/^(is |are )?(there )?(anything|something|any orders?|any tickets?)( that is| that are)? (late|overdue|behind|delayed|slow)$/.test(s) || /^(anything|something) (late|overdue)$/.test(s) || /\b(anything|something) (late|overdue)\b/.test(s)) return 'behind';
     if (/\b(late|slow|slowest|oldest|stuck|delayed|overdue|stale|lagging|longest)( waiting)? (orders?|tickets?)\b/.test(s) || /\b(orders?|tickets?)\b.*\b(late|slow|stuck|taking (too|so) long|waiting (too )?long|waiting the longest|long wait)\b/.test(s) || /\b(backlog|long waits?|any delays?|what is (late|slow|stuck|taking (too|so) long))\b/.test(s)) return 'behind';
     if (/\bwho\b.*\b(covering|covers|cover|on (the )?floor|on duty|on station|working the floor|manning|staffing|available)\b/.test(s) || /\b(floor|staff|crew|shift) coverage\b/.test(s) || /^(coverage|who is covering|staff on (the )?floor|on the floor)$/.test(s) || /\b(anyone|anybody|is there anyone)\b.*\b(covering|on (the )?floor|on duty)\b/.test(s) || /\bwho is (on|at|working) (which|what|each) (station|section)\b/.test(s)) return 'floor';
     if (/\b(busy|busiest|peak|rush) (times?|hours?|periods?)\b/.test(s) || /\b(when|what time)\b.*\b(busy|busiest|rush|slammed)\b/.test(s) || /\b(how busy|are we busy|is it busy|busier than|slower than usual|quieter than|is (a |the )?rush coming|when is (the )?rush)\b/.test(s)) return 'busy';
@@ -589,6 +593,45 @@
     part('refresh').addEventListener('click', load);
     return { show: function (c, k) { conn = c; kit = k; vis(false); part('list').innerHTML = ''; load(); }, refresh: load };
   }
+  /* mountAsk(host, opts) -> { show(conn, kit) }
+     A typed Ask Magic box for pages that had none (the dashboard).
+     Read-only, goes through the same engine, the same session and the
+     same workplace kit as the page, so it reads one business only. */
+  function mountAsk(host, opts) {
+    opts = opts || {};
+    if (!host) return { show: function () {} };
+    injectStyle();
+    host.classList.add('pmx');
+    host.innerHTML = '<h2>\ud83e\ude84 ASK MAGIC</h2>' +
+      '<div class="pmx-row tight"><button type="button" class="pmx-btn alt" data-q="behind">What\'s behind right now?</button><button type="button" class="pmx-btn alt" data-q="floor">Who\'s covering the floor?</button></div>' +
+      '<form class="pmx-form" data-a="form" autocomplete="off"><input type="text" class="pmx-input" data-a="box" maxlength="120" aria-label="Type a question for Magic" placeholder="Or type your question" enterkeyhint="send"><button type="submit" class="pmx-btn" data-a="go">\ud83e\ude84 Ask Magic</button></form>' +
+      '<p class="pmx-status" data-a="status" role="status" aria-live="polite"></p>' +
+      '<div class="pmx-answer" data-a="answer" hidden aria-live="polite"></div>';
+    function part(n) { return host.querySelector('[data-a="' + n + '"]'); }
+    var conn = null, kit = null, busy = false;
+    function render(q, html) { var o = part('answer'); o.innerHTML = '<div class="pmx-q">\ud83e\ude84 \u00b7 ' + esc(q) + '</div><div>' + html + '</div>'; o.hidden = false; }
+    function ask(q, kind) {
+      q = trim(q).slice(0, 160);
+      if (!q) { part('status').textContent = 'Type a question, or tap one of the quick questions.'; return; }
+      if (busy) return;
+      if (!conn || !kit) { render(q, 'Open your workplace on this device first. Magic answers from a workplace\'s own records.'); return; }
+      busy = true; part('status').textContent = 'Reading ' + kitEst(kit) + '\'s records\u2026';
+      var genie = (kind || routeNew(q)) ? Promise.resolve(null) : Promise.race([loadGenie(), new Promise(function (r) { setTimeout(function () { r(null); }, 4000); })]);
+      genie.then(function (g) {
+        var d = kind ? { kind: kind } : decide(q, g);
+        if (d.genie) { render(q, esc(d.genie.text)); return; }
+        if (!d.kind) { render(q, esc(DONT_KNOW)); return; }
+        return conn.answer(d.kind, kit).then(function (r) { render(q, r.html); });
+      }).catch(function () { render(q, 'Magic hit a snag. Please ask again.'); }).then(function () { busy = false; part('status').textContent = ''; });
+    }
+    part('form').addEventListener('submit', function (ev) { ev.preventDefault(); var q = part('box').value; if (trim(q)) part('box').value = ''; ask(q); });
+    Array.prototype.forEach.call(host.querySelectorAll('[data-q]'), function (b) {
+      b.addEventListener('click', function () { ask(b.textContent, b.getAttribute('data-q')); });
+    });
+    host.hidden = true; host.style.display = 'none';
+    return { show: function (c, k) { conn = c; kit = k; var on = !!(c && k); host.hidden = !on; host.style.display = on ? '' : 'none'; } };
+  }
+
   function connectFull(sb, uid) {
     var c = connect(sb, uid);
     c.roleIn = function (rows, kit) { return roleAt(rows, uid, kit); };
@@ -600,6 +643,6 @@
     esc: esc, kitEst: kitEst, kitQuery: kitQuery, ordersRoom: ordersRoom,
     analyze: analyze, answerFor: answerFor, suggestions: suggestions, route: route, routeNew: routeNew, decide: decide,
     foldSeats: foldSeats, seatsAt: seatsAt, roleAt: roleAt, isLead: isLead,
-    connect: connectFull, chooseKit: chooseKit, loadGenie: loadGenie, injectStyle: injectStyle, mountPanel: mountPanel
+    connect: connectFull, chooseKit: chooseKit, loadGenie: loadGenie, injectStyle: injectStyle, mountPanel: mountPanel, mountAsk: mountAsk, norm: norm
   };
 })(typeof window !== 'undefined' ? window : this);

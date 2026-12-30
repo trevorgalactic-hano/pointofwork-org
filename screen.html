@@ -578,6 +578,7 @@ html.powfs-fixed .wrap{position:fixed;inset:0;overflow-y:auto;background:#000;z-
         <button class="btn blue" id="mgAskBtn" type="button">🪄 Ask</button>
       </div>
       <div class="mganswer" id="mgAnswer"></div>
+      <div class="pmx-row tight" id="mgEngineChips" style="display:flex;flex-wrap:wrap;gap:.45rem;margin-top:.5rem"><button class="btn small ghost" type="button" data-mgq="behind" style="min-height:44px">What's behind right now?</button><button class="btn small ghost" type="button" data-mgq="floor" style="min-height:44px">Who's covering the floor?</button></div>
       <p class="daylab" style="margin-top:.9rem">📋 SHIFT SUMMARY</p>
       <button class="btn small ghost" id="mgSummaryBtn" type="button">🪄 Write this station's day in words</button>
       <div class="mgsummary" id="mgSummary"></div>
@@ -5304,5 +5305,91 @@ html.light #powThemeBtn.powcThemeHead{background:#fff;color:#000;border-color:#0
 
 </script>
 <!-- POW-TICKET-PRINT-END -->
+<script src="/assets/pow-magic-engine.js"></script>
+<script>
+/* Ask Magic on the Work Screen (Dec 29, 2026): the new questions —
+   what's behind, who's covering the floor, open shifts, busy times,
+   suggestions — go through the shared engine, for the workplace this
+   screen is on and only for a signed-in seat there. The screen's own
+   line answers stay as they are, and its don't-know only stands when
+   the engine has no answer either. Read-only. */
+(function () {
+  'use strict';
+  var M = window.POWMagic;
+  if (!M) return;
+  var busy = false;
+  /* cur and sb live inside the screen's own script, so read the same
+     workplace list and session the screen uses. */
+  var ownClient = null;
+  function client() {
+    if (ownClient) return ownClient;
+    try { if (window.supabase && window.supabase.createClient) ownClient = window.supabase.createClient('https://jaxkadgdbtwyyidybvbe.supabase.co', SBKEY); } catch (e) { ownClient = null; }
+    return ownClient;
+  }
+  var SBKEY = '';
+  function findKey() { var m = document.documentElement.innerHTML.match(/SB_KEY\s*=\s*'([^']+)'/); SBKEY = m ? m[1] : ''; }
+  findKey();
+  function kit() {
+    var kits = [];
+    try { kits = JSON.parse(localStorage.getItem('galaWorkplacesV1') || '[]') || []; } catch (e) {}
+    var q = new URLSearchParams(location.search), ch = q.get('ch') || q.get('wp') || '', code = q.get('code') || '';
+    var best = null;
+    kits.forEach(function (k) {
+      if (!k || !k.code) return;
+      if (ch && code && k.code === code) { best = k; return; }
+      if (!best || (Date.parse(k.at || '') || 0) >= (Date.parse(best.at || '') || 0)) best = k;
+    });
+    return best;
+  }
+  function show(t) { var o = document.getElementById('mgAnswer'); if (o) o.textContent = t; }
+  function plain(h) { var d = document.createElement('div'); d.innerHTML = h; return d.textContent; }
+  function engineAnswer(q, kind, done) {
+    var k = kit(), c = client();
+    if (!k || !c || !c.auth) { done(null); return; }
+    c.auth.getSession().then(function (r) {
+      var u = r && r.data && r.data.session && r.data.session.user;
+      if (!u) { done(null); return; }
+      var conn = M.connect(c, u.id);
+      conn.seats(true).then(function (rows) {
+        var kk = rows ? M.chooseKit(rows, u.id, { kit: k }) : null;
+        if (!kk) { done(null); return; }
+        conn.answer(kind, kk).then(function (a) { done(plain(a.html)); }, function () { done(null); });
+      }, function () { done(null); });
+    }, function () { done(null); });
+  }
+  /* the screen's own answer, including its own don't-know */
+  var passing = false;
+  function screenOwn(q) {
+    var box = document.getElementById('mgAsk'), btn = document.getElementById('mgAskBtn');
+    if (box && q != null) box.value = q;
+    passing = true;
+    try { if (btn) btn.click(); } finally { passing = false; }
+  }
+  function ask(q, kind) {
+    q = String(q || '').trim();
+    if (!q && !kind) return;
+    var k = kind || M.routeNew(q);
+    if (!k) { screenOwn(q); return; }
+    if (busy) return;
+    busy = true;
+    engineAnswer(q, k, function (t) { busy = false; if (t) show(t); else screenOwn(q); });
+  }
+  document.addEventListener('click', function (ev) {
+    var t = ev.target;
+    if (!t || passing) return;
+    var chip = t.closest ? t.closest('[data-mgq]') : null;
+    if (chip) { ev.preventDefault(); ask(chip.textContent, chip.getAttribute('data-mgq')); return; }
+    if (t.id === 'mgAskBtn' || (t.closest && t.closest('#mgAskBtn'))) {
+      var box = document.getElementById('mgAsk');
+      var q = box ? box.value : '';
+      if (M.routeNew(q)) { ev.preventDefault(); ev.stopImmediatePropagation(); ask(q); }
+    }
+  }, true);
+  document.addEventListener('keydown', function (ev) {
+    if (passing || !ev || ev.key !== 'Enter' || !ev.target || ev.target.id !== 'mgAsk') return;
+    if (M.routeNew(ev.target.value)) { ev.preventDefault(); ev.stopImmediatePropagation(); ask(ev.target.value); }
+  }, true);
+})();
+</script>
 </body>
 </html>

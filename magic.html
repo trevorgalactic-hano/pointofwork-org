@@ -631,8 +631,29 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
   }
 
   /* ---------- typed questions: plain keywords onto the same five answers ---------- */
+  /* Dec 29, 2026: read the shared engine at question time, so a page
+     whose engine arrived late still uses it. Without the engine, the
+     fallback knows the new questions too (same normalization: curly
+     quotes and apostrophes dropped, case, punctuation, spacing). */
+  function engine() { if (!PM && typeof window !== 'undefined' && window.POWMagic) PM = window.POWMagic; return PM; }
+  function fallbackNew(q) {
+    var s = String(q || '').toLowerCase().replace(/[‘’‚‛′ʼ`´']/g, '').replace(/[^a-z0-9]+/g, ' ').replace(/\s+/g, ' ').trim();
+    s = s.replace(/\bwhats\b/g, 'what is').replace(/\bwhos\b/g, 'who is');
+    if (/^(how|where|why)\b/.test(s)) return null;
+    if (/\b(open|unfilled|uncovered|unassigned) shifts?\b/.test(s)) return 'shifts';
+    if (/\bbehind (the|this|that|my|your)\b/.test(s)) return null;
+    if (/\b(behind|overdue|backed up|running late|falling behind)\b/.test(s) || /\b(anything|something) (late|slow)\b/.test(s) || /\b(slow|late|stuck|delayed) (orders?|tickets?)\b/.test(s)) return 'behind';
+    if (/\bwho\b.*\b(covering|covers|on (the )?floor|on duty|on station)\b/.test(s) || /\b(floor|staff|crew) coverage\b/.test(s)) return 'floor';
+    if (/\b(busy|busiest|rush) (times?|hours?)\b/.test(s) || /\bwhen\b.*\bbus(y|iest)\b/.test(s)) return 'busy';
+    if (/\b(suggest|suggestions|needs my attention)\b/.test(s)) return 'suggest';
+    return null;
+  }
+  var NEW_KINDS = { behind: 1, floor: 1, shifts: 1, busy: 1, suggest: 1 };
   function routeQuestion(q) {
-    if (PM) return PM.route(q);
+    var E = engine();
+    if (E) return E.route(q);
+    var n = fallbackNew(q);
+    if (n) return n;
     var s = String(q || '').toLowerCase();
     if (/break|lunch/.test(s)) return 'break';
     if (/worked|who[^a-z]+(worked|was working)|work today/.test(s)) return 'worked';
@@ -2677,7 +2698,7 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     if (hotelDoor(q)) return;
     var g = matchGenie(q);
     var kind = routeQuestion(q);
-    if (PM && kind && PM.NEW_KINDS[kind]) { ask(kind, q); return; }
+    if (kind && NEW_KINDS[kind]) { ask(kind, q); return; }
     if (g && g.score >= 4) { showGenie(q, g.e); return; }
     var ordN = routeOrderDetail(q);
     if (ordN) { ask('orddetail', q, ordN); return; }
@@ -2702,6 +2723,13 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     $('askStatus').textContent = 'Reading ' + kitEst(cur) + "'s records…";
     /* Open orders and "Open order N" keep this page's own tappable
        order list (Muse, Dec 29, 2026); the shared engine answers the rest. */
+    var E = engine();
+    if (!pmConn && E && window.__powMagicUid) { try { pmConn = E.connect(sb, window.__powMagicUid); } catch (e) {} }
+    if (!E && NEW_KINDS[kind]) {
+      asking = false; $('askStatus').textContent = '';
+      showAnswer(qLabel, "Magic's answer engine didn't load on this device just now — reload the page and ask again. Magic never guesses.");
+      return;
+    }
     if (pmConn && kind !== 'open' && kind !== 'orddetail') {
       pmConn.answer(kind, cur).then(function (r) { asking = false; $('askStatus').textContent = ''; showAnswer(qLabel, r.html); });
       return;
@@ -3221,7 +3249,8 @@ if(!ok)location.replace('/login?next='+encodeURIComponent(location.pathname+loca
     sb.auth.getSession().then(function (r) {
       var sess = r && r.data ? r.data.session : null;
       if (!sess || !sess.user) { pick(null); return; }
-      if (PM) pmConn = PM.connect(sb, sess.user.id);
+      window.__powMagicUid = sess.user.id;
+      if (engine()) pmConn = PM.connect(sb, sess.user.id);
       fetchRoom('pow:logins', 800).then(function (rows) { asSeats = asSeatSlugs(rows || [], sess.user.id); pick(kitFromParams() || pickDefaultKit()); });
     }, function () { pick(null); });
   } else pick(null);
