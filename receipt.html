@@ -576,6 +576,33 @@ function fetchRoom(room, limit) {
     roomRows.forEach(function (r) { var s = parseStatus(r.body); if (s && !m[s.oid]) m[s.oid] = s; });
     return m;
   }
+  /* ✂️ POW-SEATS Stage 2 (Dec 29, 2026): the split-check records the
+     register writes, folded the same way as the status fold above —
+     split: the plan (which seats stand on which check), splitpay:
+     one check's payment; the newest word wins. The presented check
+     names the checks and how each one stands; a ticket with no
+     split: record prints exactly as it always has. */
+  function parseSplit(body) {
+    if (String(body || '').indexOf('split:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(6)); if (o && o.oid && Array.isArray(o.checks)) return o; } catch (e) {}
+    return null;
+  }
+  function parseSplitPay(body) {
+    if (String(body || '').indexOf('splitpay:') !== 0) return null;
+    try { var o = JSON.parse(String(body).slice(9)); if (o && o.oid && o.check) return o; } catch (e) {}
+    return null;
+  }
+  function splitLabelOf(seats) {
+    return (seats || []).map(function (s) { return s === 0 ? 'Unseated items' : 'Seat ' + s; }).join(' + ');
+  }
+  function splitInfoByOid() {
+    var plans = {}, pays = {};
+    roomRows.forEach(function (r) { var s = parseSplit(r.body); if (s && !plans[s.oid]) plans[s.oid] = s; });
+    roomRows.forEach(function (r) { var p = parseSplitPay(r.body); if (p) { if (!pays[p.oid]) pays[p.oid] = {}; if (!pays[p.oid][p.check]) pays[p.oid][p.check] = p; } });
+    var out = {};
+    Object.keys(plans).forEach(function (oid) { out[oid] = { plan: plans[oid], pays: pays[oid] || {} }; });
+    return out;
+  }
   function todayOrders() {
     var out = [];
     roomRows.forEach(function (r) { var o = parseOrder(r.body); if (o && isToday(r.created_at)) out.push({ row: r, o: o }); });
@@ -639,13 +666,33 @@ function fetchRoom(room, limit) {
     L.push('Taken by ' + (o.by || sel.row.hero_name || ''));
     if (nm) L.push('For: ' + nm);
     L.push('--------------------------------');
-    o.items.forEach(function (i) {
-      L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty));
-      if (rich && i.mods) {
-        (i.mods.removed || []).forEach(function (m) { L.push('   — NO ' + m); });
-        (i.mods.added || []).forEach(function (m) { L.push('   + ' + m.name + (typeof m.price === 'number' ? ' (' + money(m.price) + ')' : '')); });
+    /* 🪑 POW-SEATS (Dec 29, 2026): a seated ticket's lines group
+       under their Seat N: headings — seats in number order, numbers
+       exactly as written; unseated lines stand first, as written.
+       A ticket with no seats prints exactly as it always has, and
+       the money below never reads a seat. */
+    (function () {
+      function lineOf(i) {
+        L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty));
+        if (rich && i.mods) {
+          (i.mods.removed || []).forEach(function (m) { L.push('   — NO ' + m); });
+          (i.mods.added || []).forEach(function (m) { L.push('   + ' + m.name + (typeof m.price === 'number' ? ' (' + money(m.price) + ')' : '')); });
+        }
       }
-    });
+      function seatOf(i) { var s = Number(i && i.seat); return (isFinite(s) && s >= 1) ? Math.floor(s) : 0; }
+      var any = false;
+      o.items.forEach(function (i) { if (seatOf(i)) any = true; });
+      if (!any) { o.items.forEach(lineOf); return; }
+      var bySeat = {}, order = [];
+      o.items.forEach(function (i) {
+        var s = seatOf(i);
+        if (!s) { lineOf(i); return; }
+        if (!bySeat[s]) { bySeat[s] = []; order.push(s); }
+        bySeat[s].push(i);
+      });
+      order.sort(function (a, b) { return a - b; });
+      order.forEach(function (s) { L.push('Seat ' + s + ':'); bySeat[s].forEach(lineOf); });
+    })();
     var att = lkStoreOrdersFor(sel.row.id);
     var storeSum = 0, storeSub = 0, storeTax = 0;
     if (att.length) {
@@ -655,6 +702,19 @@ function fetchRoom(room, limit) {
         storeSub = round2(storeSub + ((typeof se.o.subtotal === 'number') ? se.o.subtotal : (Number(se.o.total) || 0)));
         storeTax = round2(storeTax + ((typeof se.o.tax === 'number') ? se.o.tax : 0));
         (se.o.items || []).forEach(function (i) { L.push(i.qty + ' × ' + i.name + ' — ' + money(i.price * i.qty)); });
+      });
+    }
+    /* ✂️ POW-SEATS Stage 2: when the register has split this ticket,
+       the check names its checks — which seats stand on each, what
+       each comes to, and whether it is paid. The ticket's own money
+       lines below never move: the checks sum to them exactly. */
+    var spi2 = splitInfoByOid()[String(sel.row.id)] || null;
+    if (spi2 && spi2.plan.checks && spi2.plan.checks.length) {
+      L.push('Split into ' + spi2.plan.checks.length + (spi2.plan.checks.length === 1 ? ' check' : ' checks') + ':');
+      spi2.plan.checks.forEach(function (c, ix) {
+        var pr = spi2.pays[c.id] || null;
+        if (pr) L.push('Check ' + (ix + 1) + ' — ' + splitLabelOf(c.seats) + ': ✅ Paid ' + money(pr.total) + ' · ' + (pr.tender || '') + (typeof pr.tip === 'number' && pr.tip > 0 ? ' (incl. tip ' + money(pr.tip) + ')' : ''));
+        else L.push('Check ' + (ix + 1) + ' — ' + splitLabelOf(c.seats) + ': ' + money(c.total) + ' — not paid yet');
       });
     }
     L.push('--------------------------------');
